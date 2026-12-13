@@ -1,0 +1,1094 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ArrowRightLeft,
+  CheckCircle2,
+  Cpu,
+  Globe,
+  Laptop,
+  Loader2,
+  Play,
+  ShieldAlert,
+  ShieldBan,
+  Terminal,
+  XCircle,
+} from 'lucide-react';
+import type {
+  AgentRecord,
+  CmsConnection,
+  CmsProvider,
+  CompanionDevice,
+  MissionHandoff,
+  MissionRecord,
+  RuntimePlatform,
+  SoftwareActionLog,
+  SupportedLanguage,
+  UiMode,
+  WorkstyleWorkflow,
+} from '../shared/types';
+import { apiFetch } from '../lib/supabaseClient';
+
+interface SoftwareAndRuntimeProps {
+  uiMode: UiMode;
+  language: SupportedLanguage;
+  organizationId: string;
+  agents: AgentRecord[];
+  missions: MissionRecord[];
+  onRefreshWorkspace: () => Promise<void>;
+}
+
+interface SoftwareSpec {
+  id: string;
+  name: string;
+  category: string;
+  platforms: RuntimePlatform[];
+  preferredLayer: string;
+  nativeProtocol: string;
+}
+
+interface Phase46StatePayload {
+  cmsConnections: CmsConnection[];
+  devices: CompanionDevice[];
+  softwareActions: SoftwareActionLog[];
+  handoffs: MissionHandoff[];
+  softwareCatalog: SoftwareSpec[];
+  platformPolicies: Record<
+    RuntimePlatform,
+    { bridgeMode: string; summary: string; capabilities: string[] }
+  >;
+}
+
+export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
+  uiMode,
+  language,
+  organizationId,
+  agents,
+  missions,
+  onRefreshWorkspace,
+}) => {
+  const [tab, setTab] = useState<'cms' | 'software' | 'runtime' | 'browser' | 'workstyle'>('cms');
+  const [data, setData] = useState<Phase46StatePayload>({
+    cmsConnections: [],
+    devices: [],
+    softwareActions: [],
+    handoffs: [],
+    softwareCatalog: [],
+    platformPolicies: {} as any,
+  });
+
+  // Tab 4: Smart Browser snapshot inspector
+  const [browserUrl, setBrowserUrl] = useState('https://');
+  const [snapshot, setSnapshot] = useState<{
+    url: string;
+    httpStatus: number;
+    title: string;
+    headings: string[];
+    linksCount: number;
+    formsCount: number;
+    excerpt: string;
+  } | null>(null);
+
+  // Tab 5: 11-step Workstyle Learning
+  const [workflows, setWorkflows] = useState<WorkstyleWorkflow[]>([]);
+  const [wsTitle, setWsTitle] = useState('');
+  const [wsAgentId, setWsAgentId] = useState(agents[0]?.id || '');
+  const [wsObservation, setWsObservation] = useState('');
+
+  // Tab 1: CMS / WordPress
+  const [cmsProvider, setCmsProvider] = useState<CmsProvider>('wordpress');
+  const [cmsLabel, setCmsLabel] = useState('');
+  const [cmsUrl, setCmsUrl] = useState('');
+  const [cmsUser, setCmsUser] = useState('');
+  const [cmsSecret, setCmsSecret] = useState('');
+  const [wpTargetId, setWpTargetId] = useState('');
+  const [wpTitle, setWpTitle] = useState('');
+  const [wpHtml, setWpHtml] = useState('');
+  const [wpPublishNow, setWpPublishNow] = useState(false);
+
+  // Tab 2: Software Control
+  const [swName, setSwName] = useState('Adobe Photoshop');
+  const [swPlatform, setSwPlatform] = useState<RuntimePlatform>('windows');
+  const [swAgentId, setSwAgentId] = useState(agents[0]?.id || '');
+  const [swObjective, setSwObjective] = useState('');
+  const [swCustomCmd, setSwCustomCmd] = useState('');
+
+  // Tab 3: Companion Devices & Cross-Platform Handoff
+  const [devName, setDevName] = useState('');
+  const [devPlatform, setDevPlatform] = useState<RuntimePlatform>('windows');
+  const [devOsVersion, setDevOsVersion] = useState('Windows 11 / 24H2');
+  const [handoffMissionId, setHandoffMissionId] = useState(missions[0]?.id || '');
+  const [handoffFromId, setHandoffFromId] = useState('');
+  const [handoffToId, setHandoffToId] = useState('');
+  const [handoffSummary, setHandoffSummary] = useState('');
+
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function loadPhase46() {
+    try {
+      const [res, wsRes] = await Promise.all([
+        apiFetch<Phase46StatePayload>(
+          `/api/phase46/state?organizationId=${encodeURIComponent(organizationId)}`,
+        ),
+        apiFetch<{ workflows: WorkstyleWorkflow[] }>(
+          `/api/phase46/workstyle?organizationId=${encodeURIComponent(organizationId)}`,
+        ),
+      ]);
+      setData(res);
+      setWorkflows(wsRes.workflows || []);
+      if (!wpTargetId && res.cmsConnections[0]) setWpTargetId(res.cmsConnections[0].id);
+      if (!handoffFromId && res.devices[0]) setHandoffFromId(res.devices[0].id);
+      if (!handoffToId && res.devices[1]) setHandoffToId(res.devices[1].id);
+    } catch {
+      // handled cleanly
+    }
+  }
+
+  useEffect(() => {
+    loadPhase46();
+  }, [organizationId]);
+
+  async function handleInspectBrowser(e: React.FormEvent) {
+    e.preventDefault();
+    if (!browserUrl.trim() || browserUrl.trim() === 'https://') return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiFetch<{
+        snapshot: {
+          url: string;
+          httpStatus: number;
+          title: string;
+          headings: string[];
+          linksCount: number;
+          formsCount: number;
+          excerpt: string;
+        };
+      }>('/api/phase46/browser/snapshot', {
+        method: 'POST',
+        body: JSON.stringify({ organizationId, url: browserUrl.trim() }),
+      });
+      setSnapshot(res.snapshot);
+    } catch (err: any) {
+      setError(err?.message || 'Erreur inspection URL sécurisée.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleLearnWorkstyle(e: React.FormEvent) {
+    e.preventDefault();
+    if (!wsTitle.trim() || !wsObservation.trim()) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await apiFetch('/api/phase46/workstyle/learn', {
+        method: 'POST',
+        body: JSON.stringify({
+          organizationId,
+          agentId: wsAgentId || null,
+          title: wsTitle.trim(),
+          observation: wsObservation.trim(),
+          language,
+        }),
+      });
+      setWsTitle('');
+      setWsObservation('');
+      setNotice('Procédure structurée en 11 étapes prête pour votre validation.');
+      await loadPhase46();
+    } catch (err: any) {
+      setError(err?.message || 'Erreur apprentissage Workstyle.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleValidateWorkstyle(id: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      await apiFetch(`/api/phase46/workstyle/${id}/validate`, {
+        method: 'POST',
+        body: JSON.stringify({ organizationId }),
+      });
+      setNotice('Procédure en 11 étapes validée et activée.');
+      await loadPhase46();
+    } catch (err: any) {
+      setError(err?.message || 'Erreur validation Workstyle.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSaveCms(e: React.FormEvent) {
+    e.preventDefault();
+    if (!cmsLabel.trim() || !cmsUrl.trim()) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await apiFetch('/api/phase46/cms', {
+        method: 'POST',
+        body: JSON.stringify({
+          organizationId,
+          provider: cmsProvider,
+          label: cmsLabel.trim(),
+          siteUrl: cmsUrl.trim(),
+          username: cmsUser.trim(),
+          secretToken: cmsSecret.trim(),
+        }),
+      });
+      setCmsLabel('');
+      setCmsUrl('');
+      setCmsSecret('');
+      setNotice('Connecteur de site enregistré (adresse HTTPS vérifiée).');
+      await loadPhase46();
+    } catch (err: any) {
+      setError(err?.message || 'Erreur configuration CMS.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleTestCms(id: string) {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiFetch<{ ok: boolean; details: string }>(`/api/phase46/cms/${id}/test`, {
+        method: 'POST',
+        body: JSON.stringify({ organizationId }),
+      });
+      if (res.ok) setNotice(res.details);
+      else setError(res.details);
+      await loadPhase46();
+    } catch (err: any) {
+      setError(err?.message || 'Test échoué.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSendWordPress(e: React.FormEvent) {
+    e.preventDefault();
+    if (!wpTargetId || !wpTitle.trim() || !wpHtml.trim()) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiFetch<{ postId?: number; link?: string }>(
+        `/api/phase46/cms/${wpTargetId}/publish-draft`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            organizationId,
+            title: wpTitle.trim(),
+            contentHtml: wpHtml.trim(),
+            publishImmediately: wpPublishNow,
+            secretToken: cmsSecret.trim() || undefined,
+          }),
+        },
+      );
+      setWpTitle('');
+      setWpHtml('');
+      setNotice(`Article envoyé sur WordPress (ID ${res.postId ?? 'OK'})`);
+      await onRefreshWorkspace();
+    } catch (err: any) {
+      setError(err?.message || 'Échec d’envoi vers WordPress.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePlanSoftwareAction(e: React.FormEvent) {
+    e.preventDefault();
+    if (!swObjective.trim()) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiFetch<{ action: SoftwareActionLog }>('/api/phase46/software/plan-action', {
+        method: 'POST',
+        body: JSON.stringify({
+          organizationId,
+          platform: swPlatform,
+          agentId: swAgentId || null,
+          softwareName: swName,
+          objective: swObjective.trim(),
+          customCommand: swCustomCmd.trim() || undefined,
+          language,
+        }),
+      });
+      setSwObjective('');
+      setSwCustomCmd('');
+      if (res.action.status === 'blocked') {
+        setError(`Action bloquée par sécurité : ${res.action.verificationNotes}`);
+      } else {
+        setNotice('Action logicielle planifiée et mise en file de validation humaine.');
+      }
+      await loadPhase46();
+    } catch (err: any) {
+      setError(err?.message || 'Erreur planification action.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleResolveSoftwareAction(id: string, decision: 'approve' | 'cancel') {
+    setError(null);
+    try {
+      await apiFetch(`/api/phase46/software/actions/${id}/resolve`, {
+        method: 'POST',
+        body: JSON.stringify({ organizationId, decision }),
+      });
+      await Promise.all([loadPhase46(), onRefreshWorkspace()]);
+    } catch (err: any) {
+      setError(err?.message || 'Erreur résolution action.');
+    }
+  }
+
+  async function handleRegisterDevice(e: React.FormEvent) {
+    e.preventDefault();
+    if (!devName.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await apiFetch('/api/phase46/devices', {
+        method: 'POST',
+        body: JSON.stringify({
+          organizationId,
+          deviceName: devName.trim(),
+          platform: devPlatform,
+          osVersion: devOsVersion.trim(),
+        }),
+      });
+      setDevName('');
+      await loadPhase46();
+    } catch (err: any) {
+      setError(err?.message || 'Erreur enregistrement appareil.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCreateHandoff(e: React.FormEvent) {
+    e.preventDefault();
+    if (!handoffSummary.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await apiFetch('/api/phase46/handoffs', {
+        method: 'POST',
+        body: JSON.stringify({
+          organizationId,
+          missionId: handoffMissionId || null,
+          fromDeviceId: handoffFromId || null,
+          toDeviceId: handoffToId || null,
+          checkpointSummary: handoffSummary.trim(),
+        }),
+      });
+      setHandoffSummary('');
+      setNotice('Point de reprise inter-appareils enregistré.');
+      await loadPhase46();
+    } catch (err: any) {
+      setError(err?.message || 'Erreur continuité multi-appareils.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-8">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
+        <div>
+          <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">
+            {uiMode === 'simple'
+              ? 'Sites WordPress, logiciels et appareils connectés'
+              : 'Software Control, WordPress/CMS & Cross-Platform Runtime (Phases 5–6)'}
+          </h1>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+            Connecteurs CMS HTTPS vérifiés, contrôle encadré des logiciels locaux (API natives en priorité, blocage des scripts non vérifiés) et continuité entre Windows, macOS, Linux, Android, iOS et Web.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 shrink-0">
+          {[
+            { id: 'cms' as const, label: 'WordPress & CMS' },
+            { id: 'software' as const, label: 'Logiciels' },
+            { id: 'runtime' as const, label: 'Appareils' },
+            { id: 'browser' as const, label: 'Navigateur IA' },
+            { id: 'workstyle' as const, label: 'Méthode 11 étapes' },
+          ].map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id)}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                tab === item.id
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {notice && <p className="text-sm text-emerald-700 dark:text-emerald-400">{notice}</p>}
+      {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+
+      {tab === 'cms' && (
+        <div className="space-y-6">
+          {uiMode === 'simple' && (
+            <div className="p-4 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 text-xs text-slate-700 dark:text-slate-300 space-y-1">
+              <div className="font-semibold text-slate-900 dark:text-slate-100">
+                Guide rapide WordPress (en 3 étapes, sans code) :
+              </div>
+              <p>
+                1. Dans votre tableau de bord WordPress, ouvrez <strong>Utilisateurs &gt; Profil</strong>. 2. Descendez jusqu’à <strong>Mots de passe d’application</strong>, saisissez « Studio Agents » et cliquez sur Ajouter. 3. Collez ce mot de passe ci-dessous avec votre identifiant et l’URL HTTPS de votre site.
+              </p>
+            </div>
+          )}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <form
+              onSubmit={handleSaveCms}
+              className="lg:col-span-5 p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3"
+            >
+              <div className="flex items-center gap-2">
+                <Globe className="w-5 h-5 text-sky-700 dark:text-sky-400" />
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Connecter un site WordPress ou CMS
+              </h2>
+            </div>
+            <select
+              value={cmsProvider}
+              onChange={(e) => setCmsProvider(e.target.value as CmsProvider)}
+              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+            >
+              <option value="wordpress">WordPress (REST API v2)</option>
+              <option value="shopify">Shopify Admin API</option>
+              <option value="webflow">Webflow CMS</option>
+              <option value="ghost">Ghost Admin</option>
+              <option value="custom_rest">API REST personnalisée</option>
+            </select>
+            <input
+              type="text"
+              value={cmsLabel}
+              onChange={(e) => setCmsLabel(e.target.value)}
+              placeholder="Nom du site (ex. : Blog Agence)"
+              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+            />
+            <input
+              type="url"
+              value={cmsUrl}
+              onChange={(e) => setCmsUrl(e.target.value)}
+              placeholder="https://monsite.com"
+              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+            />
+            <input
+              type="text"
+              value={cmsUser}
+              onChange={(e) => setCmsUser(e.target.value)}
+              placeholder="Identifiant WordPress (optionnel)"
+              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+            />
+            <input
+              type="password"
+              value={cmsSecret}
+              onChange={(e) => setCmsSecret(e.target.value)}
+              placeholder="Mot de passe d’application / Jeton Bearer"
+              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+            />
+            <button
+              type="submit"
+              disabled={busy || !cmsLabel.trim() || !cmsUrl.trim()}
+              className="w-full px-4 py-2 text-sm font-medium rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white"
+            >
+              Enregistrer le connecteur HTTPS
+            </button>
+          </form>
+
+          <div className="lg:col-span-7 space-y-6">
+            <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Sites configurés ({data.cmsConnections.length})
+              </h3>
+              {data.cmsConnections.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Aucun site connecté. Seules les adresses HTTPS publiques vérifiées sont acceptées.
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {data.cmsConnections.map((c) => (
+                    <div key={c.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                      <div>
+                        <div className="font-semibold text-slate-900 dark:text-slate-100">
+                          {c.label} · {c.provider}
+                        </div>
+                        <div className="text-slate-500 dark:text-slate-400 font-mono-tabular">
+                          {c.siteUrl} · Statut : {c.status}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleTestCms(c.id)}
+                        disabled={busy}
+                        className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium"
+                      >
+                        Tester connexion réelle
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {data.cmsConnections.some((c) => c.provider === 'wordpress') && (
+              <form
+                onSubmit={handleSendWordPress}
+                className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3"
+              >
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Envoyer un article vers WordPress
+                </h3>
+                <select
+                  value={wpTargetId}
+                  onChange={(e) => setWpTargetId(e.target.value)}
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                >
+                  {data.cmsConnections
+                    .filter((c) => c.provider === 'wordpress')
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.label} ({c.siteUrl})
+                      </option>
+                    ))}
+                </select>
+                <input
+                  type="text"
+                  value={wpTitle}
+                  onChange={(e) => setWpTitle(e.target.value)}
+                  placeholder="Titre de l’article WordPress"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                />
+                <textarea
+                  rows={3}
+                  value={wpHtml}
+                  onChange={(e) => setWpHtml(e.target.value)}
+                  placeholder="Contenu HTML ou paragraphe de l’article..."
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                />
+                <div className="flex items-center justify-between">
+                  <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+                    <input
+                      type="checkbox"
+                      checked={wpPublishNow}
+                      onChange={(e) => setWpPublishNow(e.target.checked)}
+                    />
+                    Publier directement (sinon brouillon sécurisé)
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={busy || !wpTitle.trim() || !wpHtml.trim()}
+                    className="px-3.5 py-2 text-xs font-medium rounded-lg bg-sky-700 hover:bg-sky-800 text-white"
+                  >
+                    {wpPublishNow ? 'Publier sur WordPress' : 'Créer brouillon WordPress'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+          </div>
+        </div>
+      )}
+
+      {tab === 'software' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <form
+              onSubmit={handlePlanSoftwareAction}
+              className="lg:col-span-6 p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3"
+            >
+              <div className="flex items-center gap-2">
+                <Terminal className="w-5 h-5 text-sky-700 dark:text-sky-400" />
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Ordonner une action logicielle contrôlée
+                </h2>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <select
+                  value={swName}
+                  onChange={(e) => setSwName(e.target.value)}
+                  className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                >
+                  {data.softwareCatalog.map((sw) => (
+                    <option key={sw.id} value={sw.name}>
+                      {sw.name} ({sw.category})
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={swPlatform}
+                  onChange={(e) => setSwPlatform(e.target.value as RuntimePlatform)}
+                  className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                >
+                  <option value="windows">Windows</option>
+                  <option value="macos">macOS</option>
+                  <option value="linux">Linux</option>
+                  <option value="android">Android (API officielles)</option>
+                  <option value="ios">iOS (App Intents)</option>
+                  <option value="web">Web</option>
+                </select>
+              </div>
+              <select
+                value={swAgentId}
+                onChange={(e) => setSwAgentId(e.target.value)}
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              >
+                <option value="">Agent opérateur (optionnel)</option>
+                {agents.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name} ({a.roleTitle})
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                value={swObjective}
+                onChange={(e) => setSwObjective(e.target.value)}
+                placeholder="Ex. : Exporter les calques PSD en PNG optimisés pour le web"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+              <input
+                type="text"
+                value={swCustomCmd}
+                onChange={(e) => setSwCustomCmd(e.target.value)}
+                placeholder="Commande/script optionnel à soumettre au filtre anti-injection"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono-tabular"
+              />
+              <button
+                type="submit"
+                disabled={busy || !swObjective.trim()}
+                className="w-full px-4 py-2 text-xs font-medium rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white inline-flex items-center justify-center gap-2"
+              >
+                {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
+                Analyser et préparer l’action
+              </button>
+            </form>
+
+            <div className="lg:col-span-6 p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                File de vérification & exécution logicielle ({data.softwareActions.length})
+              </h3>
+              {data.softwareActions.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Aucune action planifiée. Toutes les commandes passent par le contrôle de sécurité avant approbation.
+                </p>
+              ) : (
+                <div className="space-y-3 max-h-[340px] overflow-y-auto">
+                  {data.softwareActions.map((act) => (
+                    <div
+                      key={act.id}
+                      className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 space-y-2 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-900 dark:text-slate-100">
+                          {act.softwareName} · {act.integrationLayer}
+                        </span>
+                        <span className="font-mono-tabular">
+                          Risque {act.riskClass} · {act.status}
+                        </span>
+                      </div>
+                      <p className="text-slate-600 dark:text-slate-300">{act.actionSummary}</p>
+                      {act.proposedCommand && (
+                        <code className="block p-2 rounded bg-slate-950 text-slate-200 font-mono-tabular text-[11px] overflow-x-auto">
+                          {act.proposedCommand}
+                        </code>
+                      )}
+                      {act.verificationNotes && (
+                        <p className="text-slate-500 dark:text-slate-400">{act.verificationNotes}</p>
+                      )}
+                      {act.status === 'awaiting_approval' && (
+                        <div className="flex gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => handleResolveSoftwareAction(act.id, 'approve')}
+                            className="px-3 py-1 rounded bg-emerald-700 hover:bg-emerald-800 text-white inline-flex items-center gap-1"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Approuver
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleResolveSoftwareAction(act.id, 'cancel')}
+                            className="px-3 py-1 rounded border border-slate-300 dark:border-slate-700 inline-flex items-center gap-1"
+                          >
+                            <XCircle className="w-3.5 h-3.5" /> Annuler
+                          </button>
+                        </div>
+                      )}
+                      {act.status === 'blocked' && (
+                        <div className="text-red-600 dark:text-red-400 inline-flex items-center gap-1 font-medium">
+                          <ShieldBan className="w-3.5 h-3.5" /> Bloquée automatiquement
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Adaptateurs logiciels extensibles ({data.softwareCatalog.length})
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+              {data.softwareCatalog.map((sw) => (
+                <div
+                  key={sw.id}
+                  className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 space-y-1"
+                >
+                  <div className="font-semibold text-slate-900 dark:text-slate-100">{sw.name}</div>
+                  <div className="text-slate-500 dark:text-slate-400">
+                    {sw.category} · {sw.nativeProtocol}
+                  </div>
+                  <div className="font-mono-tabular text-slate-600 dark:text-slate-300">
+                    OS : {sw.platforms.join(', ')}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === 'runtime' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-6 space-y-6">
+            <form
+              onSubmit={handleRegisterDevice}
+              className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3"
+            >
+              <div className="flex items-center gap-2">
+                <Laptop className="w-5 h-5 text-sky-700 dark:text-sky-400" />
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Associer un appareil (Compagnon Local / Mobile / Web)
+                </h2>
+              </div>
+              <input
+                type="text"
+                value={devName}
+                onChange={(e) => setDevName(e.target.value)}
+                placeholder="Ex. : Poste Studio MacBook Pro ou Pixel Terrain"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+              <div className="grid grid-cols-2 gap-3">
+                <select
+                  value={devPlatform}
+                  onChange={(e) => setDevPlatform(e.target.value as RuntimePlatform)}
+                  className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                >
+                  <option value="windows">Windows</option>
+                  <option value="macos">macOS</option>
+                  <option value="linux">Linux</option>
+                  <option value="android">Android</option>
+                  <option value="ios">iOS</option>
+                  <option value="tablet">Tablette</option>
+                  <option value="web">Web Cloud</option>
+                </select>
+                <input
+                  type="text"
+                  value={devOsVersion}
+                  onChange={(e) => setDevOsVersion(e.target.value)}
+                  placeholder="Version OS"
+                  className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                />
+              </div>
+              {data.platformPolicies[devPlatform] && (
+                <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 text-xs text-slate-600 dark:text-slate-300 flex items-start gap-2">
+                  <ShieldAlert className="w-4 h-4 text-sky-700 dark:text-sky-400 shrink-0 mt-0.5" />
+                  <span>{data.platformPolicies[devPlatform].summary}</span>
+                </div>
+              )}
+              <button
+                type="submit"
+                disabled={busy || !devName.trim()}
+                className="w-full px-4 py-2 text-xs font-medium rounded-lg bg-sky-700 hover:bg-sky-800 text-white"
+              >
+                Enregistrer l’appareil dans le maillage
+              </button>
+            </form>
+
+            <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Appareils enregistrés ({data.devices.length})
+              </h3>
+              {data.devices.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Aucun appareil appairé pour cette organisation.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {data.devices.map((d) => (
+                    <div key={d.id} className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 text-xs space-y-1">
+                      <div className="flex items-center justify-between font-semibold text-slate-900 dark:text-slate-100">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Cpu className="w-3.5 h-3.5 text-sky-700 dark:text-sky-400" />
+                          {d.deviceName}
+                        </span>
+                        <span className="font-mono-tabular">
+                          {d.platform} · {d.bridgeMode}
+                        </span>
+                      </div>
+                      <div className="text-slate-500 dark:text-slate-400">{d.restrictionPolicy}</div>
+                      <div className="text-slate-600 dark:text-slate-300">
+                        Adaptateurs compatibles : {d.detectedSoftware.length} · Capacités :{' '}
+                        {d.capabilities.join(', ')}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="lg:col-span-6 space-y-6">
+            <form
+              onSubmit={handleCreateHandoff}
+              className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3"
+            >
+              <div className="flex items-center gap-2">
+                <ArrowRightLeft className="w-5 h-5 text-sky-700 dark:text-sky-400" />
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Continuité des missions entre appareils
+                </h2>
+              </div>
+              <select
+                value={handoffMissionId}
+                onChange={(e) => setHandoffMissionId(e.target.value)}
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              >
+                <option value="">Mission à transférer (optionnel)</option>
+                {missions.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.title} ({m.status})
+                  </option>
+                ))}
+              </select>
+              <div className="grid grid-cols-2 gap-3">
+                <select
+                  value={handoffFromId}
+                  onChange={(e) => setHandoffFromId(e.target.value)}
+                  className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                >
+                  <option value="">Appareil source</option>
+                  {data.devices.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.deviceName} ({d.platform})
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={handoffToId}
+                  onChange={(e) => setHandoffToId(e.target.value)}
+                  className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                >
+                  <option value="">Appareil cible</option>
+                  {data.devices.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.deviceName} ({d.platform})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <input
+                type="text"
+                value={handoffSummary}
+                onChange={(e) => setHandoffSummary(e.target.value)}
+                placeholder="État de reprise (ex. : Montage prêt sur desktop, validation finale demandée sur iOS)"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+              <button
+                type="submit"
+                disabled={busy || !handoffSummary.trim()}
+                className="w-full px-4 py-2 text-xs font-medium rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900"
+              >
+                Créer un point de reprise synchronisé
+              </button>
+            </form>
+
+            <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Points de continuité actifs ({data.handoffs.length})
+              </h3>
+              {data.handoffs.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Aucun transfert enregistré.
+                </p>
+              ) : (
+                <div className="space-y-2 text-xs">
+                  {data.handoffs.map((h) => (
+                    <div key={h.id} className="p-3 rounded-lg border border-slate-200 dark:border-slate-800">
+                      <div className="font-medium text-slate-900 dark:text-slate-100">
+                        {h.checkpointSummary}
+                      </div>
+                      <div className="text-slate-500 dark:text-slate-400 font-mono-tabular mt-0.5">
+                        Statut : {h.status} · {new Date(h.createdAt).toLocaleString('fr-FR')}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === 'browser' && (
+        <div className="space-y-6">
+          <form
+            onSubmit={handleInspectBrowser}
+            className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col sm:flex-row gap-3"
+          >
+            <input
+              type="url"
+              value={browserUrl}
+              onChange={(e) => setBrowserUrl(e.target.value)}
+              placeholder="https://exemple.com"
+              className="flex-1 px-3.5 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+            />
+            <button
+              type="submit"
+              disabled={busy}
+              className="px-4 py-2 text-sm font-medium rounded-lg bg-sky-700 hover:bg-sky-800 text-white whitespace-nowrap"
+            >
+              {busy ? 'Capture sécurisée...' : 'Inspecter la page en sécurité'}
+            </button>
+          </form>
+
+          {snapshot && (
+            <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+                <div className="font-semibold text-sm text-slate-900 dark:text-slate-100">
+                  {snapshot.title}
+                </div>
+                <span className="font-mono-tabular text-slate-600 dark:text-slate-300">
+                  HTTP {snapshot.httpStatus} · {snapshot.linksCount} liens · {snapshot.formsCount} formulaires
+                </span>
+              </div>
+              {snapshot.headings.length > 0 && (
+                <div>
+                  <div className="font-semibold mb-1">Structure H1–H3 détectée :</div>
+                  <ul className="list-disc pl-5 space-y-0.5 text-slate-600 dark:text-slate-300">
+                    {snapshot.headings.map((h, i) => (
+                      <li key={i}>{h}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <div>
+                <div className="font-semibold mb-1">Extrait textuel :</div>
+                <p className="text-slate-600 dark:text-slate-400 leading-relaxed">{snapshot.excerpt}</p>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === 'workstyle' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <form
+            onSubmit={handleLearnWorkstyle}
+            className="lg:col-span-5 p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3"
+          >
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Apprendre une méthode de travail (11 étapes)
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Décrivez comment vous exécutez une tâche récurrente : l’agent la structure en 11 étapes vérifiables soumises à votre validation.
+            </p>
+            <input
+              type="text"
+              value={wsTitle}
+              onChange={(e) => setWsTitle(e.target.value)}
+              placeholder="Titre de la procédure (ex. : Validation facture & archivage au coffre)"
+              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+            />
+            <select
+              value={wsAgentId}
+              onChange={(e) => setWsAgentId(e.target.value)}
+              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+            >
+              <option value="">Agent associé (optionnel)</option>
+              {agents.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name} ({a.roleTitle})
+                </option>
+              ))}
+            </select>
+            <textarea
+              rows={4}
+              value={wsObservation}
+              onChange={(e) => setWsObservation(e.target.value)}
+              placeholder="Décrivez votre séquence habituelle pas à pas..."
+              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+            />
+            <button
+              type="submit"
+              disabled={busy || !wsTitle.trim() || !wsObservation.trim()}
+              className="w-full px-4 py-2 text-xs font-medium rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white"
+            >
+              {busy ? 'Structuration 11 étapes...' : 'Générer la procédure en 11 étapes'}
+            </button>
+          </form>
+
+          <div className="lg:col-span-7 space-y-4">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Procédures apprises ({workflows.length})
+            </h3>
+            {workflows.length === 0 ? (
+              <p className="text-xs text-slate-500">Aucune procédure enregistrée.</p>
+            ) : (
+              workflows.map((wf) => (
+                <div
+                  key={wf.id}
+                  className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="font-semibold text-sm text-slate-900 dark:text-slate-100">
+                      {wf.title}
+                    </div>
+                    {wf.status === 'draft' ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleValidateWorkstyle(wf.id)}
+                        className="px-3 py-1 rounded bg-emerald-700 text-white font-medium"
+                      >
+                        Valider les 11 étapes
+                      </button>
+                    ) : (
+                      <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                        Validée ({wf.steps.length} étapes)
+                      </span>
+                    )}
+                  </div>
+                  <ol className="space-y-1.5 pl-4 list-decimal text-slate-600 dark:text-slate-300">
+                    {wf.steps.map((st) => (
+                      <li key={st.stepNumber}>
+                        <strong>[{st.phase}] {st.title} :</strong> {st.detail}
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

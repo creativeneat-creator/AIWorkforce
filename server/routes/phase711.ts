@@ -1,0 +1,1044 @@
+import express from 'express';
+import crypto from 'node:crypto';
+import multer from 'multer';
+import { GoogleGenAI, Type } from '@google/genai';
+import {
+  SUPPORTED_LANGUAGES,
+  type ByomProvider,
+  type ExpansionProposal,
+  type PaymentRail,
+  type PlanTier,
+  type SupportedLanguage,
+  type SupportTicket,
+} from '../../src/shared/types.ts';
+import { getSupabaseAdmin, verifySupabaseAuth, type AuthenticatedRequest } from '../services/supabase.ts';
+import { repository } from '../services/repository.ts';
+import { phase46Repo } from '../services/repositoryPhase46.ts';
+import { computeRealPerformance, phase711Repo } from '../services/repositoryPhase711.ts';
+import { reviewPerformanceWithUAIE, simulateDigitalTwinWithUAIE } from '../services/geminiPhase711.ts';
+import {
+  CREDIT_PACKS,
+  getPaymentReadiness,
+  getPublicTreasuryCoordinates,
+  initiateFeexPayPayment,
+  isValidCryptoTxHash,
+  verifyFeexPayWebhookSignature,
+} from '../services/paymentsPhase711.ts';
+import {
+  PLAN_CATALOG,
+  getPlanSpec,
+  listByomConfigs,
+  saveByomConfig,
+  testByomConfig,
+} from '../services/byomRouter.ts';
+import { isR2Configured, uploadBufferToR2 } from '../services/r2.ts';
+
+const proofUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
+const previewExpansion: ExpansionProposal[] = [];
+const previewTickets: SupportTicket[] = [];
+
+const router = express.Router();
+
+function getActorId(req: AuthenticatedRequest) {
+  return req.authUser?.id || 'preview-user';
+}
+
+async function ensureAccess(req: AuthenticatedRequest, orgId: string) {
+  if (req.isPreviewSession || !req.authUser) return;
+  await repository.assertOrganizationAccess(req.authUser.id, orgId);
+}
+
+router.get('/phase711/state', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.query.organizationId || '');
+    if (!orgId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await ensureAccess(req, orgId);
+
+    const { userId, email } = {
+      userId: req.authUser?.id || 'preview-user',
+      email: req.authUser?.email || 'session@locale.privee',
+    };
+
+    const [boot, p46, p711] = await Promise.all([
+      repository.getBootstrapData(userId, email, orgId),
+      phase46Repo.getState(orgId),
+      phase711Repo.getState(orgId),
+    ]);
+
+    const performance = computeRealPerformance(boot.agents, boot.missions, p46.softwareActions);
+
+    res.json({
+      ...p711,
+      performance,
+      paymentReadiness: getPaymentReadiness(),
+      treasury: getPublicTreasuryCoordinates(),
+      packs: CREDIT_PACKS,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur lors du chargement des services.' });
+  }
+});
+
+// ==================== PHASE 7: SHARED WORKFORCE NETWORK ====================
+
+router.post('/phase711/network/share', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const {
+      organizationId,
+      creatorAttribution,
+      resourceType = 'skill',
+      title,
+      domain,
+      description,
+      payload = {},
+      licenseType = 'free_community',
+    } = req.body || {};
+
+    if (!organizationId || !title || !description) {
+      res.status(400).json({ error: 'Organisation, titre et description requis.' });
+      return;
+    }
+    await ensureAccess(req, String(organizationId));
+
+    const safeType = ['profession', 'skill', 'procedure'].includes(resourceType)
+      ? resourceType
+      : 'skill';
+    const safeLicense = ['free_community', 'organization_share', 'paid_marketplace'].includes(
+      licenseType,
+    )
+      ? licenseType
+      : 'free_community';
+
+    const created = await phase711Repo.shareResource({
+      sourceOrganizationId: String(organizationId),
+      creatorAttribution: String(creatorAttribution || 'Organisation créatrice').trim(),
+      resourceType: safeType,
+      title: String(title).trim(),
+      domain: String(domain || 'Polyvalent').trim(),
+      description: String(description).trim(),
+      payload: typeof payload === 'object' && payload ? payload : {},
+      version: 1,
+      licenseType: safeLicense,
+      moderationStatus: 'pending_review',
+      moderationNotes: 'Soumis à la file de modération communautaire.',
+    });
+
+    res.status(201).json({ resource: created });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur partage ressource.' });
+  }
+});
+
+router.post('/phase711/network/:id/moderate', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const userId = getActorId(req);
+    const { organizationId, decision, notes = 'Vérifiée' } = req.body || {};
+    if (!organizationId || !['approved', 'rejected'].includes(decision)) {
+      res.status(400).json({ error: 'Décision de modération invalide.' });
+      return;
+    }
+    await ensureAccess(req, String(organizationId));
+    await repository.assertAdminAuthority(userId, String(organizationId));
+    const resource = await phase711Repo.moderateSharedResource(
+      String(organizationId),
+      req.params.id,
+      decision,
+      String(notes),
+    );
+    res.json({ resource });
+  } catch (err: any) {
+    res.status(403).json({ error: err?.message || 'Erreur modération ressource.' });
+  }
+});
+
+router.post('/phase711/network/:id/install', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const userId = getActorId(req);
+    const { organizationId } = req.body || {};
+    if (!organizationId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await ensureAccess(req, String(organizationId));
+
+    const resource = await phase711Repo.findSharedResource(req.params.id);
+    if (!resource || resource.moderationStatus !== 'approved') {
+      res.status(404).json({ error: 'Ressource approuvée introuvable.' });
+      return;
+    }
+
+    const p = resource.payload as Record<string, any>;
+    const saved = await repository.saveProfession(userId, String(organizationId), {
+      organizationId: String(organizationId),
+      title: resource.title,
+      domain: resource.domain,
+      category: String(p.category || 'Communautaire'),
+      description: `${resource.description} (Source : ${resource.creatorAttribution})`,
+      isRegulated: Boolean(p.isRegulated),
+      guardrailPolicy: p.guardrailPolicy || null,
+      responsibilities: Array.isArray(p.responsibilities) ? p.responsibilities : [resource.description],
+      tasks: Array.isArray(p.tasks) ? p.tasks : Array.isArray(p.executionSteps) ? p.executionSteps : [],
+      skillsRequired: Array.isArray(p.skillsRequired) ? p.skillsRequired : [resource.title],
+      toolsRequired: Array.isArray(p.toolsRequired) ? p.toolsRequired : [],
+      softwareRequired: Array.isArray(p.softwareRequired) ? p.softwareRequired : [],
+      defaultPermissions: Array.isArray(p.defaultPermissions) ? p.defaultPermissions : ['Lecture & Brouillon (A/B)'],
+      expectedDeliverables: Array.isArray(p.expectedDeliverables) ? p.expectedDeliverables : [],
+      workMethods: Array.isArray(p.workMethods) ? p.workMethods : [],
+      visibility: 'private',
+    });
+
+    await phase711Repo.incrementInstallCount(resource.id);
+    res.status(201).json({ profession: saved });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur installation ressource.' });
+  }
+});
+
+// ==================== PHASE 8: AGENT PERFORMANCE MANAGEMENT ====================
+
+router.post('/phase711/performance/review', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId, language = 'fr' } = req.body || {};
+    if (!organizationId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await ensureAccess(req, String(organizationId));
+
+    const userId = getActorId(req);
+    const email = req.authUser?.email || 'session@locale.privee';
+    const [boot, p46] = await Promise.all([
+      repository.getBootstrapData(userId, email, String(organizationId)),
+      phase46Repo.getState(String(organizationId)),
+    ]);
+
+    const summaries = computeRealPerformance(boot.agents, boot.missions, p46.softwareActions);
+    const review = await reviewPerformanceWithUAIE({
+      summaries,
+      language: (SUPPORTED_LANGUAGES.includes(language) ? language : 'fr') as SupportedLanguage,
+    });
+
+    res.json({ summaries, review });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur revue de performance.' });
+  }
+});
+
+// ==================== PHASE 9: MULTI-RAIL PAYMENTS ====================
+
+router.post('/phase711/payments/create', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const userId = getActorId(req);
+    const {
+      organizationId,
+      rail,
+      packId,
+      currency = 'XOF',
+      cryptoNetwork,
+      cryptoTxHash,
+    } = req.body || {};
+
+    if (!organizationId || !rail || !packId) {
+      res.status(400).json({ error: 'Organisation, moyen de paiement et pack requis.' });
+      return;
+    }
+    const allowedRails: PaymentRail[] = ['feexpay', 'bank_transfer', 'crypto'];
+    if (!allowedRails.includes(rail)) {
+      res.status(400).json({ error: 'Moyen de paiement non pris en charge.' });
+      return;
+    }
+    const pack = CREDIT_PACKS.find((p) => p.id === packId);
+    if (!pack) {
+      res.status(400).json({ error: 'Pack de crédits inconnu.' });
+      return;
+    }
+
+    await ensureAccess(req, String(organizationId));
+    const safeCurrency = currency === 'EUR' ? 'EUR' : 'XOF';
+    const amount = safeCurrency === 'EUR' ? pack.amountEur : pack.amountXof;
+    const referenceCode = `UWF-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+    const readiness = getPaymentReadiness();
+
+    if (rail === 'crypto') {
+      if (!cryptoTxHash || !isValidCryptoTxHash(String(cryptoTxHash))) {
+        res.status(400).json({
+          error: 'Fournissez un hash de transaction blockchain valide (txHash) pour soumettre la vérification.',
+        });
+        return;
+      }
+      const order = await phase711Repo.createPaymentOrder(userId, {
+        organizationId: String(organizationId),
+        rail: 'crypto',
+        planOrPack: pack.label,
+        creditsToGrant: pack.credits,
+        amount,
+        currency: safeCurrency,
+        referenceCode,
+        cryptoNetwork: String(cryptoNetwork || 'Polygon USDC'),
+        cryptoTxHash: String(cryptoTxHash).trim(),
+        status: readiness.cryptoTreasuryConfigured ? 'awaiting_verification' : 'pending_gateway_setup',
+        statusNotes: readiness.cryptoTreasuryConfigured
+          ? 'Transaction enregistrée ; en attente de confirmation sur la blockchain.'
+          : 'Moyen de paiement crypto momentanément indisponible sur cet espace.',
+      });
+      res.status(201).json({ order });
+      return;
+    }
+
+    if (rail === 'bank_transfer') {
+      const order = await phase711Repo.createPaymentOrder(userId, {
+        organizationId: String(organizationId),
+        rail: 'bank_transfer',
+        planOrPack: pack.label,
+        creditsToGrant: pack.credits,
+        amount,
+        currency: safeCurrency,
+        referenceCode,
+        status: readiness.bankTransferConfigured ? 'pending_admin_verification' : 'pending_gateway_setup',
+        statusNotes: readiness.bankTransferConfigured
+          ? `Indiquez la référence ${referenceCode} sur votre virement puis validez la réception.`
+          : 'Coordonnées de virement bancaire en cours d’activation.',
+      });
+      res.status(201).json({ order });
+      return;
+    }
+
+    // FeexPay rail
+    if (!readiness.feexpayConfigured) {
+      const order = await phase711Repo.createPaymentOrder(userId, {
+        organizationId: String(organizationId),
+        rail: 'feexpay',
+        planOrPack: pack.label,
+        creditsToGrant: pack.credits,
+        amount,
+        currency: safeCurrency,
+        referenceCode,
+        status: 'pending_gateway_setup',
+        statusNotes: 'Paiement mobile et carte en cours d’activation sur ce compte.',
+      });
+      res.status(201).json({ order });
+      return;
+    }
+
+    const appUrl = (process.env.APP_URL || '').replace(/\/$/, '');
+    const init = await initiateFeexPayPayment({
+      amount,
+      currency: safeCurrency,
+      referenceCode,
+      description: pack.label,
+      callbackUrl: `${appUrl}/api/phase711/payments/feexpay-webhook`,
+    });
+
+    const order = await phase711Repo.createPaymentOrder(userId, {
+      organizationId: String(organizationId),
+      rail: 'feexpay',
+      planOrPack: pack.label,
+      creditsToGrant: pack.credits,
+      amount,
+      currency: safeCurrency,
+      referenceCode,
+      gatewayTransactionId: init.transactionId || null,
+      status: init.ok ? 'awaiting_verification' : 'failed',
+      statusNotes: init.ok
+        ? 'Paiement FeexPay initialisé ; crédits accordés uniquement après confirmation webhook.'
+        : init.error || 'Échec initialisation FeexPay.',
+    });
+
+    res.status(init.ok ? 201 : 502).json({ order, paymentUrl: init.paymentUrl });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur création paiement.' });
+  }
+});
+
+router.post(
+  '/phase711/payments/:id/confirm-admin',
+  verifySupabaseAuth,
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const userId = getActorId(req);
+      const { organizationId } = req.body || {};
+      if (!organizationId) {
+        res.status(400).json({ error: 'organizationId requis.' });
+        return;
+      }
+      await ensureAccess(req, String(organizationId));
+      await repository.assertAdminAuthority(userId, String(organizationId));
+
+      const order = await phase711Repo.findPaymentOrder(String(organizationId), req.params.id);
+      if (!order) {
+        res.status(404).json({ error: 'Commande introuvable.' });
+        return;
+      }
+      if (order.status === 'confirmed') {
+        res.json({ order, alreadyConfirmed: true });
+        return;
+      }
+      if (order.status === 'pending_gateway_setup') {
+        res.status(400).json({
+          error: 'Impossible de valider : ce mode de règlement n’est pas encore activé.',
+        });
+        return;
+      }
+
+      const confirmed = await phase711Repo.markPaymentConfirmed(
+        order.id,
+        `Réception vérifiée par administrateur (${userId})`,
+      );
+      await repository.meterCredits(
+        order.organizationId,
+        'purchase',
+        order.creditsToGrant,
+        `Achat vérifié (${order.rail}) · ${order.referenceCode}`,
+        `order:${order.referenceCode}`,
+      );
+      await repository.recordAudit(order.organizationId, {
+        actorType: 'human',
+        actorId: userId,
+        action: 'payment.verified_settled',
+        targetType: 'payment_order',
+        targetId: order.id,
+        riskClass: 'E',
+        decision: 'approved',
+        metadata: { rail: order.rail, credits: order.creditsToGrant, ref: order.referenceCode },
+      });
+
+      res.json({ order: confirmed });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Erreur validation paiement.' });
+    }
+  },
+);
+
+router.post('/phase711/payments/feexpay-webhook', async (req, res) => {
+  try {
+    const rawBody = JSON.stringify(req.body || {});
+    const sig = req.headers['x-feexpay-signature'] as string | undefined;
+    if (!verifyFeexPayWebhookSignature(rawBody, sig)) {
+      res.status(401).json({ error: 'Signature FeexPay invalide.' });
+      return;
+    }
+
+    const { custom_id, status } = req.body || {};
+    if (!custom_id) {
+      res.status(400).json({ error: 'Référence manquante.' });
+      return;
+    }
+    const order = await phase711Repo.findPaymentByReference(String(custom_id));
+    if (!order) {
+      res.status(404).json({ error: 'Commande inconnue.' });
+      return;
+    }
+
+    if (status === 'SUCCESSFUL' && order.status !== 'confirmed') {
+      await phase711Repo.markPaymentConfirmed(order.id, 'Confirmé par webhook FeexPay vérifié');
+      await repository.meterCredits(
+        order.organizationId,
+        'purchase',
+        order.creditsToGrant,
+        `FeexPay · ${order.referenceCode}`,
+        `order:${order.referenceCode}`,
+      );
+    }
+
+    res.json({ received: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur webhook.' });
+  }
+});
+
+// ==================== PHASE 10: ENTERPRISE DIGITAL TWIN ====================
+
+router.post('/phase711/twin/simulate', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const {
+      organizationId,
+      name = 'Projection mensuelle',
+      targetMissionVolume = 30,
+      simulatedHeadcountDelta = 0,
+      language = 'fr',
+    } = req.body || {};
+
+    if (!organizationId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await ensureAccess(req, String(organizationId));
+
+    const userId = getActorId(req);
+    const email = req.authUser?.email || 'session@locale.privee';
+    const boot = await repository.getBootstrapData(userId, email, String(organizationId));
+
+    const activeAgents = boot.agents.filter((a) => a.status === 'active').length;
+    const effectiveAgents = Math.max(0, activeAgents + Number(simulatedHeadcountDelta || 0));
+
+    // Real capacity from configured agent schedules
+    let weeklyCapacityHours = 0;
+    for (const ag of boot.agents.filter((a) => a.status === 'active')) {
+      const sched = boot.schedules.find((s) => s.agentId === ag.id);
+      const days = sched?.workDays?.length || 5;
+      weeklyCapacityHours += days * 8;
+    }
+    weeklyCapacityHours += Number(simulatedHeadcountDelta || 0) * 40;
+    weeklyCapacityHours = Math.max(0, weeklyCapacityHours);
+
+    const safeVolume = Math.max(1, Math.min(10000, Number(targetMissionVolume) || 30));
+    const projectedMonthlyCredits = Number((safeVolume * 1.25).toFixed(2));
+    const walletCredits = boot.wallet.purchasedCredits + boot.wallet.monthlyIncludedCredits;
+    const pendingApprovals = boot.missions.filter((m) => m.status === 'awaiting_approval').length;
+
+    const aiAdvice = await simulateDigitalTwinWithUAIE({
+      scenarioName: String(name).trim(),
+      activeAgentsCount: effectiveAgents,
+      weeklyCapacityHours,
+      currentPendingMissions: pendingApprovals,
+      walletCredits,
+      targetMissionVolume: safeVolume,
+      simulatedHeadcountDelta: Number(simulatedHeadcountDelta || 0),
+      projectedMonthlyCredits,
+      language: (SUPPORTED_LANGUAGES.includes(language) ? language : 'fr') as SupportedLanguage,
+    });
+
+    const scenario = await phase711Repo.createTwinScenario({
+      organizationId: String(organizationId),
+      name: String(name).trim(),
+      targetMissionVolume: safeVolume,
+      simulatedHeadcountDelta: Number(simulatedHeadcountDelta || 0),
+      projectedWeeklyHours: weeklyCapacityHours,
+      projectedMonthlyCredits,
+      advisorSummary: aiAdvice.advisorSummary,
+      bottlenecks: aiAdvice.bottlenecks,
+    });
+
+    res.status(201).json({ scenario });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur simulation Jumeau Numérique.' });
+  }
+});
+
+// ==================== PAYMENT PROOF UPLOAD (R2) ====================
+
+router.post(
+  '/phase711/payments/:id/upload-proof',
+  verifySupabaseAuth,
+  proofUpload.single('file'),
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      if (!isR2Configured()) {
+        res.status(503).json({
+          error: 'Le coffre sécurisé est momentanément indisponible pour recevoir le justificatif.',
+        });
+        return;
+      }
+      const userId = getActorId(req);
+      const { organizationId } = req.body || {};
+      if (!organizationId || !req.file) {
+        res.status(400).json({ error: 'Organisation et justificatif requis.' });
+        return;
+      }
+      await ensureAccess(req, String(organizationId));
+      const order = await phase711Repo.findPaymentOrder(String(organizationId), req.params.id);
+      if (!order) {
+        res.status(404).json({ error: 'Commande introuvable.' });
+        return;
+      }
+      const uploaded = await uploadBufferToR2({
+        organizationId: String(organizationId),
+        category: 'pdf',
+        filename: req.file.originalname,
+        mimeType: req.file.mimetype,
+        buffer: req.file.buffer,
+      });
+      const asset = await repository.registerAsset(userId, {
+        organizationId: String(organizationId),
+        category: 'pdf',
+        filename: req.file.originalname,
+        mimeType: req.file.mimetype,
+        sizeBytes: uploaded.sizeBytes,
+        r2Bucket: uploaded.r2Bucket,
+        r2ObjectKey: uploaded.r2ObjectKey,
+        sha256Checksum: uploaded.sha256Checksum,
+        visibility: 'private',
+      });
+      await phase711Repo.attachPaymentProof(String(organizationId), order.id, asset.id);
+      res.status(201).json({ asset });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Erreur envoi preuve de virement.' });
+    }
+  },
+);
+
+// ==================== SUBSCRIPTION PLANS & QUOTAS ====================
+
+router.get('/phase711/plans', (_req, res) => {
+  res.json({ plans: PLAN_CATALOG });
+});
+
+router.post('/phase711/plans/upgrade', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const userId = getActorId(req);
+    const { organizationId, planTier } = req.body || {};
+    if (!organizationId || !planTier) {
+      res.status(400).json({ error: 'Organisation et forfait requis.' });
+      return;
+    }
+    await ensureAccess(req, String(organizationId));
+    await repository.assertAdminAuthority(userId, String(organizationId));
+    const spec = getPlanSpec(planTier as PlanTier);
+    const organization = await repository.updateOrganizationPlan(
+      userId,
+      String(organizationId),
+      spec.id,
+      spec.monthlyIncludedCredits,
+    );
+    res.json({ organization, plan: spec });
+  } catch (err: any) {
+    res.status(403).json({ error: err?.message || 'Erreur changement de forfait.' });
+  }
+});
+
+// ==================== BYOM MULTI-PROVIDER (EXTERNAL ONLY — NO GEMINI KEY UI) ====================
+
+router.get('/phase711/byom', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.query.organizationId || '');
+    if (!orgId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await ensureAccess(req, orgId);
+    const configs = await listByomConfigs(orgId);
+    res.json({ configs });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur lors du chargement des moteurs externes.' });
+  }
+});
+
+router.post('/phase711/byom', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId, provider, label, modelName, endpointUrl, apiKey, isDefault } = req.body || {};
+    const allowed: ByomProvider[] = ['openai', 'anthropic', 'mistral', 'ollama_compatible'];
+    if (!organizationId || !allowed.includes(provider) || !label || !modelName) {
+      res.status(400).json({
+        error: 'Fournisseur externe valide, nom et modèle requis.',
+      });
+      return;
+    }
+    await ensureAccess(req, String(organizationId));
+    const config = await saveByomConfig({
+      organizationId: String(organizationId),
+      provider,
+      label: String(label).trim(),
+      modelName: String(modelName).trim(),
+      endpointUrl: endpointUrl ? String(endpointUrl).trim() : undefined,
+      apiKey: apiKey ? String(apiKey) : undefined,
+      isDefault: Boolean(isDefault),
+    });
+    res.status(201).json({ config });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur lors de la configuration du moteur externe.' });
+  }
+});
+
+router.post('/phase711/byom/:id/test', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId } = req.body || {};
+    if (!organizationId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await ensureAccess(req, String(organizationId));
+    const result = await testByomConfig(String(organizationId), req.params.id);
+    res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur lors du test du moteur externe.' });
+  }
+});
+
+// ==================== SELF-EXPANSION ENGINE ====================
+
+router.get('/phase711/expansion', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.query.organizationId || '');
+    if (!orgId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await ensureAccess(req, orgId);
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      res.json({ proposals: previewExpansion.filter((p) => p.organizationId === orgId) });
+      return;
+    }
+    const { data } = await admin
+      .from('agent_expansion_proposals')
+      .select('*')
+      .eq('organization_id', orgId)
+      .order('created_at', { ascending: false })
+      .limit(20);
+    res.json({
+      proposals: (data || []).map((r) => ({
+        id: r.id,
+        organizationId: r.organization_id,
+        proposalType: r.proposal_type,
+        title: r.title,
+        rationale: r.rationale,
+        proposedPayload: r.proposed_payload || {},
+        status: r.status,
+        createdAt: r.created_at,
+      })),
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur chargement propositions.' });
+  }
+});
+
+router.post('/phase711/expansion/propose', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const userId = getActorId(req);
+    const email = req.authUser?.email || 'session@locale.privee';
+    const { organizationId, language = 'fr' } = req.body || {};
+    if (!organizationId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await ensureAccess(req, String(organizationId));
+    const boot = await repository.getBootstrapData(userId, email, String(organizationId));
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    if (!apiKey) {
+      res.status(503).json({ error: 'Le moteur d’analyse est momentanément indisponible.' });
+      return;
+    }
+    const ai = new GoogleGenAI({ apiKey, httpOptions: { headers: { 'User-Agent': 'aistudio-build' } } });
+    const context = `Secteur : ${boot.activeOrganization.sector}. Agents actuels (${boot.agents.length}) : ${boot.agents
+      .map((a) => `${a.name} (${a.roleTitle})`)
+      .join(', ') || 'Aucun'}. Missions récentes : ${boot.missions.slice(0, 6).map((m) => m.title).join(', ') || 'Aucune'}.`;
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: `Langue : ${language}\n${context}`,
+      config: {
+        systemInstruction:
+          'Analyse les lacunes de cette équipe IA et propose exactement 2 améliorations concrètes (un nouveau métier manquant ou une nouvelle compétence critique) sous forme JSON. Toute création reste en attente de validation humaine.',
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              proposalType: { type: Type.STRING },
+              title: { type: Type.STRING },
+              rationale: { type: Type.STRING },
+              domain: { type: Type.STRING },
+              description: { type: Type.STRING },
+            },
+            required: ['proposalType', 'title', 'rationale', 'domain', 'description'],
+          },
+        },
+      },
+    });
+    const items = JSON.parse((response.text || '[]').trim()) as Array<{
+      proposalType: string;
+      title: string;
+      rationale: string;
+      domain: string;
+      description: string;
+    }>;
+
+    const created: ExpansionProposal[] = [];
+    const admin = getSupabaseAdmin();
+    for (const item of items.slice(0, 2)) {
+      const pType = ['new_role', 'new_skill', 'workflow_optimization'].includes(item.proposalType)
+        ? (item.proposalType as ExpansionProposal['proposalType'])
+        : 'new_role';
+      const record: ExpansionProposal = {
+        id: crypto.randomUUID(),
+        organizationId: String(organizationId),
+        proposalType: pType,
+        title: item.title,
+        rationale: item.rationale,
+        proposedPayload: { domain: item.domain, description: item.description },
+        status: 'pending_approval',
+        createdAt: new Date().toISOString(),
+      };
+      if (admin) {
+        await admin.from('agent_expansion_proposals').insert({
+          id: record.id,
+          organization_id: record.organizationId,
+          proposal_type: record.proposalType,
+          title: record.title,
+          rationale: record.rationale,
+          proposed_payload: record.proposedPayload,
+          status: record.status,
+        });
+      } else {
+        previewExpansion.unshift(record);
+      }
+      created.push(record);
+    }
+
+    res.status(201).json({ proposals: created });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur analyse auto-expansion.' });
+  }
+});
+
+router.post('/phase711/expansion/:id/resolve', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const userId = getActorId(req);
+    const { organizationId, decision } = req.body || {};
+    if (!organizationId || !['approved', 'rejected'].includes(decision)) {
+      res.status(400).json({ error: 'Décision invalide.' });
+      return;
+    }
+    await ensureAccess(req, String(organizationId));
+
+    let proposal: ExpansionProposal | undefined;
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      proposal = previewExpansion.find((p) => p.id === req.params.id && p.organizationId === organizationId);
+      if (proposal) proposal.status = decision;
+    } else {
+      const { data } = await admin
+        .from('agent_expansion_proposals')
+        .update({ status: decision })
+        .eq('id', req.params.id)
+        .eq('organization_id', String(organizationId))
+        .select('*')
+        .single();
+      if (data) {
+        proposal = {
+          id: data.id,
+          organizationId: data.organization_id,
+          proposalType: data.proposal_type,
+          title: data.title,
+          rationale: data.rationale,
+          proposedPayload: data.proposed_payload || {},
+          status: data.status,
+          createdAt: data.created_at,
+        };
+      }
+    }
+
+    if (!proposal) {
+      res.status(404).json({ error: 'Proposition introuvable.' });
+      return;
+    }
+
+    if (decision === 'approved') {
+      const domain = String(proposal.proposedPayload?.domain || 'Polyvalent');
+      const description = String(proposal.proposedPayload?.description || proposal.rationale);
+      await repository.saveProfession(userId, String(organizationId), {
+        organizationId: String(organizationId),
+        title: proposal.title,
+        domain,
+        category: 'Auto-Expansion validée',
+        description,
+        isRegulated: false,
+        guardrailPolicy: null,
+        responsibilities: [description],
+        tasks: [],
+        skillsRequired: [proposal.title],
+        toolsRequired: [],
+        softwareRequired: [],
+        defaultPermissions: ['Lecture & Brouillon (A/B)'],
+        expectedDeliverables: [],
+        workMethods: [],
+        visibility: 'private',
+      });
+    }
+
+    res.json({ proposal });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur validation auto-expansion.' });
+  }
+});
+
+// ==================== SUPPORT TICKETS & ADMIN BACK-OFFICE ====================
+
+router.get('/phase711/support', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.query.organizationId || '');
+    if (!orgId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await ensureAccess(req, orgId);
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      res.json({ tickets: previewTickets.filter((t) => t.organizationId === orgId) });
+      return;
+    }
+    const { data } = await admin
+      .from('support_tickets')
+      .select('*')
+      .eq('organization_id', orgId)
+      .order('created_at', { ascending: false })
+      .limit(40);
+    res.json({
+      tickets: (data || []).map((r) => ({
+        id: r.id,
+        organizationId: r.organization_id,
+        subject: r.subject,
+        category: r.category,
+        priority: r.priority,
+        description: r.description,
+        status: r.status,
+        adminResponse: r.admin_response,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      })),
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur chargement tickets support.' });
+  }
+});
+
+router.post('/phase711/support', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const userId = getActorId(req);
+    const { organizationId, subject, category = 'general', priority = 'normal', description } = req.body || {};
+    if (!organizationId || !subject || !description) {
+      res.status(400).json({ error: 'Sujet et description requis.' });
+      return;
+    }
+    await ensureAccess(req, String(organizationId));
+    const now = new Date().toISOString();
+    const ticket: SupportTicket = {
+      id: crypto.randomUUID(),
+      organizationId: String(organizationId),
+      subject: String(subject).trim(),
+      category: ['general', 'billing', 'security', 'technical', 'education'].includes(category)
+        ? category
+        : 'general',
+      priority: ['low', 'normal', 'high', 'urgent'].includes(priority) ? priority : 'normal',
+      description: String(description).trim(),
+      status: 'open',
+      adminResponse: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const admin = getSupabaseAdmin();
+    if (admin) {
+      await admin.from('support_tickets').insert({
+        id: ticket.id,
+        organization_id: ticket.organizationId,
+        created_by: userId === 'preview-user' ? null : userId,
+        subject: ticket.subject,
+        category: ticket.category,
+        priority: ticket.priority,
+        description: ticket.description,
+        status: ticket.status,
+      });
+    } else {
+      previewTickets.unshift(ticket);
+    }
+    res.status(201).json({ ticket });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur création ticket support.' });
+  }
+});
+
+router.post('/phase711/support/:id/respond', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const userId = getActorId(req);
+    const { organizationId, status = 'resolved', adminResponse } = req.body || {};
+    if (!organizationId || !adminResponse) {
+      res.status(400).json({ error: 'Réponse administrateur requise.' });
+      return;
+    }
+    await ensureAccess(req, String(organizationId));
+    await repository.assertAdminAuthority(userId, String(organizationId));
+    const now = new Date().toISOString();
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      const idx = previewTickets.findIndex((t) => t.id === req.params.id && t.organizationId === organizationId);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Ticket introuvable.' });
+        return;
+      }
+      previewTickets[idx] = {
+        ...previewTickets[idx],
+        status: ['open', 'in_progress', 'resolved', 'closed'].includes(status) ? status : 'resolved',
+        adminResponse: String(adminResponse),
+        updatedAt: now,
+      };
+      res.json({ ticket: previewTickets[idx] });
+      return;
+    }
+    const { data, error } = await admin
+      .from('support_tickets')
+      .update({
+        status: ['open', 'in_progress', 'resolved', 'closed'].includes(status) ? status : 'resolved',
+        admin_response: String(adminResponse),
+        updated_at: now,
+      })
+      .eq('id', req.params.id)
+      .eq('organization_id', String(organizationId))
+      .select('*')
+      .single();
+    if (error || !data) throw new Error(error?.message || 'Ticket introuvable.');
+    res.json({
+      ticket: {
+        id: data.id,
+        organizationId: data.organization_id,
+        subject: data.subject,
+        category: data.category,
+        priority: data.priority,
+        description: data.description,
+        status: data.status,
+        adminResponse: data.admin_response,
+        createdAt: data.created_at,
+        updatedAt: data.updated_at,
+      },
+    });
+  } catch (err: any) {
+    res.status(403).json({ error: err?.message || 'Erreur réponse ticket.' });
+  }
+});
+
+router.get('/phase711/admin/overview', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const userId = getActorId(req);
+    const orgId = String(req.query.organizationId || '');
+    if (!orgId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await ensureAccess(req, orgId);
+    await repository.assertAdminAuthority(userId, orgId);
+    const p711 = await phase711Repo.getState(orgId);
+    const admin = getSupabaseAdmin();
+    let tickets = previewTickets.filter((t) => t.organizationId === orgId);
+    if (admin) {
+      const { data } = await admin
+        .from('support_tickets')
+        .select('*')
+        .eq('organization_id', orgId)
+        .order('created_at', { ascending: false });
+      tickets = (data || []).map((r) => ({
+        id: r.id,
+        organizationId: r.organization_id,
+        subject: r.subject,
+        category: r.category,
+        priority: r.priority,
+        description: r.description,
+        status: r.status,
+        adminResponse: r.admin_response,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      }));
+    }
+    res.json({
+      pendingResources: p711.sharedResources.filter((r) => r.moderationStatus === 'pending_review'),
+      pendingPayments: p711.paymentOrders.filter((o) => o.status !== 'confirmed'),
+      tickets,
+    });
+  } catch (err: any) {
+    res.status(403).json({ error: err?.message || 'Accès Back-Office réservé aux administrateurs.' });
+  }
+});
+
+export default router;

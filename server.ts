@@ -1,0 +1,597 @@
+import 'dotenv/config';
+import express from 'express';
+import multer from 'multer';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { createServer as createViteServer } from 'vite';
+import {
+  SUPPORTED_LANGUAGES,
+  type AssetCategory,
+  type SupportedLanguage,
+} from './src/shared/types.ts';
+import {
+  getIntegrationReadiness,
+  getSupabaseConfig,
+  verifySupabaseAuth,
+  type AuthenticatedRequest,
+} from './server/services/supabase.ts';
+import {
+  createSignedReadUrlR2,
+  deleteObjectFromR2,
+  isR2Configured,
+  uploadBufferToR2,
+} from './server/services/r2.ts';
+import {
+  compileNaturalLanguagePermission,
+  designAgentWithUAIE,
+  generateProfessionWithUAIE,
+  planAndRunMissionWithUAIE,
+} from './server/services/gemini.ts';
+import { repository } from './server/services/repository.ts';
+import phase23Router from './server/routes/phase23.ts';
+import phase46Router from './server/routes/phase46.ts';
+import phase711Router from './server/routes/phase711.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const app = express();
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '4mb' }));
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 50 * 1024 * 1024 },
+});
+
+function getActor(req: AuthenticatedRequest) {
+  return {
+    userId: req.authUser?.id || 'preview-user',
+    email: req.authUser?.email || 'session@locale.privee',
+  };
+}
+
+async function requireOrgAccess(req: AuthenticatedRequest, orgId: string) {
+  if (req.isPreviewSession || !req.authUser) return;
+  await repository.assertOrganizationAccess(req.authUser.id, orgId);
+}
+
+// Public non-secret configuration for client Supabase Auth initialization
+app.get('/api/system/public-config', (_req, res) => {
+  const readiness = getIntegrationReadiness();
+  const { url, anonKey } = getSupabaseConfig();
+  res.json({
+    readiness,
+    supabase: readiness.supabaseAuthReady ? { url, anonKey } : null,
+  });
+});
+
+// Workspace bootstrap
+app.get('/api/workspace/bootstrap', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { userId, email } = getActor(req);
+    const orgId = typeof req.query.orgId === 'string' ? req.query.orgId : undefined;
+    const data = await repository.getBootstrapData(userId, email, orgId);
+    res.json(data);
+  } catch (err) {
+    console.error('Bootstrap error:', err);
+    res.status(500).json({ error: 'Impossible de charger l’espace de travail.' });
+  }
+});
+
+// Organizations (Multi-tenant)
+app.post('/api/organizations', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { userId } = getActor(req);
+    const { name, sector, country, currency, timezone } = req.body || {};
+    if (!name || typeof name !== 'string' || name.trim().length < 2) {
+      res.status(400).json({ error: 'Nom d’organisation requis (2 caractères min).' });
+      return;
+    }
+    const org = await repository.createOrganization(userId, {
+      name: name.trim(),
+      sector: String(sector || 'Polyvalent'),
+      country: String(country || 'FR'),
+      currency: String(currency || 'EUR'),
+      timezone: String(timezone || 'Europe/Paris'),
+    });
+    res.status(201).json({ organization: org });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur création organisation.' });
+  }
+});
+
+// Universal Profession Engine (UAIE Gemini)
+app.post('/api/professions/generate', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { userId } = getActor(req);
+    const { organizationId, instruction, domain, language = 'fr', save = true } = req.body || {};
+    if (!instruction || typeof instruction !== 'string' || instruction.trim().length < 5) {
+      res.status(400).json({ error: 'Décrivez le métier souhaité (5 caractères minimum).' });
+      return;
+    }
+
+    const { parsed, modelUsed } = await generateProfessionWithUAIE({
+      instruction: instruction.trim(),
+      domain: typeof domain === 'string' ? domain : undefined,
+      language: (SUPPORTED_LANGUAGES.includes(language) ? language : 'fr') as SupportedLanguage,
+    });
+
+    if (!save || !organizationId) {
+      res.json({ profession: parsed, modelUsed, saved: false });
+      return;
+    }
+
+    await requireOrgAccess(req, String(organizationId));
+    const saved = await repository.saveProfession(userId, String(organizationId), {
+      organizationId: String(organizationId),
+      title: parsed.title,
+      domain: parsed.domain,
+      category: parsed.category,
+      description: parsed.description,
+      isRegulated: Boolean(parsed.isRegulated),
+      guardrailPolicy: parsed.guardrailPolicy || null,
+      responsibilities: parsed.responsibilities || [],
+      tasks: parsed.tasks || [],
+      skillsRequired: parsed.skillsRequired || [],
+      toolsRequired: parsed.toolsRequired || [],
+      softwareRequired: parsed.softwareRequired || [],
+      defaultPermissions: parsed.defaultPermissions || [],
+      expectedDeliverables: parsed.expectedDeliverables || [],
+      workMethods: parsed.workMethods || [],
+      visibility: 'private',
+    });
+
+    await repository.meterCredits(
+      String(organizationId),
+      'ai_reasoning',
+      -0.8,
+      `Génération métier : ${saved.title}`,
+      `prof-${saved.id}`,
+    );
+
+    res.status(201).json({ profession: saved, modelUsed, saved: true });
+  } catch (err: any) {
+    console.error('Profession generation error:', err);
+    res.status(500).json({ error: err?.message || 'Échec de création du métier.' });
+  }
+});
+
+// UAIE Agent Builder (Design + Create)
+app.post('/api/agents/design-and-create', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { userId } = getActor(req);
+    const { organizationId, prompt, professionId, professionTitle, language = 'fr' } = req.body || {};
+    if (!organizationId || !prompt || typeof prompt !== 'string') {
+      res.status(400).json({ error: 'Organisation et description de l’agent requises.' });
+      return;
+    }
+
+    await requireOrgAccess(req, String(organizationId));
+    const designed = await designAgentWithUAIE({
+      prompt: prompt.trim(),
+      professionTitle: typeof professionTitle === 'string' ? professionTitle : undefined,
+      language: (SUPPORTED_LANGUAGES.includes(language) ? language : 'fr') as SupportedLanguage,
+    });
+
+    const created = await repository.createAgent(userId, {
+      organizationId: String(organizationId),
+      professionId: professionId ? String(professionId) : null,
+      name: designed.name,
+      roleTitle: designed.roleTitle,
+      department: designed.department,
+      missionSummary: designed.missionSummary,
+      autonomyLevel: designed.autonomyLevel,
+      riskCeiling: designed.riskCeiling,
+      preferredModelTier: 'balanced',
+      status: 'active',
+      avatarConfig: {
+        style: 'monogram',
+        accentColor: '#0284C7',
+      },
+      agentOsMemory: {
+        facts: designed.initialFacts || [],
+        procedures: designed.initialProcedures || [],
+        preferences: [],
+      },
+    });
+
+    await repository.meterCredits(
+      String(organizationId),
+      'ai_reasoning',
+      -0.6,
+      `Création collaborateur IA : ${created.agent.name}`,
+      `agent-${created.agent.id}`,
+    );
+
+    res.status(201).json({ ...created, modelUsed: designed.modelUsed });
+  } catch (err: any) {
+    console.error('Agent design error:', err);
+    res.status(500).json({ error: err?.message || 'Échec de conception de l’agent.' });
+  }
+});
+
+app.post('/api/agents', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { userId } = getActor(req);
+    const body = req.body || {};
+    if (!body.organizationId || !body.name || !body.roleTitle) {
+      res.status(400).json({ error: 'Organisation, nom et intitulé de poste requis.' });
+      return;
+    }
+    await requireOrgAccess(req, String(body.organizationId));
+    const created = await repository.createAgent(userId, {
+      organizationId: String(body.organizationId),
+      professionId: body.professionId ? String(body.professionId) : null,
+      name: String(body.name).trim(),
+      roleTitle: String(body.roleTitle).trim(),
+      department: String(body.department || 'Opérations').trim(),
+      missionSummary: String(body.missionSummary || 'Agent opérationnel').trim(),
+      autonomyLevel: Math.min(5, Math.max(1, Number(body.autonomyLevel) || 2)) as 1 | 2 | 3 | 4 | 5,
+      riskCeiling: ['A', 'B', 'C', 'D', 'E'].includes(body.riskCeiling) ? body.riskCeiling : 'B',
+      preferredModelTier: 'balanced',
+      status: 'active',
+      avatarConfig: {
+        style: 'monogram',
+        accentColor: '#0284C7',
+      },
+      agentOsMemory: {
+        facts: Array.isArray(body.facts) ? body.facts : [],
+        procedures: Array.isArray(body.procedures) ? body.procedures : [],
+        preferences: [],
+      },
+    });
+    res.status(201).json(created);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur création manuelle agent.' });
+  }
+});
+
+app.patch('/api/agents/:id', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId, status, autonomyLevel, riskCeiling, agentOsMemory } = req.body || {};
+    if (!organizationId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await requireOrgAccess(req, String(organizationId));
+    const updated = await repository.updateAgent(String(organizationId), req.params.id, {
+      status,
+      autonomyLevel,
+      riskCeiling,
+      agentOsMemory,
+    });
+    res.json({ agent: updated });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur mise à jour agent.' });
+  }
+});
+
+// Universal Work Schedule
+app.put('/api/schedules/:agentId', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const body = req.body || {};
+    if (!body.organizationId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await requireOrgAccess(req, String(body.organizationId));
+    const saved = await repository.upsertSchedule(String(body.organizationId), req.params.agentId, {
+      timezone: String(body.timezone || 'Europe/Paris'),
+      workDays: Array.isArray(body.workDays) ? body.workDays : ['mon', 'tue', 'wed', 'thu', 'fri'],
+      startTime: String(body.startTime || '09:00'),
+      endTime: String(body.endTime || '18:00'),
+      breakWindows: Array.isArray(body.breakWindows) ? body.breakWindows : [],
+      availabilityMode: body.availabilityMode || 'business_hours',
+      machineExecBudgetMin: Number(body.machineExecBudgetMin || 120),
+      exceptions: Array.isArray(body.exceptions) ? body.exceptions : [],
+      priority: Math.min(10, Math.max(1, Number(body.priority) || 5)),
+    });
+    res.json({ schedule: saved });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur mise à jour horaire.' });
+  }
+});
+
+// Universal Permission Center (NL Compiler + Risk Matrix)
+app.post('/api/permissions/compile', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { userId } = getActor(req);
+    const { organizationId, agentId, agentRole, naturalLanguageRule, language = 'fr', save = true } =
+      req.body || {};
+    if (!organizationId || !agentId || !naturalLanguageRule) {
+      res.status(400).json({ error: 'Organisation, agent et règle en langage naturel requis.' });
+      return;
+    }
+
+    await requireOrgAccess(req, String(organizationId));
+    const compiled = await compileNaturalLanguagePermission({
+      naturalLanguageRule: String(naturalLanguageRule).trim(),
+      agentRole: String(agentRole || 'Agent'),
+      language: (['fr', 'en', 'es', 'pt', 'de'].includes(language) ? language : 'fr') as SupportedLanguage,
+    });
+
+    if (!save) {
+      res.json({ compiled, saved: false });
+      return;
+    }
+
+    const policy = await repository.createPermissionPolicy(userId, {
+      organizationId: String(organizationId),
+      agentId: String(agentId),
+      naturalLanguageRule: String(naturalLanguageRule).trim(),
+      compiledSummary: compiled.compiledSummary,
+      accessLevels: compiled.accessLevels,
+      scopeType: compiled.scopeType,
+      scopeTarget: compiled.scopeTarget,
+      riskClass: compiled.riskClass,
+      requiresExplicitApproval: compiled.requiresExplicitApproval,
+      expiresAt: null,
+    });
+
+    await repository.meterCredits(
+      String(organizationId),
+      'ai_reasoning',
+      -0.3,
+      `Compilation règle sécurité : ${compiled.scopeTarget}`,
+      `perm-${policy.id}`,
+    );
+
+    res.status(201).json({ policy, modelUsed: compiled.modelUsed });
+  } catch (err: any) {
+    console.error('Permission compile error:', err);
+    res.status(500).json({ error: err?.message || 'Échec de compilation de permission.' });
+  }
+});
+
+app.post('/api/permissions/:id/revoke', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { userId } = getActor(req);
+    const { organizationId } = req.body || {};
+    if (!organizationId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await requireOrgAccess(req, String(organizationId));
+    const policy = await repository.revokePermissionPolicy(userId, String(organizationId), req.params.id);
+    res.json({ policy });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur révocation.' });
+  }
+});
+
+// Mission Autopilot & Approval Queue
+app.post('/api/missions/run', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { userId } = getActor(req);
+    const {
+      organizationId,
+      agentId,
+      agentName,
+      agentRole,
+      agentAutonomy,
+      agentRiskCeiling,
+      title,
+      objective,
+      triggerType = 'one_off',
+      language = 'fr',
+      deduplicationKey,
+    } = req.body || {};
+
+    if (!organizationId || !agentId || !title || !objective) {
+      res.status(400).json({ error: 'Agent, titre et objectif de mission requis.' });
+      return;
+    }
+
+    await requireOrgAccess(req, String(organizationId));
+    const dedupKey =
+      typeof deduplicationKey === 'string' && deduplicationKey.trim()
+        ? deduplicationKey.trim()
+        : crypto
+            .createHash('sha256')
+            .update(`${organizationId}:${agentId}:${title.trim()}:${objective.trim()}`)
+            .digest('hex')
+            .slice(0, 32);
+
+    const planned = await planAndRunMissionWithUAIE({
+      title: String(title).trim(),
+      objective: String(objective).trim(),
+      agentName: String(agentName || 'Agent'),
+      agentRole: String(agentRole || 'Opérateur'),
+      agentAutonomy: Number(agentAutonomy || 2) as 1 | 2 | 3 | 4 | 5,
+      agentRiskCeiling: (['A', 'B', 'C', 'D', 'E'].includes(agentRiskCeiling) ? agentRiskCeiling : 'B'),
+      language: (['fr', 'en', 'es', 'pt', 'de'].includes(language) ? language : 'fr') as SupportedLanguage,
+    });
+
+    const hasPendingApproval = planned.steps.some((s) => s.status === 'awaiting_approval');
+
+    const result = await repository.createMission(userId, {
+      organizationId: String(organizationId),
+      agentId: String(agentId),
+      title: String(title).trim(),
+      objective: String(objective).trim(),
+      triggerType,
+      status: hasPendingApproval ? 'awaiting_approval' : 'completed',
+      riskClass: planned.overallRiskClass,
+      deduplicationKey: dedupKey,
+      steps: planned.steps,
+      resultSummary: planned.resultSummary,
+      deliverableAssetIds: [],
+      modelUsed: planned.modelUsed,
+      creditsSpent: 1.25,
+    });
+
+    res.status(result.deduplicated ? 200 : 201).json(result);
+  } catch (err: any) {
+    console.error('Mission run error:', err);
+    res.status(500).json({ error: err?.message || 'Erreur lors de l’exécution de la mission.' });
+  }
+});
+
+app.post('/api/missions/:id/resolve', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { userId } = getActor(req);
+    const { organizationId, decision } = req.body || {};
+    if (!organizationId || !['approve', 'cancel'].includes(decision)) {
+      res.status(400).json({ error: 'Décision invalide (approve ou cancel requis).' });
+      return;
+    }
+    await requireOrgAccess(req, String(organizationId));
+    const mission = await repository.resolveMissionApproval(
+      userId,
+      String(organizationId),
+      req.params.id,
+      decision,
+    );
+    res.json({ mission });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur validation mission.' });
+  }
+});
+
+// Cloudflare R2 Complete Media & PDF Storage Routes
+app.post(
+  '/api/assets/upload',
+  verifySupabaseAuth,
+  upload.single('file'),
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      if (!isR2Configured()) {
+        res.status(503).json({
+          error: 'Le coffre de fichiers sécurisé est momentanément indisponible.',
+        });
+        return;
+      }
+
+      const file = req.file;
+      const { organizationId, category = 'document', agentId, missionId, visibility = 'private' } =
+        req.body || {};
+      if (!file || !organizationId) {
+        res.status(400).json({ error: 'Fichier et organisation requis.' });
+        return;
+      }
+
+      await requireOrgAccess(req, String(organizationId));
+
+      const validCategory = (
+        ['media', 'pdf', 'avatar', 'document', 'deliverable', 'copy'].includes(category)
+          ? category
+          : 'document'
+      ) as AssetCategory;
+
+      const uploaded = await uploadBufferToR2({
+        organizationId: String(organizationId),
+        category: validCategory,
+        filename: file.originalname,
+        mimeType: file.mimetype,
+        buffer: file.buffer,
+      });
+
+      const { userId } = getActor(req);
+      const saved = await repository.registerAsset(userId, {
+        organizationId: String(organizationId),
+        agentId: agentId ? String(agentId) : null,
+        missionId: missionId ? String(missionId) : null,
+        category: validCategory,
+        filename: file.originalname,
+        mimeType: file.mimetype,
+        sizeBytes: uploaded.sizeBytes,
+        r2Bucket: uploaded.r2Bucket,
+        r2ObjectKey: uploaded.r2ObjectKey,
+        sha256Checksum: uploaded.sha256Checksum,
+        visibility: ['private', 'organization', 'public'].includes(visibility)
+          ? visibility
+          : 'private',
+      });
+
+      await repository.meterCredits(
+        String(organizationId),
+        'storage_r2',
+        -0.1,
+        `Archivage sécurisé : ${saved.filename}`,
+        `r2-${saved.id}`,
+      );
+
+      res.status(201).json({ asset: { ...saved, signedUrl: uploaded.signedUrl } });
+    } catch (err: any) {
+      console.error('R2 upload error:', err);
+      res.status(500).json({ error: err?.message || 'Échec du téléversement dans le coffre sécurisé.' });
+    }
+  },
+);
+
+app.get('/api/assets/:id/signed-url', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    if (!isR2Configured()) {
+      res.status(503).json({ error: 'Le coffre de fichiers sécurisé est momentanément indisponible.' });
+      return;
+    }
+    const orgId = String(req.query.organizationId || '');
+    if (!orgId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await requireOrgAccess(req, orgId);
+    const asset = await repository.findAsset(orgId, req.params.id);
+    if (!asset) {
+      res.status(404).json({ error: 'Fichier introuvable dans cette organisation.' });
+      return;
+    }
+    const signedUrl = await createSignedReadUrlR2(asset.r2ObjectKey, 3600);
+    res.json({ signedUrl });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur lors de la génération du lien de téléchargement sécurisé.' });
+  }
+});
+
+app.delete('/api/assets/:id', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { userId } = getActor(req);
+    const orgId = String(req.query.organizationId || '');
+    if (!orgId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await requireOrgAccess(req, orgId);
+    const asset = await repository.findAsset(orgId, req.params.id);
+    if (!asset) {
+      res.status(404).json({ error: 'Fichier introuvable.' });
+      return;
+    }
+    if (isR2Configured()) {
+      await deleteObjectFromR2(asset.r2ObjectKey);
+    }
+    await repository.deleteAssetRecord(userId, orgId, asset.id);
+    res.json({ deleted: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur lors de la suppression du fichier.' });
+  }
+});
+
+app.use('/api', phase23Router);
+app.use('/api', phase46Router);
+app.use('/api', phase711Router);
+
+async function startServer() {
+  const PORT = 3000;
+  if (process.env.NODE_ENV !== 'production') {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(__dirname, 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Universal AI Workforce Platform listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer();

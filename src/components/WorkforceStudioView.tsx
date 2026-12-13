@@ -1,0 +1,183 @@
+import React, { useState } from 'react';
+import {
+  Bot,
+  Briefcase,
+  Building2,
+  Clock,
+  ShieldCheck,
+  UserCircle2,
+} from 'lucide-react';
+import type {
+  AgentRecord,
+  AgentSchedule,
+  MissionRecord,
+  PermissionPolicy,
+  ProfessionDefinition,
+  SkillDefinition,
+  SupportedLanguage,
+  UiMode,
+} from '../shared/types';
+import type { NavSectionId } from '../lib/i18n';
+import { AgentsView, ProfessionsView } from './AgentAndProfessionViews';
+import { CompanyAndRecruitmentView } from './CompanyAndRecruitmentView';
+import { AvatarStudioView } from './AvatarStudioView';
+import { PermissionsView, SchedulesView } from './PermissionsAndSchedules';
+
+interface WorkforceStudioProps {
+  uiMode: UiMode;
+  language: SupportedLanguage;
+  organizationId: string;
+  country: string;
+  agents: AgentRecord[];
+  professions: ProfessionDefinition[];
+  skills: SkillDefinition[];
+  schedules: AgentSchedule[];
+  permissions: PermissionPolicy[];
+  missions: MissionRecord[];
+  onRefreshWorkspace: () => Promise<void>;
+  onNavigate: (section: NavSectionId) => void;
+}
+
+type WorkforceTab = 'agents' | 'company' | 'professions' | 'avatars' | 'governance';
+
+export const WorkforceStudioView: React.FC<WorkforceStudioProps> = ({
+  uiMode,
+  language,
+  organizationId,
+  country,
+  agents,
+  professions,
+  skills,
+  schedules,
+  permissions,
+  missions,
+  onRefreshWorkspace,
+  onNavigate,
+}) => {
+  const [tab, setTab] = useState<WorkforceTab>('agents');
+
+  function handleLaunchProfessionWorkspace(professionId: string) {
+    if (professionId === 'sys-prof-home-tutor') {
+      onNavigate('tutor');
+    } else if (professionId === 'sys-prof-teacher-assistant') {
+      onNavigate('teacher');
+    }
+  }
+
+  const tabs: { id: WorkforceTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+    { id: 'agents', label: 'Agents & Agent OS', icon: Bot },
+    { id: 'company', label: 'Entreprise IA & Recrutement', icon: Building2 },
+    { id: 'professions', label: 'Métiers & Qualifications', icon: Briefcase },
+    { id: 'avatars', label: 'Avatars & Voix', icon: UserCircle2 },
+    { id: 'governance', label: 'Horaires & Permissions', icon: ShieldCheck },
+  ];
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
+        <div>
+          <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">
+            {uiMode === 'simple'
+              ? 'Studio des Agents, Métiers et Équipes IA'
+              : 'Workforce Hub · Agents, Métiers, Recrutement, Avatars & Droits'}
+          </h1>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+            Créez vos agents, attribuez-leur un métier et ses qualifications (y compris Répétiteur scolaire, Assistant enseignant, Santé ou Droit encadré), configurez leurs horaires et leurs accès.
+          </p>
+        </div>
+      </div>
+
+      {/* Unified Segmented Navigation */}
+      <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700">
+        {tabs.map((item) => {
+          const Icon = item.icon;
+          const active = tab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id)}
+              className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                active
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              {item.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {tab === 'agents' && (
+        <AgentsView
+          uiMode={uiMode}
+          language={language}
+          organizationId={organizationId}
+          agents={agents}
+          professions={professions}
+          onRefresh={onRefreshWorkspace}
+        />
+      )}
+
+      {tab === 'company' && (
+        <CompanyAndRecruitmentView
+          uiMode={uiMode}
+          language={language}
+          organizationId={organizationId}
+          country={country}
+          agents={agents}
+          missions={missions}
+          onRefreshWorkspace={onRefreshWorkspace}
+        />
+      )}
+
+      {tab === 'professions' && (
+        <ProfessionsView
+          uiMode={uiMode}
+          language={language}
+          organizationId={organizationId}
+          professions={professions}
+          skills={skills}
+          onRefresh={onRefreshWorkspace}
+          onLaunchProfessionWorkspace={handleLaunchProfessionWorkspace}
+        />
+      )}
+
+      {tab === 'avatars' && (
+        <AvatarStudioView
+          uiMode={uiMode}
+          organizationId={organizationId}
+          agents={agents}
+        />
+      )}
+
+      {tab === 'governance' && (
+        <div className="space-y-10">
+          <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center gap-3 text-xs text-slate-600 dark:text-slate-300">
+            <Clock className="w-4 h-4 text-sky-700 dark:text-sky-400 shrink-0" />
+            <span>
+              La disponibilité professionnelle (horaires humains, pauses, fuseaux) est séparée du budget d’exécution machine et des règles d’accès A à E.
+            </span>
+          </div>
+          <SchedulesView
+            uiMode={uiMode}
+            organizationId={organizationId}
+            agents={agents}
+            schedules={schedules}
+            onRefresh={onRefreshWorkspace}
+          />
+          <PermissionsView
+            uiMode={uiMode}
+            language={language}
+            organizationId={organizationId}
+            agents={agents}
+            permissions={permissions}
+            onRefresh={onRefreshWorkspace}
+          />
+        </div>
+      )}
+    </div>
+  );
+};

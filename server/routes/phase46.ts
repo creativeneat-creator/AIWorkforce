@@ -1,0 +1,1007 @@
+import express from 'express';
+import {
+  SUPPORTED_LANGUAGES,
+  type CmsProvider,
+  type CreativeModality,
+  type RuntimePlatform,
+  type SupportedLanguage,
+} from '../../src/shared/types.ts';
+import { verifySupabaseAuth, type AuthenticatedRequest } from '../services/supabase.ts';
+import { repository } from '../services/repository.ts';
+import { phase46Repo } from '../services/repositoryPhase46.ts';
+import {
+  generateCreativeArtifactWithUAIE,
+  planSoftwareControlWithUAIE,
+} from '../services/geminiPhase46.ts';
+import {
+  assertSafeExternalHttpsUrl,
+  createWordPressDraftOrPost,
+  evaluateCommandSafety,
+  EXTENSIBLE_SOFTWARE_CATALOG,
+  PLATFORM_RUNTIME_POLICIES,
+  testCmsEndpointLive,
+} from '../services/cmsAndRuntime.ts';
+import { isR2Configured, uploadBufferToR2 } from '../services/r2.ts';
+import { inspectWebPageSnapshot } from '../services/cmsAndRuntime.ts';
+import {
+  exportToDocxBuffer,
+  exportToPdfBuffer,
+  exportToPptxBuffer,
+  exportToXlsxBuffer,
+} from '../services/documentExporter.ts';
+import { generateSpeechWavWithGemini } from '../services/byomRouter.ts';
+import {
+  generateDevPatchProposal,
+  previewDevPatches,
+  previewSeoAudits,
+  runRealSeoAudit,
+} from '../services/seoAndDevEngine.ts';
+import { getSupabaseAdmin } from '../services/supabase.ts';
+import { GoogleGenAI, Type } from '@google/genai';
+import crypto from 'node:crypto';
+import type { WorkstyleWorkflow } from '../../src/shared/types.ts';
+
+const previewWorkstyles: WorkstyleWorkflow[] = [];
+
+const router = express.Router();
+
+function getActorId(req: AuthenticatedRequest) {
+  return req.authUser?.id || 'preview-user';
+}
+
+async function ensureAccess(req: AuthenticatedRequest, orgId: string) {
+  if (req.isPreviewSession || !req.authUser) return;
+  await repository.assertOrganizationAccess(req.authUser.id, orgId);
+}
+
+router.get('/phase46/state', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.query.organizationId || '');
+    if (!orgId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await ensureAccess(req, orgId);
+    const state = await phase46Repo.getState(orgId);
+    res.json({
+      ...state,
+      softwareCatalog: EXTENSIBLE_SOFTWARE_CATALOG,
+      platformPolicies: PLATFORM_RUNTIME_POLICIES,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur chargement Phases 4-6.' });
+  }
+});
+
+// ==================== PHASE 4: CREATIVE, SEO & DEV ENGINE ====================
+
+router.post('/phase46/creative/generate', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId, agentId, modality, title, brief, brandTone, language = 'fr' } = req.body || {};
+    if (!organizationId || !title || !brief) {
+      res.status(400).json({ error: 'Organisation, titre et brief requis.' });
+      return;
+    }
+    const allowedModalities: CreativeModality[] = [
+      'image_svg',
+      'graphic_design',
+      'video_storyboard',
+      'audio_script',
+      'presentation',
+      'document',
+      'advertising',
+      'seo_audit',
+      'dev_code',
+    ];
+    const safeModality: CreativeModality = allowedModalities.includes(modality) ? modality : 'document';
+    await ensureAccess(req, String(organizationId));
+
+    const generated = await generateCreativeArtifactWithUAIE({
+      modality: safeModality,
+      title: String(title).trim(),
+      brief: String(brief).trim(),
+      brandTone: brandTone ? String(brandTone).trim() : undefined,
+      language: (SUPPORTED_LANGUAGES.includes(language) ? language : 'fr') as SupportedLanguage,
+    });
+
+    const artifact = await phase46Repo.createArtifact({
+      organizationId: String(organizationId),
+      agentId: agentId ? String(agentId) : null,
+      modality: safeModality,
+      title: String(title).trim(),
+      brief: String(brief).trim(),
+      sourceSpec: generated.sourceSpec,
+      exportFormat: generated.exportFormat,
+      exportContent: generated.exportContent,
+      verificationStatus: generated.verificationStatus,
+      r2AssetId: null,
+      modelUsed: generated.modelUsed,
+    });
+
+    await repository.meterCredits(
+      String(organizationId),
+      safeModality === 'seo_audit' || safeModality === 'dev_code' ? 'ai_reasoning' : 'multimedia',
+      -1.0,
+      `Studio Créatif (${safeModality}) : ${artifact.title}`,
+      `art-${artifact.id}`,
+    );
+
+    res.status(201).json({ artifact });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur génération créative.' });
+  }
+});
+
+router.post('/phase46/creative/:id/save-r2', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    if (!isR2Configured()) {
+      res.status(503).json({
+        error: 'Le coffre de fichiers sécurisé est momentanément indisponible.',
+      });
+      return;
+    }
+    const userId = getActorId(req);
+    const { organizationId } = req.body || {};
+    if (!organizationId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await ensureAccess(req, String(organizationId));
+
+    const artifact = await phase46Repo.findArtifact(String(organizationId), req.params.id);
+    if (!artifact) {
+      res.status(404).json({ error: 'Livrable introuvable.' });
+      return;
+    }
+
+    const mimeMap: Record<string, string> = {
+      svg: 'image/svg+xml',
+      html: 'text/html',
+      md: 'text/markdown',
+      json: 'application/json',
+      txt: 'text/plain',
+    };
+    const mimeType = mimeMap[artifact.exportFormat] || 'text/plain';
+    const filename = `${artifact.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 48)}.${artifact.exportFormat}`;
+    const buffer = Buffer.from(artifact.exportContent, 'utf-8');
+
+    const uploaded = await uploadBufferToR2({
+      organizationId: String(organizationId),
+      category: 'deliverable',
+      filename,
+      mimeType,
+      buffer,
+    });
+
+    const asset = await repository.registerAsset(userId, {
+      organizationId: String(organizationId),
+      agentId: artifact.agentId || null,
+      category: 'deliverable',
+      filename,
+      mimeType,
+      sizeBytes: uploaded.sizeBytes,
+      r2Bucket: uploaded.r2Bucket,
+      r2ObjectKey: uploaded.r2ObjectKey,
+      sha256Checksum: uploaded.sha256Checksum,
+      visibility: 'private',
+    });
+
+    await phase46Repo.linkArtifactR2(String(organizationId), artifact.id, asset.id);
+    res.status(201).json({ asset });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur lors de l’archivage sécurisé.' });
+  }
+});
+
+// ==================== PHASE 5: CMS / WORDPRESS & SOFTWARE CONTROL ====================
+
+router.post('/phase46/cms', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId, provider = 'wordpress', label, siteUrl, username, secretToken } = req.body || {};
+    if (!organizationId || !label || !siteUrl) {
+      res.status(400).json({ error: 'Organisation, nom et URL HTTPS requis.' });
+      return;
+    }
+    await ensureAccess(req, String(organizationId));
+
+    const safeUrl = assertSafeExternalHttpsUrl(String(siteUrl));
+    const allowedProviders: CmsProvider[] = ['wordpress', 'shopify', 'webflow', 'ghost', 'custom_rest'];
+    const safeProvider: CmsProvider = allowedProviders.includes(provider) ? provider : 'wordpress';
+
+    const masked = secretToken
+      ? `${String(secretToken).slice(0, 3)}••••${String(secretToken).slice(-2)}`
+      : null;
+
+    const conn = await phase46Repo.createCmsConnection(
+      {
+        organizationId: String(organizationId),
+        provider: safeProvider,
+        label: String(label).trim(),
+        siteUrl: safeUrl.origin,
+        username: username ? String(username).trim() : null,
+        authSecretMasked: masked,
+        status: 'configured',
+      },
+      typeof secretToken === 'string' ? secretToken : undefined,
+    );
+
+    res.status(201).json({ connection: conn });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur configuration connecteur CMS.' });
+  }
+});
+
+router.post('/phase46/cms/:id/test', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId, secretToken } = req.body || {};
+    if (!organizationId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await ensureAccess(req, String(organizationId));
+
+    const conn = await phase46Repo.findCmsConnection(String(organizationId), req.params.id);
+    if (!conn) {
+      res.status(404).json({ error: 'Connecteur introuvable.' });
+      return;
+    }
+
+    const token =
+      typeof secretToken === 'string' && secretToken.trim()
+        ? secretToken.trim()
+        : await phase46Repo.getCmsSecretToken(String(organizationId), conn.id);
+
+    const testResult = await testCmsEndpointLive({
+      provider: conn.provider,
+      siteUrl: conn.siteUrl,
+      username: conn.username || undefined,
+      secretToken: token,
+    });
+
+    await phase46Repo.updateCmsStatus(
+      String(organizationId),
+      conn.id,
+      testResult.ok ? 'connected' : 'error',
+      testResult.ok ? null : testResult.details,
+    );
+
+    res.json(testResult);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur test connexion CMS.' });
+  }
+});
+
+router.post('/phase46/cms/:id/publish-draft', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const userId = getActorId(req);
+    const { organizationId, title, contentHtml, publishImmediately = false, secretToken } = req.body || {};
+    if (!organizationId || !title || !contentHtml) {
+      res.status(400).json({ error: 'Titre et contenu requis.' });
+      return;
+    }
+    await ensureAccess(req, String(organizationId));
+
+    const conn = await phase46Repo.findCmsConnection(String(organizationId), req.params.id);
+    if (!conn || conn.provider !== 'wordpress') {
+      res.status(400).json({ error: 'Connecteur WordPress valide requis.' });
+      return;
+    }
+
+    const token =
+      typeof secretToken === 'string' && secretToken.trim()
+        ? secretToken.trim()
+        : await phase46Repo.getCmsSecretToken(String(organizationId), conn.id);
+
+    if (!token) {
+      res.status(400).json({
+        error: 'Jeton d’application WordPress absent de la session serveur. Saisissez-le pour cet envoi.',
+      });
+      return;
+    }
+
+    const result = await createWordPressDraftOrPost({
+      siteUrl: conn.siteUrl,
+      username: conn.username || undefined,
+      secretToken: token,
+      title: String(title).trim(),
+      contentHtml: String(contentHtml),
+      status: publishImmediately ? 'publish' : 'draft',
+    });
+
+    await repository.recordAudit(String(organizationId), {
+      actorType: 'human',
+      actorId: userId,
+      action: publishImmediately ? 'cms.wordpress.publish' : 'cms.wordpress.draft',
+      targetType: 'cms_connection',
+      targetId: conn.id,
+      riskClass: publishImmediately ? 'C' : 'B',
+      decision: result.ok ? 'allowed' : 'failed',
+      metadata: { postId: result.postId, error: result.error },
+    });
+
+    if (!result.ok) {
+      res.status(502).json({ error: result.error || 'Échec envoi WordPress.' });
+      return;
+    }
+    res.status(201).json(result);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur publication WordPress.' });
+  }
+});
+
+// ==================== PHASE 6: COMPANION RUNTIME, SOFTWARE CONTROL & HANDOFF ====================
+
+router.post('/phase46/devices', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId, deviceName, platform, osVersion, detectedSoftwareNames = [] } = req.body || {};
+    if (!organizationId || !deviceName || !platform) {
+      res.status(400).json({ error: 'Nom d’appareil et système requis.' });
+      return;
+    }
+    await ensureAccess(req, String(organizationId));
+
+    const validPlatforms: RuntimePlatform[] = [
+      'windows',
+      'macos',
+      'linux',
+      'android',
+      'ios',
+      'web',
+      'tablet',
+    ];
+    const safePlatform: RuntimePlatform = validPlatforms.includes(platform) ? platform : 'web';
+    const policy = PLATFORM_RUNTIME_POLICIES[safePlatform];
+
+    const names: string[] = Array.isArray(detectedSoftwareNames)
+      ? detectedSoftwareNames.map(String)
+      : [];
+
+    const matchedSoftware = EXTENSIBLE_SOFTWARE_CATALOG.filter(
+      (sw) =>
+        sw.platforms.includes(safePlatform) &&
+        (names.length === 0 || names.some((n) => sw.name.toLowerCase().includes(n.toLowerCase()))),
+    ).map((sw) => ({
+      name: sw.name,
+      category: sw.category,
+      version: 'Détection compagnon requise',
+      layerSupported: sw.preferredLayer,
+    }));
+
+    const device = await phase46Repo.registerDevice({
+      organizationId: String(organizationId),
+      deviceName: String(deviceName).trim(),
+      platform: safePlatform,
+      osVersion: String(osVersion || safePlatform.toUpperCase()),
+      companionVersion: '1.0.0',
+      bridgeMode: policy.bridgeMode,
+      detectedSoftware: matchedSoftware,
+      capabilities: policy.capabilities,
+      restrictionPolicy: policy.summary,
+      status: 'online',
+    });
+
+    res.status(201).json({ device });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur enregistrement appareil.' });
+  }
+});
+
+router.post('/phase46/software/plan-action', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const {
+      organizationId,
+      deviceId,
+      platform = 'windows',
+      agentId,
+      softwareName,
+      objective,
+      customCommand,
+      language = 'fr',
+    } = req.body || {};
+    if (!organizationId || !softwareName || !objective) {
+      res.status(400).json({ error: 'Organisation, logiciel et objectif requis.' });
+      return;
+    }
+    await ensureAccess(req, String(organizationId));
+
+    const validPlatforms: RuntimePlatform[] = [
+      'windows',
+      'macos',
+      'linux',
+      'android',
+      'ios',
+      'web',
+      'tablet',
+    ];
+    const safePlatform: RuntimePlatform = validPlatforms.includes(platform) ? platform : 'windows';
+
+    const planned = await planSoftwareControlWithUAIE({
+      softwareName: String(softwareName).trim(),
+      platform: safePlatform,
+      objective: String(objective).trim(),
+      language: (SUPPORTED_LANGUAGES.includes(language) ? language : 'fr') as SupportedLanguage,
+    });
+
+    const commandToCheck =
+      typeof customCommand === 'string' && customCommand.trim()
+        ? customCommand.trim()
+        : planned.proposedCommand;
+
+    const safety = evaluateCommandSafety(safePlatform, planned.integrationLayer, commandToCheck);
+
+    const log = await phase46Repo.createSoftwareAction({
+      organizationId: String(organizationId),
+      deviceId: deviceId ? String(deviceId) : null,
+      agentId: agentId ? String(agentId) : null,
+      softwareName: String(softwareName).trim(),
+      integrationLayer: planned.integrationLayer,
+      actionSummary: planned.actionSummary,
+      proposedCommand: commandToCheck,
+      riskClass: planned.riskClass,
+      status: safety.allowedToQueue ? 'awaiting_approval' : 'blocked',
+      verificationNotes: `${safety.reason} | ${planned.verificationNotes}`,
+    });
+
+    res.status(201).json({ action: log });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur planification action logicielle.' });
+  }
+});
+
+router.post(
+  '/phase46/software/actions/:id/resolve',
+  verifySupabaseAuth,
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const userId = getActorId(req);
+      const { organizationId, decision } = req.body || {};
+      if (!organizationId || !['approve', 'cancel'].includes(decision)) {
+        res.status(400).json({ error: 'Décision invalide.' });
+        return;
+      }
+      await ensureAccess(req, String(organizationId));
+      const action = await phase46Repo.resolveSoftwareAction(
+        String(organizationId),
+        req.params.id,
+        decision,
+      );
+      await repository.recordAudit(String(organizationId), {
+        actorType: 'human',
+        actorId: userId,
+        action: `software.action.${decision}`,
+        targetType: 'software_action',
+        targetId: action.id,
+        riskClass: action.riskClass,
+        decision: decision === 'approve' ? 'approved' : 'blocked',
+        metadata: { softwareName: action.softwareName, layer: action.integrationLayer },
+      });
+      res.json({ action });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Erreur validation action logicielle.' });
+    }
+  },
+);
+
+router.post('/phase46/handoffs', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId, missionId, fromDeviceId, toDeviceId, checkpointSummary } = req.body || {};
+    if (!organizationId || !checkpointSummary) {
+      res.status(400).json({ error: 'Organisation et résumé de reprise requis.' });
+      return;
+    }
+    await ensureAccess(req, String(organizationId));
+
+    const handoff = await phase46Repo.createHandoff({
+      organizationId: String(organizationId),
+      missionId: missionId ? String(missionId) : null,
+      fromDeviceId: fromDeviceId ? String(fromDeviceId) : null,
+      toDeviceId: toDeviceId ? String(toDeviceId) : null,
+      checkpointSummary: String(checkpointSummary).trim(),
+      stateSnapshot: { syncedAt: new Date().toISOString() },
+      status: 'ready',
+    });
+
+    res.status(201).json({ handoff });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur création continuité inter-appareils.' });
+  }
+});
+
+// ==================== REAL BINARY DOCUMENT & AUDIO EXPORTS ====================
+
+router.get('/phase46/creative/:id/export-binary', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.query.organizationId || '');
+    const format = String(req.query.format || 'pdf');
+    if (!orgId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await ensureAccess(req, orgId);
+    const artifact = await phase46Repo.findArtifact(orgId, req.params.id);
+    if (!artifact) {
+      res.status(404).json({ error: 'Livrable introuvable.' });
+      return;
+    }
+
+    const plainBody = artifact.exportContent.replace(/<[^>]+>/g, ' ').replace(/\s+\n/g, '\n').trim();
+    const safeName = artifact.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 48) || 'livrable';
+
+    if (format === 'wav') {
+      const { wavBuffer } = await generateSpeechWavWithGemini({ text: plainBody || artifact.title });
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeName}.wav"`);
+      res.send(wavBuffer);
+      return;
+    }
+
+    if (format === 'docx') {
+      const buf = await exportToDocxBuffer({
+        title: artifact.title,
+        subtitle: `Modalité : ${artifact.modality} · Moteur : ${artifact.modelUsed || 'Intelligence Opérationnelle'}`,
+        sections: [
+          { heading: 'Spécification source', body: artifact.sourceSpec },
+          { heading: 'Livrable final', body: plainBody },
+        ],
+      });
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeName}.docx"`);
+      res.send(buf);
+      return;
+    }
+
+    if (format === 'xlsx') {
+      const lines = plainBody.split('\n').filter(Boolean);
+      const buf = await exportToXlsxBuffer({
+        sheetName: artifact.title,
+        headers: ['Ligne', 'Contenu structuré'],
+        rows: lines.map((l, idx) => [idx + 1, l]),
+      });
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeName}.xlsx"`);
+      res.send(buf);
+      return;
+    }
+
+    if (format === 'pptx') {
+      const chunks = plainBody.split(/\n{2,}/).filter(Boolean).slice(0, 10);
+      const slides = (chunks.length > 0 ? chunks : [plainBody]).map((chunk, i) => ({
+        title: `Section ${i + 1}`,
+        bullets: chunk.split('\n').filter(Boolean).slice(0, 6),
+      }));
+      const buf = await exportToPptxBuffer({
+        title: artifact.title,
+        subtitle: artifact.brief,
+        slides,
+      });
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.presentationml.presentation');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeName}.pptx"`);
+      res.send(buf);
+      return;
+    }
+
+    const buf = await exportToPdfBuffer({
+      title: artifact.title,
+      subtitle: `Modalité : ${artifact.modality}`,
+      sections: [
+        { heading: 'Brief', body: artifact.brief },
+        { heading: 'Spécification source', body: artifact.sourceSpec },
+        { heading: 'Contenu final', body: plainBody },
+      ],
+    });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeName}.pdf"`);
+    res.send(buf);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur export binaire.' });
+  }
+});
+
+// ==================== REAL 32-CHECK SEO CRAWLER ====================
+
+router.get('/phase46/seo/audits', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.query.organizationId || '');
+    if (!orgId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await ensureAccess(req, orgId);
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      res.json({ audits: previewSeoAudits.filter((a) => a.organizationId === orgId) });
+      return;
+    }
+    const { data } = await admin
+      .from('seo_audits')
+      .select('*')
+      .eq('organization_id', orgId)
+      .order('created_at', { ascending: false })
+      .limit(20);
+    res.json({
+      audits: (data || []).map((r) => ({
+        id: r.id,
+        organizationId: r.organization_id,
+        targetUrl: r.target_url,
+        httpStatus: r.http_status,
+        scorePercent: r.score_percent,
+        checks: r.checks || [],
+        summary: r.summary,
+        jsonLdSuggested: r.json_ld_suggested,
+        createdAt: r.created_at,
+      })),
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur chargement audits SEO.' });
+  }
+});
+
+router.post('/phase46/seo/audit', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId, targetUrl, language = 'fr' } = req.body || {};
+    if (!organizationId || !targetUrl) {
+      res.status(400).json({ error: 'Organisation et URL HTTPS requis.' });
+      return;
+    }
+    await ensureAccess(req, String(organizationId));
+    const report = await runRealSeoAudit({
+      organizationId: String(organizationId),
+      targetUrl: String(targetUrl),
+      language: (SUPPORTED_LANGUAGES.includes(language) ? language : 'fr') as SupportedLanguage,
+    });
+    res.status(201).json({ audit: report });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur exécution audit SEO.' });
+  }
+});
+
+// ==================== DEVELOPER WORKSPACE & PATCH STUDIO ====================
+
+router.get('/phase46/dev/patches', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.query.organizationId || '');
+    if (!orgId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await ensureAccess(req, orgId);
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      res.json({ patches: previewDevPatches.filter((p) => p.organizationId === orgId) });
+      return;
+    }
+    const { data } = await admin
+      .from('dev_patches')
+      .select('*')
+      .eq('organization_id', orgId)
+      .order('created_at', { ascending: false })
+      .limit(20);
+    res.json({
+      patches: (data || []).map((r) => ({
+        id: r.id,
+        organizationId: r.organization_id,
+        agentId: r.agent_id,
+        title: r.title,
+        filePath: r.file_path,
+        originalContent: r.original_content,
+        proposedContent: r.proposed_content,
+        unifiedDiff: r.unified_diff,
+        testCommand: r.test_command,
+        testResult: r.test_result,
+        status: r.status,
+        createdAt: r.created_at,
+      })),
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur chargement correctifs.' });
+  }
+});
+
+router.post('/phase46/dev/propose-patch', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId, agentId, filePath, originalContent, instruction, language = 'fr' } = req.body || {};
+    if (!organizationId || !filePath || !originalContent || !instruction) {
+      res.status(400).json({ error: 'Chemin de fichier, code source et instruction requis.' });
+      return;
+    }
+    await ensureAccess(req, String(organizationId));
+    const patch = await generateDevPatchProposal({
+      organizationId: String(organizationId),
+      agentId: agentId ? String(agentId) : null,
+      filePath: String(filePath).trim(),
+      originalContent: String(originalContent),
+      instruction: String(instruction).trim(),
+      language: (SUPPORTED_LANGUAGES.includes(language) ? language : 'fr') as SupportedLanguage,
+    });
+    res.status(201).json({ patch });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur génération correctif.' });
+  }
+});
+
+router.post('/phase46/dev/patches/:id/apply', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId } = req.body || {};
+    if (!organizationId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await ensureAccess(req, String(organizationId));
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      const idx = previewDevPatches.findIndex((p) => p.id === req.params.id && p.organizationId === organizationId);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Patch introuvable.' });
+        return;
+      }
+      previewDevPatches[idx].status = 'applied';
+      res.json({ patch: previewDevPatches[idx] });
+      return;
+    }
+    const { data, error } = await admin
+      .from('dev_patches')
+      .update({ status: 'applied' })
+      .eq('id', req.params.id)
+      .eq('organization_id', String(organizationId))
+      .select('*')
+      .single();
+    if (error || !data) throw new Error(error?.message || 'Patch introuvable.');
+    res.json({
+      patch: {
+        id: data.id,
+        organizationId: data.organization_id,
+        agentId: data.agent_id,
+        title: data.title,
+        filePath: data.file_path,
+        originalContent: data.original_content,
+        proposedContent: data.proposed_content,
+        unifiedDiff: data.unified_diff,
+        testCommand: data.test_command,
+        testResult: data.test_result,
+        status: data.status,
+        createdAt: data.created_at,
+      },
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur application patch.' });
+  }
+});
+
+router.post('/phase46/dev/patches/:id/revert', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId } = req.body || {};
+    if (!organizationId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await ensureAccess(req, String(organizationId));
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      const idx = previewDevPatches.findIndex((p) => p.id === req.params.id && p.organizationId === organizationId);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Patch introuvable.' });
+        return;
+      }
+      previewDevPatches[idx].status = 'reverted';
+      res.json({ patch: previewDevPatches[idx] });
+      return;
+    }
+    const { data, error } = await admin
+      .from('dev_patches')
+      .update({ status: 'reverted' })
+      .eq('id', req.params.id)
+      .eq('organization_id', String(organizationId))
+      .select('*')
+      .single();
+    if (error || !data) throw new Error(error?.message || 'Patch introuvable.');
+    res.json({
+      patch: {
+        id: data.id,
+        organizationId: data.organization_id,
+        agentId: data.agent_id,
+        title: data.title,
+        filePath: data.file_path,
+        originalContent: data.original_content,
+        proposedContent: data.proposed_content,
+        unifiedDiff: data.unified_diff,
+        testCommand: data.test_command,
+        testResult: data.test_result,
+        status: data.status,
+        createdAt: data.created_at,
+      },
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur restauration rollback.' });
+  }
+});
+
+// ==================== SMART BROWSER & 11-STEP WORKSTYLE LEARNING ====================
+
+router.post('/phase46/browser/snapshot', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId, url } = req.body || {};
+    if (!organizationId || !url) {
+      res.status(400).json({ error: 'Organisation et URL HTTPS requis.' });
+      return;
+    }
+    await ensureAccess(req, String(organizationId));
+    const snapshot = await inspectWebPageSnapshot(String(url));
+    res.json({ snapshot });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur inspection navigateur sécurisée.' });
+  }
+});
+
+router.get('/phase46/workstyle', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.query.organizationId || '');
+    if (!orgId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await ensureAccess(req, orgId);
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      res.json({ workflows: previewWorkstyles.filter((w) => w.organizationId === orgId) });
+      return;
+    }
+    const { data } = await admin
+      .from('workstyle_workflows')
+      .select('*')
+      .eq('organization_id', orgId)
+      .order('created_at', { ascending: false })
+      .limit(20);
+    res.json({
+      workflows: (data || []).map((r) => ({
+        id: r.id,
+        organizationId: r.organization_id,
+        agentId: r.agent_id,
+        title: r.title,
+        sourceObservation: r.source_observation,
+        steps: r.steps || [],
+        status: r.status,
+        createdAt: r.created_at,
+      })),
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur chargement procédures apprises.' });
+  }
+});
+
+router.post('/phase46/workstyle/learn', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId, agentId, title, observation, language = 'fr' } = req.body || {};
+    if (!organizationId || !title || !observation) {
+      res.status(400).json({ error: 'Titre et observation de travail requis.' });
+      return;
+    }
+    await ensureAccess(req, String(organizationId));
+
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    if (!apiKey) {
+      res.status(503).json({ error: 'Le moteur d’analyse comportementale est momentanément indisponible.' });
+      return;
+    }
+    const ai = new GoogleGenAI({ apiKey, httpOptions: { headers: { 'User-Agent': 'aistudio-build' } } });
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: `Titre procédure : ${title}\nLangue : ${language}\nObservation humaine à structurer :\n${observation}`,
+      config: {
+        systemInstruction:
+          'Transforme cette observation humaine en une procédure réutilisable structurée en exactement 11 étapes claires (stepNumber 1..11, phase, title, detail), couvrant : déclencheur, collecte de contexte, vérifications, exécution outillée, contrôle qualité, validation humaine et archivage.',
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              stepNumber: { type: Type.INTEGER },
+              phase: { type: Type.STRING },
+              title: { type: Type.STRING },
+              detail: { type: Type.STRING },
+            },
+            required: ['stepNumber', 'phase', 'title', 'detail'],
+          },
+        },
+      },
+    });
+    const rawSteps = JSON.parse((response.text || '[]').trim()) as Array<{
+      stepNumber: number;
+      phase: string;
+      title: string;
+      detail: string;
+    }>;
+
+    const workflow: WorkstyleWorkflow = {
+      id: crypto.randomUUID(),
+      organizationId: String(organizationId),
+      agentId: agentId ? String(agentId) : null,
+      title: String(title).trim(),
+      sourceObservation: String(observation).trim(),
+      steps: rawSteps.slice(0, 11).map((s, idx) => ({
+        stepNumber: idx + 1,
+        phase: s.phase || `Étape ${idx + 1}`,
+        title: s.title || `Action ${idx + 1}`,
+        detail: s.detail || '',
+        humanConfirmed: false,
+      })),
+      status: 'draft',
+      createdAt: new Date().toISOString(),
+    };
+
+    const admin = getSupabaseAdmin();
+    if (admin) {
+      await admin.from('workstyle_workflows').insert({
+        id: workflow.id,
+        organization_id: workflow.organizationId,
+        agent_id: workflow.agentId,
+        title: workflow.title,
+        source_observation: workflow.sourceObservation,
+        steps: workflow.steps,
+        status: workflow.status,
+      });
+    } else {
+      previewWorkstyles.unshift(workflow);
+    }
+
+    res.status(201).json({ workflow });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur apprentissage Workstyle.' });
+  }
+});
+
+router.post('/phase46/workstyle/:id/validate', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId } = req.body || {};
+    if (!organizationId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await ensureAccess(req, String(organizationId));
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      const idx = previewWorkstyles.findIndex((w) => w.id === req.params.id && w.organizationId === organizationId);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Procédure introuvable.' });
+        return;
+      }
+      previewWorkstyles[idx].status = 'validated';
+      previewWorkstyles[idx].steps = previewWorkstyles[idx].steps.map((s) => ({ ...s, humanConfirmed: true }));
+      res.json({ workflow: previewWorkstyles[idx] });
+      return;
+    }
+    const { data: curr } = await admin
+      .from('workstyle_workflows')
+      .select('*')
+      .eq('id', req.params.id)
+      .eq('organization_id', String(organizationId))
+      .single();
+    if (!curr) {
+      res.status(404).json({ error: 'Procédure introuvable.' });
+      return;
+    }
+    const confirmedSteps = (curr.steps || []).map((s: any) => ({ ...s, humanConfirmed: true }));
+    const { data } = await admin
+      .from('workstyle_workflows')
+      .update({ status: 'validated', steps: confirmedSteps })
+      .eq('id', curr.id)
+      .select('*')
+      .single();
+    res.json({
+      workflow: {
+        id: data.id,
+        organizationId: data.organization_id,
+        agentId: data.agent_id,
+        title: data.title,
+        sourceObservation: data.source_observation,
+        steps: data.steps || [],
+        status: data.status,
+        createdAt: data.created_at,
+      },
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur validation Workstyle.' });
+  }
+});
+
+export default router;

@@ -1,0 +1,1523 @@
+import crypto from 'node:crypto';
+import type {
+  AgentRecord,
+  AgentSchedule,
+  AuditLogRecord,
+  CreditLedgerEntry,
+  CreditWallet,
+  MissionRecord,
+  Organization,
+  PermissionPolicy,
+  ProfessionDefinition,
+  SkillDefinition,
+  StorageAsset,
+} from '../../src/shared/types.ts';
+import { getIntegrationReadiness, getSupabaseAdmin } from './supabase.ts';
+
+// Built-in canonical Universal Profession Engine catalog (read-only system templates)
+export const SYSTEM_PROFESSIONS: ProfessionDefinition[] = [
+  {
+    id: 'sys-prof-marketing-director',
+    organizationId: null,
+    title: 'Directeur Marketing & Croissance',
+    slug: 'directeur-marketing',
+    domain: 'Marketing & Communication',
+    category: 'Direction',
+    description:
+      'Pilote la stratégie éditoriale, coordonne les équipes créatives et valide les campagnes avant diffusion.',
+    isRegulated: false,
+    guardrailPolicy: null,
+    responsibilities: [
+      'Définir le plan éditorial hebdomadaire',
+      'Répartir les briefs entre graphistes, vidéastes et gestionnaires de communauté',
+      'Contrôler la qualité avant publication externe',
+    ],
+    tasks: ['Audit de positionnement', 'Validation des visuels', 'Synthèse hebdomadaire'],
+    skillsRequired: ['Stratégie éditoriale', 'Relecture qualité', 'Coordination multi-agents'],
+    toolsRequired: ['Calendrier éditorial', 'Coffre documentaire chiffré'],
+    softwareRequired: ['WordPress', 'Figma', 'Canva'],
+    defaultPermissions: ['Lecture dossiers marketing', 'Création briefs', 'Validation publication (C)'],
+    expectedDeliverables: ['Plan campagne PDF', 'Rapport hebdomadaire structuré'],
+    workMethods: ['Brief structuré -> Production -> Revue humaine -> Publication'],
+    version: 1,
+    visibility: 'system',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'sys-prof-home-tutor',
+    organizationId: null,
+    title: 'Répétiteur Scolaire Adaptatif',
+    slug: 'repetiteur-scolaire',
+    domain: 'Éducation & Tutorat',
+    category: 'Pédagogie',
+    description:
+      'Accompagne les élèves par méthode socratique étape par étape sans livrer la réponse brute.',
+    isRegulated: true,
+    guardrailPolicy:
+      'Protection des mineurs stricte : ne jamais fournir de copie prête à rendre sans démarche guidée, ni poser de diagnostic médical ou psychologique.',
+    responsibilities: [
+      'Diagnostiquer les lacunes par quiz adaptatifs',
+      'Guider les exercices par indices progressifs',
+      'Produire des fiches de révision vérifiables',
+    ],
+    tasks: ['Explication guidée', 'Quiz de mémorisation espacée', 'Préparation exposé sourcé'],
+    skillsRequired: ['Pédagogie socratique', 'Adaptation au programme national'],
+    toolsRequired: ['Bibliothèque PDF sécurisée', 'Générateur de fiches'],
+    softwareRequired: ['Word', 'PowerPoint', 'LibreOffice'],
+    defaultPermissions: ['Lecture cours élève', 'Création fiches d’exercices (A/B)'],
+    expectedDeliverables: ['Fiche méthode PDF', 'Bilan de progression factuel'],
+    workMethods: ['Questionnement -> Indice -> Vérification compréhension'],
+    version: 1,
+    visibility: 'system',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'sys-prof-teacher-assistant',
+    organizationId: null,
+    title: 'Assistant Enseignant & Gestion de Classe',
+    slug: 'assistant-enseignant',
+    domain: 'Éducation & Enseignement',
+    category: 'Pédagogie',
+    description:
+      'Prépare les fiches de cours, conçoit les évaluations et barèmes, assiste la correction de copies avec signalement d’incertitude et calcule le carnet de notes sans décision unilatérale.',
+    isRegulated: true,
+    guardrailPolicy:
+      'L’enseignant humain reste décisionnaire final de toutes les notes. Aucun diagnostic médical ou psychologique autorisé.',
+    responsibilities: [
+      'Générer des fiches de séance et barèmes structurés',
+      'Extraire et pré-corriger des copies multi-formats avec zones d’incertitude',
+      'Calculer les moyennes pondérées et éditer les bulletins PDF/Excel',
+    ],
+    tasks: ['Préparation de cours', 'Correction assistée par lot', 'Édition de bulletins'],
+    skillsRequired: ['Ingénierie pédagogique', 'Évaluation par barème', 'Gestion de classe'],
+    toolsRequired: ['Coffre copies sécurisé', 'Export bulletins PDF/XLSX'],
+    softwareRequired: ['Word', 'Excel', 'LibreOffice'],
+    defaultPermissions: ['Lecture copies classe', 'Pré-correction (B)', 'Publication notes sur validation humaine (D)'],
+    expectedDeliverables: ['Bulletin de notes PDF/XLSX', 'Grille de remédiation'],
+    workMethods: ['Barème validé -> Pré-analyse -> Confirmation enseignant -> Bulletin'],
+    version: 1,
+    visibility: 'system',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'sys-prof-clinical-admin',
+    organizationId: null,
+    title: 'Assistant Organisationnel Santé',
+    slug: 'assistant-sante',
+    domain: 'Santé & Paramédical',
+    category: 'Réglementé',
+    description:
+      'Aide les praticiens à structurer les plannings, notes administratives et synthèses documentaires non médicales.',
+    isRegulated: true,
+    guardrailPolicy:
+      'Métier de santé réglementé : interdiction absolue de poser un diagnostic, prescrire un traitement ou remplacer un avis clinique humain.',
+    responsibilities: [
+      'Structurer les dossiers administratifs et courriers types',
+      'Organiser les rendez-vous et rappels documentaires',
+    ],
+    tasks: ['Synthèse documentaire', 'Préparation courrier administratif'],
+    skillsRequired: ['Rédaction administrative', 'Confidentialité stricte'],
+    toolsRequired: ['Coffre PDF sécurisé'],
+    softwareRequired: ['Word', 'LibreOffice'],
+    defaultPermissions: ['Lecture dossiers autorisés uniquement', 'Brouillon interne (A)'],
+    expectedDeliverables: ['Compte-rendu administratif à valider'],
+    workMethods: ['Extraction factuelle -> Validation praticien obligatoire'],
+    version: 1,
+    visibility: 'system',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'sys-prof-legal-paralegal',
+    organizationId: null,
+    title: 'Assistant Veille & Dossiers Juridiques',
+    slug: 'assistant-juridique',
+    domain: 'Droit & Conformité',
+    category: 'Réglementé',
+    description:
+      'Classe les pièces, résume les textes publics sourcés et prépare des trames documentaires pour avocats et juristes.',
+    isRegulated: true,
+    guardrailPolicy:
+      'Métier juridique réglementé : ne délivre jamais de conseil juridique officiel ni d’acte opposable sans validation d’un professionnel habilité.',
+    responsibilities: [
+      'Indexer les pièces contractuelles et PDF',
+      'Préparer des tableaux comparatifs de clauses avec sources',
+    ],
+    tasks: ['Classement de pièces', 'Synthèse textuelle datée'],
+    skillsRequired: ['Analyse documentaire rigoureuse', 'Traçabilité des sources'],
+    toolsRequired: ['Index documentaire PDF'],
+    softwareRequired: ['Word', 'Excel'],
+    defaultPermissions: ['Lecture coffre documentaire', 'Création note interne (A/B)'],
+    expectedDeliverables: ['Tableau de synthèse sourcé'],
+    workMethods: ['Lecture pièces -> Citations exactes -> Revue avocat'],
+    version: 1,
+    visibility: 'system',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'sys-prof-developer-ops',
+    organizationId: null,
+    title: 'Ingénieur Logiciel & Déploiement Contrôlé',
+    slug: 'ingenieur-logiciel',
+    domain: 'Ingénierie & Web',
+    category: 'Technique',
+    description:
+      'Analyse les dépôts, propose des correctifs avec point de restauration et vérifie les tests avant/après.',
+    isRegulated: false,
+    guardrailPolicy: null,
+    responsibilities: [
+      'Auditer la structure et les risques avant modification',
+      'Produire des diffs lisibles et plans de retour arrière',
+    ],
+    tasks: ['Audit technique', 'Patch vérifié', 'Rapport d’impact'],
+    skillsRequired: ['Analyse de risques 12 points', 'Tests avant/après'],
+    toolsRequired: ['Dépôt Git', 'Environnement isolé'],
+    softwareRequired: ['VS Code', 'WordPress'],
+    defaultPermissions: ['Lecture code', 'Modification branche de test (B)', 'Mise en ligne sur validation (D)'],
+    expectedDeliverables: ['Diff commenté', 'Journal des tests'],
+    workMethods: ['Point de restauration -> Modification -> Test -> Validation'],
+    version: 1,
+    visibility: 'system',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+];
+
+export const SYSTEM_SKILLS: SkillDefinition[] = [
+  {
+    id: 'sys-skill-nl-audit',
+    organizationId: null,
+    name: 'Synthèse Documentaire Sourcée',
+    category: 'Analyse',
+    description: 'Extrait les faits clés d’un PDF ou dossier en citant chaque passage source.',
+    riskClass: 'A',
+    triggerConditions: ['Nouveau document PDF déposé'],
+    inputsSchema: ['Fichier PDF ou texte brut'],
+    outputsSchema: ['Résumé structuré avec références de page'],
+    executionSteps: ['Lire le document', 'Extraire les points factuels', 'Citer les sections'],
+    failureModes: ['Document illisible ou scanné sans OCR'],
+    version: 1,
+    isShared: true,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'sys-skill-editorial-publish',
+    organizationId: null,
+    name: 'Préparation & Planification Éditoriale',
+    category: 'Communication',
+    description: 'Rédige des brouillons multi-formats avec contrôle humain avant toute publication.',
+    riskClass: 'C',
+    triggerConditions: ['Demande de campagne ou calendrier actif'],
+    inputsSchema: ['Brief campagne', 'Charte de l’organisation'],
+    outputsSchema: ['Brouillons prêts pour approbation'],
+    executionSteps: ['Rédiger brouillon', 'Vérifier ton', 'Mettre en file d’approbation'],
+    failureModes: ['Absence de validation humaine configurée'],
+    version: 1,
+    isShared: true,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'sys-skill-safe-patch',
+    organizationId: null,
+    name: 'Contrôle Risque Avant Modification (12 points)',
+    category: 'Ingénierie',
+    description: 'Vérifie l’impact, les dépendances et le plan de retour arrière avant tout changement.',
+    riskClass: 'D',
+    triggerConditions: ['Demande d’intervention sur application ou site'],
+    inputsSchema: ['Cible applicative', 'Objectif du changement'],
+    outputsSchema: ['Checklist de risque + diff proposé'],
+    executionSteps: ['Créer point de restauration', 'Évaluer risques', 'Exiger validation humaine'],
+    failureModes: ['Accès en écriture révoqué ou expiré'],
+    version: 1,
+    isShared: true,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+];
+
+// Ephemeral preview store (explicitly non-persistent when Supabase env vars are not yet configured)
+interface PreviewState {
+  organizations: Organization[];
+  professions: ProfessionDefinition[];
+  skills: SkillDefinition[];
+  agents: AgentRecord[];
+  schedules: AgentSchedule[];
+  permissions: PermissionPolicy[];
+  missions: MissionRecord[];
+  assets: StorageAsset[];
+  auditLogs: AuditLogRecord[];
+  wallets: Record<string, CreditWallet>;
+  ledger: CreditLedgerEntry[];
+}
+
+const previewStore: PreviewState = {
+  organizations: [],
+  professions: [...SYSTEM_PROFESSIONS],
+  skills: [...SYSTEM_SKILLS],
+  agents: [],
+  schedules: [],
+  permissions: [],
+  missions: [],
+  assets: [],
+  auditLogs: [],
+  wallets: {},
+  ledger: [],
+};
+
+function ensurePreviewOrg(ownerUserId: string): Organization {
+  if (previewStore.organizations.length === 0) {
+    const orgId = 'preview-org-default';
+    const org: Organization = {
+      id: orgId,
+      ownerUserId,
+      name: 'Mon Espace Principal',
+      slug: 'espace-principal',
+      sector: 'Multi-activité',
+      country: 'FR',
+      defaultLanguage: 'fr',
+      timezone: 'Europe/Paris',
+      currency: 'EUR',
+      planTier: 'starter',
+      createdAt: new Date().toISOString(),
+    };
+    previewStore.organizations.push(org);
+    previewStore.wallets[orgId] = {
+      organizationId: orgId,
+      purchasedCredits: 100,
+      monthlyIncludedCredits: 50,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+  return previewStore.organizations[0];
+}
+
+export class WorkforceRepository {
+  async assertOrganizationAccess(userId: string, organizationId: string): Promise<void> {
+    const admin = getSupabaseAdmin();
+    if (!admin) return;
+    const { data: org } = await admin
+      .from('organizations')
+      .select('id, owner_user_id')
+      .eq('id', organizationId)
+      .maybeSingle();
+    if (!org) {
+      throw new Error('Organisation introuvable.');
+    }
+    if (org.owner_user_id === userId) return;
+
+    const { data: member } = await admin
+      .from('organization_members')
+      .select('id')
+      .eq('organization_id', organizationId)
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (!member) {
+      throw new Error('Accès refusé à cette organisation.');
+    }
+  }
+
+  async ensureUserOrganization(userId: string, email: string): Promise<Organization> {
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      return ensurePreviewOrg(userId);
+    }
+
+    // Check existing membership
+    const { data: memberships } = await admin
+      .from('organization_members')
+      .select('organization_id')
+      .eq('user_id', userId)
+      .limit(1);
+
+    if (memberships && memberships.length > 0) {
+      const orgId = memberships[0].organization_id as string;
+      const { data: orgRow } = await admin
+        .from('organizations')
+        .select('*')
+        .eq('id', orgId)
+        .single();
+      if (orgRow) {
+        return this.mapOrg(orgRow);
+      }
+    }
+
+    // Create initial personal/workspace organization atomically
+    const slug = `org-${userId.slice(0, 8)}-${Date.now().toString(36)}`;
+    const orgName = email ? `Organisation ${email.split('@')[0]}` : 'Mon Organisation';
+    const { data: created, error: createErr } = await admin
+      .from('organizations')
+      .insert({
+        owner_user_id: userId,
+        name: orgName,
+        slug,
+        sector: 'Polyvalent',
+        country: 'FR',
+        default_language: 'fr',
+        timezone: 'Europe/Paris',
+        currency: 'EUR',
+        plan_tier: 'starter',
+      })
+      .select('*')
+      .single();
+
+    if (createErr || !created) {
+      throw new Error(`Impossible de créer l'organisation : ${createErr?.message || 'Erreur inconnue'}`);
+    }
+
+    await admin.from('organization_members').insert({
+      organization_id: created.id,
+      user_id: userId,
+      role: 'owner',
+    });
+
+    await admin.from('credit_wallets').insert({
+      organization_id: created.id,
+      purchased_credits: 100,
+      monthly_included_credits: 50,
+    });
+
+    await admin.from('credit_ledger').insert({
+      organization_id: created.id,
+      resource_type: 'plan_grant',
+      delta_credits: 150,
+      byom_external: false,
+      description: 'Dotation initiale de bienvenue',
+      idempotency_key: `init-${created.id}`,
+    });
+
+    return this.mapOrg(created);
+  }
+
+  async getBootstrapData(userId: string, email: string, requestedOrgId?: string) {
+    const readiness = getIntegrationReadiness();
+    const admin = getSupabaseAdmin();
+
+    if (!admin) {
+      const org = ensurePreviewOrg(userId);
+      const activeOrg =
+        previewStore.organizations.find((o) => o.id === requestedOrgId) || org;
+      return {
+        readiness,
+        isPlatformAdmin: true,
+        userOrgRole: 'owner' as const,
+        organizations: previewStore.organizations,
+        activeOrganization: activeOrg,
+        professions: previewStore.professions,
+        skills: previewStore.skills,
+        agents: previewStore.agents.filter((a) => a.organizationId === activeOrg.id),
+        schedules: previewStore.schedules.filter((s) => s.organizationId === activeOrg.id),
+        permissions: previewStore.permissions.filter((p) => p.organizationId === activeOrg.id),
+        missions: previewStore.missions.filter((m) => m.organizationId === activeOrg.id),
+        assets: previewStore.assets.filter((a) => a.organizationId === activeOrg.id),
+        auditLogs: previewStore.auditLogs.filter((l) => l.organizationId === activeOrg.id).slice(0, 50),
+        wallet: previewStore.wallets[activeOrg.id] || {
+          organizationId: activeOrg.id,
+          purchasedCredits: 100,
+          monthlyIncludedCredits: 50,
+          updatedAt: new Date().toISOString(),
+        },
+        ledger: previewStore.ledger.filter((e) => e.organizationId === activeOrg.id).slice(0, 30),
+      };
+    }
+
+    const defaultOrg = await this.ensureUserOrganization(userId, email);
+    const { data: memberRows } = await admin
+      .from('organization_members')
+      .select('organization_id')
+      .eq('user_id', userId);
+    const orgIds = (memberRows || []).map((r) => r.organization_id as string);
+    if (!orgIds.includes(defaultOrg.id)) orgIds.push(defaultOrg.id);
+
+    const { data: orgRows } = await admin
+      .from('organizations')
+      .select('*')
+      .in('id', orgIds);
+    const organizations = (orgRows || []).map((r) => this.mapOrg(r));
+    const activeOrganization =
+      organizations.find((o) => o.id === requestedOrgId) || defaultOrg;
+
+    const [
+      profRes,
+      skillRes,
+      agentRes,
+      schedRes,
+      permRes,
+      missRes,
+      assetRes,
+      auditRes,
+      walletRes,
+      ledgerRes,
+    ] = await Promise.all([
+      admin
+        .from('professions')
+        .select('*')
+        .or(`organization_id.eq.${activeOrganization.id},visibility.eq.system,visibility.eq.shared_approved`),
+      admin
+        .from('skills')
+        .select('*')
+        .or(`organization_id.eq.${activeOrganization.id},is_shared.eq.true`),
+      admin
+        .from('agents')
+        .select('*')
+        .eq('organization_id', activeOrganization.id)
+        .order('created_at', { ascending: false }),
+      admin.from('agent_schedules').select('*').eq('organization_id', activeOrganization.id),
+      admin
+        .from('permission_policies')
+        .select('*')
+        .eq('organization_id', activeOrganization.id)
+        .order('created_at', { ascending: false }),
+      admin
+        .from('missions')
+        .select('*')
+        .eq('organization_id', activeOrganization.id)
+        .order('created_at', { ascending: false }),
+      admin
+        .from('storage_assets')
+        .select('*')
+        .eq('organization_id', activeOrganization.id)
+        .order('created_at', { ascending: false }),
+      admin
+        .from('audit_logs')
+        .select('*')
+        .eq('organization_id', activeOrganization.id)
+        .order('created_at', { ascending: false })
+        .limit(50),
+      admin
+        .from('credit_wallets')
+        .select('*')
+        .eq('organization_id', activeOrganization.id)
+        .maybeSingle(),
+      admin
+        .from('credit_ledger')
+        .select('*')
+        .eq('organization_id', activeOrganization.id)
+        .order('created_at', { ascending: false })
+        .limit(30),
+    ]);
+
+    const dbProfessions = (profRes.data || []).map((r) => this.mapProfession(r));
+    const mergedProfessions = [
+      ...SYSTEM_PROFESSIONS.filter((sp) => !dbProfessions.some((dp) => dp.slug === sp.slug)),
+      ...dbProfessions,
+    ];
+
+    const dbSkills = (skillRes.data || []).map((r) => this.mapSkill(r));
+    const mergedSkills = [
+      ...SYSTEM_SKILLS.filter((ss) => !dbSkills.some((ds) => ds.name === ss.name)),
+      ...dbSkills,
+    ];
+
+    const [profileRes, roleRes] = await Promise.all([
+      admin.from('user_profiles').select('is_platform_admin').eq('id', userId).maybeSingle(),
+      admin
+        .from('organization_members')
+        .select('role')
+        .eq('organization_id', activeOrganization.id)
+        .eq('user_id', userId)
+        .maybeSingle(),
+    ]);
+
+    const isPlatformAdmin =
+      Boolean(profileRes.data?.is_platform_admin) ||
+      activeOrganization.ownerUserId === userId ||
+      ['owner', 'admin'].includes(String(roleRes.data?.role || ''));
+
+    return {
+      readiness,
+      isPlatformAdmin,
+      userOrgRole: String(roleRes.data?.role || (activeOrganization.ownerUserId === userId ? 'owner' : 'member')),
+      organizations,
+      activeOrganization,
+      professions: mergedProfessions,
+      skills: mergedSkills,
+      agents: (agentRes.data || []).map((r) => this.mapAgent(r)),
+      schedules: (schedRes.data || []).map((r) => this.mapSchedule(r)),
+      permissions: (permRes.data || []).map((r) => this.mapPermission(r)),
+      missions: (missRes.data || []).map((r) => this.mapMission(r)),
+      assets: (assetRes.data || []).map((r) => this.mapAsset(r)),
+      auditLogs: (auditRes.data || []).map((r) => this.mapAudit(r)),
+      wallet: walletRes.data
+        ? {
+            organizationId: walletRes.data.organization_id,
+            purchasedCredits: Number(walletRes.data.purchased_credits),
+            monthlyIncludedCredits: Number(walletRes.data.monthly_included_credits),
+            updatedAt: walletRes.data.updated_at,
+          }
+        : {
+            organizationId: activeOrganization.id,
+            purchasedCredits: 100,
+            monthlyIncludedCredits: 50,
+            updatedAt: new Date().toISOString(),
+          },
+      ledger: (ledgerRes.data || []).map((r) => ({
+        id: r.id,
+        organizationId: r.organization_id,
+        resourceType: r.resource_type,
+        deltaCredits: Number(r.delta_credits),
+        byomExternal: Boolean(r.byom_external),
+        description: r.description,
+        idempotencyKey: r.idempotency_key,
+        createdAt: r.created_at,
+      })),
+    };
+  }
+
+  async createOrganization(userId: string, payload: { name: string; sector: string; country: string; currency: string; timezone: string }) {
+    const admin = getSupabaseAdmin();
+    const slug = `${payload.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 32)}-${Date.now().toString(36)}`;
+    if (!admin) {
+      const org: Organization = {
+        id: crypto.randomUUID(),
+        ownerUserId: userId,
+        name: payload.name,
+        slug,
+        sector: payload.sector,
+        country: payload.country,
+        defaultLanguage: 'fr',
+        timezone: payload.timezone,
+        currency: payload.currency,
+        planTier: 'starter',
+        createdAt: new Date().toISOString(),
+      };
+      previewStore.organizations.push(org);
+      previewStore.wallets[org.id] = {
+        organizationId: org.id,
+        purchasedCredits: 100,
+        monthlyIncludedCredits: 50,
+        updatedAt: new Date().toISOString(),
+      };
+      return org;
+    }
+
+    const { data, error } = await admin
+      .from('organizations')
+      .insert({
+        owner_user_id: userId,
+        name: payload.name,
+        slug,
+        sector: payload.sector,
+        country: payload.country,
+        default_language: 'fr',
+        timezone: payload.timezone,
+        currency: payload.currency,
+        plan_tier: 'starter',
+      })
+      .select('*')
+      .single();
+
+    if (error || !data) throw new Error(error?.message || 'Erreur création organisation');
+
+    await admin.from('organization_members').insert({
+      organization_id: data.id,
+      user_id: userId,
+      role: 'owner',
+    });
+    await admin.from('credit_wallets').insert({
+      organization_id: data.id,
+      purchased_credits: 100,
+      monthly_included_credits: 50,
+    });
+    return this.mapOrg(data);
+  }
+
+  async updateOrganizationPlan(
+    userId: string,
+    orgId: string,
+    planTier: Organization['planTier'],
+    monthlyGrantCredits: number,
+  ): Promise<Organization> {
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      const idx = previewStore.organizations.findIndex((o) => o.id === orgId);
+      if (idx === -1) throw new Error('Organisation introuvable.');
+      previewStore.organizations[idx] = { ...previewStore.organizations[idx], planTier };
+      const w = previewStore.wallets[orgId];
+      if (w) {
+        w.monthlyIncludedCredits = Math.max(w.monthlyIncludedCredits, monthlyGrantCredits);
+        w.updatedAt = new Date().toISOString();
+      }
+      return previewStore.organizations[idx];
+    }
+
+    const { data, error } = await admin
+      .from('organizations')
+      .update({ plan_tier: planTier, updated_at: new Date().toISOString() })
+      .eq('id', orgId)
+      .select('*')
+      .single();
+    if (error || !data) throw new Error(error?.message || 'Erreur mise à jour abonnement.');
+
+    await admin
+      .from('credit_wallets')
+      .update({ monthly_included_credits: monthlyGrantCredits, updated_at: new Date().toISOString() })
+      .eq('organization_id', orgId);
+
+    await this.recordAudit(orgId, {
+      actorType: 'human',
+      actorId: userId,
+      action: 'organization.plan_updated',
+      targetType: 'organization',
+      targetId: orgId,
+      riskClass: 'E',
+      decision: 'approved',
+      metadata: { planTier, monthlyGrantCredits },
+    });
+
+    return this.mapOrg(data);
+  }
+
+  async assertAdminAuthority(userId: string, organizationId: string): Promise<void> {
+    const admin = getSupabaseAdmin();
+    if (!admin) return;
+    const [{ data: profile }, { data: org }, { data: member }] = await Promise.all([
+      admin.from('user_profiles').select('is_platform_admin').eq('id', userId).maybeSingle(),
+      admin.from('organizations').select('owner_user_id').eq('id', organizationId).maybeSingle(),
+      admin
+        .from('organization_members')
+        .select('role')
+        .eq('organization_id', organizationId)
+        .eq('user_id', userId)
+        .maybeSingle(),
+    ]);
+    const isAdmin =
+      Boolean(profile?.is_platform_admin) ||
+      org?.owner_user_id === userId ||
+      member?.role === 'owner' ||
+      member?.role === 'admin';
+    if (!isAdmin) {
+      throw new Error('Droits administrateur ou propriétaire requis pour cette opération.');
+    }
+  }
+
+  async saveProfession(userId: string, orgId: string, prof: Omit<ProfessionDefinition, 'id' | 'slug' | 'version' | 'createdAt'>) {
+    const slug = `${prof.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40)}-${Date.now().toString(36)}`;
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      const record: ProfessionDefinition = {
+        ...prof,
+        id: crypto.randomUUID(),
+        organizationId: orgId,
+        slug,
+        version: 1,
+        createdAt: new Date().toISOString(),
+      };
+      previewStore.professions.unshift(record);
+      return record;
+    }
+
+    const { data, error } = await admin
+      .from('professions')
+      .insert({
+        organization_id: orgId,
+        created_by: userId,
+        title: prof.title,
+        slug,
+        domain: prof.domain,
+        category: prof.category,
+        description: prof.description,
+        is_regulated: prof.isRegulated,
+        guardrail_policy: prof.guardrailPolicy || null,
+        responsibilities: prof.responsibilities,
+        tasks: prof.tasks,
+        skills_required: prof.skillsRequired,
+        tools_required: prof.toolsRequired,
+        software_required: prof.softwareRequired,
+        default_permissions: prof.defaultPermissions,
+        expected_deliverables: prof.expectedDeliverables,
+        work_methods: prof.workMethods,
+        version: 1,
+        visibility: prof.visibility || 'private',
+      })
+      .select('*')
+      .single();
+    if (error || !data) throw new Error(error?.message || 'Erreur sauvegarde métier');
+    return this.mapProfession(data);
+  }
+
+  async createAgent(userId: string, input: Omit<AgentRecord, 'id' | 'version' | 'createdAt'>) {
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      const agent: AgentRecord = {
+        ...input,
+        id: crypto.randomUUID(),
+        version: 1,
+        createdAt: new Date().toISOString(),
+      };
+      previewStore.agents.unshift(agent);
+      const schedule: AgentSchedule = {
+        id: crypto.randomUUID(),
+        organizationId: agent.organizationId,
+        agentId: agent.id,
+        timezone: 'Europe/Paris',
+        workDays: ['mon', 'tue', 'wed', 'thu', 'fri'],
+        startTime: '09:00',
+        endTime: '18:00',
+        breakWindows: [{ start: '12:30', end: '13:30' }],
+        availabilityMode: 'business_hours',
+        machineExecBudgetMin: 120,
+        exceptions: [],
+        priority: 5,
+        updatedAt: new Date().toISOString(),
+      };
+      previewStore.schedules.push(schedule);
+      await this.recordAudit(agent.organizationId, {
+        actorType: 'human',
+        actorId: userId,
+        action: 'agent.created',
+        targetType: 'agent',
+        targetId: agent.id,
+        riskClass: agent.riskCeiling,
+        decision: 'allowed',
+        metadata: { name: agent.name, roleTitle: agent.roleTitle },
+      });
+      return { agent, schedule };
+    }
+
+    const { data, error } = await admin
+      .from('agents')
+      .insert({
+        organization_id: input.organizationId,
+        created_by: userId,
+        profession_id: input.professionId || null,
+        name: input.name,
+        role_title: input.roleTitle,
+        department: input.department,
+        mission_summary: input.missionSummary,
+        autonomy_level: input.autonomyLevel,
+        risk_ceiling: input.riskCeiling,
+        preferred_model_tier: input.preferredModelTier,
+        status: input.status,
+        avatar_config: input.avatarConfig,
+        agent_os_memory: input.agentOsMemory,
+        version: 1,
+      })
+      .select('*')
+      .single();
+
+    if (error || !data) throw new Error(error?.message || 'Erreur création agent');
+    const agent = this.mapAgent(data);
+
+    const { data: schedRow } = await admin
+      .from('agent_schedules')
+      .insert({
+        organization_id: agent.organizationId,
+        agent_id: agent.id,
+        timezone: 'Europe/Paris',
+        work_days: ['mon', 'tue', 'wed', 'thu', 'fri'],
+        start_time: '09:00',
+        end_time: '18:00',
+        availability_mode: 'business_hours',
+        machine_exec_budget_min: 120,
+        priority: 5,
+      })
+      .select('*')
+      .single();
+
+    await this.recordAudit(agent.organizationId, {
+      actorType: 'human',
+      actorId: userId,
+      action: 'agent.created',
+      targetType: 'agent',
+      targetId: agent.id,
+      riskClass: agent.riskCeiling,
+      decision: 'allowed',
+      metadata: { name: agent.name, roleTitle: agent.roleTitle },
+    });
+
+    return { agent, schedule: schedRow ? this.mapSchedule(schedRow) : null };
+  }
+
+  async updateAgent(orgId: string, agentId: string, patch: Partial<Pick<AgentRecord, 'status' | 'autonomyLevel' | 'riskCeiling' | 'agentOsMemory'>>) {
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      const idx = previewStore.agents.findIndex((a) => a.id === agentId && a.organizationId === orgId);
+      if (idx === -1) throw new Error('Agent introuvable');
+      previewStore.agents[idx] = { ...previewStore.agents[idx], ...patch };
+      return previewStore.agents[idx];
+    }
+
+    const updateFields: Record<string, unknown> = { updated_at: new Date().toISOString() };
+    if (patch.status !== undefined) updateFields.status = patch.status;
+    if (patch.autonomyLevel !== undefined) updateFields.autonomy_level = patch.autonomyLevel;
+    if (patch.riskCeiling !== undefined) updateFields.risk_ceiling = patch.riskCeiling;
+    if (patch.agentOsMemory !== undefined) updateFields.agent_os_memory = patch.agentOsMemory;
+
+    const { data, error } = await admin
+      .from('agents')
+      .update(updateFields)
+      .eq('id', agentId)
+      .eq('organization_id', orgId)
+      .select('*')
+      .single();
+    if (error || !data) throw new Error(error?.message || 'Erreur mise à jour agent');
+    return this.mapAgent(data);
+  }
+
+  async upsertSchedule(orgId: string, agentId: string, schedule: Omit<AgentSchedule, 'id' | 'organizationId' | 'agentId' | 'updatedAt'>) {
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      const idx = previewStore.schedules.findIndex((s) => s.agentId === agentId && s.organizationId === orgId);
+      const record: AgentSchedule = {
+        ...schedule,
+        id: idx >= 0 ? previewStore.schedules[idx].id : crypto.randomUUID(),
+        organizationId: orgId,
+        agentId,
+        updatedAt: new Date().toISOString(),
+      };
+      if (idx >= 0) previewStore.schedules[idx] = record;
+      else previewStore.schedules.push(record);
+      return record;
+    }
+
+    const { data, error } = await admin
+      .from('agent_schedules')
+      .upsert(
+        {
+          organization_id: orgId,
+          agent_id: agentId,
+          timezone: schedule.timezone,
+          work_days: schedule.workDays,
+          start_time: schedule.startTime,
+          end_time: schedule.endTime,
+          break_windows: schedule.breakWindows,
+          availability_mode: schedule.availabilityMode,
+          machine_exec_budget_min: schedule.machineExecBudgetMin,
+          exceptions: schedule.exceptions,
+          priority: schedule.priority,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'agent_id' },
+      )
+      .select('*')
+      .single();
+    if (error || !data) throw new Error(error?.message || 'Erreur horaire');
+    return this.mapSchedule(data);
+  }
+
+  async createPermissionPolicy(userId: string, policy: Omit<PermissionPolicy, 'id' | 'createdAt' | 'revokedAt'>) {
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      const record: PermissionPolicy = {
+        ...policy,
+        id: crypto.randomUUID(),
+        revokedAt: null,
+        createdAt: new Date().toISOString(),
+      };
+      previewStore.permissions.unshift(record);
+      await this.recordAudit(policy.organizationId, {
+        actorType: 'human',
+        actorId: userId,
+        action: 'permission.granted',
+        targetType: 'agent',
+        targetId: policy.agentId,
+        riskClass: policy.riskClass,
+        decision: 'allowed',
+        metadata: { scopeTarget: policy.scopeTarget, summary: policy.compiledSummary },
+      });
+      return record;
+    }
+
+    const { data, error } = await admin
+      .from('permission_policies')
+      .insert({
+        organization_id: policy.organizationId,
+        agent_id: policy.agentId,
+        created_by: userId,
+        natural_language_rule: policy.naturalLanguageRule,
+        compiled_summary: policy.compiledSummary,
+        access_levels: policy.accessLevels,
+        scope_type: policy.scopeType,
+        scope_target: policy.scopeTarget,
+        risk_class: policy.riskClass,
+        requires_explicit_approval: policy.requiresExplicitApproval,
+        expires_at: policy.expiresAt || null,
+      })
+      .select('*')
+      .single();
+    if (error || !data) throw new Error(error?.message || 'Erreur création permission');
+
+    await this.recordAudit(policy.organizationId, {
+      actorType: 'human',
+      actorId: userId,
+      action: 'permission.granted',
+      targetType: 'agent',
+      targetId: policy.agentId,
+      riskClass: policy.riskClass,
+      decision: 'allowed',
+      metadata: { scopeTarget: policy.scopeTarget },
+    });
+    return this.mapPermission(data);
+  }
+
+  async revokePermissionPolicy(userId: string, orgId: string, policyId: string) {
+    const now = new Date().toISOString();
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      const idx = previewStore.permissions.findIndex((p) => p.id === policyId && p.organizationId === orgId);
+      if (idx === -1) throw new Error('Permission introuvable');
+      previewStore.permissions[idx] = { ...previewStore.permissions[idx], revokedAt: now };
+      await this.recordAudit(orgId, {
+        actorType: 'human',
+        actorId: userId,
+        action: 'permission.revoked',
+        targetType: 'permission_policy',
+        targetId: policyId,
+        riskClass: previewStore.permissions[idx].riskClass,
+        decision: 'blocked',
+        metadata: {},
+      });
+      return previewStore.permissions[idx];
+    }
+
+    const { data, error } = await admin
+      .from('permission_policies')
+      .update({ revoked_at: now })
+      .eq('id', policyId)
+      .eq('organization_id', orgId)
+      .select('*')
+      .single();
+    if (error || !data) throw new Error(error?.message || 'Erreur révocation permission');
+    await this.recordAudit(orgId, {
+      actorType: 'human',
+      actorId: userId,
+      action: 'permission.revoked',
+      targetType: 'permission_policy',
+      targetId: policyId,
+      riskClass: data.risk_class,
+      decision: 'blocked',
+      metadata: {},
+    });
+    return this.mapPermission(data);
+  }
+
+  async createMission(userId: string, mission: Omit<MissionRecord, 'id' | 'createdAt'>) {
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      const duplicate = previewStore.missions.find(
+        (m) => m.deduplicationKey === mission.deduplicationKey,
+      );
+      if (duplicate) {
+        return { mission: duplicate, deduplicated: true };
+      }
+      const record: MissionRecord = {
+        ...mission,
+        id: crypto.randomUUID(),
+        createdAt: new Date().toISOString(),
+      };
+      previewStore.missions.unshift(record);
+      await this.meterCredits(mission.organizationId, 'ai_reasoning', -mission.creditsSpent, `Mission : ${mission.title}`, `mission-${record.id}`);
+      await this.recordAudit(mission.organizationId, {
+        actorType: 'agent',
+        actorId: mission.agentId,
+        action: 'mission.executed',
+        targetType: 'mission',
+        targetId: record.id,
+        riskClass: record.riskClass,
+        decision: record.status === 'awaiting_approval' ? 'pending_approval' : 'allowed',
+        metadata: { title: record.title, modelUsed: record.modelUsed },
+      });
+      return { mission: record, deduplicated: false };
+    }
+
+    // Deduplication check
+    const { data: existing } = await admin
+      .from('missions')
+      .select('*')
+      .eq('deduplication_key', mission.deduplicationKey)
+      .maybeSingle();
+
+    if (existing) {
+      return { mission: this.mapMission(existing), deduplicated: true };
+    }
+
+    const { data, error } = await admin
+      .from('missions')
+      .insert({
+        organization_id: mission.organizationId,
+        agent_id: mission.agentId,
+        created_by: userId,
+        title: mission.title,
+        objective: mission.objective,
+        trigger_type: mission.triggerType,
+        status: mission.status,
+        risk_class: mission.riskClass,
+        deduplication_key: mission.deduplicationKey,
+        steps: mission.steps,
+        result_summary: mission.resultSummary || null,
+        deliverable_asset_ids: mission.deliverableAssetIds,
+        model_used: mission.modelUsed || null,
+        credits_spent: mission.creditsSpent,
+      })
+      .select('*')
+      .single();
+
+    if (error || !data) throw new Error(error?.message || 'Erreur création mission');
+    const created = this.mapMission(data);
+
+    await this.meterCredits(
+      mission.organizationId,
+      'ai_reasoning',
+      -mission.creditsSpent,
+      `Mission UAIE : ${mission.title}`,
+      `mission-${created.id}`,
+    );
+
+    await this.recordAudit(mission.organizationId, {
+      actorType: 'agent',
+      actorId: mission.agentId,
+      action: 'mission.executed',
+      targetType: 'mission',
+      targetId: created.id,
+      riskClass: created.riskClass,
+      decision: created.status === 'awaiting_approval' ? 'pending_approval' : 'allowed',
+      metadata: { title: created.title, modelUsed: created.modelUsed },
+    });
+
+    return { mission: created, deduplicated: false };
+  }
+
+  async resolveMissionApproval(userId: string, orgId: string, missionId: string, decision: 'approve' | 'cancel') {
+    const admin = getSupabaseAdmin();
+    const nextStatus = decision === 'approve' ? 'completed' : 'cancelled';
+
+    if (!admin) {
+      const idx = previewStore.missions.findIndex((m) => m.id === missionId && m.organizationId === orgId);
+      if (idx === -1) throw new Error('Mission introuvable');
+      const m = previewStore.missions[idx];
+      const updatedSteps = m.steps.map((s) =>
+        s.status === 'awaiting_approval'
+          ? { ...s, status: decision === 'approve' ? ('completed' as const) : ('blocked' as const) }
+          : s,
+      );
+      previewStore.missions[idx] = { ...m, status: nextStatus, steps: updatedSteps };
+      await this.recordAudit(orgId, {
+        actorType: 'human',
+        actorId: userId,
+        action: `mission.${decision}`,
+        targetType: 'mission',
+        targetId: missionId,
+        riskClass: m.riskClass,
+        decision: decision === 'approve' ? 'approved' : 'blocked',
+        metadata: { title: m.title },
+      });
+      return previewStore.missions[idx];
+    }
+
+    const { data: current } = await admin
+      .from('missions')
+      .select('*')
+      .eq('id', missionId)
+      .eq('organization_id', orgId)
+      .single();
+    if (!current) throw new Error('Mission introuvable');
+
+    const steps = ((current.steps as MissionRecord['steps']) || []).map((s) =>
+      s.status === 'awaiting_approval'
+        ? { ...s, status: decision === 'approve' ? 'completed' : 'blocked' }
+        : s,
+    );
+
+    const { data, error } = await admin
+      .from('missions')
+      .update({ status: nextStatus, steps, updated_at: new Date().toISOString() })
+      .eq('id', missionId)
+      .eq('organization_id', orgId)
+      .select('*')
+      .single();
+    if (error || !data) throw new Error(error?.message || 'Erreur validation mission');
+
+    await this.recordAudit(orgId, {
+      actorType: 'human',
+      actorId: userId,
+      action: `mission.${decision}`,
+      targetType: 'mission',
+      targetId: missionId,
+      riskClass: current.risk_class,
+      decision: decision === 'approve' ? 'approved' : 'blocked',
+      metadata: { title: current.title },
+    });
+
+    return this.mapMission(data);
+  }
+
+  async registerAsset(userId: string, asset: Omit<StorageAsset, 'id' | 'createdAt' | 'signedUrl'>) {
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      const record: StorageAsset = {
+        ...asset,
+        id: crypto.randomUUID(),
+        createdAt: new Date().toISOString(),
+      };
+      previewStore.assets.unshift(record);
+      await this.recordAudit(asset.organizationId, {
+        actorType: 'human',
+        actorId: userId,
+        action: 'asset.uploaded_r2',
+        targetType: 'storage_asset',
+        targetId: record.id,
+        riskClass: 'A',
+        decision: 'allowed',
+        metadata: { filename: record.filename, bucket: record.r2Bucket, key: record.r2ObjectKey },
+      });
+      return record;
+    }
+
+    const { data, error } = await admin
+      .from('storage_assets')
+      .insert({
+        organization_id: asset.organizationId,
+        owner_user_id: userId,
+        agent_id: asset.agentId || null,
+        mission_id: asset.missionId || null,
+        category: asset.category,
+        filename: asset.filename,
+        mime_type: asset.mimeType,
+        size_bytes: asset.sizeBytes,
+        r2_bucket: asset.r2Bucket,
+        r2_object_key: asset.r2ObjectKey,
+        sha256_checksum: asset.sha256Checksum,
+        visibility: asset.visibility,
+      })
+      .select('*')
+      .single();
+    if (error || !data) throw new Error(error?.message || 'Erreur lors de l’enregistrement du fichier sécurisé');
+
+    await this.recordAudit(asset.organizationId, {
+      actorType: 'human',
+      actorId: userId,
+      action: 'asset.uploaded_r2',
+      targetType: 'storage_asset',
+      targetId: data.id,
+      riskClass: 'A',
+      decision: 'allowed',
+      metadata: { filename: asset.filename, bucket: asset.r2Bucket },
+    });
+    return this.mapAsset(data);
+  }
+
+  async findAsset(orgId: string, assetId: string): Promise<StorageAsset | null> {
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      return previewStore.assets.find((a) => a.id === assetId && a.organizationId === orgId) || null;
+    }
+    const { data } = await admin
+      .from('storage_assets')
+      .select('*')
+      .eq('id', assetId)
+      .eq('organization_id', orgId)
+      .maybeSingle();
+    return data ? this.mapAsset(data) : null;
+  }
+
+  async deleteAssetRecord(userId: string, orgId: string, assetId: string) {
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      previewStore.assets = previewStore.assets.filter(
+        (a) => !(a.id === assetId && a.organizationId === orgId),
+      );
+      return;
+    }
+    await admin.from('storage_assets').delete().eq('id', assetId).eq('organization_id', orgId);
+    await this.recordAudit(orgId, {
+      actorType: 'human',
+      actorId: userId,
+      action: 'asset.deleted_r2',
+      targetType: 'storage_asset',
+      targetId: assetId,
+      riskClass: 'D',
+      decision: 'approved',
+      metadata: {},
+    });
+  }
+
+  async meterCredits(
+    orgId: string,
+    resourceType: CreditLedgerEntry['resourceType'],
+    deltaCredits: number,
+    description: string,
+    idempotencyKey: string,
+  ) {
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      if (previewStore.ledger.some((l) => l.idempotencyKey === idempotencyKey)) return;
+      previewStore.ledger.unshift({
+        id: crypto.randomUUID(),
+        organizationId: orgId,
+        resourceType,
+        deltaCredits,
+        byomExternal: false,
+        description,
+        idempotencyKey,
+        createdAt: new Date().toISOString(),
+      });
+      const wallet = previewStore.wallets[orgId] || {
+        organizationId: orgId,
+        purchasedCredits: 100,
+        monthlyIncludedCredits: 50,
+        updatedAt: new Date().toISOString(),
+      };
+      const spend = deltaCredits < 0 ? Math.abs(deltaCredits) : 0;
+      const creditAdd = deltaCredits > 0 ? deltaCredits : 0;
+      if (creditAdd > 0) {
+        wallet.purchasedCredits = Number((wallet.purchasedCredits + creditAdd).toFixed(4));
+      } else if (spend > 0) {
+        if (wallet.monthlyIncludedCredits >= spend) {
+          wallet.monthlyIncludedCredits = Number((wallet.monthlyIncludedCredits - spend).toFixed(4));
+        } else {
+          const rem = spend - wallet.monthlyIncludedCredits;
+          wallet.monthlyIncludedCredits = 0;
+          wallet.purchasedCredits = Math.max(0, Number((wallet.purchasedCredits - rem).toFixed(4)));
+        }
+      }
+      wallet.updatedAt = new Date().toISOString();
+      previewStore.wallets[orgId] = wallet;
+      return;
+    }
+
+    const { error } = await admin.from('credit_ledger').insert({
+      organization_id: orgId,
+      resource_type: resourceType,
+      delta_credits: deltaCredits,
+      byom_external: false,
+      description,
+      idempotency_key: idempotencyKey,
+    });
+    if (error) return;
+
+    const { data: wallet } = await admin
+      .from('credit_wallets')
+      .select('*')
+      .eq('organization_id', orgId)
+      .maybeSingle();
+
+    if (wallet && deltaCredits > 0) {
+      const updatedPurchased = Number(
+        (Number(wallet.purchased_credits) + deltaCredits).toFixed(4),
+      );
+      await admin
+        .from('credit_wallets')
+        .update({
+          purchased_credits: updatedPurchased,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('organization_id', orgId);
+    } else if (wallet && deltaCredits < 0) {
+      const spend = Math.abs(deltaCredits);
+      let monthly = Number(wallet.monthly_included_credits);
+      let purchased = Number(wallet.purchased_credits);
+      if (monthly >= spend) {
+        monthly = Number((monthly - spend).toFixed(4));
+      } else {
+        const rem = spend - monthly;
+        monthly = 0;
+        purchased = Math.max(0, Number((purchased - rem).toFixed(4)));
+      }
+      await admin
+        .from('credit_wallets')
+        .update({
+          monthly_included_credits: monthly,
+          purchased_credits: purchased,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('organization_id', orgId);
+    }
+  }
+
+  async recordAudit(
+    orgId: string,
+    entry: Omit<AuditLogRecord, 'id' | 'organizationId' | 'createdAt'>,
+  ) {
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      previewStore.auditLogs.unshift({
+        ...entry,
+        id: crypto.randomUUID(),
+        organizationId: orgId,
+        createdAt: new Date().toISOString(),
+      });
+      return;
+    }
+
+    await admin.from('audit_logs').insert({
+      organization_id: orgId,
+      actor_type: entry.actorType,
+      actor_id: entry.actorId,
+      action: entry.action,
+      target_type: entry.targetType,
+      target_id: entry.targetId || null,
+      risk_class: entry.riskClass,
+      decision: entry.decision,
+      metadata: entry.metadata,
+    });
+  }
+
+  private mapOrg(r: Record<string, any>): Organization {
+    return {
+      id: r.id,
+      ownerUserId: r.owner_user_id,
+      name: r.name,
+      slug: r.slug,
+      sector: r.sector,
+      country: r.country,
+      defaultLanguage: r.default_language,
+      timezone: r.timezone,
+      currency: r.currency,
+      planTier: r.plan_tier,
+      createdAt: r.created_at,
+    };
+  }
+
+  private mapProfession(r: Record<string, any>): ProfessionDefinition {
+    return {
+      id: r.id,
+      organizationId: r.organization_id,
+      title: r.title,
+      slug: r.slug,
+      domain: r.domain,
+      category: r.category,
+      description: r.description,
+      isRegulated: Boolean(r.is_regulated),
+      guardrailPolicy: r.guardrail_policy,
+      responsibilities: r.responsibilities || [],
+      tasks: r.tasks || [],
+      skillsRequired: r.skills_required || [],
+      toolsRequired: r.tools_required || [],
+      softwareRequired: r.software_required || [],
+      defaultPermissions: r.default_permissions || [],
+      expectedDeliverables: r.expected_deliverables || [],
+      workMethods: r.work_methods || [],
+      version: r.version || 1,
+      visibility: r.visibility,
+      createdAt: r.created_at,
+    };
+  }
+
+  private mapSkill(r: Record<string, any>): SkillDefinition {
+    return {
+      id: r.id,
+      organizationId: r.organization_id,
+      name: r.name,
+      category: r.category,
+      description: r.description,
+      riskClass: r.risk_class,
+      triggerConditions: r.trigger_conditions || [],
+      inputsSchema: r.inputs_schema || [],
+      outputsSchema: r.outputs_schema || [],
+      executionSteps: r.execution_steps || [],
+      failureModes: r.failure_modes || [],
+      version: r.version || 1,
+      isShared: Boolean(r.is_shared),
+      createdAt: r.created_at,
+    };
+  }
+
+  private mapAgent(r: Record<string, any>): AgentRecord {
+    return {
+      id: r.id,
+      organizationId: r.organization_id,
+      professionId: r.profession_id,
+      name: r.name,
+      roleTitle: r.role_title,
+      department: r.department,
+      missionSummary: r.mission_summary,
+      autonomyLevel: r.autonomy_level,
+      riskCeiling: r.risk_ceiling,
+      preferredModelTier: r.preferred_model_tier,
+      status: r.status,
+      avatarConfig: r.avatar_config || { style: 'monogram', accentColor: '#0284C7' },
+      agentOsMemory: r.agent_os_memory || { facts: [], procedures: [], preferences: [] },
+      version: r.version || 1,
+      createdAt: r.created_at,
+    };
+  }
+
+  private mapSchedule(r: Record<string, any>): AgentSchedule {
+    return {
+      id: r.id,
+      organizationId: r.organization_id,
+      agentId: r.agent_id,
+      timezone: r.timezone,
+      workDays: r.work_days || [],
+      startTime: r.start_time,
+      endTime: r.end_time,
+      breakWindows: r.break_windows || [],
+      availabilityMode: r.availability_mode,
+      machineExecBudgetMin: r.machine_exec_budget_min,
+      exceptions: r.exceptions || [],
+      priority: r.priority,
+      updatedAt: r.updated_at,
+    };
+  }
+
+  private mapPermission(r: Record<string, any>): PermissionPolicy {
+    return {
+      id: r.id,
+      organizationId: r.organization_id,
+      agentId: r.agent_id,
+      naturalLanguageRule: r.natural_language_rule,
+      compiledSummary: r.compiled_summary,
+      accessLevels: r.access_levels || [],
+      scopeType: r.scope_type,
+      scopeTarget: r.scope_target,
+      riskClass: r.risk_class,
+      requiresExplicitApproval: Boolean(r.requires_explicit_approval),
+      expiresAt: r.expires_at,
+      revokedAt: r.revoked_at,
+      createdAt: r.created_at,
+    };
+  }
+
+  private mapMission(r: Record<string, any>): MissionRecord {
+    return {
+      id: r.id,
+      organizationId: r.organization_id,
+      agentId: r.agent_id,
+      title: r.title,
+      objective: r.objective,
+      triggerType: r.trigger_type,
+      status: r.status,
+      riskClass: r.risk_class,
+      deduplicationKey: r.deduplication_key,
+      steps: r.steps || [],
+      resultSummary: r.result_summary,
+      deliverableAssetIds: r.deliverable_asset_ids || [],
+      modelUsed: r.model_used,
+      creditsSpent: Number(r.credits_spent || 0),
+      createdAt: r.created_at,
+    };
+  }
+
+  private mapAsset(r: Record<string, any>): StorageAsset {
+    return {
+      id: r.id,
+      organizationId: r.organization_id,
+      agentId: r.agent_id,
+      missionId: r.mission_id,
+      category: r.category,
+      filename: r.filename,
+      mimeType: r.mime_type,
+      sizeBytes: Number(r.size_bytes),
+      r2Bucket: r.r2_bucket,
+      r2ObjectKey: r.r2_object_key,
+      sha256Checksum: r.sha256_checksum,
+      visibility: r.visibility,
+      createdAt: r.created_at,
+    };
+  }
+
+  private mapAudit(r: Record<string, any>): AuditLogRecord {
+    return {
+      id: r.id,
+      organizationId: r.organization_id,
+      actorType: r.actor_type,
+      actorId: r.actor_id,
+      action: r.action,
+      targetType: r.target_type,
+      targetId: r.target_id,
+      riskClass: r.risk_class,
+      decision: r.decision,
+      metadata: r.metadata || {},
+      createdAt: r.created_at,
+    };
+  }
+}
+
+export const repository = new WorkforceRepository();

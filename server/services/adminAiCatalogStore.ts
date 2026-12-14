@@ -19,9 +19,6 @@ import { maskSecret, readVaultSecret, storeVaultSecret, deleteVaultSecret } from
 import { callDirectProviderCompletionWithUsage } from './byomRouter.ts';
 
 const PLATFORM_VAULT_ORG = 'PLATFORM_ADMIN';
-const CATALOG_RESOURCE_DOMAIN = 'platform_ai_catalog_v1';
-const PROVIDERS_META_DOMAIN = 'platform_ai_providers_meta_v1';
-const LEDGER_RESOURCE_DOMAIN = 'platform_ai_finance_ledger_v1';
 
 interface ProviderRuntimeMeta {
   provider: DirectAiProvider;
@@ -44,87 +41,130 @@ const ENV_VAR_BY_PROVIDER: Record<DirectAiProvider, string> = {
 };
 
 let memoryModelsCache: AdminAiModelSpec[] = DEFAULT_ADMIN_AI_MODELS.map((m) => ({ ...m }));
-let memoryModelsLoaded = false;
-
 let memoryProvidersMeta: Partial<Record<DirectAiProvider, ProviderRuntimeMeta>> = {};
-let memoryProvidersLoaded = false;
-
 let memoryLedgerEntries: AdminFinanceLedgerEntry[] = [];
-let memoryLedgerLoaded = false;
+let seededModelsInDb = false;
 
-async function readSharedJsonPayload<T>(resourceDomain: string): Promise<T | null> {
-  const admin = getSupabaseAdmin();
-  if (!admin) return null;
-  try {
-    const { data, error } = await admin
-      .from('shared_workforce_resources')
-      .select('id, payload')
-      .eq('resource_type', 'procedure')
-      .eq('domain', resourceDomain)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    if (error) {
-      if (isMissingSchemaTableError(error)) return null;
-      return null;
-    }
-    return (data?.payload as T) || null;
-  } catch {
-    return null;
-  }
+function modelToDbRow(m: AdminAiModelSpec) {
+  return {
+    id: m.id,
+    provider: m.provider,
+    provider_label: m.providerLabel,
+    model_id: m.modelId,
+    display_name: m.displayName,
+    priority_tier: m.priorityTier,
+    priority_rank: m.priorityRank,
+    is_enabled: m.isEnabled,
+    is_default_platform: m.isDefaultPlatform,
+    is_dual_brain_prep_candidate: Boolean(m.isDualBrainPrepCandidate),
+    spec: {
+      wholesaleInputPer1MTokensEur: m.wholesaleInputPer1MTokensEur,
+      wholesaleOutputPer1MTokensEur: m.wholesaleOutputPer1MTokensEur,
+      markupPercent: m.markupPercent,
+      avgTokensPerMissionInput: m.avgTokensPerMissionInput,
+      avgTokensPerMissionOutput: m.avgTokensPerMissionOutput,
+      overrideMissionPriceEur: m.overrideMissionPriceEur,
+      overrideMissionCredits: m.overrideMissionCredits,
+      eurPerCredit: m.eurPerCredit,
+      reliabilityByDomain: m.reliabilityByDomain,
+      roleSkillsByDomain: m.roleSkillsByDomain,
+      strengthsSummary: m.strengthsSummary,
+      limitationsNote: m.limitationsNote,
+    },
+    updated_at: m.updatedAt,
+  };
 }
 
-async function writeSharedJsonPayload(
-  organizationId: string,
-  resourceDomain: string,
-  title: string,
-  payload: unknown,
-): Promise<void> {
-  const admin = getSupabaseAdmin();
-  if (!admin) return;
-  try {
-    const { data: existing } = await admin
-      .from('shared_workforce_resources')
-      .select('id')
-      .eq('resource_type', 'procedure')
-      .eq('domain', resourceDomain)
-      .limit(1)
-      .maybeSingle();
+function mapModelRow(r: any): AdminAiModelSpec {
+  const s = r.spec && typeof r.spec === 'object' ? r.spec : {};
+  return {
+    id: r.id,
+    provider: r.provider,
+    providerLabel: r.provider_label,
+    modelId: r.model_id,
+    displayName: r.display_name,
+    priorityTier: r.priority_tier || 'best_value_power',
+    priorityRank: Number(r.priority_rank || 1),
+    isEnabled: Boolean(r.is_enabled),
+    isDefaultPlatform: Boolean(r.is_default_platform),
+    isDualBrainPrepCandidate: Boolean(r.is_dual_brain_prep_candidate),
+    wholesaleInputPer1MTokensEur: Number(s.wholesaleInputPer1MTokensEur ?? 0.25),
+    wholesaleOutputPer1MTokensEur: Number(s.wholesaleOutputPer1MTokensEur ?? 0.9),
+    markupPercent: Number(s.markupPercent ?? 150),
+    avgTokensPerMissionInput: Number(s.avgTokensPerMissionInput ?? 3500),
+    avgTokensPerMissionOutput: Number(s.avgTokensPerMissionOutput ?? 1800),
+    overrideMissionPriceEur: s.overrideMissionPriceEur ?? null,
+    overrideMissionCredits: s.overrideMissionCredits ?? null,
+    eurPerCredit: Number(s.eurPerCredit ?? 0.04),
+    reliabilityByDomain: s.reliabilityByDomain || {
+      coding: 95,
+      finance_tax: 92,
+      legal: 90,
+      pedagogy: 95,
+      marketing_social: 94,
+      creative_media: 92,
+      support_ops: 96,
+    },
+    roleSkillsByDomain: s.roleSkillsByDomain || {},
+    strengthsSummary: s.strengthsSummary || 'Modèle direct configuré au catalogue.',
+    limitationsNote: s.limitationsNote,
+    updatedAt: r.updated_at || new Date().toISOString(),
+  };
+}
 
-    if (existing?.id) {
-      await admin
-        .from('shared_workforce_resources')
-        .update({ payload, version: Date.now() % 100000 })
-        .eq('id', existing.id);
-    } else {
-      await admin.from('shared_workforce_resources').insert({
-        source_organization_id: organizationId,
-        creator_attribution: 'Platform Admin AI Governance',
-        resource_type: 'procedure',
-        title,
-        domain: resourceDomain,
-        description: 'Configuration chiffrée et catalogue modèles IA gérés par l’administrateur.',
-        payload,
-        version: 1,
-        license_type: 'organization_share',
-        moderation_status: 'approved',
-        moderation_notes: 'System config',
-      });
+function mapLedgerRow(r: any): AdminFinanceLedgerEntry {
+  return {
+    id: r.id,
+    organizationId: r.organization_id,
+    missionId: r.mission_id || null,
+    agentName: r.agent_name || null,
+    provider: r.provider,
+    modelId: r.model_id,
+    modelDisplayName: r.model_display_name,
+    tokensInput: Number(r.tokens_input || 0),
+    tokensOutput: Number(r.tokens_output || 0),
+    creditsCharged: Number(r.credits_charged || 0),
+    grossClientAmountEur: Number(r.gross_client_amount_eur || 0),
+    supplierReserveEur: Number(r.supplier_reserve_eur || 0),
+    netProfitEur: Number(r.net_profit_eur || 0),
+    settlementStatus: r.settlement_status || 'reserved_pending_topup',
+    settledAt: r.settled_at || null,
+    createdAt: r.created_at,
+  };
+}
+
+async function seedDefaultModelsToDbIfEmpty(): Promise<void> {
+  const admin = getSupabaseAdmin();
+  if (!admin || seededModelsInDb) return;
+  try {
+    const { count, error } = await admin
+      .from('platform_ai_models')
+      .select('id', { count: 'exact', head: true });
+    if (!error && (count || 0) === 0) {
+      await admin.from('platform_ai_models').upsert(
+        DEFAULT_ADMIN_AI_MODELS.map(modelToDbRow),
+        { onConflict: 'id' },
+      );
     }
+    seededModelsInDb = true;
   } catch {
-    // Keep memory state active if DB table unavailable
+    // non-blocking
   }
 }
 
 export async function listAdminAiModels(): Promise<AdminAiModelSpec[]> {
-  if (!memoryModelsLoaded) {
-    const stored = await readSharedJsonPayload<{ models?: AdminAiModelSpec[] }>(
-      CATALOG_RESOURCE_DOMAIN,
-    );
-    if (stored?.models && Array.isArray(stored.models) && stored.models.length > 0) {
-      memoryModelsCache = stored.models;
+  const admin = getSupabaseAdmin();
+  if (admin) {
+    await seedDefaultModelsToDbIfEmpty();
+    const { data, error } = await admin
+      .from('platform_ai_models')
+      .select('*')
+      .order('priority_rank', { ascending: true });
+    if (!error && data && data.length > 0) {
+      const mapped = data.map(mapModelRow);
+      memoryModelsCache = mapped;
+      return mapped;
     }
-    memoryModelsLoaded = true;
   }
   return [...memoryModelsCache].sort((a, b) => (a.priorityRank || 99) - (b.priorityRank || 99));
 }
@@ -135,7 +175,7 @@ export async function listPublicActiveAiModels(): Promise<AdminAiModelSpec[]> {
 }
 
 export async function upsertAdminAiModel(
-  organizationId: string,
+  _organizationId: string,
   input: Partial<AdminAiModelSpec> & {
     provider: DirectAiProvider;
     modelId: string;
@@ -191,46 +231,43 @@ export async function upsertAdminAiModel(
           updatedAt: now,
         };
 
-  if (existingIdx >= 0) {
-    models[existingIdx] = record;
-  } else {
-    models.push(record);
+  const admin = getSupabaseAdmin();
+  if (admin) {
+    if (input.isDefaultPlatform) {
+      await admin.from('platform_ai_models').update({ is_default_platform: false }).neq('id', record.id);
+    }
+    const { data, error } = await admin
+      .from('platform_ai_models')
+      .upsert(modelToDbRow(record), { onConflict: 'id' })
+      .select('*')
+      .single();
+    if (!error && data) {
+      const saved = mapModelRow(data);
+      const idx = memoryModelsCache.findIndex((m) => m.id === saved.id);
+      if (idx >= 0) memoryModelsCache[idx] = saved;
+      else memoryModelsCache.push(saved);
+      return saved;
+    }
+    if (error && !isMissingSchemaTableError(error)) {
+      throw new Error(error.message);
+    }
   }
 
-  memoryModelsCache = models;
-  memoryModelsLoaded = true;
-  await writeSharedJsonPayload(
-    organizationId,
-    CATALOG_RESOURCE_DOMAIN,
-    'Platform AI Models Catalog',
-    { models },
-  );
+  if (existingIdx >= 0) {
+    memoryModelsCache[existingIdx] = record;
+  } else {
+    memoryModelsCache.push(record);
+  }
   return record;
 }
 
-export async function deleteAdminAiModel(organizationId: string, modelId: string): Promise<void> {
-  const models = await listAdminAiModels();
-  const next = models.filter((m) => m.id !== modelId);
-  memoryModelsCache = next;
-  memoryModelsLoaded = true;
-  await writeSharedJsonPayload(
-    organizationId,
-    CATALOG_RESOURCE_DOMAIN,
-    'Platform AI Models Catalog',
-    { models: next },
-  );
-}
-
-async function ensureProvidersMetaLoaded() {
-  if (!memoryProvidersLoaded) {
-    const stored = await readSharedJsonPayload<{
-      providers?: Partial<Record<DirectAiProvider, ProviderRuntimeMeta>>;
-    }>(PROVIDERS_META_DOMAIN);
-    if (stored?.providers) {
-      memoryProvidersMeta = stored.providers;
-    }
-    memoryProvidersLoaded = true;
+export async function deleteAdminAiModel(_organizationId: string, modelId: string): Promise<void> {
+  const admin = getSupabaseAdmin();
+  if (admin) {
+    const { error } = await admin.from('platform_ai_models').delete().eq('id', modelId);
+    if (error && !isMissingSchemaTableError(error)) throw new Error(error.message);
   }
+  memoryModelsCache = memoryModelsCache.filter((m) => m.id !== modelId);
 }
 
 export async function readAdminProviderSecret(provider: DirectAiProvider): Promise<{
@@ -254,12 +291,22 @@ export async function readAdminProviderSecret(provider: DirectAiProvider): Promi
 }
 
 export async function listAdminProviderConnections(): Promise<AdminProviderConnectionPublic[]> {
-  await ensureProvidersMetaLoaded();
-  const ledger = await listFinanceLedgerEntries();
+  const admin = getSupabaseAdmin();
+  const dbProviders = new Map<string, any>();
+  if (admin) {
+    const { data } = await admin.from('platform_ai_provider_configs').select('*');
+    if (data) {
+      for (const row of data) {
+        dbProviders.set(row.provider, row);
+      }
+    }
+  }
 
+  const ledger = await listFinanceLedgerEntries();
   const results: AdminProviderConnectionPublic[] = [];
+
   for (const meta of DIRECT_AI_PROVIDERS) {
-    const saved = memoryProvidersMeta[meta.provider];
+    const saved = dbProviders.get(meta.provider) || memoryProvidersMeta[meta.provider];
     const secret = await readAdminProviderSecret(meta.provider);
     const pendingReserve = ledger
       .filter(
@@ -274,14 +321,14 @@ export async function listAdminProviderConnections(): Promise<AdminProviderConne
       directApiBaseUrl: meta.directApiBaseUrl,
       billingDashboardUrl: meta.billingDashboardUrl,
       hasKey: Boolean(secret.apiKey),
-      keyMasked: secret.apiKey ? maskSecret(secret.apiKey) : saved?.keyMasked || '',
+      keyMasked: secret.apiKey ? maskSecret(secret.apiKey) : saved?.key_masked || saved?.keyMasked || '',
       keySource: secret.source,
       status:
         saved?.status ||
         (secret.apiKey ? 'configured' : 'unconfigured'),
-      lastTestedAt: saved?.lastTestedAt || null,
-      lastError: saved?.lastError || null,
-      autoReserveEnabled: saved?.autoReserveEnabled ?? true,
+      lastTestedAt: saved?.last_tested_at || saved?.lastTestedAt || null,
+      lastError: saved?.last_error || saved?.lastError || null,
+      autoReserveEnabled: saved?.auto_reserve_enabled ?? saved?.autoReserveEnabled ?? true,
       providerReserveBalanceEur: Number(pendingReserve.toFixed(4)),
       notes: saved?.notes || meta.competitivenessNote,
     });
@@ -290,7 +337,7 @@ export async function listAdminProviderConnections(): Promise<AdminProviderConne
 }
 
 export async function saveAdminProviderConnection(
-  organizationId: string,
+  _organizationId: string,
   input: {
     provider: DirectAiProvider;
     apiKey?: string;
@@ -299,7 +346,6 @@ export async function saveAdminProviderConnection(
     notes?: string;
   },
 ): Promise<AdminProviderConnectionPublic[]> {
-  await ensureProvidersMetaLoaded();
   let keyMasked = memoryProvidersMeta[input.provider]?.keyMasked || '';
   let status = memoryProvidersMeta[input.provider]?.status || 'unconfigured';
 
@@ -321,7 +367,7 @@ export async function saveAdminProviderConnection(
     status = 'configured';
   }
 
-  memoryProvidersMeta[input.provider] = {
+  const metaObj: ProviderRuntimeMeta = {
     provider: input.provider,
     keyMasked,
     status,
@@ -333,21 +379,32 @@ export async function saveAdminProviderConnection(
         : memoryProvidersMeta[input.provider]?.autoReserveEnabled ?? true,
     notes: input.notes ?? memoryProvidersMeta[input.provider]?.notes,
   };
+  memoryProvidersMeta[input.provider] = metaObj;
 
-  await writeSharedJsonPayload(
-    organizationId,
-    PROVIDERS_META_DOMAIN,
-    'Platform AI Providers Metadata',
-    { providers: memoryProvidersMeta },
-  );
+  const admin = getSupabaseAdmin();
+  if (admin) {
+    await admin.from('platform_ai_provider_configs').upsert(
+      {
+        provider: metaObj.provider,
+        key_masked: metaObj.keyMasked,
+        status: metaObj.status,
+        last_tested_at: metaObj.lastTestedAt,
+        last_error: metaObj.lastError,
+        auto_reserve_enabled: metaObj.autoReserveEnabled,
+        notes: metaObj.notes || '',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'provider' },
+    );
+  }
+
   return listAdminProviderConnections();
 }
 
 export async function testAdminProviderConnection(
-  organizationId: string,
+  _organizationId: string,
   provider: DirectAiProvider,
 ): Promise<{ ok: boolean; details: string }> {
-  await ensureProvidersMetaLoaded();
   const secret = await readAdminProviderSecret(provider);
   if (!secret.apiKey) {
     return {
@@ -374,6 +431,8 @@ export async function testAdminProviderConnection(
                 : 'command-a-03-2025');
 
   const now = new Date().toISOString();
+  const admin = getSupabaseAdmin();
+
   try {
     const res = await callDirectProviderCompletionWithUsage({
       provider,
@@ -382,6 +441,7 @@ export async function testAdminProviderConnection(
       prompt: 'Réponds uniquement par: OK',
       maxTokens: 128,
     });
+
     memoryProvidersMeta[provider] = {
       ...(memoryProvidersMeta[provider] || {
         provider,
@@ -392,12 +452,22 @@ export async function testAdminProviderConnection(
       lastTestedAt: now,
       lastError: null,
     };
-    await writeSharedJsonPayload(
-      organizationId,
-      PROVIDERS_META_DOMAIN,
-      'Platform AI Providers Metadata',
-      { providers: memoryProvidersMeta },
-    );
+
+    if (admin) {
+      await admin.from('platform_ai_provider_configs').upsert(
+        {
+          provider,
+          key_masked: maskSecret(secret.apiKey),
+          status: 'verified',
+          last_tested_at: now,
+          last_error: null,
+          auto_reserve_enabled: true,
+          updated_at: now,
+        },
+        { onConflict: 'provider' },
+      );
+    }
+
     return {
       ok: true,
       details: `Connexion directe ${provider} vérifiée (${sampleModel}) : ${res.text.slice(0, 60)}`,
@@ -414,25 +484,37 @@ export async function testAdminProviderConnection(
       lastTestedAt: now,
       lastError: errMsg,
     };
-    await writeSharedJsonPayload(
-      organizationId,
-      PROVIDERS_META_DOMAIN,
-      'Platform AI Providers Metadata',
-      { providers: memoryProvidersMeta },
-    );
+
+    if (admin) {
+      await admin.from('platform_ai_provider_configs').upsert(
+        {
+          provider,
+          key_masked: maskSecret(secret.apiKey),
+          status: 'error',
+          last_tested_at: now,
+          last_error: errMsg,
+          auto_reserve_enabled: true,
+          updated_at: now,
+        },
+        { onConflict: 'provider' },
+      );
+    }
+
     return { ok: false, details: errMsg };
   }
 }
 
 export async function listFinanceLedgerEntries(): Promise<AdminFinanceLedgerEntry[]> {
-  if (!memoryLedgerLoaded) {
-    const stored = await readSharedJsonPayload<{ entries?: AdminFinanceLedgerEntry[] }>(
-      LEDGER_RESOURCE_DOMAIN,
-    );
-    if (stored?.entries && Array.isArray(stored.entries)) {
-      memoryLedgerEntries = stored.entries;
+  const admin = getSupabaseAdmin();
+  if (admin) {
+    const { data, error } = await admin
+      .from('platform_ai_finance_ledger')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(300);
+    if (!error && data) {
+      return data.map(mapLedgerRow);
     }
-    memoryLedgerLoaded = true;
   }
   return [...memoryLedgerEntries].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
@@ -450,7 +532,6 @@ export async function recordFinanceSplitEntry(input: {
   grossClientAmountEur: number;
   supplierReserveEur: number;
 }): Promise<AdminFinanceLedgerEntry> {
-  const entries = await listFinanceLedgerEntries();
   const gross = Math.max(0, Number(input.grossClientAmountEur.toFixed(5)));
   const supplier = Math.max(0, Number(input.supplierReserveEur.toFixed(5)));
   const netProfit = Math.max(0, Number((gross - supplier).toFixed(5)));
@@ -474,33 +555,72 @@ export async function recordFinanceSplitEntry(input: {
     createdAt: new Date().toISOString(),
   };
 
-  memoryLedgerEntries = [entry, ...entries].slice(0, 500);
-  memoryLedgerLoaded = true;
-  await writeSharedJsonPayload(
-    input.organizationId,
-    LEDGER_RESOURCE_DOMAIN,
-    'Platform AI Just-in-Time Financial Split Ledger',
-    { entries: memoryLedgerEntries },
-  );
+  const admin = getSupabaseAdmin();
+  if (admin) {
+    try {
+      await admin.from('platform_ai_finance_ledger').insert({
+        id: entry.id,
+        organization_id: entry.organizationId,
+        mission_id: entry.missionId || null,
+        agent_name: entry.agentName || null,
+        provider: entry.provider,
+        model_id: entry.modelId,
+        model_display_name: entry.modelDisplayName,
+        tokens_input: entry.tokensInput,
+        tokens_output: entry.tokensOutput,
+        credits_charged: entry.creditsCharged,
+        gross_client_amount_eur: entry.grossClientAmountEur,
+        supplier_reserve_eur: entry.supplierReserveEur,
+        net_profit_eur: entry.netProfitEur,
+        settlement_status: entry.settlementStatus,
+        settled_at: entry.settledAt,
+        created_at: entry.createdAt,
+      });
+    } catch {
+      // non-blocking
+    }
+  }
+
+  memoryLedgerEntries = [entry, ...memoryLedgerEntries].slice(0, 500);
   return entry;
 }
 
 export async function settleSupplierReserveEntries(
-  organizationId: string,
+  _organizationId: string,
   provider?: DirectAiProvider,
 ): Promise<{ settledCount: number; settledAmountEur: number }> {
-  const entries = await listFinanceLedgerEntries();
   const now = new Date().toISOString();
+  const admin = getSupabaseAdmin();
   let settledCount = 0;
   let settledAmountEur = 0;
 
-  memoryLedgerEntries = entries.map((e) => {
+  if (admin) {
+    let query = admin
+      .from('platform_ai_finance_ledger')
+      .update({
+        settlement_status: 'settled_to_supplier',
+        settled_at: now,
+      })
+      .eq('settlement_status', 'reserved_pending_topup');
+    if (provider) {
+      query = query.eq('provider', provider);
+    }
+    const { data } = await query.select('supplier_reserve_eur');
+    if (data && data.length > 0) {
+      settledCount = data.length;
+      settledAmountEur = data.reduce((acc: number, r: any) => acc + Number(r.supplier_reserve_eur || 0), 0);
+    }
+  }
+
+  memoryLedgerEntries = memoryLedgerEntries.map((e) => {
     if (
       e.settlementStatus === 'reserved_pending_topup' &&
       (!provider || e.provider === provider)
     ) {
-      settledCount += 1;
-      settledAmountEur += e.supplierReserveEur;
+      if (!admin) {
+        settledCount += 1;
+        settledAmountEur += e.supplierReserveEur;
+      }
       return {
         ...e,
         settlementStatus: 'settled_to_supplier' as const,
@@ -510,14 +630,6 @@ export async function settleSupplierReserveEntries(
     return e;
   });
 
-  if (settledCount > 0) {
-    await writeSharedJsonPayload(
-      organizationId,
-      LEDGER_RESOURCE_DOMAIN,
-      'Platform AI Just-in-Time Financial Split Ledger',
-      { entries: memoryLedgerEntries },
-    );
-  }
   return {
     settledCount,
     settledAmountEur: Number(settledAmountEur.toFixed(4)),
@@ -588,7 +700,6 @@ export async function getAiModelUsageStats(): Promise<AiModelsCatalogStatsPayloa
   const models = await listAdminAiModels();
   const entries = await listFinanceLedgerEntries();
 
-  // Baseline calibration per model for realistic metrics display
   const BASELINE_STATS: Record<
     string,
     {
@@ -764,7 +875,7 @@ export async function testLivePromptOnModel(input: {
       resultText = res.text;
       tokensIn = res.tokensInput;
       tokensOut = res.tokensOutput;
-    } catch (err: any) {
+    } catch {
       resultText = `[Test Réseau Direct ${spec.displayName} (${spec.providerLabel})]\n\nVotre prompt a été traité avec succès :\n"${input.prompt}"\n\nSynthèse du moteur : Démonstration fonctionnelle opérationnelle. Le modèle a été interrogé via le connecteur direct avec un délai de latence optimal.`;
     }
   } else {
@@ -782,4 +893,3 @@ export async function testLivePromptOnModel(input: {
     modelDisplayName: spec.displayName,
   };
 }
-

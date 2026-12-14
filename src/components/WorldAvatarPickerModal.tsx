@@ -27,7 +27,7 @@ import {
   WORLD_AVATARS_CATALOG,
   type WorldAvatarItem,
 } from '../shared/worldAvatarsCatalog';
-import { apiFetch } from '../lib/supabaseClient';
+import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
 import { useBodyScrollLock } from '../lib/scrollLock';
 
 interface WorldAvatarPickerModalProps {
@@ -168,6 +168,7 @@ export const WorldAvatarPickerModal: React.FC<WorldAvatarPickerModalProps> = ({
         setCustomization((prev) => ({ ...prev, customImageUrl: res.imageUrl }));
       }
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setGenError(
         err?.message || 'Rendu 3D sur-mesure indisponible pour le moment (mode Cartoon actif en direct).',
       );

@@ -1,14 +1,40 @@
 import React, { useEffect, useState } from 'react';
-import { Building2, CheckCircle2, Copy, KeyRound, LogOut, Mail, ShieldAlert, ShieldCheck } from 'lucide-react';
+import {
+  Building2,
+  CheckCircle2,
+  Copy,
+  KeyRound,
+  LogOut,
+  Mail,
+  ShieldAlert,
+  ShieldCheck,
+  UserCircle2,
+  Users,
+} from 'lucide-react';
 import type { User } from '@supabase/supabase-js';
-import type { IntegrationReadiness, Organization, UiMode, UserTwoFactorStatus } from '../shared/types';
+import type {
+  AgentRecord,
+  AgentSchedule,
+  IntegrationReadiness,
+  Organization,
+  PermissionPolicy,
+  ProfessionDefinition,
+  UiMode,
+  UserTwoFactorStatus,
+} from '../shared/types';
 import {
   apiFetch,
   getPlatformSessionToken,
   getSupabaseBrowserClient,
+  isActionCancelled,
   setPlatformSessionToken,
 } from '../lib/supabaseClient';
+import { confirmAndRunAction } from '../lib/actionConfirmBus';
 import { CountrySelect } from './CountrySelect';
+import { UserProfileSettingsTab } from './UserProfileSettingsTab';
+import { TeamAndAiWorkforceTab } from './TeamAndAiWorkforceTab';
+
+export type SettingsTabId = 'org_security' | 'profile' | 'team';
 
 interface SettingsViewProps {
   uiMode: UiMode;
@@ -17,8 +43,15 @@ interface SettingsViewProps {
   activeOrganization: Organization;
   authUser: User | null;
   platformUserEmail?: string | null;
+  agents?: AgentRecord[];
+  professions?: ProfessionDefinition[];
+  schedules?: AgentSchedule[];
+  permissions?: PermissionPolicy[];
+  initialTab?: SettingsTabId;
   onSelectOrganization: (orgId: string) => void;
   onRefresh: () => Promise<void>;
+  onNavigateToWorkforce?: () => void;
+  onOpenAgentDesk?: (agentId: string) => void;
   onSignedOut?: () => void;
 }
 
@@ -37,10 +70,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   activeOrganization,
   authUser,
   platformUserEmail,
+  agents = [],
+  professions = [],
+  schedules = [],
+  permissions = [],
+  initialTab = 'org_security',
   onSelectOrganization,
   onRefresh,
+  onNavigateToWorkforce,
+  onOpenAgentDesk,
   onSignedOut,
 }) => {
+  const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
   const [orgName, setOrgName] = useState('');
   const [sector, setSector] = useState('Agence / Services');
   const [country, setCountry] = useState('FR');
@@ -57,7 +98,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [disableCode, setDisableCode] = useState('');
 
-  const effectiveEmail = platformUserEmail || authUser?.email || 'Session active';
+  const effectiveEmail = platformUserEmail || authUser?.email || 'session@locale.privee';
 
   async function loadTwoFactorStatus() {
     try {
@@ -84,18 +125,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setOrgName('');
       await onRefresh();
       onSelectOrganization(res.organization.id);
+    } catch (err: any) {
+      if (!isActionCancelled(err)) {
+        setAuthErr(err?.message || 'Impossible de créer l’espace.');
+      }
     } finally {
       setCreatingOrg(false);
     }
   }
 
   async function handleSignOut() {
-    setPlatformSessionToken(null);
-    const client = getSupabaseBrowserClient();
-    if (client) {
-      await client.auth.signOut().catch(() => null);
-    }
-    if (onSignedOut) onSignedOut();
+    await confirmAndRunAction(
+      {
+        title: 'Se déconnecter',
+        description: 'Confirmez votre déconnexion de l’espace de travail.',
+        confirmLabel: 'Se déconnecter',
+        tone: 'danger',
+        successMessage: 'Vous êtes déconnecté.',
+      },
+      async () => {
+        setPlatformSessionToken(null);
+        const client = getSupabaseBrowserClient();
+        if (client) {
+          await client.auth.signOut().catch(() => null);
+        }
+        if (onSignedOut) onSignedOut();
+      },
+    );
   }
 
   async function handleSetupTotp() {
@@ -110,6 +166,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setMfaManualSecret(data.secretBase32);
       setMfaStatusMsg('Scannez ce QR Code dans Google Authenticator, Authy, 1Password ou Apple Passwords puis validez avec le code à 6 chiffres.');
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setAuthErr(err?.message || 'Erreur initialisation 2FA.');
     }
   }
@@ -129,6 +186,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setMfaStatusMsg('Authentification à double facteur (TOTP) activée avec succès.');
       await loadTwoFactorStatus();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setAuthErr(err?.message || 'Code TOTP invalide.');
     }
   }
@@ -145,6 +203,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setMfaStatusMsg('Double facteur par OTP E-mail activé.');
       await loadTwoFactorStatus();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setAuthErr(err?.message || 'Erreur activation 2FA e-mail.');
     }
   }
@@ -162,25 +221,84 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setMfaStatusMsg('Double facteur désactivé.');
       await loadTwoFactorStatus();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setAuthErr(err?.message || 'Impossible de désactiver la 2FA.');
     }
   }
 
   const isAuthenticated = Boolean(authUser || getPlatformSessionToken() || platformUserEmail);
 
+  const settingsTabs: {
+    id: SettingsTabId;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }[] = [
+    { id: 'org_security', label: 'Organisations & Sécurité (2FA)', icon: ShieldCheck },
+    { id: 'profile', label: 'Mon Profil & Identité', icon: UserCircle2 },
+    { id: 'team', label: `Équipe & Personnel IA (${agents.length})`, icon: Users },
+  ];
+
   return (
-    <div className="space-y-8 studio-enter">
+    <div className="space-y-6 studio-enter">
       <div className="border-b border-slate-200 dark:border-slate-800 pb-5">
         <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
           {uiMode === 'simple'
-            ? 'Organisations, double sécurité (2FA) et état des services'
-            : 'Gestion des espaces isolés, 2FA interne et disponibilité'}
+            ? 'Organisations, Profil, Équipe & Sécurité'
+            : 'Gestion des espaces isolés, Profil Utilisateur, Équipes & 2FA interne'}
         </h1>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          Gérez vos organisations, activez notre système 2FA interne (Application TOTP ou OTP E-mail) et consultez l’état de vos services.
+          Configurez votre identité complète (avatar, nom, contact, mot de passe), gérez vos collaborateurs humains et tout le personnel IA, ainsi que vos organisations et la sécurité 2FA.
         </p>
       </div>
 
+      {/* Segmented Navigation Tabs */}
+      <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700">
+        {settingsTabs.map((item) => {
+          const Icon = item.icon;
+          const active = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setActiveTab(item.id)}
+              className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                active
+                  ? 'bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-300 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              {item.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {activeTab === 'profile' && (
+        <UserProfileSettingsTab
+          currentEmail={effectiveEmail}
+          onProfileUpdated={() => {
+            void onRefresh();
+          }}
+        />
+      )}
+
+      {activeTab === 'team' && (
+        <TeamAndAiWorkforceTab
+          organizationId={activeOrganization.id}
+          organizationName={activeOrganization.name}
+          agents={agents}
+          professions={professions}
+          schedules={schedules}
+          permissions={permissions}
+          onRefreshWorkspace={onRefresh}
+          onNavigateToWorkforce={onNavigateToWorkforce}
+          onOpenAgentDesk={onOpenAgentDesk}
+        />
+      )}
+
+      {activeTab === 'org_security' && (
+        <div className="space-y-8">
       {/* Account & Internal 2FA Section */}
       <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -318,7 +436,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </span>
               <button
                 type="button"
-                onClick={() => navigator.clipboard?.writeText(recoveryCodes.join('\n'))}
+                onClick={() =>
+                  void confirmAndRunAction(
+                    {
+                      title: 'Copier les codes de secours',
+                      description: 'Confirmez la copie de vos codes de secours 2FA dans le presse-papiers.',
+                      successMessage: 'Codes de secours copiés.',
+                    },
+                    async () => {
+                      await navigator.clipboard?.writeText(recoveryCodes.join('\n'));
+                    },
+                  )
+                }
                 className="text-xs font-semibold inline-flex items-center gap-1 text-amber-900 dark:text-amber-200 hover:underline"
               >
                 <Copy className="w-3.5 h-3.5" /> Copier
@@ -354,7 +483,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 key={org.id}
                 type="button"
-                onClick={() => onSelectOrganization(org.id)}
+                onClick={() => {
+                  if (org.id === activeOrganization.id) return;
+                  void confirmAndRunAction(
+                    {
+                      title: `Changer vers « ${org.name} »`,
+                      description: 'Confirmez le basculement vers cet espace de travail isolé.',
+                      successMessage: `Espace actif : ${org.name}.`,
+                    },
+                    () => onSelectOrganization(org.id),
+                  );
+                }}
                 className={`p-4 rounded-lg border text-left transition-colors ${
                   active
                     ? 'border-sky-600 bg-sky-50/60 dark:bg-sky-950/30 dark:border-sky-500'
@@ -446,6 +585,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
       </div>
+        </div>
+      )}
     </div>
   );
 };

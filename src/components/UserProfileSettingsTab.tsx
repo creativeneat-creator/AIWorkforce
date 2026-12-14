@@ -12,10 +12,11 @@ import {
   Save,
   ShieldCheck,
   Sparkles,
+  Upload,
   User,
 } from 'lucide-react';
 import type { UserProfileDetails } from '../shared/types';
-import { apiFetch } from '../lib/supabaseClient';
+import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
 import { CountrySelect } from './CountrySelect';
 
 interface UserProfileSettingsTabProps {
@@ -105,6 +106,7 @@ export const UserProfileSettingsTab: React.FC<UserProfileSettingsTabProps> = ({
       setNotice(res.message || 'Profil mis à jour avec succès.');
       onProfileUpdated?.(res.profile);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur lors de la sauvegarde du profil.');
     } finally {
       setSaving(false);
@@ -134,10 +136,41 @@ export const UserProfileSettingsTab: React.FC<UserProfileSettingsTabProps> = ({
       setConfirmPassword('');
       setShowPasswordSection(false);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setPasswordError(err?.message || 'Erreur lors du changement de mot de passe.');
     } finally {
       setPasswordBusy(false);
     }
+  }
+
+  function handleAvatarFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setError('Veuillez sélectionner un fichier image valide (JPG, PNG, WEBP).');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const size = 256;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+        setProfile((prev) => ({ ...prev, avatarUrl: dataUrl }));
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
   }
 
   return (
@@ -227,14 +260,24 @@ export const UserProfileSettingsTab: React.FC<UserProfileSettingsTabProps> = ({
               })}
             </div>
 
-            <div className="pt-1">
+            <div className="pt-1 flex flex-col sm:flex-row gap-2">
               <input
-                type="url"
+                type="text"
                 value={profile.avatarUrl || ''}
                 onChange={(e) => setProfile((prev) => ({ ...prev, avatarUrl: e.target.value }))}
                 placeholder="Ou collez une URL d'image personnalisée (https://...)"
-                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono-tabular"
+                className="flex-1 px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono-tabular"
               />
+              <label className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0">
+                <Upload className="w-3.5 h-3.5 text-sky-600" />
+                <span>Importer photo</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleAvatarFileUpload}
+                  className="hidden"
+                />
+              </label>
             </div>
           </div>
         </div>

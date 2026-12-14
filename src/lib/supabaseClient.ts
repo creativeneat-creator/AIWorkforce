@@ -1,5 +1,15 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { IntegrationReadiness } from '../shared/types';
+import {
+  ActionCancelledError,
+  describeApiAction,
+  emitGlobalToast,
+  isActionCancelled,
+  requestGlobalConfirmation,
+  shouldSkipAutoConfirm,
+} from './actionConfirmBus';
+
+export { ActionCancelledError, isActionCancelled };
 
 let supabaseInstance: SupabaseClient | null = null;
 let platformSessionTokenMemory: string | null = null;
@@ -51,20 +61,53 @@ async function resolveAuthToken(): Promise<string | null> {
   return null;
 }
 
+export interface ApiFetchOptions extends RequestInit {
+  skipConfirm?: boolean;
+  confirmTitle?: string;
+  confirmDescription?: string;
+  successMessage?: string;
+}
+
 export async function apiFetch<T = any>(
   url: string,
-  options: RequestInit = {},
+  options: ApiFetchOptions = {},
 ): Promise<T> {
-  const headers = new Headers(options.headers);
+  const { skipConfirm, confirmTitle, confirmDescription, successMessage, ...fetchOptions } = options;
+  const method = (fetchOptions.method || 'GET').toUpperCase();
+  const needsConfirmation = !skipConfirm && !shouldSkipAutoConfirm(url, method);
+  const actionMeta = describeApiAction(url, method);
+
+  if (needsConfirmation) {
+    const confirmed = await requestGlobalConfirmation({
+      title: confirmTitle || actionMeta.title,
+      description: confirmDescription || actionMeta.description,
+      tone: actionMeta.tone,
+    });
+    if (!confirmed) {
+      emitGlobalToast({
+        type: 'warning',
+        title: 'Action annulée',
+        message: `${confirmTitle || actionMeta.title} n’a pas été exécutée.`,
+      });
+      throw new ActionCancelledError();
+    }
+    emitGlobalToast({
+      type: 'info',
+      title: 'Action confirmée · En cours',
+      message: confirmTitle || actionMeta.title,
+    });
+  }
+
+  const headers = new Headers(fetchOptions.headers);
   const token = await resolveAuthToken();
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
   }
-  if (typeof options.body === 'string' && !headers.has('Content-Type')) {
+  if (typeof fetchOptions.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
 
-  const response = await fetch(url, { ...options, headers, credentials: 'include' });
+  const response = await fetch(url, { ...fetchOptions, headers, credentials: 'include' });
   const rawText = await response.text().catch(() => '');
   let json: any = {};
   if (rawText.trim()) {
@@ -72,13 +115,21 @@ export async function apiFetch<T = any>(
       json = JSON.parse(rawText);
     } catch {
       if (!response.ok) {
-        throw new Error(`Erreur serveur (${response.status})`);
+        const msg = `Erreur serveur (${response.status})`;
+        if (needsConfirmation) {
+          emitGlobalToast({ type: 'error', title: 'Action non aboutie', message: msg });
+        }
+        throw new Error(msg);
       }
       throw new Error('Réponse serveur inattendue (format non JSON).');
     }
   }
   if (!response.ok) {
-    const err = new Error(json?.error || `Erreur serveur (${response.status})`) as Error & {
+    const msg = json?.error || `Erreur serveur (${response.status})`;
+    if (needsConfirmation) {
+      emitGlobalToast({ type: 'error', title: 'Action non aboutie', message: msg });
+    }
+    const err = new Error(msg) as Error & {
       status?: number;
       code?: string;
       data?: any;
@@ -88,10 +139,37 @@ export async function apiFetch<T = any>(
     err.data = json;
     throw err;
   }
+
+  if (needsConfirmation) {
+    emitGlobalToast({
+      type: 'success',
+      title: 'Confirmation : action effectuée',
+      message: successMessage || json?.message || actionMeta.successTitle,
+    });
+  }
   return json as T;
 }
 
 export async function downloadAuthenticatedBinary(url: string, fallbackFilename: string): Promise<void> {
+  const confirmed = await requestGlobalConfirmation({
+    title: 'Télécharger / Exporter le document',
+    description: `Confirmez le téléchargement du fichier « ${fallbackFilename} ».`,
+  });
+  if (!confirmed) {
+    emitGlobalToast({
+      type: 'warning',
+      title: 'Téléchargement annulé',
+      message: `Le fichier ${fallbackFilename} n’a pas été téléchargé.`,
+    });
+    throw new ActionCancelledError();
+  }
+
+  emitGlobalToast({
+    type: 'info',
+    title: 'Préparation du téléchargement',
+    message: fallbackFilename,
+  });
+
   const headers = new Headers();
   const token = await resolveAuthToken();
   if (token) {
@@ -100,7 +178,9 @@ export async function downloadAuthenticatedBinary(url: string, fallbackFilename:
   const response = await fetch(url, { headers, credentials: 'include' });
   if (!response.ok) {
     const errJson = await response.json().catch(() => ({}));
-    throw new Error(errJson?.error || `Téléchargement impossible (${response.status})`);
+    const msg = errJson?.error || `Téléchargement impossible (${response.status})`;
+    emitGlobalToast({ type: 'error', title: 'Échec du téléchargement', message: msg });
+    throw new Error(msg);
   }
   const blob = await response.blob();
   const disposition = response.headers.get('Content-Disposition') || '';
@@ -115,4 +195,10 @@ export async function downloadAuthenticatedBinary(url: string, fallbackFilename:
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(blobUrl);
+
+  emitGlobalToast({
+    type: 'success',
+    title: 'Confirmation : téléchargement réussi',
+    message: `${filename} prêt dans vos téléchargements.`,
+  });
 }

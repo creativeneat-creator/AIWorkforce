@@ -8,7 +8,6 @@ import {
   Code2,
   Cpu,
   CreditCard,
-  Database,
   FolderArchive,
   Globe2,
   GraduationCap,
@@ -17,13 +16,13 @@ import {
   Layers,
   LayoutDashboard,
   LogOut,
+  MessagesSquare,
   Palette,
   Play,
-  Radar,
   Settings,
   Share2,
-  ShieldAlert,
-  SlidersHorizontal,
+  ShieldCheck,
+  Users,
 } from 'lucide-react';
 import type { AgentRecord, SupportedLanguage, UiMode } from '../shared/types';
 import { computeUnlockedRoleCapabilities } from '../shared/roleIntelligence';
@@ -38,6 +37,7 @@ interface NavigationProps {
   uiMode: UiMode;
   pendingApprovalsCount: number;
   isPlatformAdmin?: boolean;
+  onSwitchToAdminView?: () => void;
   agents?: AgentRecord[];
   activeDepartmentFilter?: string | null;
   onSelectDepartment?: (department: string | null) => void;
@@ -50,7 +50,6 @@ interface NavigationProps {
 interface NavItemSpec {
   id: NavSectionId;
   icon: React.ComponentType<{ className?: string }>;
-  adminOnly?: boolean;
 }
 
 const CORE_GROUPS: { groupTitle: string; items: NavItemSpec[] }[] = [
@@ -58,13 +57,17 @@ const CORE_GROUPS: { groupTitle: string; items: NavItemSpec[] }[] = [
     groupTitle: 'Pilotage & Clarté',
     items: [
       { id: 'overview', icon: LayoutDashboard },
+      { id: 'agent_desk', icon: MessagesSquare },
       { id: 'missions', icon: Play },
       { id: 'control', icon: Activity },
     ],
   },
   {
     groupTitle: 'Capital Humain IA',
-    items: [{ id: 'workforce', icon: BriefcaseBusiness }],
+    items: [
+      { id: 'workforce', icon: BriefcaseBusiness },
+      { id: 'team', icon: Users },
+    ],
   },
 ];
 
@@ -74,10 +77,6 @@ const ECOSYSTEM_ITEMS: NavItemSpec[] = [
   { id: 'byom', icon: Cpu },
   { id: 'payments', icon: CreditCard },
   { id: 'storage', icon: FolderArchive },
-  { id: 'site_settings', icon: SlidersHorizontal, adminOnly: true },
-  { id: 'genuis_seo', icon: Radar, adminOnly: true },
-  { id: 'admin_database', icon: Database, adminOnly: true },
-  { id: 'admin_backoffice', icon: ShieldAlert, adminOnly: true },
   { id: 'help', icon: HelpCircle },
   { id: 'settings', icon: Settings },
 ];
@@ -91,6 +90,7 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
   uiMode,
   pendingApprovalsCount,
   isPlatformAdmin = false,
+  onSwitchToAdminView,
   agents = [],
   activeDepartmentFilter = null,
   onSelectDepartment,
@@ -113,7 +113,7 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
   const hasDynamicRolesOrStudios =
     unlockedSpecialtyStudios.length > 0 || caps.activeDepartments.length > 0;
 
-  const visibleEcosystemItems = ECOSYSTEM_ITEMS.filter((i) => !i.adminOnly || isPlatformAdmin);
+  const visibleEcosystemItems = ECOSYSTEM_ITEMS;
 
   const renderNavButton = (item: NavItemSpec) => {
     const Icon = item.icon;
@@ -252,6 +252,20 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
       </nav>
 
       <div className="border-t border-slate-200 dark:border-slate-800 p-3 space-y-2 shrink-0">
+        {isPlatformAdmin && onSwitchToAdminView && (
+          <button
+            type="button"
+            onClick={onSwitchToAdminView}
+            title="Basculer en Vue Admin Complet (1 clic)"
+            aria-label="Basculer en Vue Admin Complet"
+            className={`w-full flex items-center ${
+              collapsed ? 'justify-center px-2' : 'gap-2.5 px-3'
+            } py-2.5 rounded-xl text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 dark:bg-amber-600 dark:hover:bg-amber-500 shadow-xs transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-amber-500`}
+          >
+            <ShieldCheck className="w-4 h-4 shrink-0 text-amber-400 dark:text-white" />
+            {!collapsed && <span className="truncate flex-1 text-left">Vue Admin Complet</span>}
+          </button>
+        )}
         {!collapsed && (
           <div className="px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 space-y-0.5">
             {userEmail && (
@@ -289,9 +303,9 @@ export const MobileBottomNav: React.FC<{
 }> = ({ activeSection, onSelect }) => {
   const quickItems: { id: NavSectionId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'overview', label: 'Accueil', icon: LayoutDashboard },
+    { id: 'agent_desk', label: 'Bureau IA', icon: MessagesSquare },
     { id: 'workforce', label: 'Équipes IA', icon: BriefcaseBusiness },
     { id: 'missions', label: 'Missions', icon: Play },
-    { id: 'runtime', label: 'Extensions', icon: Laptop },
     { id: 'settings', label: 'Réglages', icon: Settings },
   ];
 

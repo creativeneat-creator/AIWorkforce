@@ -14,6 +14,7 @@ import {
   GraduationCap,
   HardHat,
   Layers,
+  MessagesSquare,
   Play,
   Scale,
   Search,
@@ -52,6 +53,7 @@ interface OverviewProps {
   wallet: CreditWallet;
   isPlatformAdmin?: boolean;
   onNavigate: (section: NavSectionId) => void;
+  onOpenAgentDesk?: (agentId?: string) => void;
 }
 
 const CONCRETE_OBJECTIVES: {
@@ -140,6 +142,7 @@ export const OverviewView: React.FC<OverviewProps> = ({
   wallet,
   isPlatformAdmin = false,
   onNavigate,
+  onOpenAgentDesk,
 }) => {
   const [goalQuery, setGoalQuery] = useState('');
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
@@ -243,6 +246,14 @@ export const OverviewView: React.FC<OverviewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => (onOpenAgentDesk ? onOpenAgentDesk() : onNavigate('agent_desk'))}
+            className="px-4 py-2.5 text-xs sm:text-sm font-medium rounded-lg border border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-sky-800 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/40 transition-colors whitespace-nowrap inline-flex items-center gap-2"
+          >
+            <MessagesSquare className="w-4 h-4" />
+            Bureau & Chat IA
+          </button>
           <button
             type="button"
             onClick={() => onNavigate('workforce')}
@@ -468,7 +479,7 @@ export const OverviewView: React.FC<OverviewProps> = ({
                 <button
                   key={ag.id}
                   type="button"
-                  onClick={() => onNavigate('missions')}
+                  onClick={() => (onOpenAgentDesk ? onOpenAgentDesk(ag.id) : onNavigate('agent_desk'))}
                   className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 hover:border-sky-500 text-left flex items-start gap-3.5 transition-colors"
                 >
                   {imgUrl ? (
@@ -659,6 +670,7 @@ export const OverviewView: React.FC<OverviewProps> = ({
           </p>
           <div className="space-y-2 pt-1">
             {[
+              { id: 'agent_desk' as NavSectionId, icon: MessagesSquare, title: 'Bureau & Chat IA (1-à-1, Réunions & Suivi)' },
               { id: 'workforce' as NavSectionId, icon: Building2, title: 'Entreprises, Postes, Avatars & Horaires' },
               { id: 'missions' as NavSectionId, icon: Layers, title: 'Missions automatiques & validations humaines' },
               { id: 'creative' as NavSectionId, icon: Clapperboard, title: 'Équipe de tournage et de production' },

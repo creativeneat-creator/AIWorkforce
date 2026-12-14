@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   BookOpen,
   CheckCircle2,
   Clock,
@@ -30,13 +31,15 @@ import type {
 import {
   apiFetch,
   downloadAuthenticatedBinary,
-  getSupabaseBrowserClient,
+  isActionCancelled,
 } from '../lib/supabaseClient';
+import { confirmAndRunAction } from '../lib/actionConfirmBus';
 
 interface TutorViewProps {
   uiMode: UiMode;
   language: SupportedLanguage;
   organizationId: string;
+  onBackToDesk?: () => void;
 }
 
 interface Phase3TutorState {
@@ -51,6 +54,7 @@ export const TutorView: React.FC<TutorViewProps> = ({
   uiMode,
   language,
   organizationId,
+  onBackToDesk,
 }) => {
   const [state, setState] = useState<Phase3TutorState>({
     students: [],
@@ -165,6 +169,7 @@ export const TutorView: React.FC<TutorViewProps> = ({
       await loadState();
       setSelectedStudentId(res.student.id);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible de créer le profil élève.');
     }
   }
@@ -194,22 +199,12 @@ export const TutorView: React.FC<TutorViewProps> = ({
         fd.append('language', language);
         fd.append('file', exerciseFile);
 
-        const headers: Record<string, string> = {};
-        const supa = getSupabaseBrowserClient();
-        if (supa) {
-          const { data } = await supa.auth.getSession();
-          if (data.session?.access_token) {
-            headers.Authorization = `Bearer ${data.session.access_token}`;
-          }
-        }
-        const raw = await fetch('/api/phase3/tutor/message', {
+        res = await apiFetch<{ session: TutorSession }>('/api/phase3/tutor/message', {
           method: 'POST',
-          headers,
           body: fd,
+          confirmTitle: 'Envoyer l’exercice et le fichier au répétiteur',
+          confirmDescription: `Confirmez l’envoi de votre demande avec la pièce jointe « ${exerciseFile.name} ».`,
         });
-        const json = await raw.json().catch(() => ({}));
-        if (!raw.ok) throw new Error(json?.error || 'Erreur envoi photo/PDF.');
-        res = json;
       } else {
         res = await apiFetch<{ session: TutorSession }>('/api/phase3/tutor/message', {
           method: 'POST',
@@ -236,6 +231,7 @@ export const TutorView: React.FC<TutorViewProps> = ({
       setActiveSessionId(res.session.id);
       await loadState();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur lors de la réponse du répétiteur.');
     } finally {
       setLoading(false);
@@ -255,6 +251,7 @@ export const TutorView: React.FC<TutorViewProps> = ({
       await audio.play();
     } catch (err: any) {
       setSpeakingIndex(null);
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Lecture audio indisponible.');
     }
   }
@@ -266,25 +263,19 @@ export const TutorView: React.FC<TutorViewProps> = ({
       const fd = new FormData();
       fd.append('organizationId', organizationId);
       fd.append('audio', blob, filename);
-      const headers: Record<string, string> = {};
-      const supa = getSupabaseBrowserClient();
-      if (supa) {
-        const { data } = await supa.auth.getSession();
-        if (data.session?.access_token) {
-          headers.Authorization = `Bearer ${data.session.access_token}`;
-        }
-      }
-      const raw = await fetch('/api/phase3/tutor/transcribe', {
+      const json = await apiFetch<{ transcript?: string }>('/api/phase3/tutor/transcribe', {
         method: 'POST',
-        headers,
         body: fd,
+        confirmTitle: 'Transcrire la dictée vocale',
+        confirmDescription: 'Confirmez l’envoi de votre enregistrement audio pour transcription.',
+        successMessage: 'Dictée vocale transcrite.',
       });
-      const json = await raw.json().catch(() => ({}));
-      if (!raw.ok) throw new Error(json?.error || 'Erreur transcription audio.');
-      if (json.transcript) {
-        setPrompt((prev) => (prev ? `${prev} ${json.transcript}` : json.transcript));
+      const transcript = json.transcript;
+      if (transcript) {
+        setPrompt((prev) => (prev ? `${prev} ${transcript}` : transcript));
       }
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible de transcrire la dictée vocale.');
     } finally {
       setTranscribing(false);
@@ -339,6 +330,7 @@ export const TutorView: React.FC<TutorViewProps> = ({
       setParentNoteText('');
       await loadState();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur enregistrement note parentale.');
     } finally {
       setSavingNote(false);
@@ -365,6 +357,7 @@ export const TutorView: React.FC<TutorViewProps> = ({
       });
       setQuizQuestions(res.questions || []);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible de générer le quiz.');
     } finally {
       setLoading(false);
@@ -383,22 +376,28 @@ export const TutorView: React.FC<TutorViewProps> = ({
         `fiche-revision-${subject.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.${format}`,
       );
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur export fiche de révision.');
     }
   }
 
   async function handleToggleConsentLink(classId: string, currentlyConsented: boolean) {
     if (!activeStudent) return;
-    await apiFetch('/api/phase3/tutor-teacher-link', {
-      method: 'POST',
-      body: JSON.stringify({
-        organizationId,
-        studentId: activeStudent.id,
-        classId,
-        consentGranted: !currentlyConsented,
-      }),
-    });
-    await loadState();
+    try {
+      await apiFetch('/api/phase3/tutor-teacher-link', {
+        method: 'POST',
+        body: JSON.stringify({
+          organizationId,
+          studentId: activeStudent.id,
+          classId,
+          consentGranted: !currentlyConsented,
+        }),
+      });
+      await loadState();
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Erreur mise à jour autorisation.');
+    }
   }
 
   const quizCorrectCount = quizQuestions.filter((q, idx) => quizAnswers[idx] === q.correctIndex).length;
@@ -418,6 +417,16 @@ export const TutorView: React.FC<TutorViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 dark:text-slate-400 font-mono-tabular shrink-0">
+          {onBackToDesk && (
+            <button
+              type="button"
+              onClick={onBackToDesk}
+              className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 font-sans font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Retour au Bureau & Chat IA
+            </button>
+          )}
           <span>{state.students.length} élève(s)</span>
           <span aria-hidden="true">·</span>
           <span>{state.tutorSessions.length} séance(s)</span>
@@ -579,7 +588,19 @@ export const TutorView: React.FC<TutorViewProps> = ({
               ))}
               <button
                 type="button"
-                onClick={() => setTimerRunning((r) => !r)}
+                onClick={() => {
+                  const willRun = !timerRunning;
+                  void confirmAndRunAction(
+                    {
+                      title: willRun ? 'Démarrer le chronomètre d’examen' : 'Mettre le chronomètre en pause',
+                      description: willRun
+                        ? `Confirmez le lancement de la minuterie (${timerPresetMin} min).`
+                        : 'Confirmez la mise en pause du chronomètre d’examen.',
+                      successMessage: willRun ? 'Chronomètre démarré.' : 'Chronomètre mis en pause.',
+                    },
+                    () => setTimerRunning(willRun),
+                  );
+                }}
                 className="ml-auto px-3 py-1 text-xs rounded-md bg-sky-700 text-white inline-flex items-center gap-1"
               >
                 {timerRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
@@ -587,7 +608,16 @@ export const TutorView: React.FC<TutorViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => selectTimerPreset(timerPresetMin)}
+                onClick={() => {
+                  void confirmAndRunAction(
+                    {
+                      title: 'Réinitialiser le chronomètre',
+                      description: `Confirmez la remise à zéro sur ${timerPresetMin} min.`,
+                      successMessage: 'Chronomètre réinitialisé.',
+                    },
+                    () => selectTimerPreset(timerPresetMin),
+                  );
+                }}
                 aria-label="Réinitialiser minuteur"
                 className="px-2.5 py-1 text-xs rounded-md border border-slate-300 dark:border-slate-700 inline-flex items-center text-slate-700 dark:text-slate-300"
               >
@@ -694,15 +724,25 @@ export const TutorView: React.FC<TutorViewProps> = ({
               {mode === 'quiz' ? (
                 <div className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <button
-                      type="button"
-                      onClick={handleGenerateQuiz}
-                      disabled={loading}
-                      className="px-4 py-2 text-sm font-medium rounded-lg bg-sky-700 hover:bg-sky-800 text-white inline-flex items-center gap-2"
-                    >
-                      {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <BookOpen className="w-4 h-4" />}
-                      Générer un quiz ({activeStudent.gradeLevel})
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setMode('socratic')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-300 hover:text-sky-600 hover:border-sky-400 transition-colors shadow-2xs"
+                      >
+                        <ArrowLeft className="w-3.5 h-3.5" />
+                        Retour à l’explication de cours
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleGenerateQuiz}
+                        disabled={loading}
+                        className="px-4 py-1.5 text-xs font-medium rounded-lg bg-sky-700 hover:bg-sky-800 text-white inline-flex items-center gap-2"
+                      >
+                        {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <BookOpen className="w-4 h-4" />}
+                        Générer un quiz ({activeStudent.gradeLevel})
+                      </button>
+                    </div>
                     {quizSubmitted && quizQuestions.length > 0 && (
                       <span className="text-sm font-semibold font-mono-tabular text-slate-900 dark:text-slate-100">
                         Maîtrise : {quizCorrectCount} / {quizQuestions.length}
@@ -750,15 +790,34 @@ export const TutorView: React.FC<TutorViewProps> = ({
                     </div>
                   ))}
 
-                  {quizQuestions.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                    {quizQuestions.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void confirmAndRunAction(
+                            {
+                              title: 'Vérifier et corriger le quiz',
+                              description: 'Confirmez la soumission de vos réponses pour afficher le score et les explications.',
+                              successMessage: 'Quiz corrigé avec explications détaillées.',
+                            },
+                            () => setQuizSubmitted(true),
+                          )
+                        }
+                        className="px-4 py-2 text-xs font-medium rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900"
+                      >
+                        Vérifier mes réponses
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => setQuizSubmitted(true)}
-                      className="px-4 py-2 text-xs font-medium rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900"
+                      onClick={() => setMode('socratic')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-300 hover:text-sky-600 hover:border-sky-400 transition-colors"
                     >
-                      Vérifier mes réponses
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      Retour à l’explication de cours
                     </button>
-                  )}
+                  </div>
                 </div>
               ) : (
                 <div className="space-y-4">

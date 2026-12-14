@@ -27,7 +27,8 @@ import type {
   OAuthProviderConfigPublic,
   OAuthProviderId,
 } from '../shared/types';
-import { apiFetch } from '../lib/supabaseClient';
+import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
+import { confirmAndRunAction } from '../lib/actionConfirmBus';
 
 interface SecurityOverviewPayload {
   oauthConfigs: OAuthProviderConfigPublic[];
@@ -106,6 +107,7 @@ export const AdminSecurityConsole: React.FC<{
         return next;
       });
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur chargement console sécurité.');
     }
   }
@@ -136,6 +138,7 @@ export const AdminSecurityConsole: React.FC<{
       setNotice(labels[action]);
       await Promise.all([loadSecurityOverview(), onRefreshWorkspace()]);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur gestion compte démo.');
     } finally {
       setBusy(false);
@@ -155,6 +158,7 @@ export const AdminSecurityConsole: React.FC<{
       setNotice('Les 3 comptes démo (Administrateur, Entreprise et Particulier) ont été remis en service.');
       await Promise.all([loadSecurityOverview(), onRefreshWorkspace()]);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur lors de la restauration des comptes démo.');
     } finally {
       setBusy(false);
@@ -180,6 +184,7 @@ export const AdminSecurityConsole: React.FC<{
       setNotice(`Clés ${provider.toUpperCase()} enregistrées et chiffrées côté serveur.`);
       await loadSecurityOverview();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur sauvegarde clés OAuth.');
     } finally {
       setBusy(false);
@@ -215,6 +220,7 @@ export const AdminSecurityConsole: React.FC<{
       setNotice('Fournisseur e-mail OTP enregistré et chiffré.');
       await loadSecurityOverview();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur ajout fournisseur e-mail.');
     } finally {
       setBusy(false);
@@ -233,6 +239,7 @@ export const AdminSecurityConsole: React.FC<{
       setNotice('Fournisseur e-mail OTP actif basculé.');
       await loadSecurityOverview();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur activation fournisseur.');
     } finally {
       setBusy(false);
@@ -259,6 +266,7 @@ export const AdminSecurityConsole: React.FC<{
       else setError(res.statusText);
       await loadSecurityOverview();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Test d’envoi échoué.');
     } finally {
       setBusy(false);
@@ -275,6 +283,7 @@ export const AdminSecurityConsole: React.FC<{
       );
       await loadSecurityOverview();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur suppression fournisseur.');
     } finally {
       setBusy(false);
@@ -294,6 +303,7 @@ export const AdminSecurityConsole: React.FC<{
       setNotice('Paramètres OTP, Bouclier E-mail et Politique 2FA enregistrés.');
       await loadSecurityOverview();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur enregistrement paramètres.');
     } finally {
       setBusy(false);
@@ -319,6 +329,7 @@ export const AdminSecurityConsole: React.FC<{
       setNewRuleReason('');
       await loadSecurityOverview();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur ajout règle de domaine.');
     } finally {
       setBusy(false);
@@ -333,15 +344,27 @@ export const AdminSecurityConsole: React.FC<{
         { method: 'DELETE' },
       );
       await loadSecurityOverview();
+    } catch (err: any) {
+      if (!isActionCancelled(err)) {
+        setError(err?.message || 'Erreur suppression règle de domaine.');
+      }
     } finally {
       setBusy(false);
     }
   }
 
   function copyText(text: string) {
-    navigator.clipboard?.writeText(text).then(() => {
-      setNotice(`Copié : ${text}`);
-    });
+    void confirmAndRunAction(
+      {
+        title: 'Copier l’URL de redirection',
+        description: 'Confirmez la copie de cette URL de callback OAuth dans votre presse-papiers.',
+        successMessage: 'URL de redirection copiée.',
+      },
+      async () => {
+        await navigator.clipboard?.writeText(text);
+        setNotice(`Copié : ${text}`);
+      },
+    );
   }
 
   if (!overview) {

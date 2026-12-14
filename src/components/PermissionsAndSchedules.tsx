@@ -8,7 +8,7 @@ import type {
   UiMode,
 } from '../shared/types';
 import { RISK_LABELS } from '../lib/i18n';
-import { apiFetch } from '../lib/supabaseClient';
+import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
 
 interface PermissionsViewProps {
   uiMode: UiMode;
@@ -57,6 +57,7 @@ export const PermissionsView: React.FC<PermissionsViewProps> = ({
       setRuleText('');
       await onRefresh();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible de compiler la règle.');
     } finally {
       setLoading(false);
@@ -72,6 +73,7 @@ export const PermissionsView: React.FC<PermissionsViewProps> = ({
       });
       await onRefresh();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur lors de la révocation.');
     }
   }
@@ -272,6 +274,8 @@ export const SchedulesView: React.FC<SchedulesViewProps> = ({
       });
       await onRefresh();
       setSavedMsg('Horaire enregistré.');
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
     } finally {
       setSaving(false);
     }

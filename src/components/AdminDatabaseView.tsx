@@ -27,7 +27,8 @@ import {
   Terminal,
   Zap,
 } from 'lucide-react';
-import { apiFetch } from '../lib/supabaseClient';
+import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
+import { confirmAndRunAction } from '../lib/actionConfirmBus';
 
 interface ServerHealth {
   nodeVersion: string;
@@ -48,11 +49,25 @@ interface ServerHealth {
     hasSupabaseServiceRole: boolean;
     hasSupabaseAnonKey: boolean;
     hasPgConnectionString: boolean;
+    pgActiveSource?: string | null;
+    pgIgnoredWarnings?: { name: string; reason: string }[];
     hasSupabaseAccessToken: boolean;
     hasGeminiKey: boolean;
     hasR2Storage: boolean;
     supabaseProjectRef: string | null;
   };
+}
+
+interface PgTestResult {
+  ok: boolean;
+  source: string;
+  latencyMs: number;
+  host?: string;
+  database?: string;
+  user?: string;
+  version?: string;
+  message: string;
+  ignoredWarnings?: { name: string; reason: string }[];
 }
 
 interface TableStatusItem {
@@ -111,6 +126,8 @@ export const AdminDatabaseView: React.FC<AdminDatabaseViewProps> = ({
 }) => {
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
+  const [testingPg, setTestingPg] = useState(false);
+  const [pgTestResult, setPgTestResult] = useState<PgTestResult | null>(null);
   const [serverHealth, setServerHealth] = useState<ServerHealth | null>(null);
   const [dbStatus, setDbStatus] = useState<DatabaseStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -167,23 +184,42 @@ export const AdminDatabaseView: React.FC<AdminDatabaseViewProps> = ({
 
   const handleCopySql = async () => {
     try {
-      let textToCopy = sqlScript;
-      if (!textToCopy) {
-        const res = await apiFetch(`/api/admin/database/sql-script?organizationId=${encodeURIComponent(organizationId)}`);
-        textToCopy = res.sql || '';
-        setSqlScript(textToCopy);
-      }
-      await navigator.clipboard.writeText(textToCopy);
-      setCopyFeedback('Script SQL (57 tables) copié dans le presse-papier !');
-      setTimeout(() => setCopyFeedback(null), 3500);
+      await confirmAndRunAction(
+        {
+          title: 'Copier le script SQL (57 tables)',
+          description: 'Confirmez la copie du script SQL de migration dans votre presse-papiers.',
+          successMessage: 'Script SQL copié dans le presse-papiers.',
+        },
+        async () => {
+          let textToCopy = sqlScript;
+          if (!textToCopy) {
+            const res = await apiFetch(`/api/admin/database/sql-script?organizationId=${encodeURIComponent(organizationId)}`);
+            textToCopy = res.sql || '';
+            setSqlScript(textToCopy);
+          }
+          await navigator.clipboard.writeText(textToCopy);
+          setCopyFeedback('Script SQL (57 tables) copié dans le presse-papier !');
+          setTimeout(() => setCopyFeedback(null), 3500);
+        },
+      );
     } catch (err) {
+      if (isActionCancelled(err)) return;
       setCopyFeedback('Erreur lors de la copie du script.');
       setTimeout(() => setCopyFeedback(null), 3000);
     }
   };
 
   const handleDownloadSql = () => {
-    window.location.href = `/api/admin/database/sql-script?organizationId=${encodeURIComponent(organizationId)}&download=true`;
+    void confirmAndRunAction(
+      {
+        title: 'Télécharger le script SQL (.sql)',
+        description: 'Confirmez le téléchargement complet du schéma Supabase (57 tables).',
+        successMessage: 'Téléchargement du fichier SQL lancé.',
+      },
+      () => {
+        window.location.href = `/api/admin/database/sql-script?organizationId=${encodeURIComponent(organizationId)}&download=true`;
+      },
+    );
   };
 
   const handleExecuteSync = async () => {
@@ -213,9 +249,39 @@ export const AdminDatabaseView: React.FC<AdminDatabaseViewProps> = ({
       await fetchStatus();
       if (onRefreshWorkspace) onRefreshWorkspace();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Échec de la synchronisation.');
     } finally {
       setSyncing(false);
+    }
+  };
+
+  const handleTestPgConnection = async () => {
+    try {
+      setTestingPg(true);
+      setError(null);
+      const res = await apiFetch<PgTestResult>('/api/admin/database/test-connection', {
+        method: 'POST',
+        body: JSON.stringify({
+          organizationId,
+          pgConnectionString: customPgUrl.trim() || undefined,
+        }),
+        confirmTitle: 'Tester la connexion PostgreSQL directe',
+        confirmDescription:
+          'Vérifier la connectivité TLS/SQL vers votre instance PostgreSQL (Supabase) avec l’URI détectée.',
+        successMessage: 'Test PostgreSQL terminé.',
+      });
+      setPgTestResult(res);
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setPgTestResult({
+        ok: false,
+        source: customPgUrl.trim() ? 'URL manuelle' : 'Environnement',
+        latencyMs: 0,
+        message: err?.message || 'Échec du test PostgreSQL.',
+      });
+    } finally {
+      setTestingPg(false);
     }
   };
 
@@ -309,6 +375,17 @@ export const AdminDatabaseView: React.FC<AdminDatabaseViewProps> = ({
 
             <button
               type="button"
+              onClick={handleTestPgConnection}
+              disabled={testingPg || syncing}
+              className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-amber-300 text-xs font-semibold border border-amber-500/30 transition shadow-sm disabled:opacity-50"
+              title="Tester la connexion directe PostgreSQL avant de lancer la synchro"
+            >
+              <Zap className={`w-4 h-4 ${testingPg ? 'animate-pulse' : ''}`} />
+              {testingPg ? 'Test SQL...' : 'Tester PostgreSQL'}
+            </button>
+
+            <button
+              type="button"
               onClick={handleExecuteSync}
               disabled={syncing}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-sm font-semibold shadow-lg shadow-emerald-900/30 transition transform active:scale-95 disabled:opacity-60"
@@ -332,6 +409,48 @@ export const AdminDatabaseView: React.FC<AdminDatabaseViewProps> = ({
           <div className="mt-4 p-3 rounded-xl bg-emerald-950/80 border border-emerald-500/50 text-emerald-300 text-xs flex items-center gap-2 animate-in fade-in slide-in-from-top-1">
             <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
             <span>{copyFeedback}</span>
+          </div>
+        )}
+
+        {pgTestResult && (
+          <div
+            className={`mt-4 p-3.5 rounded-xl border text-xs flex items-start justify-between gap-3 ${
+              pgTestResult.ok
+                ? 'bg-emerald-950/80 border-emerald-500/50 text-emerald-200'
+                : 'bg-amber-950/80 border-amber-500/50 text-amber-200'
+            }`}
+          >
+            <div className="space-y-1">
+              <div className="font-semibold flex items-center gap-1.5">
+                {pgTestResult.ok ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                )}
+                Test PostgreSQL ({pgTestResult.source}) : {pgTestResult.message}
+              </div>
+              {pgTestResult.version && (
+                <div className="text-[11px] opacity-85 font-mono">
+                  {pgTestResult.version} · Base: {pgTestResult.database} · Utilisateur: {pgTestResult.user} · Latence: {pgTestResult.latencyMs} ms
+                </div>
+              )}
+            </div>
+            <button type="button" onClick={() => setPgTestResult(null)} className="text-xs opacity-75 hover:opacity-100">
+              Fermer
+            </button>
+          </div>
+        )}
+
+        {serverHealth?.environment.pgIgnoredWarnings && serverHealth.environment.pgIgnoredWarnings.length > 0 && (
+          <div className="mt-4 p-3 rounded-xl bg-sky-950/70 border border-sky-500/40 text-sky-200 text-xs flex items-start gap-2">
+            <ShieldCheck className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-semibold">Détection intelligente PostgreSQL :</span>{' '}
+              {serverHealth.environment.pgIgnoredWarnings.map((w) => `${w.name} (${w.reason})`).join(' · ')} —{' '}
+              {serverHealth.environment.pgActiveSource
+                ? `utilisation automatique de ${serverHealth.environment.pgActiveSource}.`
+                : 'renseignez DATABASE_URL au format postgresql://.'}
+            </div>
           </div>
         )}
 
@@ -543,7 +662,7 @@ export const AdminDatabaseView: React.FC<AdminDatabaseViewProps> = ({
                     </span>
                     {serverHealth.environment.hasPgConnectionString ? (
                       <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-                        <CheckCircle2 className="w-3 h-3" /> Configuré
+                        <CheckCircle2 className="w-3 h-3" /> {serverHealth.environment.pgActiveSource || 'Configuré'}
                       </span>
                     ) : (
                       <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">Optionnel (URL UI)</span>

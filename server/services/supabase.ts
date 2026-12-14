@@ -12,13 +12,90 @@ export function getSupabaseConfig() {
   return { url, anonKey, serviceRoleKey };
 }
 
+export function isValidPgUrlScheme(value: string): boolean {
+  const v = value.trim().toLowerCase();
+  return v.startsWith('postgres://') || v.startsWith('postgresql://');
+}
+
+export function normalizePgConnectionString(rawUrl: string): string {
+  const cleaned = rawUrl.trim().replace(/^['"]|['"]$/g, '');
+  if (!isValidPgUrlScheme(cleaned)) return cleaned;
+
+  const schemeEnd = cleaned.indexOf('://');
+  if (schemeEnd === -1) return cleaned;
+  const scheme = cleaned.slice(0, schemeEnd);
+  const rest = cleaned.slice(schemeEnd + 3);
+
+  // Split path/query from authority using first '/', '?', or '#'
+  let pathIdx = rest.length;
+  for (const sep of ['/', '?', '#']) {
+    const idx = rest.indexOf(sep);
+    if (idx !== -1 && idx < pathIdx) pathIdx = idx;
+  }
+
+  const authority = rest.slice(0, pathIdx);
+  const pathAndQuery = rest.slice(pathIdx);
+
+  // Use the LAST '@' in authority so passwords containing '@' (e.g. "Pass93@") split properly
+  const lastAt = authority.lastIndexOf('@');
+  if (lastAt === -1) return cleaned;
+
+  const credentials = authority.slice(0, lastAt);
+  const hostPort = authority.slice(lastAt + 1);
+  const colonIdx = credentials.indexOf(':');
+  if (colonIdx === -1) return cleaned;
+
+  const user = credentials.slice(0, colonIdx);
+  const rawPassword = credentials.slice(colonIdx + 1);
+
+  let decodedPassword = rawPassword;
+  try {
+    decodedPassword = decodeURIComponent(rawPassword);
+  } catch {
+    decodedPassword = rawPassword;
+  }
+  const encodedPassword = encodeURIComponent(decodedPassword);
+
+  return `${scheme}://${user}:${encodedPassword}@${hostPort}${pathAndQuery}`;
+}
+
+export function getPgEnvDiagnostics(): {
+  activeSource: 'DATABASE_URL' | 'POSTGRES_URL' | 'SUPABASE_DB_URL' | null;
+  ignoredVars: { name: string; reason: string }[];
+  connectionString: string;
+} {
+  const candidates: { name: 'DATABASE_URL' | 'POSTGRES_URL' | 'SUPABASE_DB_URL'; value: string }[] = [
+    { name: 'DATABASE_URL', value: (process.env.DATABASE_URL || '').trim() },
+    { name: 'POSTGRES_URL', value: (process.env.POSTGRES_URL || '').trim() },
+    { name: 'SUPABASE_DB_URL', value: (process.env.SUPABASE_DB_URL || '').trim() },
+  ];
+
+  const ignoredVars: { name: string; reason: string }[] = [];
+  let activeSource: 'DATABASE_URL' | 'POSTGRES_URL' | 'SUPABASE_DB_URL' | null = null;
+  let connectionString = '';
+
+  for (const cand of candidates) {
+    if (!cand.value) continue;
+    if (isValidPgUrlScheme(cand.value)) {
+      if (!connectionString) {
+        activeSource = cand.name;
+        connectionString = normalizePgConnectionString(cand.value);
+      }
+    } else {
+      ignoredVars.push({
+        name: cand.name,
+        reason: cand.value.toLowerCase().startsWith('http')
+          ? 'Contient une URL HTTPS au lieu d’une URI postgres:// ou postgresql://'
+          : 'Ne commence pas par postgres:// ou postgresql://',
+      });
+    }
+  }
+
+  return { activeSource, ignoredVars, connectionString };
+}
+
 export function getPgConnectionStringFromEnv(): string {
-  return (
-    process.env.SUPABASE_DB_URL ||
-    process.env.DATABASE_URL ||
-    process.env.POSTGRES_URL ||
-    ''
-  ).trim();
+  return getPgEnvDiagnostics().connectionString;
 }
 
 export function extractSupabaseProjectRef(supabaseUrl: string): string | null {

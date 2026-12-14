@@ -62,6 +62,7 @@ import {
   transcribeAudioWithGemini,
 } from '../services/byomRouter.ts';
 import { exportToDocxBuffer, exportToPdfBuffer, exportToXlsxBuffer } from '../services/documentExporter.ts';
+import { adminPlatformStore } from '../services/adminPlatformStore.ts';
 
 export const EXTRA_AGENT_PRICE_EUR = 5;
 export const EXTRA_AGENT_PRICE_XOF = 3250;
@@ -113,18 +114,21 @@ async function loadPlatform3dAvatarOverrides(): Promise<Record<string, string>> 
 }
 
 async function buildOrganizationQuotaStatus(organizationId: string): Promise<OrganizationQuotaStatus> {
-  const { organization, activeAgentsCount, extraAgentSlots } =
-    await repository.getOrganizationQuotaSnapshot(organizationId);
-  const currentPlan = getPlanSpec(organization.planTier);
-  const currentIdx = PLAN_CATALOG.findIndex((p) => p.id === currentPlan.id);
+  const [{ organization, activeAgentsCount, extraAgentSlots }, dynamicPlans] = await Promise.all([
+    repository.getOrganizationQuotaSnapshot(organizationId),
+    adminPlatformStore.listPlans(false),
+  ]);
+  const catalog = dynamicPlans.length > 0 ? dynamicPlans : PLAN_CATALOG;
+  const currentPlan = catalog.find((p) => p.id === organization.planTier) || getPlanSpec(organization.planTier);
+  const currentIdx = catalog.findIndex((p) => p.id === currentPlan.id);
   const nextPlanSpec =
-    currentIdx >= 0 && currentIdx + 1 < PLAN_CATALOG.length ? PLAN_CATALOG[currentIdx + 1] : null;
+    currentIdx >= 0 && currentIdx + 1 < catalog.length ? catalog[currentIdx + 1] : null;
   const totalMaxAgents = currentPlan.maxAgents + extraAgentSlots;
   const remainingSlots = Math.max(0, totalMaxAgents - activeAgentsCount);
 
   return {
     organizationId,
-    planTier: currentPlan.id,
+    planTier: currentPlan.id as PlanTier,
     planName: currentPlan.name,
     baseMaxAgents: currentPlan.maxAgents,
     extraAgentSlots,
@@ -136,7 +140,7 @@ async function buildOrganizationQuotaStatus(organizationId: string): Promise<Org
     unitExtraAgentCredits: EXTRA_AGENT_CREDITS_COST,
     nextPlan: nextPlanSpec
       ? {
-          id: nextPlanSpec.id,
+          id: nextPlanSpec.id as PlanTier,
           name: nextPlanSpec.name,
           maxAgents: nextPlanSpec.maxAgents,
           monthlyPriceEur: nextPlanSpec.monthlyPriceEur,
@@ -189,8 +193,11 @@ router.get('/phase2/quota-status', verifySupabaseAuth, async (req: Authenticated
       return;
     }
     await ensureAccess(req, orgId);
-    const quota = await buildOrganizationQuotaStatus(orgId);
-    res.json({ quota, plans: PLAN_CATALOG });
+    const [quota, dynamicPlans] = await Promise.all([
+      buildOrganizationQuotaStatus(orgId),
+      adminPlatformStore.listPlans(false),
+    ]);
+    res.json({ quota, plans: dynamicPlans.length > 0 ? dynamicPlans : PLAN_CATALOG });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Impossible de charger le quota d’agents.' });
   }
@@ -220,11 +227,11 @@ router.post('/phase2/purchase-extra-agents', verifySupabaseAuth, async (req: Aut
         res.status(400).json({ error: 'Forfait cible requis pour la mise à niveau.' });
         return;
       }
-      const spec = getPlanSpec(targetPlanTier as PlanTier);
+      const spec = await adminPlatformStore.getPlanById(String(targetPlanTier));
       const organization = await repository.updateOrganizationPlan(
         userId,
         orgId,
-        spec.id,
+        spec.id as PlanTier,
         spec.monthlyIncludedCredits,
       );
       const quota = await buildOrganizationQuotaStatus(orgId);

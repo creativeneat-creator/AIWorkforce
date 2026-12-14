@@ -20,7 +20,7 @@ import type {
   SupportedLanguage,
   UiMode,
 } from '../shared/types';
-import { apiFetch, getSupabaseBrowserClient } from '../lib/supabaseClient';
+import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
 import { formatCurrencyAmount, type SupportedCurrency } from '../lib/localeCurrency';
 
 interface PaymentsAndTwinProps {
@@ -36,8 +36,10 @@ interface CreditPackSpec {
   id: string;
   label: string;
   credits: number;
+  bonusCredits?: number;
   amountXof: number;
   amountEur: number;
+  badge?: string;
 }
 
 interface Phase711PayTwinPayload {
@@ -109,6 +111,9 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
       ]);
       setData(res);
       setPlans(planRes.plans || []);
+      if (res.packs?.length > 0 && !res.packs.some((p) => p.id === packId)) {
+        setPackId(res.packs[0].id);
+      }
     } catch {
       // handled cleanly
     }
@@ -126,24 +131,17 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
       const fd = new FormData();
       fd.append('organizationId', organizationId);
       fd.append('file', file);
-      const headers: Record<string, string> = {};
-      const supa = getSupabaseBrowserClient();
-      if (supa) {
-        const { data: sessionData } = await supa.auth.getSession();
-        if (sessionData.session?.access_token) {
-          headers.Authorization = `Bearer ${sessionData.session.access_token}`;
-        }
-      }
-      const raw = await fetch(`/api/phase711/payments/${encodeURIComponent(orderId)}/upload-proof`, {
+      await apiFetch(`/api/phase711/payments/${encodeURIComponent(orderId)}/upload-proof`, {
         method: 'POST',
-        headers,
         body: fd,
+        confirmTitle: 'Déposer le justificatif bancaire',
+        confirmDescription: `Confirmez l’envoi chiffré du fichier « ${file.name} » pour vérification.`,
+        successMessage: 'Justificatif bancaire déposé dans votre coffre chiffré et transmis pour vérification.',
       });
-      const json = await raw.json().catch(() => ({}));
-      if (!raw.ok) throw new Error(json?.error || 'Erreur téléversement preuve.');
       setNotice('Justificatif bancaire déposé dans votre coffre chiffré et transmis pour vérification.');
       await loadData();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible de déposer la preuve de virement.');
     } finally {
       setBusy(false);
@@ -162,6 +160,7 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
       setNotice(`Forfait mis à jour vers ${res.plan.name}.`);
       await Promise.all([loadData(), onRefreshWorkspace()]);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur changement de forfait.');
     } finally {
       setBusy(false);
@@ -196,6 +195,7 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
       );
       await loadData();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur création ordre de paiement.');
     } finally {
       setBusy(false);
@@ -214,6 +214,7 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
       setNotice('Paiement confirmé de manière idempotente : crédits permanents ajoutés au portefeuille.');
       await Promise.all([loadData(), onRefreshWorkspace()]);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible de confirmer le paiement.');
     } finally {
       setBusy(false);
@@ -237,6 +238,7 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
       });
       await loadData();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur simulation Jumeau Numérique.');
     } finally {
       setBusy(false);
@@ -349,7 +351,9 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
               >
                 {data.packs.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.label} — {currency === 'EUR' ? `${p.amountEur} EUR` : `${p.amountXof} XOF`}
+                    {p.label}
+                    {p.bonusCredits && p.bonusCredits > 0 ? ` (+${p.bonusCredits} bonus)` : ''} —{' '}
+                    {currency === 'EUR' ? `${p.amountEur} EUR` : `${p.amountXof} XOF`}
                   </option>
                 ))}
               </select>
@@ -486,38 +490,54 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
 
       {tab === 'plans' && (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {plans.map((p) => (
-            <div
-              key={p.id}
-              className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col justify-between space-y-4"
-            >
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">{p.name}</h3>
-                  <span className="text-xs font-mono-tabular text-slate-500">
-                    {p.monthlyIncludedCredits} cr./mois
-                  </span>
-                </div>
-                <div className="text-xl font-bold font-mono-tabular text-slate-900 dark:text-slate-100">
-                  {formatCurrencyAmount(p.monthlyPriceEur, globalCurrency, language, p.monthlyPriceXof)}
-                  <span className="text-xs font-normal text-slate-500"> / mois</span>
-                </div>
-                <ul className="space-y-1 text-xs text-slate-600 dark:text-slate-300 pt-2">
-                  {p.highlights.map((h) => (
-                    <li key={h}>• {h}</li>
-                  ))}
-                </ul>
-              </div>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => handleUpgradePlan(p.id)}
-                className="w-full py-2 px-3 text-xs font-semibold rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white"
+          {plans.map((p) => {
+            const adminMeta = p as PlanTierSpec & { badge?: string; isPopular?: boolean };
+            return (
+              <div
+                key={p.id}
+                className={`p-5 rounded-xl border bg-white dark:bg-slate-900 flex flex-col justify-between space-y-4 ${
+                  adminMeta.isPopular
+                    ? 'border-sky-400 dark:border-sky-600 ring-1 ring-sky-200 dark:ring-sky-800'
+                    : 'border-slate-200 dark:border-slate-800'
+                }`}
               >
-                Activer le forfait {p.name}
-              </button>
-            </div>
-          ))}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {p.name}
+                      </h3>
+                      {(adminMeta.badge || adminMeta.isPopular) && (
+                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300 shrink-0">
+                          {adminMeta.badge || 'Populaire'}
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-xs font-mono-tabular text-slate-500 shrink-0">
+                      {p.monthlyIncludedCredits} cr./mois
+                    </span>
+                  </div>
+                  <div className="text-xl font-bold font-mono-tabular text-slate-900 dark:text-slate-100">
+                    {formatCurrencyAmount(p.monthlyPriceEur, globalCurrency, language, p.monthlyPriceXof)}
+                    <span className="text-xs font-normal text-slate-500"> / mois</span>
+                  </div>
+                  <ul className="space-y-1 text-xs text-slate-600 dark:text-slate-300 pt-2">
+                    {p.highlights.map((h) => (
+                      <li key={h}>• {h}</li>
+                    ))}
+                  </ul>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => handleUpgradePlan(p.id)}
+                  className="w-full py-2 px-3 text-xs font-semibold rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white"
+                >
+                  Activer le forfait {p.name}
+                </button>
+              </div>
+            );
+          })}
         </div>
       )}
 

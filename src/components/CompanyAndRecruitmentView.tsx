@@ -81,7 +81,7 @@ import type {
   WorkforceMovement,
   WorkforceMovementType,
 } from '../shared/types';
-import { apiFetch } from '../lib/supabaseClient';
+import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
 import { formatCurrencyAmount, type SupportedCurrency } from '../lib/localeCurrency';
 import {
   WORLD_DEPARTMENTS,
@@ -484,6 +484,7 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
       setShowStripEditModal(false);
       await Promise.all([loadPhase2(), onRefreshWorkspace()]);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible de mettre à jour l’entreprise.');
     } finally {
       setSavingOrgEdit(false);
@@ -636,6 +637,7 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
       setDraftPositions(items);
       setExpandedDraftId(items[0]?.draftId || null);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur lors de la génération de l’entreprise.');
     } finally {
       setLoadingBlueprint(false);
@@ -692,6 +694,7 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
       }
       return false;
     } catch (err: any) {
+      if (isActionCancelled(err)) return false;
       setError(err?.message || 'Impossible de débloquer des emplacements supplémentaires.');
       return false;
     } finally {
@@ -715,6 +718,7 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
       setNotice('Agent archivé : 1 place de quota a été libérée immédiatement.');
       await Promise.all([loadPhase2(), onRefreshWorkspace()]);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur lors de l’archivage de l’agent.');
     } finally {
       setArchivingAgentId(null);
@@ -767,6 +771,7 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
       closeCompanyModal();
       await Promise.all([loadPhase2(), onRefreshWorkspace()]);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       if (err?.data?.quota) setQuota(err.data.quota);
       setError(err?.message || 'Échec du recrutement collectif.');
     } finally {
@@ -898,6 +903,7 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
       setSelectedTemplate(null);
       await Promise.all([loadPhase2(), onRefreshWorkspace()]);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       if (err?.data?.quota) setQuota(err.data.quota);
       setError(err?.message || 'Erreur lors de la création du poste et de son agent.');
     } finally {
@@ -993,6 +999,7 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
       setEditingPosId(null);
       await Promise.all([loadPhase2(), onRefreshWorkspace()]);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible de modifier le poste.');
     } finally {
       setSavingEdit(false);
@@ -1010,6 +1017,7 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
       setNotice(`Poste « ${title} » supprimé de la structure active.`);
       await Promise.all([loadPhase2(), onRefreshWorkspace()]);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur lors de la suppression du poste.');
     }
   }
@@ -1038,6 +1046,7 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
       });
       await Promise.all([loadPhase2(), onRefreshWorkspace()]);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur lors du scénario Agence de Communication.');
     } finally {
       setRunningScenario(false);
@@ -1064,6 +1073,7 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
       setNotice('Mouvement RH enregistré avec conservation intégrale des documents et historiques.');
       await Promise.all([loadPhase2(), onRefreshWorkspace()]);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur mouvement RH.');
     }
   }

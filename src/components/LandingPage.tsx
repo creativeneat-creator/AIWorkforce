@@ -33,6 +33,7 @@ import { formatCurrencyAmount, type SupportedCurrency } from '../lib/localeCurre
 import { LocaleCurrencySelector } from './LocaleCurrencySelector';
 import type { LegalDocTab } from './LegalPagesView';
 import { useBodyScrollLock } from '../lib/scrollLock';
+import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
 
 interface LandingPageProps {
   onOpenAuth: (mode: 'signup' | 'signin') => void;
@@ -397,9 +398,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     setContactStatus('sending');
     setContactFeedback('');
     try {
-      const res = await fetch('/api/site/contact', {
+      await apiFetch('/api/site/contact', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           senderName: contactName,
           senderEmail: contactEmail,
@@ -408,8 +408,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           sourceChannel: 'landing_modal',
         }),
       });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json?.error || 'Envoi impossible.');
       setContactStatus('sent');
       setContactFeedback('Votre message a bien été transmis à notre équipe.');
       setContactName('');
@@ -417,6 +415,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       setContactSubject('');
       setContactMessage('');
     } catch (err: any) {
+      if (isActionCancelled(err)) {
+        setContactStatus('idle');
+        return;
+      }
       setContactStatus('error');
       setContactFeedback(err?.message || 'Erreur lors de l’envoi.');
     }

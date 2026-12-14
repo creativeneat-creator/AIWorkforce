@@ -26,8 +26,10 @@ import type {
 import {
   apiFetch,
   getSupabaseBrowserClient,
+  isActionCancelled,
   setPlatformSessionToken,
 } from '../lib/supabaseClient';
+import { confirmAndRunAction } from '../lib/actionConfirmBus';
 import { getUiTexts } from '../lib/i18n';
 import type { SupportedCurrency } from '../lib/localeCurrency';
 import { LocaleCurrencySelector } from './LocaleCurrencySelector';
@@ -258,10 +260,18 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       if (provider === 'google' && readiness?.supabaseAuthReady) {
         const client = getSupabaseBrowserClient();
         if (client) {
-          await client.auth.signInWithOAuth({
-            provider: 'google',
-            options: { redirectTo: window.location.origin },
-          });
+          await confirmAndRunAction(
+            {
+              title: 'Connexion Google OAuth',
+              description: 'Confirmez la redirection sécurisée vers votre compte Google.',
+              successMessage: 'Redirection Google initialisée.',
+            },
+            () =>
+              client.auth.signInWithOAuth({
+                provider: 'google',
+                options: { redirectTo: window.location.origin },
+              }),
+          );
           return;
         }
       }
@@ -294,6 +304,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       }, 450);
     } catch (err: any) {
       setOauthBusy(null);
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur lors de la connexion sociale.');
     }
   }
@@ -313,6 +324,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       setPlatformSessionToken(res.sessionToken);
       onSuccessOrPreview(false, res.user);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Ce compte démo n’est plus disponible.');
       await loadPublicProviders();
     } finally {
@@ -329,20 +341,32 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
     try {
       if (mode === 'signup') {
-        const resp = await fetch('/api/auth/signup/request-otp', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-          body: JSON.stringify({
-            email: email.trim(),
-            password,
-            fullName: fullName.trim(),
-          }),
-        });
-        const data = await resp.json().catch(() => ({}));
-        if (!resp.ok) {
-          if (data?.suggestion) setEmailSuggestion(data.suggestion);
-          throw new Error(data?.error || 'Impossible de valider cette adresse e-mail.');
+        let data: {
+          otpRequired?: boolean;
+          sessionToken?: string;
+          user?: { userId: string; email: string; fullName?: string };
+          challengeId?: string;
+          emailMasked?: string;
+          cooldownSeconds?: number;
+          previewCode?: string | null;
+          realEmailDispatched?: boolean;
+        };
+        try {
+          data = await apiFetch('/api/auth/signup/request-otp', {
+            method: 'POST',
+            body: JSON.stringify({
+              email: email.trim(),
+              password,
+              fullName: fullName.trim(),
+            }),
+            confirmTitle: 'Créer votre compte et valider votre e-mail',
+            confirmDescription: `Confirmez l’inscription avec l’adresse ${email.trim()}.`,
+          });
+        } catch (signupErr: any) {
+          if (signupErr?.data?.suggestion) {
+            setEmailSuggestion(signupErr.data.suggestion);
+          }
+          throw signupErr;
         }
 
         if (!data.otpRequired && data.sessionToken) {
@@ -351,7 +375,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           return;
         }
 
-        setOtpChallengeId(data.challengeId);
+        setOtpChallengeId(data.challengeId || '');
         setOtpEmailMasked(data.emailMasked || email.trim());
         setOtpCooldown(Number(data.cooldownSeconds || 60));
         setOtpPreviewCode(data.previewCode || null);
@@ -391,6 +415,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
         }
       }
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Vérifiez vos informations et réessayez.');
     } finally {
       setBusy(false);
@@ -417,6 +442,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       setPlatformSessionToken(res.sessionToken);
       onSuccessOrPreview(false, res.user);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Code à 6 chiffres incorrect.');
     } finally {
       setBusy(false);
@@ -447,6 +473,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       setOtpPreviewCode(data.previewCode || null);
       setMessage(`Nouveau code à 6 chiffres généré pour ${data.emailMasked}.`);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible de renvoyer le code.');
     } finally {
       setBusy(false);
@@ -471,6 +498,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       setPlatformSessionToken(res.sessionToken);
       onSuccessOrPreview(false, res.user);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Code double facteur invalide.');
     } finally {
       setBusy(false);
@@ -951,7 +979,16 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   </span>
                   <button
                     type="button"
-                    onClick={() => onSuccessOrPreview(true)}
+                    onClick={() =>
+                      void confirmAndRunAction(
+                        {
+                          title: 'Ouvrir l’espace en mode aperçu local',
+                          description: 'Confirmez l’entrée rapide dans l’espace de démonstration local.',
+                          successMessage: 'Espace aperçu ouvert.',
+                        },
+                        () => onSuccessOrPreview(true),
+                      )
+                    }
                     className="font-semibold underline shrink-0"
                   >
                     Accès rapide

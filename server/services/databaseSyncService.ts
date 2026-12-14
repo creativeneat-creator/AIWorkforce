@@ -6,11 +6,15 @@ import {
   extractSupabaseProjectRef,
   getIntegrationReadiness,
   getPgConnectionStringFromEnv,
+  getPgEnvDiagnostics,
   getSupabaseAdmin,
   getSupabaseConfig,
+  isValidPgUrlScheme,
+  normalizePgConnectionString,
 } from './supabase.ts';
 import { siteSeoStore } from './siteSeoStore.ts';
 import { authSecurityStore } from './authSecurityStore.ts';
+import { adminPlatformStore } from './adminPlatformStore.ts';
 
 export interface TableCategoryInfo {
   category: string;
@@ -37,8 +41,14 @@ export const PLATFORM_TABLE_CATEGORIES: TableCategoryInfo[] = [
     ],
   },
   {
-    category: 'Entreprise & RH (4 tables)',
-    tables: ['job_positions', 'agent_assignments', 'workforce_movements', 'avatar_profiles'],
+    category: 'Entreprise, Équipes & RH (5 tables)',
+    tables: [
+      'job_positions',
+      'agent_assignments',
+      'workforce_movements',
+      'avatar_profiles',
+      'organization_team_members',
+    ],
   },
   {
     category: 'Éducation & Répétiteur (7 tables)',
@@ -107,6 +117,38 @@ export const PLATFORM_TABLE_CATEGORIES: TableCategoryInfo[] = [
       'site_contact_messages',
     ],
   },
+  {
+    category: 'Super-Admin, Extensions & Facturation (10 tables)',
+    tables: [
+      'platform_plans',
+      'platform_credit_packs',
+      'platform_tax_rules',
+      'platform_billing_settings',
+      'platform_invoices',
+      'platform_extensions',
+      'platform_software_catalog',
+      'platform_help_articles',
+      'support_ticket_replies',
+      'platform_secrets_vault',
+    ],
+  },
+  {
+    category: 'Catalogue IA Direct & Finance Split (3 tables)',
+    tables: [
+      'platform_ai_models',
+      'platform_ai_provider_configs',
+      'platform_ai_finance_ledger',
+    ],
+  },
+  {
+    category: 'Bureau Collaboratif & Chat IA (4 tables)',
+    tables: [
+      'agent_desk_threads',
+      'agent_desk_messages',
+      'agent_desk_tasks',
+      'agent_desk_goals',
+    ],
+  },
 ];
 
 export const ALL_PLATFORM_TABLES: string[] = PLATFORM_TABLE_CATEGORIES.flatMap((c) => c.tables);
@@ -138,6 +180,8 @@ export interface ServerHealthSummary {
     hasSupabaseServiceRole: boolean;
     hasSupabaseAnonKey: boolean;
     hasPgConnectionString: boolean;
+    pgActiveSource: string | null;
+    pgIgnoredWarnings: { name: string; reason: string }[];
     hasSupabaseAccessToken: boolean;
     hasGeminiKey: boolean;
     hasR2Storage: boolean;
@@ -174,7 +218,7 @@ export async function getAllInOneSqlScript(): Promise<string> {
 export async function getServerHealth(): Promise<ServerHealthSummary> {
   const mem = process.memoryUsage();
   const supa = getSupabaseConfig();
-  const pgConn = getPgConnectionStringFromEnv();
+  const pgDiag = getPgEnvDiagnostics();
   const readiness = getIntegrationReadiness();
 
   return {
@@ -195,7 +239,9 @@ export async function getServerHealth(): Promise<ServerHealthSummary> {
       hasSupabaseUrl: Boolean(supa.url),
       hasSupabaseServiceRole: Boolean(supa.serviceRoleKey),
       hasSupabaseAnonKey: Boolean(supa.anonKey),
-      hasPgConnectionString: Boolean(pgConn),
+      hasPgConnectionString: Boolean(pgDiag.connectionString),
+      pgActiveSource: pgDiag.activeSource,
+      pgIgnoredWarnings: pgDiag.ignoredVars,
       hasSupabaseAccessToken: Boolean(process.env.SUPABASE_ACCESS_TOKEN?.trim()),
       hasGeminiKey: readiness.geminiReady,
       hasR2Storage: readiness.r2StorageReady,
@@ -326,10 +372,112 @@ export interface SyncExecutionResult {
   manualSqlRequired?: boolean;
 }
 
+export interface PgConnectionTestResult {
+  ok: boolean;
+  source: string;
+  latencyMs: number;
+  host?: string;
+  database?: string;
+  user?: string;
+  version?: string;
+  message: string;
+  ignoredWarnings: { name: string; reason: string }[];
+}
+
+export async function testDatabaseConnection(overridePgUrl?: string): Promise<PgConnectionTestResult> {
+  const diag = getPgEnvDiagnostics();
+  const rawCandidate = overridePgUrl?.trim() ? overridePgUrl.trim() : diag.connectionString;
+  const source = overridePgUrl?.trim() ? 'URL manuelle saisie' : diag.activeSource || 'Environnement';
+
+  if (!rawCandidate) {
+    return {
+      ok: false,
+      source,
+      latencyMs: 0,
+      message:
+        diag.ignoredVars.length > 0
+          ? `Aucune URI PostgreSQL valide détectée. Variable ignorée : ${diag.ignoredVars
+              .map((w) => `${w.name} (${w.reason})`)
+              .join(', ')}. Renseignez DATABASE_URL avec postgres:// ou postgresql://.`
+          : 'Aucune variable DATABASE_URL / POSTGRES_URL valide trouvée.',
+      ignoredWarnings: diag.ignoredVars,
+    };
+  }
+
+  if (!isValidPgUrlScheme(rawCandidate)) {
+    return {
+      ok: false,
+      source,
+      latencyMs: 0,
+      message: 'L’URL de connexion PostgreSQL doit commencer par postgres:// ou postgresql://',
+      ignoredWarnings: diag.ignoredVars,
+    };
+  }
+
+  const normalized = normalizePgConnectionString(rawCandidate);
+  let parsedHost = '';
+  try {
+    const u = new URL(normalized);
+    parsedHost = `${u.hostname}${u.port ? `:${u.port}` : ''}`;
+  } catch {
+    parsedHost = 'hôte PostgreSQL';
+  }
+
+  const isLocalhost = normalized.includes('localhost') || normalized.includes('127.0.0.1');
+  const client = new pg.Client({
+    connectionString: normalized,
+    ssl: isLocalhost ? false : { rejectUnauthorized: false },
+    connectionTimeoutMillis: 12000,
+  });
+
+  const t0 = Date.now();
+  try {
+    await client.connect();
+    const res = await client.query<{ version: string; db: string; usr: string }>(
+      'SELECT version() AS version, current_database() AS db, current_user AS usr;',
+    );
+    const latencyMs = Date.now() - t0;
+    const row = res.rows[0];
+    return {
+      ok: true,
+      source,
+      latencyMs,
+      host: parsedHost,
+      database: row?.db || 'postgres',
+      user: row?.usr || 'postgres',
+      version: (row?.version || 'PostgreSQL').split(',')[0],
+      message: `Connexion PostgreSQL réussie en ${latencyMs} ms sur ${parsedHost} (base « ${row?.db || 'postgres'} »).`,
+      ignoredWarnings: diag.ignoredVars,
+    };
+  } catch (err: any) {
+    const latencyMs = Date.now() - t0;
+    return {
+      ok: false,
+      source,
+      latencyMs,
+      host: parsedHost,
+      message: `Échec de connexion PostgreSQL (${parsedHost}) : ${err?.message || 'Délai dépassé ou identifiants refusés'}`,
+      ignoredWarnings: diag.ignoredVars,
+    };
+  } finally {
+    await client.end().catch(() => null);
+  }
+}
+
 export async function executeDatabaseSync(params: SyncExecutionParams = {}): Promise<SyncExecutionResult> {
   const start = Date.now();
   const logs: string[] = [];
   logs.push(`[${new Date().toISOString()}] Démarrage de la synchronisation de base de données...`);
+
+  const pgDiag = getPgEnvDiagnostics();
+  if (pgDiag.ignoredVars.length > 0) {
+    for (const warn of pgDiag.ignoredVars) {
+      logs.push(`[Info Env] Variable ${warn.name} ignorée automatiquement : ${warn.reason}.`);
+    }
+  }
+  if (pgDiag.activeSource) {
+    logs.push(`[Info Env] Chaîne PostgreSQL active détectée via ${pgDiag.activeSource}.`);
+  }
 
   const initialCheck = await checkAllTablesStatus();
   logs.push(
@@ -340,8 +488,7 @@ export async function executeDatabaseSync(params: SyncExecutionParams = {}): Pro
   logs.push(`[Script SQL] 000_all_in_one_supabase_setup.sql chargé (${sqlScript.length} octets).`);
 
   const supa = getSupabaseConfig();
-  const envPgUrl = getPgConnectionStringFromEnv();
-  const targetPgUrl = (params.pgConnectionString?.trim() || envPgUrl).trim();
+  const rawTargetPgUrl = (params.pgConnectionString?.trim() || pgDiag.connectionString).trim();
   const envMgmtToken = (process.env.SUPABASE_ACCESS_TOKEN || '').trim();
   const targetMgmtToken = (params.managementToken?.trim() || envMgmtToken).trim();
   const projectRef = extractSupabaseProjectRef(supa.url);
@@ -350,11 +497,12 @@ export async function executeDatabaseSync(params: SyncExecutionParams = {}): Pro
   let ddlSuccess = false;
 
   // 1. Direct Postgres execution
-  if (targetPgUrl) {
-    if (!targetPgUrl.startsWith('postgres://') && !targetPgUrl.startsWith('postgresql://')) {
+  if (rawTargetPgUrl) {
+    if (!isValidPgUrlScheme(rawTargetPgUrl)) {
       throw new Error('L’URL de connexion PostgreSQL doit commencer par postgres:// ou postgresql://');
     }
-    logs.push('[Exécution DDL] Tentative d’exécution directe via client PostgreSQL natif...');
+    const targetPgUrl = normalizePgConnectionString(rawTargetPgUrl);
+    logs.push('[Exécution DDL] Tentative d’exécution directe via client PostgreSQL natif (mot de passe normalisé)...');
     const isLocalhost = targetPgUrl.includes('localhost') || targetPgUrl.includes('127.0.0.1');
     const client = new pg.Client({
       connectionString: targetPgUrl,
@@ -429,6 +577,12 @@ export async function executeDatabaseSync(params: SyncExecutionParams = {}): Pro
     } catch (e: any) {
       logs.push(`[Synchronisation Données] platform_auth_security_settings : ${e?.message}`);
     }
+    try {
+      await adminPlatformStore.seedDefaultsToSupabaseIfEmpty();
+      logs.push('[Synchronisation Données] Forfaits, extensions, packs et logiciels Super-Admin vérifiés.');
+    } catch (e: any) {
+      logs.push(`[Synchronisation Données] platform_admin_state : ${e?.message}`);
+    }
   }
 
   const finalCheck = await checkAllTablesStatus();
@@ -468,4 +622,30 @@ export async function executeDatabaseSync(params: SyncExecutionParams = {}): Pro
     logs,
     manualSqlRequired: !isFullySynced && !ddlSuccess,
   };
+}
+
+let bootstrapPromise: Promise<void> | null = null;
+
+export async function ensureSupabaseSchemaBootstrapped(): Promise<void> {
+  if (bootstrapPromise) return bootstrapPromise;
+  bootstrapPromise = (async () => {
+    const readiness = getIntegrationReadiness();
+    if (!readiness.supabaseDbReady) {
+      return;
+    }
+    const pgConn = getPgConnectionStringFromEnv();
+    try {
+      console.log('⚡ Synchronisation automatique du schéma Supabase au démarrage...');
+      const result = await executeDatabaseSync({
+        pgConnectionString: pgConn || undefined,
+        seedDefaults: true,
+      });
+      console.log(
+        `✅ Base Supabase synchronisée : ${result.tablesStatus.presentCount}/${result.tablesStatus.totalExpected} tables prêtes (${result.executionTimeMs} ms).`,
+      );
+    } catch (err: any) {
+      console.warn('⚠️ Synchronisation automatique Supabase reportée:', err?.message || err);
+    }
+  })();
+  return bootstrapPromise;
 }

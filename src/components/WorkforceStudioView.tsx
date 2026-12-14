@@ -44,6 +44,7 @@ interface WorkforceStudioProps {
   onClearDepartmentFilter?: () => void;
   onRefreshWorkspace: () => Promise<void>;
   onNavigate: (section: NavSectionId) => void;
+  onOpenAgentDesk?: (agentId?: string) => void;
 }
 
 type WorkforceTab = 'company' | 'agents' | 'professions' | 'avatars' | 'governance';
@@ -66,6 +67,7 @@ export const WorkforceStudioView: React.FC<WorkforceStudioProps> = ({
   onClearDepartmentFilter,
   onRefreshWorkspace,
   onNavigate,
+  onOpenAgentDesk,
 }) => {
   const [tab, setTab] = useState<WorkforceTab>('company');
 
@@ -156,6 +158,7 @@ export const WorkforceStudioView: React.FC<WorkforceStudioProps> = ({
           professions={professions}
           missions={missions}
           onRefresh={onRefreshWorkspace}
+          onOpenAgentDesk={onOpenAgentDesk ? (id) => onOpenAgentDesk(id) : undefined}
         />
       )}
 

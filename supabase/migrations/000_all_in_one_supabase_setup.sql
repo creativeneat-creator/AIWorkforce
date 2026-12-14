@@ -25,7 +25,18 @@ CREATE TABLE IF NOT EXISTS public.user_profiles (
 );
 
 ALTER TABLE public.user_profiles
-  ADD COLUMN IF NOT EXISTS is_platform_admin BOOLEAN NOT NULL DEFAULT FALSE;
+  ADD COLUMN IF NOT EXISTS is_platform_admin BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS phone TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS job_title TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS avatar_url TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS country TEXT DEFAULT 'FR',
+  ADD COLUMN IF NOT EXISTS city TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS bio TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS company_name TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS notify_missions BOOLEAN NOT NULL DEFAULT TRUE,
+  ADD COLUMN IF NOT EXISTS notify_security BOOLEAN NOT NULL DEFAULT TRUE,
+  ADD COLUMN IF NOT EXISTS notify_approvals BOOLEAN NOT NULL DEFAULT TRUE,
+  ADD COLUMN IF NOT EXISTS is_suspended BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE TABLE IF NOT EXISTS public.organizations (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -37,11 +48,18 @@ CREATE TABLE IF NOT EXISTS public.organizations (
   default_language TEXT NOT NULL DEFAULT 'fr',
   timezone TEXT NOT NULL DEFAULT 'Europe/Paris',
   currency TEXT NOT NULL DEFAULT 'EUR',
-  plan_tier TEXT NOT NULL DEFAULT 'free' CHECK (plan_tier IN ('free', 'starter', 'pro', 'business', 'business_plus', 'enterprise')),
+  plan_tier TEXT NOT NULL DEFAULT 'free',
+  extra_agent_slots INTEGER NOT NULL DEFAULT 0,
   digital_twin_summary JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE public.organizations
+  ADD COLUMN IF NOT EXISTS extra_agent_slots INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE public.organizations
+  DROP CONSTRAINT IF EXISTS organizations_plan_tier_check;
 
 CREATE TABLE IF NOT EXISTS public.organization_members (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -1101,7 +1119,322 @@ CREATE POLICY "Public read published FAQs" ON public.site_faqs FOR SELECT USING 
 DROP POLICY IF EXISTS "Public read published local SEO pages" ON public.seo_local_pages;
 CREATE POLICY "Public read published local SEO pages" ON public.seo_local_pages FOR SELECT USING (published = TRUE);
 
--- ==================== 8. TRIGGER UTILISATEUR & DONNÉES INITIALES ====================
+-- ==================== 8. PHASE 15 : PERSISTANCE TOTALE SUPER-ADMIN, ÉQUIPES & BUREAU IA ====================
+
+CREATE TABLE IF NOT EXISTS public.organization_team_members (
+  id TEXT PRIMARY KEY,
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  full_name TEXT NOT NULL,
+  email TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('owner', 'admin', 'manager', 'member', 'viewer')),
+  department TEXT NOT NULL DEFAULT 'Général',
+  avatar_url TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'invited', 'suspended')),
+  invited_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_active_at TIMESTAMPTZ,
+  UNIQUE (organization_id, email)
+);
+
+CREATE TABLE IF NOT EXISTS public.platform_plans (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  badge TEXT NOT NULL DEFAULT '',
+  monthly_price_eur NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  monthly_price_xof NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  monthly_price_usd NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  annual_discount_percent INTEGER NOT NULL DEFAULT 0,
+  max_agents INTEGER NOT NULL DEFAULT 15,
+  monthly_included_credits NUMERIC(12, 2) NOT NULL DEFAULT 50,
+  max_organizations INTEGER NOT NULL DEFAULT 1,
+  byom_allowed BOOLEAN NOT NULL DEFAULT TRUE,
+  digital_twin_allowed BOOLEAN NOT NULL DEFAULT TRUE,
+  highlights JSONB NOT NULL DEFAULT '[]'::jsonb,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  is_popular BOOLEAN NOT NULL DEFAULT FALSE,
+  sort_order INTEGER NOT NULL DEFAULT 10,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.platform_credit_packs (
+  id TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  credits INTEGER NOT NULL DEFAULT 50,
+  bonus_credits INTEGER NOT NULL DEFAULT 0,
+  amount_xof NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  amount_eur NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  amount_usd NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  badge TEXT NOT NULL DEFAULT '',
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  sort_order INTEGER NOT NULL DEFAULT 10,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.platform_tax_rules (
+  id TEXT PRIMARY KEY,
+  country_code TEXT NOT NULL,
+  country_name TEXT NOT NULL,
+  tax_name TEXT NOT NULL,
+  rate_percent NUMERIC(6, 2) NOT NULL DEFAULT 0,
+  applies_to_individuals BOOLEAN NOT NULL DEFAULT TRUE,
+  applies_to_businesses BOOLEAN NOT NULL DEFAULT TRUE,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  notes TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.platform_billing_settings (
+  id TEXT PRIMARY KEY DEFAULT 'default',
+  billing_issuer JSONB NOT NULL DEFAULT '{}'::jsonb,
+  gateway_overrides JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.platform_invoices (
+  id TEXT PRIMARY KEY,
+  invoice_number TEXT NOT NULL UNIQUE,
+  organization_id TEXT NOT NULL,
+  organization_name TEXT NOT NULL,
+  customer_email TEXT,
+  payment_order_id TEXT,
+  invoice_type TEXT NOT NULL DEFAULT 'invoice' CHECK (invoice_type IN ('invoice', 'credit_note')),
+  description TEXT NOT NULL,
+  subtotal NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  tax_name TEXT NOT NULL DEFAULT 'Exonéré (0%)',
+  tax_rate_percent NUMERIC(6, 2) NOT NULL DEFAULT 0,
+  tax_amount NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  total_amount NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  currency TEXT NOT NULL DEFAULT 'EUR',
+  status TEXT NOT NULL DEFAULT 'issued' CHECK (status IN ('draft', 'issued', 'paid', 'cancelled', 'refunded')),
+  issued_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  paid_at TIMESTAMPTZ,
+  notes TEXT
+);
+
+CREATE TABLE IF NOT EXISTS public.platform_extensions (
+  id TEXT PRIMARY KEY,
+  provider TEXT NOT NULL UNIQUE,
+  category TEXT NOT NULL DEFAULT 'website_app',
+  label TEXT NOT NULL,
+  short_desc TEXT NOT NULL DEFAULT '',
+  default_url_placeholder TEXT NOT NULL DEFAULT '',
+  username_label TEXT NOT NULL DEFAULT 'Identifiant',
+  secret_label TEXT NOT NULL DEFAULT 'Clé API',
+  setup_steps JSONB NOT NULL DEFAULT '[]'::jsonb,
+  available_scopes JSONB NOT NULL DEFAULT '[]'::jsonb,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  is_built_in BOOLEAN NOT NULL DEFAULT FALSE,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.platform_software_catalog (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  category TEXT NOT NULL,
+  platforms JSONB NOT NULL DEFAULT '[]'::jsonb,
+  preferred_layer TEXT NOT NULL DEFAULT 'native_api',
+  fallback_layer TEXT NOT NULL DEFAULT 'extension',
+  native_protocol TEXT NOT NULL DEFAULT '',
+  default_risk_class TEXT NOT NULL DEFAULT 'B',
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  is_built_in BOOLEAN NOT NULL DEFAULT FALSE,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.platform_help_articles (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'Général',
+  body TEXT NOT NULL,
+  is_published BOOLEAN NOT NULL DEFAULT TRUE,
+  sort_order INTEGER NOT NULL DEFAULT 10,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.support_ticket_replies (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  ticket_id TEXT NOT NULL,
+  author_name TEXT NOT NULL,
+  author_role TEXT NOT NULL DEFAULT 'user' CHECK (author_role IN ('admin', 'user')),
+  content TEXT NOT NULL,
+  is_internal_note BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.platform_secrets_vault (
+  scope_id TEXT NOT NULL,
+  secret_kind TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  encrypted_payload TEXT NOT NULL,
+  iv_hex TEXT NOT NULL,
+  auth_tag_hex TEXT NOT NULL,
+  key_masked TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (scope_id, secret_kind, target_id)
+);
+
+CREATE TABLE IF NOT EXISTS public.platform_ai_models (
+  id TEXT PRIMARY KEY,
+  provider TEXT NOT NULL,
+  provider_label TEXT NOT NULL,
+  model_id TEXT NOT NULL,
+  display_name TEXT NOT NULL,
+  priority_tier TEXT NOT NULL DEFAULT 'best_value_power',
+  priority_rank INTEGER NOT NULL DEFAULT 1,
+  is_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  is_default_platform BOOLEAN NOT NULL DEFAULT FALSE,
+  is_dual_brain_prep_candidate BOOLEAN NOT NULL DEFAULT FALSE,
+  spec JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.platform_ai_provider_configs (
+  provider TEXT PRIMARY KEY,
+  key_masked TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'unconfigured',
+  last_tested_at TIMESTAMPTZ,
+  last_error TEXT,
+  auto_reserve_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  notes TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.platform_ai_finance_ledger (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL,
+  mission_id TEXT,
+  agent_name TEXT,
+  provider TEXT NOT NULL,
+  model_id TEXT NOT NULL,
+  model_display_name TEXT NOT NULL,
+  tokens_input INTEGER NOT NULL DEFAULT 0,
+  tokens_output INTEGER NOT NULL DEFAULT 0,
+  credits_charged NUMERIC(12, 4) NOT NULL DEFAULT 0,
+  gross_client_amount_eur NUMERIC(12, 5) NOT NULL DEFAULT 0,
+  supplier_reserve_eur NUMERIC(12, 5) NOT NULL DEFAULT 0,
+  net_profit_eur NUMERIC(12, 5) NOT NULL DEFAULT 0,
+  settlement_status TEXT NOT NULL DEFAULT 'reserved_pending_topup',
+  settled_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.agent_desk_threads (
+  id TEXT PRIMARY KEY,
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  thread_type TEXT NOT NULL CHECK (thread_type IN ('direct', 'meeting')),
+  title TEXT NOT NULL,
+  topic TEXT NOT NULL DEFAULT '',
+  participant_agent_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  interaction_mode TEXT NOT NULL DEFAULT 'enterprise_employee',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.agent_desk_messages (
+  id TEXT PRIMARY KEY,
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  thread_id TEXT NOT NULL REFERENCES public.agent_desk_threads(id) ON DELETE CASCADE,
+  sender_type TEXT NOT NULL CHECK (sender_type IN ('user', 'agent', 'system')),
+  sender_agent_id TEXT,
+  sender_name TEXT NOT NULL,
+  sender_role TEXT NOT NULL DEFAULT '',
+  sender_avatar_url TEXT,
+  content TEXT NOT NULL DEFAULT '',
+  attachments JSONB NOT NULL DEFAULT '[]'::jsonb,
+  task_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  model_used TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.agent_desk_tasks (
+  id TEXT PRIMARY KEY,
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  thread_id TEXT NOT NULL REFERENCES public.agent_desk_threads(id) ON DELETE CASCADE,
+  message_id TEXT NOT NULL,
+  agent_id TEXT NOT NULL,
+  agent_name TEXT NOT NULL,
+  agent_role TEXT NOT NULL DEFAULT '',
+  task_order INTEGER NOT NULL DEFAULT 1,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'completed' CHECK (status IN ('planned', 'in_progress', 'awaiting_approval', 'completed', 'rejected')),
+  justification TEXT NOT NULL DEFAULT '',
+  deliverable TEXT NOT NULL DEFAULT '',
+  requires_approval BOOLEAN NOT NULL DEFAULT FALSE,
+  approval_question TEXT,
+  horizon TEXT,
+  verified_by_boss BOOLEAN NOT NULL DEFAULT FALSE,
+  verified_at TIMESTAMPTZ,
+  boss_feedback TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.agent_desk_goals (
+  id TEXT PRIMARY KEY,
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  agent_id TEXT NOT NULL,
+  horizon TEXT NOT NULL CHECK (horizon IN ('day', 'week', 'month', 'year')),
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  target_metric TEXT,
+  progress_percent INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'achieved', 'paused')),
+  due_label TEXT NOT NULL DEFAULT '',
+  last_agent_note TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_org_team_members_org ON public.organization_team_members(organization_id);
+CREATE INDEX IF NOT EXISTS idx_ticket_replies_ticket ON public.support_ticket_replies(ticket_id, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_desk_threads_org ON public.agent_desk_threads(organization_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_desk_messages_thread ON public.agent_desk_messages(thread_id, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_desk_tasks_thread ON public.agent_desk_tasks(thread_id, task_order ASC);
+CREATE INDEX IF NOT EXISTS idx_desk_goals_org_agent ON public.agent_desk_goals(organization_id, agent_id);
+CREATE INDEX IF NOT EXISTS idx_ai_ledger_created ON public.platform_ai_finance_ledger(created_at DESC);
+
+ALTER TABLE public.organization_team_members ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.platform_plans ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.platform_credit_packs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.platform_tax_rules ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.platform_billing_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.platform_invoices ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.platform_extensions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.platform_software_catalog ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.platform_help_articles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.support_ticket_replies ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.platform_secrets_vault ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.platform_ai_models ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.platform_ai_provider_configs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.platform_ai_finance_ledger ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.agent_desk_threads ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.agent_desk_messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.agent_desk_tasks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.agent_desk_goals ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "team_members_org_member" ON public.organization_team_members;
+CREATE POLICY "team_members_org_member" ON public.organization_team_members FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "desk_threads_org_member" ON public.agent_desk_threads;
+CREATE POLICY "desk_threads_org_member" ON public.agent_desk_threads FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "desk_messages_org_member" ON public.agent_desk_messages;
+CREATE POLICY "desk_messages_org_member" ON public.agent_desk_messages FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "desk_tasks_org_member" ON public.agent_desk_tasks;
+CREATE POLICY "desk_tasks_org_member" ON public.agent_desk_tasks FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "desk_goals_org_member" ON public.agent_desk_goals;
+CREATE POLICY "desk_goals_org_member" ON public.agent_desk_goals FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "Public read active platform plans" ON public.platform_plans;
+CREATE POLICY "Public read active platform plans" ON public.platform_plans FOR SELECT USING (is_active = TRUE);
+
+DROP POLICY IF EXISTS "Public read active help articles" ON public.platform_help_articles;
+CREATE POLICY "Public read active help articles" ON public.platform_help_articles FOR SELECT USING (is_published = TRUE);
+
+-- ==================== 9. TRIGGER UTILISATEUR & DONNÉES INITIALES ====================
 
 CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS TRIGGER AS $$
@@ -1129,7 +1462,7 @@ ON CONFLICT (demo_key) DO NOTHING;
 GRANT USAGE ON SCHEMA public TO postgres, anon, authenticated, service_role;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO postgres, service_role;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated;
-GRANT SELECT ON public.site_global_settings, public.site_faqs, public.seo_local_pages TO anon;
+GRANT SELECT ON public.site_global_settings, public.site_faqs, public.seo_local_pages, public.platform_plans, public.platform_help_articles TO anon;
 GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO postgres, service_role, authenticated;
 GRANT ALL ON ALL FUNCTIONS IN SCHEMA public TO postgres, service_role, authenticated;
 

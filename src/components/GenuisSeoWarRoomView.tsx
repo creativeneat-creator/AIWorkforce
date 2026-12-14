@@ -33,7 +33,8 @@ import type {
   SiteBehaviorSummary,
   SiteFaqItem,
 } from '../shared/types';
-import { apiFetch } from '../lib/supabaseClient';
+import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
+import { confirmAndRunAction } from '../lib/actionConfirmBus';
 import type { SiteSettingsTab } from './AdminSiteSettingsView';
 
 interface GenuisSeoWarRoomViewProps {
@@ -153,6 +154,7 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
       );
       setData(res);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible de charger Genuis SEO War Room.');
     } finally {
       setLoading(false);
@@ -182,6 +184,7 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
           : 'Auto-pilote mis en pause.',
       );
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur bascule Auto-pilote.');
     } finally {
       setBusyAction(null);
@@ -200,6 +203,7 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
       await loadOverview();
       setNotice('Audit complet War Room exécuté et scores actualisés.');
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur lors de l’audit complet.');
     } finally {
       setBusyAction(null);
@@ -218,6 +222,7 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
       setNotice(res.message);
       await loadOverview();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur ping IndexNow.');
     } finally {
       setBusyAction(null);
@@ -244,6 +249,7 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
       setNotice('Relevé GA4 croisé avec Genuis Analytics et décisions actualisées.');
       await loadOverview();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur croisement GA4.');
     } finally {
       setBusyAction(null);
@@ -273,6 +279,7 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
       );
       await loadOverview();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur analyse Radar.');
     } finally {
       setBusyAction(null);
@@ -298,6 +305,7 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
       setShowCsvBox(false);
       await loadOverview();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur import CSV.');
     } finally {
       setBusyAction(null);
@@ -327,6 +335,7 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
       onSiteContentChanged?.();
       await loadOverview();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur application action mot-clé.');
     } finally {
       setBusyAction(null);
@@ -346,6 +355,7 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
       onSiteContentChanged?.();
       await loadOverview();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur auto-injection.');
     } finally {
       setBusyAction(null);
@@ -355,9 +365,19 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
   const handleCopyTop20 = async () => {
     const top = filteredKeywords.slice(0, 20).map((k) => k.keyword).join('\n');
     try {
-      await navigator.clipboard.writeText(top);
-      setNotice('Top mots-clés copiés dans le presse-papiers.');
-    } catch {
+      await confirmAndRunAction(
+        {
+          title: 'Copier le Top 20 mots-clés',
+          description: 'Confirmez la copie de ces mots-clés SEO dans votre presse-papiers.',
+          successMessage: 'Top mots-clés copiés dans le presse-papiers.',
+        },
+        async () => {
+          await navigator.clipboard.writeText(top);
+          setNotice('Top mots-clés copiés dans le presse-papiers.');
+        },
+      );
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError('Copie automatique bloquée par le navigateur.');
     }
   };
@@ -382,6 +402,7 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
       setNotice('Concurrent analysé : balises, forces, faiblesses et anticipation prédictive disponibles.');
       await loadOverview();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur espionnage concurrent.');
     } finally {
       setBusyAction(null);
@@ -399,6 +420,7 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
       setNotice('Analyse concurrentielle réactualisée.');
       await loadOverview();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur réactualisation concurrent.');
     } finally {
       setBusyAction(null);
@@ -412,6 +434,7 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
       });
       await loadOverview();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur suppression concurrent.');
     }
   };
@@ -432,6 +455,7 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
       setNotice(`Mot-clé de riposte « ${kw} » ajouté au Radar SEO.`);
       await loadOverview();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur injection riposte.');
     } finally {
       setBusyAction(null);
@@ -466,6 +490,7 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
       });
       setSsrPreviewResult(res.metaSummary);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur test SSR.');
     }
   };

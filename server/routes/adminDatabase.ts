@@ -6,6 +6,7 @@ import {
   getAllInOneSqlScript,
   getDatabaseStatusSummary,
   getServerHealth,
+  testDatabaseConnection,
 } from '../services/databaseSyncService.ts';
 
 export const adminDatabaseRouter = express.Router();
@@ -48,6 +49,21 @@ adminDatabaseRouter.get('/admin/database/status', verifySupabaseAuth, async (req
     res.json({ server, database });
   } catch (err: any) {
     res.status(403).json({ error: err?.message || 'Accès refusé au panneau base de données.' });
+  }
+});
+
+// POST /api/admin/database/test-connection
+adminDatabaseRouter.post('/admin/database/test-connection', verifySupabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { organizationId, pgConnectionString } = req.body || {};
+    await requireAdmin(req, organizationId ? String(organizationId) : undefined);
+
+    const result = await testDatabaseConnection(
+      typeof pgConnectionString === 'string' ? pgConnectionString.trim() : undefined,
+    );
+    res.status(result.ok ? 200 : 400).json(result);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur lors du test de connexion PostgreSQL.' });
   }
 });
 

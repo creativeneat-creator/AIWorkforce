@@ -11,14 +11,15 @@ import {
   XCircle,
 } from 'lucide-react';
 import type {
+  AdminSupportTicketView,
+  HelpArticleSpec,
   PaymentOrder,
   SharedWorkforceResource,
   SupportedLanguage,
   SupportTicket,
   UiMode,
-  CreditWallet,
 } from '../shared/types';
-import { apiFetch } from '../lib/supabaseClient';
+import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
 import type { SupportedCurrency } from '../lib/localeCurrency';
 import { AdminSecurityConsole } from './AdminSecurityConsole';
 import { AdminAiCatalogPanel } from './AdminAiCatalogPanel';
@@ -122,6 +123,7 @@ export const AdminBackOfficeView: React.FC<{
       }
       setNotice(res.message);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur lors de la génération du lot de portraits 3D.');
     } finally {
       setGenerating3dBatch(false);
@@ -138,6 +140,7 @@ export const AdminBackOfficeView: React.FC<{
       setNotice(`Ressource ${decision === 'approved' ? 'approuvée' : 'refusée'}.`);
       await loadOverview();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur modération.');
     } finally {
       setBusy(false);
@@ -154,6 +157,7 @@ export const AdminBackOfficeView: React.FC<{
       setNotice('Paiement vérifié et crédits ajoutés.');
       await Promise.all([loadOverview(), onRefreshWorkspace()]);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur confirmation paiement.');
     } finally {
       setBusy(false);
@@ -172,6 +176,7 @@ export const AdminBackOfficeView: React.FC<{
       setNotice('Réponse enregistrée et ticket résolu.');
       await loadOverview();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur réponse ticket.');
     } finally {
       setBusy(false);
@@ -413,7 +418,9 @@ export const HelpAndSupportView: React.FC<{ uiMode: UiMode; organizationId: stri
   uiMode,
   organizationId,
 }) => {
-  const [tickets, setTickets] = useState<SupportTicket[]>([]);
+  const [tickets, setTickets] = useState<AdminSupportTicketView[]>([]);
+  const [helpArticles, setHelpArticles] = useState<HelpArticleSpec[]>([]);
+  const [replyByTicketId, setReplyByTicketId] = useState<Record<string, string>>({});
   const [subject, setSubject] = useState('');
   const [category, setCategory] = useState<SupportTicket['category']>('general');
   const [priority, setPriority] = useState<SupportTicket['priority']>('normal');
@@ -424,10 +431,14 @@ export const HelpAndSupportView: React.FC<{ uiMode: UiMode; organizationId: stri
 
   async function loadTickets() {
     try {
-      const res = await apiFetch<{ tickets: SupportTicket[] }>(
-        `/api/phase711/support?organizationId=${encodeURIComponent(organizationId)}`,
-      );
+      const res = await apiFetch<{
+        tickets: AdminSupportTicketView[];
+        helpArticles?: HelpArticleSpec[];
+      }>(`/api/phase711/support?organizationId=${encodeURIComponent(organizationId)}`);
       setTickets(res.tickets || []);
+      if (Array.isArray(res.helpArticles)) {
+        setHelpArticles(res.helpArticles);
+      }
     } catch {
       // handled cleanly
     }
@@ -459,11 +470,61 @@ export const HelpAndSupportView: React.FC<{ uiMode: UiMode; organizationId: stri
       setNotice('Votre demande de support a été transmise.');
       await loadTickets();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible de créer le ticket.');
     } finally {
       setBusy(false);
     }
   }
+
+  async function handleUserReply(ticketId: string) {
+    const content = (replyByTicketId[ticketId] || '').trim();
+    if (!content) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await apiFetch(`/api/phase711/support/${encodeURIComponent(ticketId)}/user-reply`, {
+        method: 'POST',
+        body: JSON.stringify({ organizationId, content }),
+        confirmTitle: 'Envoyer votre réponse au support',
+        confirmDescription: 'Confirmez l’ajout de ce message complémentaire sur votre ticket.',
+        successMessage: 'Message transmis à l’équipe support.',
+      });
+      setReplyByTicketId((prev) => ({ ...prev, [ticketId]: '' }));
+      setNotice('Votre réponse a bien été ajoutée au ticket.');
+      await loadTickets();
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Impossible d’envoyer votre message.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const displayedArticles =
+    helpArticles.length > 0
+      ? helpArticles
+      : [
+          {
+            id: 'fallback-1',
+            title: '1. Choisir un métier ou créer une équipe',
+            category: 'Démarrage',
+            body: 'Depuis le Tableau de bord ou le Studio des Agents & Équipes, sélectionnez un métier (Répétiteur avec explication pédagogique des cours, Assistant Enseignant, Équipe de tournage et de production, Marketing, Juridique...) ou décrivez votre structure complète.',
+          },
+          {
+            id: 'fallback-2',
+            title: '2. Garder le contrôle humain',
+            category: 'Gouvernance',
+            body: 'Les actions sensibles (classes C, D, E : publication WordPress, notes officielles, suppressions) attendent toujours votre validation dans Missions & validations.',
+          },
+          {
+            id: 'fallback-3',
+            title: '3. Garder vos accès confidentiels',
+            category: 'Sécurité',
+            body: 'Vos identifiants, clés de connexion, justificatifs et documents PDF sont chiffrés côté serveur sans jamais être exposés dans le navigateur.',
+          },
+        ];
 
   return (
     <div className="space-y-8 studio-enter">
@@ -477,26 +538,20 @@ export const HelpAndSupportView: React.FC<{ uiMode: UiMode; organizationId: stri
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-        {[
-          {
-            title: '1. Choisir un métier ou créer une équipe',
-            body: 'Depuis le Tableau de bord ou le Studio des Agents & Équipes, sélectionnez un métier (Répétiteur avec explication pédagogique des cours, Assistant Enseignant, Équipe de tournage et de production, Marketing, Juridique...) ou décrivez votre structure complète.',
-          },
-          {
-            title: '2. Garder le contrôle humain',
-            body: 'Les actions sensibles (classes C, D, E : publication WordPress, notes officielles, suppressions) attendent toujours votre validation dans Missions & validations.',
-          },
-          {
-            title: '3. Garder vos accès confidentiels',
-            body: 'Vos identifiants, clés de connexion, justificatifs et documents PDF sont chiffrés côté serveur sans jamais être exposés dans le navigateur.',
-          },
-        ].map((card) => (
-          <div key={card.title} className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2">
-            <div className="font-semibold text-sm flex items-center gap-1.5 text-slate-900 dark:text-slate-100">
-              <HelpCircle className="w-4 h-4 text-sky-700 dark:text-sky-400 shrink-0" />
-              {card.title}
+        {displayedArticles.map((card) => (
+          <div key={card.id} className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-semibold text-sm flex items-center gap-1.5 text-slate-900 dark:text-slate-100">
+                <HelpCircle className="w-4 h-4 text-sky-700 dark:text-sky-400 shrink-0" />
+                {card.title}
+              </div>
+              {card.category && (
+                <span className="text-[10px] px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 shrink-0">
+                  {card.category}
+                </span>
+              )}
             </div>
-            <p className="text-slate-600 dark:text-slate-400 leading-relaxed">{card.body}</p>
+            <p className="text-slate-600 dark:text-slate-400 leading-relaxed whitespace-pre-line">{card.body}</p>
           </div>
         ))}
       </div>
@@ -566,20 +621,68 @@ export const HelpAndSupportView: React.FC<{ uiMode: UiMode; organizationId: stri
             <p className="text-xs text-slate-500">Aucun ticket soumis pour le moment.</p>
           ) : (
             <div className="space-y-3">
-              {tickets.map((t) => (
-                <div key={t.id} className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 text-xs space-y-1.5">
-                  <div className="flex items-center justify-between font-semibold">
-                    <span>{t.subject}</span>
-                    <span className="font-mono-tabular text-slate-500">{t.status}</span>
-                  </div>
-                  <p className="text-slate-600 dark:text-slate-400">{t.description}</p>
-                  {t.adminResponse && (
-                    <div className="p-2.5 rounded bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300">
-                      Réponse équipe support : {t.adminResponse}
+              {tickets.map((t) => {
+                const publicReplies = (t.replies || []).filter((r) => !r.isInternalNote);
+                return (
+                  <div key={t.id} className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 text-xs space-y-2">
+                    <div className="flex items-center justify-between font-semibold">
+                      <span>{t.subject}</span>
+                      <span className="font-mono-tabular px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                        {t.status}
+                      </span>
                     </div>
-                  )}
-                </div>
-              ))}
+                    <p className="text-slate-600 dark:text-slate-400">{t.description}</p>
+                    {t.adminResponse && publicReplies.length === 0 && (
+                      <div className="p-2.5 rounded bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300">
+                        Réponse équipe support : {t.adminResponse}
+                      </div>
+                    )}
+                    {publicReplies.length > 0 && (
+                      <div className="space-y-1.5 pt-1">
+                        {publicReplies.map((rep) => (
+                          <div
+                            key={rep.id}
+                            className={`p-2.5 rounded-lg ${
+                              rep.authorRole === 'admin'
+                                ? 'bg-emerald-50 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200 border border-emerald-200/70 dark:border-emerald-800/50'
+                                : 'bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between text-[10px] opacity-75 mb-0.5">
+                              <span className="font-semibold">
+                                {rep.authorRole === 'admin' ? `Support · ${rep.authorName}` : rep.authorName}
+                              </span>
+                              <span>{new Date(rep.createdAt).toLocaleString('fr-FR')}</span>
+                            </div>
+                            <p className="whitespace-pre-line">{rep.content}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {t.status !== 'closed' && (
+                      <div className="flex gap-2 pt-1">
+                        <input
+                          type="text"
+                          value={replyByTicketId[t.id] || ''}
+                          onChange={(e) =>
+                            setReplyByTicketId((prev) => ({ ...prev, [t.id]: e.target.value }))
+                          }
+                          placeholder="Ajouter une précision ou répondre au support..."
+                          className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                        />
+                        <button
+                          type="button"
+                          disabled={busy || !(replyByTicketId[t.id] || '').trim()}
+                          onClick={() => handleUserReply(t.id)}
+                          className="px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white font-medium whitespace-nowrap"
+                        >
+                          Répondre
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

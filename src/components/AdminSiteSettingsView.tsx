@@ -27,7 +27,7 @@ import type {
   SiteContactMessage,
   SiteFaqItem,
 } from '../shared/types';
-import { apiFetch } from '../lib/supabaseClient';
+import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
 
 export type SiteSettingsTab = 'identity' | 'seo' | 'warroom_jump' | 'analytics' | 'faq' | 'legal';
 
@@ -100,6 +100,7 @@ export const AdminSiteSettingsView: React.FC<AdminSiteSettingsViewProps> = ({
       setSitemapPreviewXml(res.sitemapPreviewXml);
       setMigrationReady(res.migrationStatus?.ready !== false);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible de charger les réglages du site.');
     } finally {
       setLoading(false);
@@ -135,6 +136,7 @@ export const AdminSiteSettingsView: React.FC<AdminSiteSettingsViewProps> = ({
       setNotice('Réglages du site enregistrés et synchronisés avec le moteur SEO.');
       onSiteSettingsSaved?.();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur lors de la sauvegarde.');
     } finally {
       setSaving(false);
@@ -181,6 +183,7 @@ export const AdminSiteSettingsView: React.FC<AdminSiteSettingsViewProps> = ({
       setNotice('Question FAQ publiée et injectée dans le JSON-LD.');
       onSiteSettingsSaved?.();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur ajout FAQ.');
     }
   };
@@ -194,6 +197,7 @@ export const AdminSiteSettingsView: React.FC<AdminSiteSettingsViewProps> = ({
       setFaqs((prev) => prev.map((f) => (f.id === faq.id ? res.faq : f)));
       onSiteSettingsSaved?.();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur mise à jour FAQ.');
     }
   };
@@ -206,6 +210,7 @@ export const AdminSiteSettingsView: React.FC<AdminSiteSettingsViewProps> = ({
       setFaqs((prev) => prev.filter((f) => f.id !== id));
       onSiteSettingsSaved?.();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur suppression FAQ.');
     }
   };
@@ -221,6 +226,7 @@ export const AdminSiteSettingsView: React.FC<AdminSiteSettingsViewProps> = ({
       });
       setContactMessages((prev) => prev.map((m) => (m.id === id ? res.message : m)));
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur mise à jour statut message.');
     }
   };

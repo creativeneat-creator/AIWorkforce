@@ -70,7 +70,9 @@ export type PlanTier = 'free' | 'starter' | 'pro' | 'business' | 'business_plus'
 
 export type NavSectionId =
   | 'overview'
+  | 'agent_desk'
   | 'workforce'
+  | 'team'
   | 'missions'
   | 'control'
   | 'tutor'
@@ -1487,5 +1489,315 @@ export interface TeamMemberRecord {
   status: 'active' | 'invited' | 'suspended';
   invitedAt: string;
   lastActiveAt?: string | null;
+}
+
+// --- Interactive Agent Desk, Group Meetings, Multimodal Chat & Time-Horizon Goals ---
+
+export type WorkHorizon = 'day' | 'week' | 'month' | 'year';
+
+export type AgentInteractionMode =
+  | 'enterprise_employee'
+  | 'tutor_pedagogical'
+  | 'teacher_assistant'
+  | 'creative_studio'
+  | 'specialist_regulated';
+
+export type DeskAttachmentCategory =
+  | 'image'
+  | 'pdf'
+  | 'document'
+  | 'spreadsheet'
+  | 'presentation'
+  | 'audio'
+  | 'video'
+  | 'text'
+  | 'other';
+
+export interface DeskChatAttachment {
+  id: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  category: DeskAttachmentCategory;
+  previewDataUrl?: string | null;
+  fileUrl?: string | null;
+  storageBackend?: 'r2' | 'local_file' | null;
+  r2ObjectKey?: string | null;
+  extractedSummary?: string | null;
+}
+
+export type DeskTaskStatus =
+  | 'planned'
+  | 'in_progress'
+  | 'awaiting_approval'
+  | 'completed'
+  | 'rejected';
+
+export interface DeskTaskStep {
+  id: string;
+  threadId: string;
+  messageId: string;
+  agentId: string;
+  agentName: string;
+  agentRole?: string;
+  order: number;
+  title: string;
+  description: string;
+  status: DeskTaskStatus;
+  justification: string;
+  deliverable: string;
+  requiresApproval: boolean;
+  approvalQuestion?: string | null;
+  horizon?: WorkHorizon | null;
+  verifiedByBoss: boolean;
+  verifiedAt?: string | null;
+  bossFeedback?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AgentWorkGoal {
+  id: string;
+  organizationId: string;
+  agentId: string;
+  horizon: WorkHorizon;
+  title: string;
+  description: string;
+  targetMetric?: string;
+  progressPercent: number;
+  status: 'active' | 'achieved' | 'at_risk' | 'paused';
+  dueLabel?: string;
+  lastAgentNote?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DeskChatMessage {
+  id: string;
+  threadId: string;
+  senderType: 'user' | 'agent' | 'system';
+  senderAgentId?: string | null;
+  senderName: string;
+  senderRole?: string | null;
+  senderAvatarUrl?: string | null;
+  content: string;
+  attachments: DeskChatAttachment[];
+  taskIds: string[];
+  modelUsed?: string | null;
+  createdAt: string;
+}
+
+export interface DeskChatThread {
+  id: string;
+  organizationId: string;
+  type: 'direct' | 'meeting';
+  title: string;
+  topic?: string;
+  participantAgentIds: string[];
+  interactionMode: AgentInteractionMode;
+  messages: DeskChatMessage[];
+  tasks: DeskTaskStep[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+// --- Super-Admin A-Z Command Center Types ---
+
+export interface AdminPlanSpec {
+  id: string;
+  name: string;
+  badge?: string;
+  monthlyPriceEur: number;
+  monthlyPriceXof: number;
+  monthlyPriceUsd: number;
+  annualDiscountPercent: number;
+  maxAgents: number;
+  monthlyIncludedCredits: number;
+  maxOrganizations: number;
+  byomAllowed: boolean;
+  digitalTwinAllowed: boolean;
+  highlights: string[];
+  isActive: boolean;
+  isPopular?: boolean;
+  sortOrder: number;
+  updatedAt: string;
+}
+
+export interface CreditPackConfig {
+  id: string;
+  label: string;
+  credits: number;
+  bonusCredits: number;
+  amountXof: number;
+  amountEur: number;
+  amountUsd: number;
+  badge?: string;
+  isActive: boolean;
+  sortOrder: number;
+}
+
+export interface TaxRuleSpec {
+  id: string;
+  countryCode: string;
+  countryName: string;
+  taxName: string;
+  ratePercent: number;
+  appliesToIndividuals: boolean;
+  appliesToBusinesses: boolean;
+  isActive: boolean;
+  notes?: string;
+}
+
+export interface BillingIssuerSettings {
+  companyName: string;
+  taxId: string;
+  address: string;
+  country: string;
+  email: string;
+  invoicePrefix: string;
+  nextInvoiceNumber: number;
+  defaultCurrency: 'EUR' | 'XOF' | 'USD';
+  legalFooter: string;
+}
+
+export interface AdminGatewayOverrides {
+  feexpayEnabled?: boolean;
+  feexpayShopId?: string;
+  feexpayApiKeyMasked?: string;
+  bankTransferEnabled?: boolean;
+  bankAccountHolder?: string;
+  bankName?: string;
+  bankIban?: string;
+  bankBic?: string;
+  cryptoEnabled?: boolean;
+  cryptoNetwork?: string;
+  cryptoAddress?: string;
+}
+
+export interface InvoiceRecord {
+  id: string;
+  invoiceNumber: string;
+  organizationId: string;
+  organizationName: string;
+  customerEmail?: string;
+  paymentOrderId?: string | null;
+  type: 'invoice' | 'credit_note';
+  description: string;
+  subtotal: number;
+  taxName: string;
+  taxRatePercent: number;
+  taxAmount: number;
+  totalAmount: number;
+  currency: string;
+  status: 'draft' | 'issued' | 'paid' | 'refunded' | 'cancelled';
+  issuedAt: string;
+  paidAt?: string | null;
+  notes?: string;
+}
+
+export interface ManagedExtensionSpec {
+  id: string;
+  provider: string;
+  category: 'social' | 'messaging' | 'website_app' | 'productivity';
+  label: string;
+  shortDesc: string;
+  defaultUrlPlaceholder: string;
+  usernameLabel: string;
+  secretLabel: string;
+  setupSteps: string[];
+  availableScopes: string[];
+  isActive: boolean;
+  isBuiltIn?: boolean;
+  updatedAt: string;
+}
+
+export interface ManagedSoftwareSpec {
+  id: string;
+  name: string;
+  category: string;
+  platforms: RuntimePlatform[];
+  preferredLayer: IntegrationLayer;
+  fallbackLayer: IntegrationLayer;
+  nativeProtocol: string;
+  defaultRiskClass: RiskClass;
+  isActive: boolean;
+  isBuiltIn?: boolean;
+  updatedAt: string;
+}
+
+export interface SupportReplyMessage {
+  id: string;
+  ticketId: string;
+  authorName: string;
+  authorRole: 'admin' | 'user';
+  content: string;
+  isInternalNote?: boolean;
+  createdAt: string;
+}
+
+export interface AdminSupportTicketView extends SupportTicket {
+  organizationName?: string;
+  replies: SupportReplyMessage[];
+}
+
+export interface HelpArticleSpec {
+  id: string;
+  title: string;
+  category: string;
+  body: string;
+  isPublished: boolean;
+  sortOrder: number;
+  updatedAt: string;
+}
+
+export interface AdminUserSummary {
+  id: string;
+  email: string;
+  fullName: string;
+  phone?: string;
+  country?: string;
+  jobTitle?: string;
+  isPlatformAdmin: boolean;
+  isSuspended: boolean;
+  twoFactorEnabled: boolean;
+  organizationsCount: number;
+  primaryOrgId?: string | null;
+  primaryOrgName?: string | null;
+  walletCredits: number;
+  createdAt: string;
+  lastSignInAt?: string | null;
+}
+
+export interface AdminTeamSummary {
+  id: string;
+  name: string;
+  slug: string;
+  sector: string;
+  country: string;
+  currency: string;
+  planTier: string;
+  extraAgentSlots: number;
+  ownerUserId: string;
+  ownerEmail?: string;
+  membersCount: number;
+  agentsCount: number;
+  activeAgentsCount: number;
+  walletMonthlyCredits: number;
+  walletPurchasedCredits: number;
+  createdAt: string;
+}
+
+export interface AdminSuperOverviewStats {
+  totalUsers: number;
+  totalOrganizations: number;
+  totalActiveAgents: number;
+  openTicketsCount: number;
+  unreadContactMessagesCount: number;
+  pendingPaymentsCount: number;
+  pendingResourcesCount: number;
+  activePlansCount: number;
+  activeExtensionsCount: number;
+  activeSoftwareCount: number;
+  totalInvoicesPaidAmountEur: number;
 }
 

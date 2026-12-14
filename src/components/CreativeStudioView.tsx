@@ -24,7 +24,8 @@ import type {
   SupportedLanguage,
   UiMode,
 } from '../shared/types';
-import { apiFetch, downloadAuthenticatedBinary } from '../lib/supabaseClient';
+import { apiFetch, downloadAuthenticatedBinary, isActionCancelled } from '../lib/supabaseClient';
+import { confirmAndRunAction } from '../lib/actionConfirmBus';
 
 interface CreativeStudioProps {
   uiMode: UiMode;
@@ -127,6 +128,7 @@ export const CreativeStudioView: React.FC<CreativeStudioProps> = ({
       setSelectedId(res.artifact.id);
       await Promise.all([loadArtifacts(), onRefreshWorkspace()]);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur lors de la production créative.');
     } finally {
       setGenerating(false);
@@ -134,22 +136,32 @@ export const CreativeStudioView: React.FC<CreativeStudioProps> = ({
   }
 
   function handleDownload(art: CreativeArtifact) {
-    const mimeMap: Record<string, string> = {
-      svg: 'image/svg+xml;charset=utf-8',
-      html: 'text/html;charset=utf-8',
-      md: 'text/markdown;charset=utf-8',
-      json: 'application/json;charset=utf-8',
-      txt: 'text/plain;charset=utf-8',
-    };
-    const blob = new Blob([art.exportContent], {
-      type: mimeMap[art.exportFormat] || 'text/plain;charset=utf-8',
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${art.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.${art.exportFormat}`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const filename = `${art.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.${art.exportFormat}`;
+    void confirmAndRunAction(
+      {
+        title: `Télécharger « ${filename} »`,
+        description: 'Confirmez le téléchargement de ce fichier source sur votre appareil.',
+        successMessage: `${filename} téléchargé.`,
+      },
+      () => {
+        const mimeMap: Record<string, string> = {
+          svg: 'image/svg+xml;charset=utf-8',
+          html: 'text/html;charset=utf-8',
+          md: 'text/markdown;charset=utf-8',
+          json: 'application/json;charset=utf-8',
+          txt: 'text/plain;charset=utf-8',
+        };
+        const blob = new Blob([art.exportContent], {
+          type: mimeMap[art.exportFormat] || 'text/plain;charset=utf-8',
+        });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        a.click();
+        URL.revokeObjectURL(url);
+      },
+    );
   }
 
   async function handleBinaryExport(
@@ -164,6 +176,7 @@ export const CreativeStudioView: React.FC<CreativeStudioProps> = ({
       )}/export-binary?organizationId=${encodeURIComponent(organizationId)}&format=${format}`;
       await downloadAuthenticatedBinary(url, `${safeName}.${format}`);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || `Erreur export .${format}`);
     }
   }
@@ -180,6 +193,7 @@ export const CreativeStudioView: React.FC<CreativeStudioProps> = ({
       setNotice('Fichier exporté et archivé dans votre coffre documentaire sécurisé.');
       await Promise.all([loadArtifacts(), onRefreshWorkspace()]);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible d’archiver dans le coffre sécurisé.');
     } finally {
       setSavingR2Id(null);

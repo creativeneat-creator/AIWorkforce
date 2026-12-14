@@ -9,6 +9,7 @@ import {
   Globe2,
   Laptop,
   Mail,
+  MessagesSquare,
   Plus,
   Search,
   Shield,
@@ -24,7 +25,7 @@ import type {
   TeamMemberRecord,
   TeamMemberRole,
 } from '../shared/types';
-import { apiFetch } from '../lib/supabaseClient';
+import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
 
 interface TeamAndAiWorkforceTabProps {
   organizationId: string;
@@ -33,6 +34,9 @@ interface TeamAndAiWorkforceTabProps {
   professions?: ProfessionDefinition[];
   schedules?: AgentSchedule[];
   permissions?: PermissionPolicy[];
+  onRefreshWorkspace?: () => Promise<void>;
+  onNavigateToWorkforce?: () => void;
+  onOpenAgentDesk?: (agentId: string) => void;
 }
 
 export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
@@ -42,6 +46,9 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
   professions = [],
   schedules = [],
   permissions = [],
+  onRefreshWorkspace,
+  onNavigateToWorkforce,
+  onOpenAgentDesk,
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<'ai_workforce' | 'human_team'>('ai_workforce');
 
@@ -105,6 +112,7 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
       setInviteName('');
       setInviteModalOpen(false);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur lors de l’invitation du collaborateur.');
     } finally {
       setInviteBusy(false);
@@ -122,7 +130,48 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
       setMembers(res.members || []);
       setNotice(res.message || 'Collaborateur retiré.');
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible de retirer ce membre.');
+    }
+  }
+
+  async function handleUpdateMemberRole(memberId: string, role: TeamMemberRole) {
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiFetch<{ members: TeamMemberRecord[]; message: string }>(
+        `/api/organizations/${encodeURIComponent(organizationId)}/members/${encodeURIComponent(memberId)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ role }),
+        },
+      );
+      setMembers(res.members || []);
+      setNotice(res.message || 'Rôle mis à jour.');
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Impossible de modifier le rôle.');
+    }
+  }
+
+  async function handleToggleAgentStatus(agent: AgentRecord) {
+    setError(null);
+    setNotice(null);
+    const nextStatus = agent.status === 'active' ? 'paused' : 'active';
+    try {
+      await apiFetch(`/api/agents/${encodeURIComponent(agent.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ organizationId, status: nextStatus }),
+      });
+      setNotice(
+        `${agent.name} est maintenant ${nextStatus === 'active' ? 'actif' : 'en pause'}.`,
+      );
+      if (onRefreshWorkspace) {
+        await onRefreshWorkspace();
+      }
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Impossible de modifier le statut de cet agent.');
     }
   }
 
@@ -142,9 +191,9 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const matchesName = a.name.toLowerCase().includes(q);
-        const matchesTitle = a.title.toLowerCase().includes(q);
+        const matchesTitle = (a.roleTitle || '').toLowerCase().includes(q);
         const matchesDept = (a.department || '').toLowerCase().includes(q);
-        const matchesCountry = (a.countryOverride || '').toLowerCase().includes(q);
+        const matchesCountry = (a.roleProfile?.interventionCountry || '').toLowerCase().includes(q);
         if (!matchesName && !matchesTitle && !matchesDept && !matchesCountry) return false;
       }
       return true;
@@ -204,16 +253,28 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
           </button>
         </div>
 
-        {activeSubTab === 'human_team' && (
-          <button
-            type="button"
-            onClick={() => setInviteModalOpen(true)}
-            className="px-3.5 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 self-start sm:self-center"
-          >
-            <UserPlus className="w-3.5 h-3.5" />
-            Inviter un collaborateur
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+          {activeSubTab === 'ai_workforce' && onNavigateToWorkforce && (
+            <button
+              type="button"
+              onClick={onNavigateToWorkforce}
+              className="px-3.5 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Recruter / Configurer les postes
+            </button>
+          )}
+          {activeSubTab === 'human_team' && (
+            <button
+              type="button"
+              onClick={() => setInviteModalOpen(true)}
+              className="px-3.5 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              Inviter un collaborateur
+            </button>
+          )}
+        </div>
       </div>
 
       {/* ========================================================
@@ -320,22 +381,40 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
                       {/* Agent Header */}
                       <div className="flex items-start gap-3">
                         <img
-                          src={agent.avatarUrl || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=128&q=80'}
+                          src={agent.avatarConfig?.imageUrl || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=128&q=80'}
                           alt={agent.name}
                           className="w-14 h-14 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
                         />
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <h4 className="font-bold text-sm text-slate-900 dark:text-slate-100 truncate">
-                              {agent.name}
-                            </h4>
-                            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" title="Agent actif" />
+                          <div className="flex items-center justify-between gap-1.5">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <h4 className="font-bold text-sm text-slate-900 dark:text-slate-100 truncate">
+                                {agent.name}
+                              </h4>
+                              <span
+                                className={`w-2 h-2 rounded-full shrink-0 ${
+                                  agent.status === 'active' ? 'bg-emerald-500' : 'bg-amber-500'
+                                }`}
+                                title={agent.status === 'active' ? 'Agent actif' : 'Agent en pause'}
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleToggleAgentStatus(agent)}
+                              className={`px-2 py-0.5 rounded text-[10px] font-semibold border transition-colors shrink-0 ${
+                                agent.status === 'active'
+                                  ? 'border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-amber-50 hover:text-amber-700 hover:border-amber-200'
+                                  : 'border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200'
+                              }`}
+                            >
+                              {agent.status === 'active' ? 'Actif' : 'En pause'}
+                            </button>
                           </div>
                           <div className="text-xs font-semibold text-sky-700 dark:text-sky-400 truncate mt-0.5">
-                            {agent.title}
+                            {agent.roleTitle}
                           </div>
                           <div className="text-[11px] text-slate-500 truncate">
-                            {agent.department || 'Opérations'} · Rang N+{agent.hierarchyTier || 1}
+                            {agent.department || 'Opérations'} · Rang N+{agent.roleProfile?.specificContext?.hierarchyTier || agent.autonomyLevel || 1}
                           </div>
                         </div>
                       </div>
@@ -347,46 +426,46 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
                             <Globe2 className="w-3.5 h-3.5 text-sky-600" /> Pays & Lois :
                           </span>
                           <span className="font-semibold text-slate-800 dark:text-slate-200">
-                            {agent.countryOverride || 'Contexte National'}
+                            {agent.roleProfile?.interventionCountry || 'Contexte National'}
                           </span>
                         </div>
-                        {agent.educationClassGrade && (
+                        {agent.roleProfile?.specificContext?.educationClassGrade && (
                           <div className="flex items-center justify-between text-slate-500">
                             <span>Classe / Niveau :</span>
                             <span className="font-semibold text-slate-700 dark:text-slate-300">
-                              {agent.educationClassGrade}
+                              {agent.roleProfile.specificContext.educationClassGrade}
                             </span>
                           </div>
                         )}
-                        {agent.accountingFramework && (
+                        {agent.roleProfile?.specificContext?.accountingFramework && (
                           <div className="flex items-center justify-between text-slate-500">
                             <span>Système fiscal :</span>
                             <span className="font-semibold text-slate-700 dark:text-slate-300">
-                              {agent.accountingFramework}
+                              {agent.roleProfile.specificContext.accountingFramework}
                             </span>
                           </div>
                         )}
                       </div>
 
                       {/* Assigned AI Model */}
-                      {agent.aiModelPreference && (
+                      {agent.roleProfile?.aiModelPreference && (
                         <div className="text-[11px] text-slate-500 flex items-center gap-1.5 font-mono-tabular">
                           <Cpu className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
                           <span>Moteur IA :</span>
                           <span className="font-semibold text-slate-700 dark:text-slate-300 truncate">
-                            {agent.aiModelPreference.modelDisplayName || agent.aiModelPreference.modelId}
+                            {agent.roleProfile.aiModelPreference.catalogModelId || agent.roleProfile.aiModelPreference.byomConfigId || agent.roleProfile.aiModelPreference.mode}
                           </span>
                         </div>
                       )}
 
                       {/* Responsibilities snippet */}
-                      {agent.responsibilities && agent.responsibilities.length > 0 && (
+                      {agent.agentOsMemory?.facts && agent.agentOsMemory.facts.length > 0 && (
                         <div className="space-y-1">
                           <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
                             Attributions clés :
                           </div>
                           <ul className="text-[11px] text-slate-600 dark:text-slate-400 list-disc list-inside space-y-0.5 line-clamp-2">
-                            {agent.responsibilities.slice(0, 2).map((r, i) => (
+                            {agent.agentOsMemory.facts.slice(0, 2).map((r: string, i: number) => (
                               <li key={i} className="truncate">{r}</li>
                             ))}
                           </ul>
@@ -394,12 +473,27 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
                       )}
                     </div>
 
-                    {/* Footer Tags */}
-                    <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] font-mono-tabular text-slate-500">
-                      <span>Autonomie : {agent.autonomyLevel || 'assistee'}</span>
-                      <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
-                        Plafond : {assignedPerm?.riskCeiling || 'Classe C'}
-                      </span>
+                    {/* Footer Tags & Direct Desk Chat */}
+                    <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-mono-tabular text-slate-500">
+                        <span>
+                          Autonomie : N{agent.autonomyLevel || 2}
+                          {assignedSchedule ? ` · ${assignedSchedule.startTime}-${assignedSchedule.endTime}` : ''}
+                        </span>
+                        <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                          Risque : {assignedPerm?.riskClass || agent.riskCeiling || 'B'}
+                        </span>
+                      </div>
+                      {onOpenAgentDesk && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenAgentDesk(agent.id)}
+                          className="w-full py-2 px-3 rounded-lg bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/40 dark:hover:bg-sky-900/50 border border-sky-200 dark:border-sky-800 text-sky-800 dark:text-sky-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                        >
+                          <MessagesSquare className="w-3.5 h-3.5" />
+                          Ouvrir Bureau & Chat IA
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -487,20 +581,32 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-3 self-end sm:self-center">
-                    <span className="text-[11px] text-slate-400 font-mono-tabular">
+                  <div className="flex items-center gap-2.5 self-end sm:self-center">
+                    <span className="text-[11px] text-slate-400 font-mono-tabular hidden md:inline">
                       Ajouté le {new Date(member.invitedAt).toLocaleDateString('fr-FR')}
                     </span>
 
                     {member.role !== 'owner' && (
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveMember(member.id)}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors"
-                        title="Retirer ce collaborateur"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      <>
+                        <select
+                          aria-label={`Rôle de ${member.fullName}`}
+                          value={member.role}
+                          onChange={(e) => handleUpdateMemberRole(member.id, e.target.value as TeamMemberRole)}
+                          className="px-2 py-1 text-[11px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-medium"
+                        >
+                          <option value="admin">Administrateur</option>
+                          <option value="manager">Manager</option>
+                          <option value="viewer">Observateur</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveMember(member.id)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors"
+                          title="Retirer ce collaborateur"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>

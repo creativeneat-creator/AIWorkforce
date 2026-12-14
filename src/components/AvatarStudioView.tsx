@@ -16,7 +16,7 @@ import type {
   AvatarRenderMode,
   UiMode,
 } from '../shared/types';
-import { apiFetch } from '../lib/supabaseClient';
+import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
 import {
   AVATAR_ATTIRE_OPTIONS,
   AVATAR_HAIR_COLORS,
@@ -227,6 +227,9 @@ export const AvatarStudioView: React.FC<AvatarStudioProps> = ({
       setDisplayName('');
       setSavedMsg('Profil d’avatar enregistré et associé.');
       await loadAvatars();
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setSavedMsg(err?.message || 'Erreur lors de l’enregistrement de l’avatar.');
     } finally {
       setSaving(false);
     }

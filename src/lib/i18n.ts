@@ -131,7 +131,9 @@ const FR_TEXTS: UiTextBundle = {
   termsOfUse: 'Conditions d’utilisation',
   nav: {
     overview: { simple: 'Tableau de bord', expert: 'Console de pilotage' },
+    agent_desk: { simple: 'Bureau & Chat IA', expert: 'Bureau Agents, Réunions & Suivi' },
     workforce: { simple: 'Entreprises, Postes & Agents', expert: 'Entreprises, Postes, Agents & Droits' },
+    team: { simple: 'Équipe & Personnel IA', expert: 'Collaborateurs Humains & Personnel IA' },
     missions: { simple: 'Missions & validations', expert: 'Missions, File & Approbations' },
     control: { simple: 'Journal & crédits', expert: 'Audit, Registre & Quotas' },
     tutor: { simple: 'Répétiteur & Cours', expert: 'Répétiteur · Explication Pédagogique' },
@@ -183,7 +185,9 @@ const EN_TEXTS: UiTextBundle = {
   termsOfUse: 'Terms of Use',
   nav: {
     overview: { simple: 'Dashboard', expert: 'Command Console' },
+    agent_desk: { simple: 'Agent Desk & Chat', expert: 'Live Agent Chat, Meetings & Tasks' },
     workforce: { simple: 'Companies, Positions & Agents', expert: 'Companies, Positions & Rules' },
+    team: { simple: 'Team & AI Workforce', expert: 'Human Team & AI Personnel' },
     missions: { simple: 'Missions & Approvals', expert: 'Missions & Approval Queue' },
     control: { simple: 'Activity & Credits', expert: 'Audit Trail & Ledger' },
     tutor: { simple: 'Tutor & Lessons', expert: 'Role · Pedagogical Course Tutor' },
@@ -233,7 +237,9 @@ const TEXTS: Partial<Record<SupportedLanguage, UiTextBundle>> = {
     termsOfUse: 'Condiciones de uso',
     nav: {
       overview: { simple: 'Panel principal', expert: 'Consola de control' },
+      agent_desk: { simple: 'Oficina y Chat IA', expert: 'Chat Directo, Reuniones y Tareas' },
       workforce: { simple: 'Estudio de Agentes y Equipos', expert: 'Agentes, Oficios y Reglas' },
+      team: { simple: 'Equipo y Personal IA', expert: 'Colaboradores Humanos y Personal IA' },
       missions: { simple: 'Misiones y aprobaciones', expert: 'Misiones y Cola de Aprobación' },
       control: { simple: 'Registro y créditos', expert: 'Auditoría y Libro Contable' },
       tutor: { simple: 'Espacio Tutor', expert: 'Oficio · Tutor Socrático' },
@@ -357,7 +363,9 @@ const TEXTS: Partial<Record<SupportedLanguage, UiTextBundle>> = {
     termsOfUse: 'شروط الاستخدام',
     nav: {
       overview: { simple: 'لوحة التحكم', expert: 'وحدة القيادة' },
+      agent_desk: { simple: 'مكتب المحادثة والمهام', expert: 'محادثة الوكلاء والاجتماعات والأهداف' },
       workforce: { simple: 'استوديو الوكلاء والفرق', expert: 'الوكلاء والمهن والصلاحيات' },
+      team: { simple: 'الفريق والموظفون الذكيون', expert: 'فريق العمل والموظفون الذكيون' },
       missions: { simple: 'المهام والموافقات', expert: 'سجل المهام والاعتماد' },
       control: { simple: 'السجل والرصيد', expert: 'سجل التدقيق والمحاسبة' },
       tutor: { simple: 'المعلم الخاص', expert: 'مهنة · المعلم التفاعلي' },

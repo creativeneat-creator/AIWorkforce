@@ -37,7 +37,10 @@ import phase711Router from './server/routes/phase711.ts';
 import { authOAuthCallbackRouter, authSecurityApiRouter } from './server/routes/authSecurity.ts';
 import { siteAndSeoApiRouter, sitePublicRouter } from './server/routes/siteAndSeo.ts';
 import adminDatabaseRouter from './server/routes/adminDatabase.ts';
+import { ensureSupabaseSchemaBootstrapped } from './server/services/databaseSyncService.ts';
 import { adminAiModelsRouter } from './server/routes/adminAiModels.ts';
+import agentDeskRouter from './server/routes/agentDesk.ts';
+import adminSuperCenterRouter from './server/routes/adminSuperCenter.ts';
 import { recordFinanceSplitEntry } from './server/services/adminAiCatalogStore.ts';
 import { detectBotName, injectSeoIntoHtml } from './server/services/htmlSeoInjector.ts';
 import { getAppBaseUrl } from './server/services/authSecurityStore.ts';
@@ -893,6 +896,8 @@ app.use('/api', phase46Router);
 app.use('/api', phase711Router);
 app.use('/api', adminDatabaseRouter);
 app.use('/api', adminAiModelsRouter);
+app.use('/api', agentDeskRouter);
+app.use('/api', adminSuperCenterRouter);
 
 function isHtmlPageRequest(req: express.Request): boolean {
   if (req.method !== 'GET') return false;
@@ -988,6 +993,7 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Universal AI Workforce Platform listening on http://0.0.0.0:${PORT}`);
+    void ensureSupabaseSchemaBootstrapped();
   });
 }
 

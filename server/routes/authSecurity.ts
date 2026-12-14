@@ -1757,10 +1757,10 @@ authSecurityApiRouter.post('/auth/admin/demos/restore-all', verifySupabaseAuth, 
 
 // ==================== User Profile & Identity Management ====================
 
-router.get('/user/profile', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+authSecurityApiRouter.get('/user/profile', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const userId = req.authUser?.id || 'preview-user';
-    const email = req.authUser?.email || 'codjiabernadette@gmail.com';
+    const email = req.authUser?.email || 'session@locale.privee';
     const profile = await authSecurityStore.getUserProfile(userId, email);
     res.json({ profile });
   } catch (err: any) {
@@ -1768,10 +1768,10 @@ router.get('/user/profile', verifySupabaseAuth, async (req: AuthenticatedRequest
   }
 });
 
-router.patch('/user/profile', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+authSecurityApiRouter.patch('/user/profile', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const userId = req.authUser?.id || 'preview-user';
-    const email = req.authUser?.email || 'codjiabernadette@gmail.com';
+    const email = req.authUser?.email || 'session@locale.privee';
     const updates = req.body || {};
     const profile = await authSecurityStore.updateUserProfile(userId, email, updates);
     res.json({ profile, message: 'Profil utilisateur mis à jour avec succès.' });
@@ -1780,7 +1780,7 @@ router.patch('/user/profile', verifySupabaseAuth, async (req: AuthenticatedReque
   }
 });
 
-router.post('/user/change-password', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+authSecurityApiRouter.post('/user/change-password', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const userId = req.authUser?.id;
     const email = req.authUser?.email;
@@ -1800,7 +1800,7 @@ router.post('/user/change-password', verifySupabaseAuth, async (req: Authenticat
     }
     await authSecurityStore.logSecurityEvent({
       eventType: 'password_changed',
-      email: email || undefined,
+      emailMasked: email ? maskEmailAddress(email) : null,
       ipAddress: getClientIp(req),
     });
     res.json({ ok: true, message: 'Mot de passe modifié avec succès.' });
@@ -1811,7 +1811,7 @@ router.post('/user/change-password', verifySupabaseAuth, async (req: Authenticat
 
 // ==================== Organization Team Members Management ====================
 
-router.get('/organizations/:id/members', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+authSecurityApiRouter.get('/organizations/:id/members', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const orgId = String(req.params.id || '').trim();
     if (!orgId) {
@@ -1825,7 +1825,7 @@ router.get('/organizations/:id/members', verifySupabaseAuth, async (req: Authent
   }
 });
 
-router.post('/organizations/:id/members', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+authSecurityApiRouter.post('/organizations/:id/members', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const orgId = String(req.params.id || '').trim();
     const { email, fullName, role, department } = req.body || {};
@@ -1847,7 +1847,24 @@ router.post('/organizations/:id/members', verifySupabaseAuth, async (req: Authen
   }
 });
 
-router.delete('/organizations/:id/members/:memberId', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+authSecurityApiRouter.patch('/organizations/:id/members/:memberId', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.params.id || '').trim();
+    const memberId = String(req.params.memberId || '').trim();
+    const { role } = req.body || {};
+    if (!['admin', 'manager', 'viewer'].includes(String(role))) {
+      res.status(400).json({ error: 'Rôle invalide (admin, manager ou viewer requis).' });
+      return;
+    }
+    await authSecurityStore.updateOrganizationMemberRole(orgId, memberId, role);
+    const members = await authSecurityStore.getOrganizationMembers(orgId);
+    res.json({ members, message: 'Rôle du collaborateur mis à jour.' });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur mise à jour collaborateur.' });
+  }
+});
+
+authSecurityApiRouter.delete('/organizations/:id/members/:memberId', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const orgId = String(req.params.id || '').trim();
     const memberId = String(req.params.memberId || '').trim();

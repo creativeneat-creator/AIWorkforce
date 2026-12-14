@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Bot, Briefcase, Loader2, Plus, ShieldAlert, Sparkles, Target } from 'lucide-react';
+import { Bot, Briefcase, Loader2, MessagesSquare, Plus, ShieldAlert, Sparkles, Target } from 'lucide-react';
 import type {
   AgentRecord,
   AgentStatus,
@@ -12,7 +12,7 @@ import type {
   UiMode,
 } from '../shared/types';
 import { AUTONOMY_LABELS, RISK_LABELS } from '../lib/i18n';
-import { apiFetch } from '../lib/supabaseClient';
+import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
 
 interface AgentsViewProps {
   uiMode: UiMode;
@@ -22,6 +22,7 @@ interface AgentsViewProps {
   professions: ProfessionDefinition[];
   missions?: MissionRecord[];
   onRefresh: () => Promise<void>;
+  onOpenAgentDesk?: (agentId: string) => void;
 }
 
 export const AgentsView: React.FC<AgentsViewProps> = ({
@@ -32,6 +33,7 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
   professions,
   missions = [],
   onRefresh,
+  onOpenAgentDesk,
 }) => {
   const [prompt, setPrompt] = useState('');
   const [selectedProfessionId, setSelectedProfessionId] = useState<string>('');
@@ -63,6 +65,7 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
       await onRefresh();
       setSelectedAgentId(res.agent.id);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible de concevoir l’agent.');
     } finally {
       setLoading(false);
@@ -81,6 +84,7 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
       });
       await onRefresh();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Échec de mise à jour.');
     }
   }
@@ -228,18 +232,30 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
                     </p>
                   </div>
                 </div>
-                <select
-                  value={selectedAgent.status}
-                  onChange={(e) =>
-                    handleUpdateAgent(selectedAgent, { status: e.target.value as AgentStatus })
-                  }
-                  className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                >
-                  <option value="active">Statut : Actif</option>
-                  <option value="paused">Statut : En pause</option>
-                  <option value="suspended">Statut : Suspendu</option>
-                  <option value="archived">Statut : Archivé</option>
-                </select>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {onOpenAgentDesk && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenAgentDesk(selectedAgent.id)}
+                      className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-sky-700 hover:bg-sky-800 text-white inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <MessagesSquare className="w-3.5 h-3.5" />
+                      Bureau & Chat IA
+                    </button>
+                  )}
+                  <select
+                    value={selectedAgent.status}
+                    onChange={(e) =>
+                      handleUpdateAgent(selectedAgent, { status: e.target.value as AgentStatus })
+                    }
+                    className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  >
+                    <option value="active">Statut : Actif</option>
+                    <option value="paused">Statut : En pause</option>
+                    <option value="suspended">Statut : Suspendu</option>
+                    <option value="archived">Statut : Archivé</option>
+                  </select>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -412,6 +428,7 @@ export const ProfessionsView: React.FC<ProfessionsViewProps> = ({
       setDomain('');
       await onRefresh();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur lors de la création du métier.');
     } finally {
       setLoading(false);

@@ -133,21 +133,25 @@ const DEFAULT_DEMOS: Record<DemoKey, DemoAccountRecord> = {
   },
 };
 
+interface AuthSecMemStore {
+  oauth: Map<OAuthProviderId, InternalOAuthConfig>;
+  emailProviders: Map<string, InternalEmailProvider>;
+  settings: AuthSecuritySettings;
+  otpChallenges: InternalOtpChallenge[];
+  canonicalEmails: Map<string, { userId: string | null; rawEmail: string; domain: string; emailVerified: boolean }>;
+  user2fa: Map<string, InternalUser2faConfig>;
+  demos: Map<DemoKey, DemoAccountRecord>;
+  domainRules: Map<string, CustomEmailDomainRule>;
+  events: AuthSecurityEventRecord[];
+  userProfiles: Map<string, UserProfileDetails>;
+  teamMembers: Map<string, TeamMemberRecord[]>;
+}
+
 const g = globalThis as typeof globalThis & {
-  __authSecStore?: {
-    oauth: Map<OAuthProviderId, InternalOAuthConfig>;
-    emailProviders: Map<string, InternalEmailProvider>;
-    settings: AuthSecuritySettings;
-    otpChallenges: InternalOtpChallenge[];
-    canonicalEmails: Map<string, { userId: string | null; rawEmail: string; domain: string; emailVerified: boolean }>;
-    user2fa: Map<string, InternalUser2faConfig>;
-    demos: Map<DemoKey, DemoAccountRecord>;
-    domainRules: Map<string, CustomEmailDomainRule>;
-    events: AuthSecurityEventRecord[];
-  };
+  __authSecStore?: AuthSecMemStore;
 };
 
-function getMemStore() {
+function getMemStore(): AuthSecMemStore {
   if (!g.__authSecStore) {
     g.__authSecStore = {
       oauth: new Map(),
@@ -1086,20 +1090,19 @@ export class AuthSecurityStore {
     return getMemStore().events.slice(0, limit);
   }
 
+  // ==================== USER PROFILES (SUPABASE POSTGRES) ====================
+
   async getUserProfile(userId: string, email: string): Promise<UserProfileDetails> {
     const mem = getMemStore();
-    const existing = mem.userProfiles.get(userId) || mem.userProfiles.get(email.toLowerCase());
-    if (existing) return existing;
-
     const admin = getSupabaseAdmin();
     if (admin) {
       try {
-        const { data } = await admin
+        const { data, error } = await admin
           .from('user_profiles')
           .select('*')
           .eq('id', userId)
           .maybeSingle();
-        if (data) {
+        if (!error && data) {
           const p: UserProfileDetails = {
             id: data.id,
             email: data.email || email,
@@ -1126,9 +1129,12 @@ export class AuthSecurityStore {
           return p;
         }
       } catch {
-        // fallback
+        // fallback to memory
       }
     }
+
+    const existing = mem.userProfiles.get(userId) || mem.userProfiles.get(email.toLowerCase());
+    if (existing) return existing;
 
     const initialName = email.includes('@')
       ? email.split('@')[0].replace(/[._-]/g, ' ')
@@ -1194,61 +1200,121 @@ export class AuthSecurityStore {
           notify_missions: updated.notifyMissions,
           notify_security: updated.notifySecurity,
           notify_approvals: updated.notifyApprovals,
+          is_platform_admin: updated.isPlatformAdmin,
           updated_at: updated.updatedAt,
         });
-      } catch {
-        // non-blocking
+      } catch (err) {
+        console.warn('user_profiles sync warning:', (err as Error)?.message);
       }
     }
 
     return updated;
   }
 
+  // ==================== ORGANIZATION HUMAN TEAM MEMBERS (SUPABASE POSTGRES) ====================
+
+  private getDefaultTeamMembers(organizationId: string): TeamMemberRecord[] {
+    return [
+      {
+        id: `mem-${organizationId}-owner`,
+        organizationId,
+        fullName: 'Bernadette Codjia',
+        email: 'codjiabernadette@gmail.com',
+        role: 'owner',
+        department: 'Direction Générale',
+        avatarUrl:
+          'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=256&q=80',
+        status: 'active',
+        invitedAt: new Date(Date.now() - 30 * 86400000).toISOString(),
+        lastActiveAt: new Date().toISOString(),
+      },
+      {
+        id: `mem-${organizationId}-admin`,
+        organizationId,
+        fullName: 'Alexandre Martin',
+        email: 'alex.martin@workforce.pro',
+        role: 'admin',
+        department: 'Opérations & Projets',
+        avatarUrl:
+          'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=256&q=80',
+        status: 'active',
+        invitedAt: new Date(Date.now() - 14 * 86400000).toISOString(),
+        lastActiveAt: new Date(Date.now() - 3600000).toISOString(),
+      },
+      {
+        id: `mem-${organizationId}-manager`,
+        organizationId,
+        fullName: 'Sophie Chen',
+        email: 'sophie.chen@workforce.pro',
+        role: 'manager',
+        department: 'Finance & Comptabilité',
+        avatarUrl:
+          'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=256&q=80',
+        status: 'active',
+        invitedAt: new Date(Date.now() - 7 * 86400000).toISOString(),
+        lastActiveAt: new Date(Date.now() - 7200000).toISOString(),
+      },
+    ];
+  }
+
   async getOrganizationMembers(organizationId: string): Promise<TeamMemberRecord[]> {
+    const admin = getSupabaseAdmin();
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(organizationId);
+
+    if (admin && isUuid) {
+      try {
+        const { data, error } = await admin
+          .from('organization_team_members')
+          .select('*')
+          .eq('organization_id', organizationId)
+          .order('invited_at', { ascending: false });
+
+        if (!error && data && data.length > 0) {
+          const list: TeamMemberRecord[] = data.map((r: any) => ({
+            id: r.id,
+            organizationId: r.organization_id,
+            userId: r.user_id || undefined,
+            fullName: r.full_name,
+            email: r.email,
+            role: r.role as TeamMemberRole,
+            department: r.department || 'Général',
+            avatarUrl: r.avatar_url || '',
+            status: r.status as 'active' | 'invited' | 'suspended',
+            invitedAt: r.invited_at,
+            lastActiveAt: r.last_active_at || null,
+          }));
+          getMemStore().teamMembers.set(organizationId, list);
+          return list;
+        }
+
+        if (!error && (!data || data.length === 0)) {
+          const defaults = this.getDefaultTeamMembers(organizationId);
+          await admin.from('organization_team_members').insert(
+            defaults.map((m) => ({
+              id: m.id,
+              organization_id: m.organizationId,
+              full_name: m.fullName,
+              email: m.email,
+              role: m.role,
+              department: m.department || 'Général',
+              avatar_url: m.avatarUrl || '',
+              status: m.status,
+              invited_at: m.invitedAt,
+              last_active_at: m.lastActiveAt,
+            })),
+          );
+          getMemStore().teamMembers.set(organizationId, defaults);
+          return defaults;
+        }
+      } catch {
+        // fallback to memory
+      }
+    }
+
     const mem = getMemStore();
     let list = mem.teamMembers.get(organizationId);
     if (!list || list.length === 0) {
-      list = [
-        {
-          id: `mem-${organizationId}-owner`,
-          organizationId,
-          fullName: 'Bernadette Codjia',
-          email: 'codjiabernadette@gmail.com',
-          role: 'owner',
-          department: 'Direction Générale',
-          avatarUrl:
-            'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=256&q=80',
-          status: 'active',
-          invitedAt: new Date(Date.now() - 30 * 86400000).toISOString(),
-          lastActiveAt: new Date().toISOString(),
-        },
-        {
-          id: `mem-${organizationId}-admin`,
-          organizationId,
-          fullName: 'Alexandre Martin',
-          email: 'alex.martin@workforce.pro',
-          role: 'admin',
-          department: 'Opérations & Projets',
-          avatarUrl:
-            'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=256&q=80',
-          status: 'active',
-          invitedAt: new Date(Date.now() - 14 * 86400000).toISOString(),
-          lastActiveAt: new Date(Date.now() - 3600000).toISOString(),
-        },
-        {
-          id: `mem-${organizationId}-manager`,
-          organizationId,
-          fullName: 'Sophie Chen',
-          email: 'sophie.chen@workforce.pro',
-          role: 'manager',
-          department: 'Finance & Comptabilité',
-          avatarUrl:
-            'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=256&q=80',
-          status: 'active',
-          invitedAt: new Date(Date.now() - 7 * 86400000).toISOString(),
-          lastActiveAt: new Date(Date.now() - 7200000).toISOString(),
-        },
-      ];
+      list = this.getDefaultTeamMembers(organizationId);
       mem.teamMembers.set(organizationId, list);
     }
     return list;
@@ -1274,19 +1340,92 @@ export class AuthSecurityStore {
       invitedAt: new Date().toISOString(),
       lastActiveAt: null,
     };
+
+    const admin = getSupabaseAdmin();
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.organizationId);
+
+    if (admin && isUuid) {
+      try {
+        await admin.from('organization_team_members').insert({
+          id: newMember.id,
+          organization_id: newMember.organizationId,
+          full_name: newMember.fullName,
+          email: newMember.email,
+          role: newMember.role,
+          department: newMember.department,
+          avatar_url: newMember.avatarUrl,
+          status: newMember.status,
+          invited_at: newMember.invitedAt,
+          last_active_at: null,
+        });
+      } catch (err) {
+        console.warn('organization_team_members insert warning:', (err as Error)?.message);
+      }
+    }
+
     const updated = [newMember, ...members];
     const mem = getMemStore();
     mem.teamMembers.set(input.organizationId, updated);
     return newMember;
   }
 
+  async updateOrganizationMemberRole(
+    organizationId: string,
+    memberId: string,
+    role: TeamMemberRole,
+  ): Promise<TeamMemberRecord | null> {
+    const members = await this.getOrganizationMembers(organizationId);
+    let updatedMember: TeamMemberRecord | null = null;
+    const next = members.map((m) => {
+      if (m.id === memberId && m.role !== 'owner') {
+        updatedMember = { ...m, role };
+        return updatedMember;
+      }
+      return m;
+    });
+
+    const admin = getSupabaseAdmin();
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(organizationId);
+    if (admin && isUuid && updatedMember) {
+      try {
+        await admin
+          .from('organization_team_members')
+          .update({ role })
+          .eq('organization_id', organizationId)
+          .eq('id', memberId);
+      } catch (err) {
+        console.warn('organization_team_members role update warning:', (err as Error)?.message);
+      }
+    }
+
+    const mem = getMemStore();
+    mem.teamMembers.set(organizationId, next);
+    return updatedMember;
+  }
+
   async removeOrganizationMember(organizationId: string, memberId: string): Promise<void> {
     const members = await this.getOrganizationMembers(organizationId);
     const filtered = members.filter((m) => m.id !== memberId && m.role !== 'owner');
+
+    const admin = getSupabaseAdmin();
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(organizationId);
+    if (admin && isUuid) {
+      try {
+        await admin
+          .from('organization_team_members')
+          .delete()
+          .eq('organization_id', organizationId)
+          .eq('id', memberId);
+      } catch (err) {
+        console.warn('organization_team_members delete warning:', (err as Error)?.message);
+      }
+    }
+
     const mem = getMemStore();
     mem.teamMembers.set(organizationId, filtered);
   }
 }
 
 export const authSecurityStore = new AuthSecurityStore();
+
 

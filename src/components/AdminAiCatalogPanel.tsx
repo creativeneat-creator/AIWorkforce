@@ -21,7 +21,7 @@ import type {
   DirectAiProvider,
   SupportedLanguage,
 } from '../shared/types';
-import { apiFetch } from '../lib/supabaseClient';
+import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
 import {
   formatDualCreditsAndCurrency,
   formatMicroCurrencyAmount,
@@ -131,6 +131,7 @@ export const AdminAiCatalogPanel: React.FC<AdminAiCatalogPanelProps> = ({
       setModels(modRes.models || []);
       setFinance(finRes);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible de charger la gouvernance IA Admin.');
     }
   }
@@ -178,6 +179,7 @@ export const AdminAiCatalogPanel: React.FC<AdminAiCatalogPanelProps> = ({
           : `Paramètres ${provider} chiffrés et enregistrés dans le coffre Admin.`,
       );
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur sauvegarde clé fournisseur.');
     } finally {
       setBusy(false);
@@ -201,6 +203,7 @@ export const AdminAiCatalogPanel: React.FC<AdminAiCatalogPanelProps> = ({
       if (res.ok) setNotice(res.details);
       else setError(res.details);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Test de connexion échoué.');
     } finally {
       setBusy(false);
@@ -261,6 +264,7 @@ export const AdminAiCatalogPanel: React.FC<AdminAiCatalogPanelProps> = ({
       setNotice(`Modèle « ${draftModel.displayName} » enregistré et appliqué au catalogue.`);
       await onRefreshWorkspace();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible d’enregistrer ce modèle.');
     } finally {
       setBusy(false);
@@ -280,6 +284,7 @@ export const AdminAiCatalogPanel: React.FC<AdminAiCatalogPanelProps> = ({
       );
       setModels(res.models || []);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Mise à jour impossible.');
     } finally {
       setBusy(false);
@@ -297,6 +302,7 @@ export const AdminAiCatalogPanel: React.FC<AdminAiCatalogPanelProps> = ({
       setModels(res.models || []);
       setNotice(`Modèle « ${name} » supprimé du catalogue.`);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Suppression impossible.');
     } finally {
       setBusy(false);
@@ -325,6 +331,7 @@ export const AdminAiCatalogPanel: React.FC<AdminAiCatalogPanelProps> = ({
         )}).`,
       );
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur lors du marquage de règlement.');
     } finally {
       setBusy(false);

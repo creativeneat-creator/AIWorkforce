@@ -34,7 +34,7 @@ import type {
   UiMode,
   CreditWallet,
 } from '../shared/types';
-import { apiFetch } from '../lib/supabaseClient';
+import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
 import {
   formatDualCreditsAndCurrency,
   formatMicroCurrencyAmount,
@@ -52,6 +52,7 @@ export interface AiHubAndModelsViewProps {
   uiMode: UiMode;
   organizationId: string;
   isPlatformAdmin?: boolean;
+  hideAdminTab?: boolean;
   currency?: SupportedCurrency;
   language?: SupportedLanguage;
   wallet?: CreditWallet | null;
@@ -62,6 +63,7 @@ export const AiHubAndModelsView: React.FC<AiHubAndModelsViewProps> = ({
   uiMode,
   organizationId,
   isPlatformAdmin = false,
+  hideAdminTab = false,
   currency = 'EUR',
   language = 'fr',
   wallet,
@@ -121,6 +123,7 @@ export const AiHubAndModelsView: React.FC<AiHubAndModelsViewProps> = ({
       setByomConfigs(res.byomConfigs || []);
       setReadyProviders(res.readyProviders || []);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur lors du chargement du catalogue des modèles IA.');
     } finally {
       setCatalogLoading(false);
@@ -184,6 +187,7 @@ export const AiHubAndModelsView: React.FC<AiHubAndModelsViewProps> = ({
       setNotice('Modèle externe chiffré et enregistré avec succès dans le coffre.');
       await loadCatalog();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur lors de l’enregistrement du modèle externe.');
     } finally {
       setByomBusy(false);
@@ -207,6 +211,7 @@ export const AiHubAndModelsView: React.FC<AiHubAndModelsViewProps> = ({
       else setError(res.details);
       await loadCatalog();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Test du connecteur externe échoué.');
     } finally {
       setByomBusy(false);
@@ -240,6 +245,7 @@ export const AiHubAndModelsView: React.FC<AiHubAndModelsViewProps> = ({
       // Reload stats after test
       loadStats();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Échec du test en direct sur ce modèle.');
     } finally {
       setTestBusy(false);
@@ -347,7 +353,7 @@ export const AiHubAndModelsView: React.FC<AiHubAndModelsViewProps> = ({
             <span>Statistiques & Graphismes par Modèle</span>
           </button>
 
-          {isPlatformAdmin && (
+          {isPlatformAdmin && !hideAdminTab && (
             <button
               type="button"
               onClick={() => setActiveTab('admin')}
@@ -788,7 +794,7 @@ export const AiHubAndModelsView: React.FC<AiHubAndModelsViewProps> = ({
       {/* ========================================================
           TAB 4: ADMINISTRATION FOURNISSEURS DIRECTS & TRÉSORERIE
          ======================================================== */}
-      {activeTab === 'admin' && isPlatformAdmin && (
+      {activeTab === 'admin' && isPlatformAdmin && !hideAdminTab && (
         <div className="space-y-6">
           <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-900 dark:text-amber-300 space-y-1">
             <div className="font-semibold flex items-center gap-2">

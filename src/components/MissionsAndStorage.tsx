@@ -40,7 +40,8 @@ import type {
 } from '../shared/types';
 import { RISK_LABELS } from '../lib/i18n';
 import { extractAgentRoleProfile, findCountrySpec } from '../shared/roleIntelligence';
-import { apiFetch, getSupabaseBrowserClient } from '../lib/supabaseClient';
+import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
+import { confirmAndRunAction } from '../lib/actionConfirmBus';
 import { useBodyScrollLock } from '../lib/scrollLock';
 import { CountrySelect } from './CountrySelect';
 
@@ -214,6 +215,7 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
       }
       await onRefresh();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur lors du lancement de la mission.');
     } finally {
       setRunning(false);
@@ -229,6 +231,7 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
       });
       await onRefresh();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur lors de la validation.');
     }
   }
@@ -245,6 +248,7 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
       setNotice(nextStatus === 'paused' ? 'Mission mise en pause.' : 'Mission reprise.');
       await onRefresh();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur lors du changement de statut.');
     } finally {
       setBusyMissionId(null);
@@ -263,6 +267,7 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
       setNotice(`Mission « ${mission.title} » relancée avec le contexte actualisé.`);
       await onRefresh();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur lors de la relance de la mission.');
     } finally {
       setBusyMissionId(null);
@@ -280,6 +285,7 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
       setNotice(`Mission « ${mission.title} » supprimée.`);
       await onRefresh();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur lors de la suppression de la mission.');
     } finally {
       setBusyMissionId(null);
@@ -318,6 +324,7 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
       setEditingMission(null);
       await onRefresh();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible de enregistrer les modifications.');
     } finally {
       setSavingEdit(false);
@@ -1103,26 +1110,16 @@ export const StorageView: React.FC<StorageViewProps> = ({
       formData.append('organizationId', organizationId);
       formData.append('category', category);
 
-      const headers: Record<string, string> = {};
-      const supa = getSupabaseBrowserClient();
-      if (supa) {
-        const { data } = await supa.auth.getSession();
-        if (data.session?.access_token) {
-          headers.Authorization = `Bearer ${data.session.access_token}`;
-        }
-      }
-
-      const res = await fetch('/api/assets/upload', {
+      await apiFetch('/api/assets/upload', {
         method: 'POST',
-        headers,
         body: formData,
+        confirmTitle: 'Déposer le fichier dans le coffre sécurisé',
+        confirmDescription: `Confirmez le téléversement chiffré de « ${file.name} » (${category}).`,
+        successMessage: `« ${file.name} » déposé dans le coffre documentaire.`,
       });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(json?.error || 'Échec du téléversement dans le coffre sécurisé.');
-      }
       await onRefresh();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur lors du téléversement du fichier.');
     } finally {
       setUploading(false);
@@ -1133,11 +1130,21 @@ export const StorageView: React.FC<StorageViewProps> = ({
   async function handleOpenSignedUrl(assetId: string) {
     setError(null);
     try {
-      const data = await apiFetch<{ signedUrl: string }>(
-        `/api/assets/${assetId}/signed-url?organizationId=${encodeURIComponent(organizationId)}`,
+      await confirmAndRunAction(
+        {
+          title: 'Ouvrir le lien sécurisé du document',
+          description: 'Confirmez la génération d’un lien d’accès temporaire chiffré pour ce fichier.',
+          successMessage: 'Lien sécurisé généré et document ouvert.',
+        },
+        async () => {
+          const data = await apiFetch<{ signedUrl: string }>(
+            `/api/assets/${assetId}/signed-url?organizationId=${encodeURIComponent(organizationId)}`,
+          );
+          window.open(data.signedUrl, '_blank', 'noopener,noreferrer');
+        },
       );
-      window.open(data.signedUrl, '_blank', 'noopener,noreferrer');
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible de générer le lien temporaire.');
     }
   }
@@ -1151,6 +1158,7 @@ export const StorageView: React.FC<StorageViewProps> = ({
       );
       await onRefresh();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible de supprimer ce fichier.');
     }
   }

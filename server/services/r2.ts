@@ -48,22 +48,44 @@ const ALLOWED_MIME_TYPES = new Set([
   'image/png',
   'image/jpeg',
   'image/webp',
+  'image/gif',
   'image/svg+xml',
+  'image/bmp',
   'video/mp4',
   'video/webm',
+  'video/quicktime',
+  'video/x-msvideo',
+  'video/x-matroska',
   'audio/mpeg',
+  'audio/mp3',
   'audio/wav',
+  'audio/x-wav',
+  'audio/ogg',
+  'audio/mp4',
+  'audio/aac',
+  'audio/flac',
   'text/plain',
   'text/markdown',
   'text/csv',
+  'text/tab-separated-values',
+  'text/html',
+  'text/css',
+  'text/xml',
+  'application/xml',
   'application/json',
+  'application/rtf',
+  'application/msword',
+  'application/vnd.ms-excel',
+  'application/vnd.ms-powerpoint',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'application/octet-stream',
 ]);
 
 export function validateAssetFile(mimeType: string, sizeBytes: number): void {
-  if (!ALLOWED_MIME_TYPES.has(mimeType)) {
+  const normalized = (mimeType || '').split(';')[0].trim().toLowerCase();
+  if (!ALLOWED_MIME_TYPES.has(normalized) && !normalized.startsWith('text/')) {
     throw new Error(`Type de fichier non autorisé pour le stockage sécurisé : ${mimeType}`);
   }
   const maxBytes = 50 * 1024 * 1024; // 50 MB max single upload

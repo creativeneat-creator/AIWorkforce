@@ -19,6 +19,7 @@ import type {
   CmsConnection,
   CmsProvider,
   CompanionDevice,
+  ManagedExtensionSpec,
   MissionHandoff,
   MissionRecord,
   RuntimePlatform,
@@ -31,10 +32,11 @@ import {
   CONNECTOR_CATEGORY_LABELS,
   PLATFORM_CONNECTORS_CATALOG,
   type ConnectorCategory,
+  type PlatformConnectorCatalogItem,
   extractAgentRoleProfile,
   getConnectorSpec,
 } from '../shared/roleIntelligence';
-import { apiFetch } from '../lib/supabaseClient';
+import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
 
 interface SoftwareAndRuntimeProps {
   uiMode: UiMode;
@@ -60,6 +62,7 @@ interface Phase46StatePayload {
   softwareActions: SoftwareActionLog[];
   handoffs: MissionHandoff[];
   softwareCatalog: SoftwareSpec[];
+  extensionsCatalog?: ManagedExtensionSpec[];
   platformPolicies: Record<
     RuntimePlatform,
     { bridgeMode: string; summary: string; capabilities: string[] }
@@ -146,6 +149,9 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
       ]);
       setData(res);
       setWorkflows(wsRes.workflows || []);
+      if (res.softwareCatalog?.length > 0 && !res.softwareCatalog.some((s) => s.name === swName)) {
+        setSwName(res.softwareCatalog[0].name);
+      }
       if (!wpTargetId && res.cmsConnections[0]) setWpTargetId(res.cmsConnections[0].id);
       if (!handoffFromId && res.devices[0]) setHandoffFromId(res.devices[0].id);
       if (!handoffToId && res.devices[1]) setHandoffToId(res.devices[1].id);
@@ -181,6 +187,7 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
       });
       setSnapshot(res.snapshot);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur inspection URL sécurisée.');
     } finally {
       setBusy(false);
@@ -209,6 +216,7 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
       setNotice('Procédure structurée en 11 étapes prête pour votre validation.');
       await loadPhase46();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur apprentissage Workstyle.');
     } finally {
       setBusy(false);
@@ -226,6 +234,7 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
       setNotice('Procédure en 11 étapes validée et activée.');
       await loadPhase46();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur validation Workstyle.');
     } finally {
       setBusy(false);
@@ -256,6 +265,7 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
       setNotice('Extension / plateforme connectée et enregistrée (adresse HTTPS vérifiée).');
       await loadPhase46();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur configuration connecteur.');
     } finally {
       setBusy(false);
@@ -275,6 +285,7 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
       else setError(res.details);
       await loadPhase46();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Test échoué.');
     } finally {
       setBusy(false);
@@ -293,6 +304,7 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
       setNotice(`Connecteur « ${label} » supprimé.`);
       await loadPhase46();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Suppression du connecteur impossible.');
     } finally {
       setBusy(false);
@@ -324,6 +336,7 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
       setNotice(`Article envoyé sur WordPress (ID ${res.postId ?? 'OK'})`);
       await onRefreshWorkspace();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Échec d’envoi vers WordPress.');
     } finally {
       setBusy(false);
@@ -358,6 +371,7 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
       }
       await loadPhase46();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur planification action.');
     } finally {
       setBusy(false);
@@ -373,6 +387,7 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
       });
       await Promise.all([loadPhase46(), onRefreshWorkspace()]);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur résolution action.');
     }
   }
@@ -395,6 +410,7 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
       setDevName('');
       await loadPhase46();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur enregistrement appareil.');
     } finally {
       setBusy(false);
@@ -421,17 +437,37 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
       setNotice('Point de reprise inter-appareils enregistré.');
       await loadPhase46();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur continuité multi-appareils.');
     } finally {
       setBusy(false);
     }
   }
 
-  const activeSpec = getConnectorSpec(cmsProvider);
+  const mergedConnectorsCatalog: PlatformConnectorCatalogItem[] =
+    data.extensionsCatalog && data.extensionsCatalog.length > 0
+      ? data.extensionsCatalog.map((ext) => ({
+          provider: ext.provider as CmsProvider,
+          category: ext.category,
+          label: ext.label,
+          shortDesc: ext.shortDesc,
+          defaultUrlPlaceholder: ext.defaultUrlPlaceholder,
+          usernameLabel: ext.usernameLabel,
+          secretLabel: ext.secretLabel,
+          setupSteps: ext.setupSteps || [],
+          availableScopes: ext.availableScopes || [],
+        }))
+      : PLATFORM_CONNECTORS_CATALOG;
+
+  const resolveConnectorSpec = (provider: string): PlatformConnectorCatalogItem =>
+    mergedConnectorsCatalog.find((c) => c.provider === provider) ||
+    getConnectorSpec(provider as CmsProvider);
+
+  const activeSpec = resolveConnectorSpec(cmsProvider);
   const filteredCatalog =
     connectorCategory === 'all'
-      ? PLATFORM_CONNECTORS_CATALOG
-      : PLATFORM_CONNECTORS_CATALOG.filter((c) => c.category === connectorCategory);
+      ? mergedConnectorsCatalog
+      : mergedConnectorsCatalog.filter((c) => c.category === connectorCategory);
 
   return (
     <div className="space-y-8 studio-enter">
@@ -487,7 +523,7 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
                   : 'text-slate-600 dark:text-slate-400'
               }`}
             >
-              Toutes ({PLATFORM_CONNECTORS_CATALOG.length})
+              Toutes ({mergedConnectorsCatalog.length})
             </button>
             {(Object.keys(CONNECTOR_CATEGORY_LABELS) as ConnectorCategory[]).map((cat) => (
               <button
@@ -495,7 +531,7 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
                 type="button"
                 onClick={() => {
                   setConnectorCategory(cat);
-                  const first = PLATFORM_CONNECTORS_CATALOG.find((c) => c.category === cat);
+                  const first = mergedConnectorsCatalog.find((c) => c.category === cat);
                   if (first) setCmsProvider(first.provider);
                 }}
                 className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${
@@ -599,7 +635,7 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
                 ) : (
                   <div className="divide-y divide-slate-200 dark:divide-slate-800">
                     {data.cmsConnections.map((c) => {
-                      const spec = getConnectorSpec(c.provider);
+                      const spec = resolveConnectorSpec(c.provider);
                       const grantedAgents = agents.filter((ag) => {
                         if (ag.status !== 'active') return false;
                         const prof = extractAgentRoleProfile(ag);

@@ -1032,12 +1032,20 @@ export class WorkforceRepository {
       orgRow.digital_twin_summary && typeof orgRow.digital_twin_summary === 'object'
         ? { ...orgRow.digital_twin_summary }
         : {};
-    const prevSlots = Number(summary.extraAgentSlots || 0);
-    summary.extraAgentSlots = prevSlots + safeAdd;
+    const prevSlots = Math.max(
+      Number(orgRow.extra_agent_slots || 0),
+      Number(summary.extraAgentSlots || 0),
+    );
+    const nextSlots = prevSlots + safeAdd;
+    summary.extraAgentSlots = nextSlots;
 
     const { data: updated, error: updErr } = await admin
       .from('organizations')
-      .update({ digital_twin_summary: summary, updated_at: new Date().toISOString() })
+      .update({
+        extra_agent_slots: nextSlots,
+        digital_twin_summary: summary,
+        updated_at: new Date().toISOString(),
+      })
       .eq('id', organizationId)
       .select('*')
       .single();
@@ -1958,7 +1966,7 @@ export class WorkforceRepository {
       timezone: r.timezone,
       currency: r.currency,
       planTier: r.plan_tier,
-      extraAgentSlots: Number(summary.extraAgentSlots || 0),
+      extraAgentSlots: Math.max(Number(r.extra_agent_slots || 0), Number(summary.extraAgentSlots || 0)),
       createdAt: r.created_at,
     };
   }

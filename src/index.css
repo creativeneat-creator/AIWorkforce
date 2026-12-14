@@ -86,3 +86,30 @@
   scrollbar-width: none !important;
 }
 
+.thin-h-scrollbar {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(2, 132, 199, 0.45) rgba(226, 232, 240, 0.7);
+}
+.thin-h-scrollbar::-webkit-scrollbar {
+  height: 6px;
+  display: block;
+}
+.thin-h-scrollbar::-webkit-scrollbar-track {
+  background: rgba(226, 232, 240, 0.7);
+  border-radius: 9999px;
+}
+.dark .thin-h-scrollbar {
+  scrollbar-color: rgba(56, 189, 248, 0.45) rgba(30, 41, 59, 0.7);
+}
+.dark .thin-h-scrollbar::-webkit-scrollbar-track {
+  background: rgba(30, 41, 59, 0.7);
+}
+.thin-h-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(2, 132, 199, 0.55);
+  border-radius: 9999px;
+}
+.thin-h-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(2, 132, 199, 0.9);
+}
+

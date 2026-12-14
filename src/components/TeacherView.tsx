@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
+  ArrowLeft,
   CheckCircle2,
   Download,
   FileCheck2,
@@ -21,13 +22,15 @@ import type {
 import {
   apiFetch,
   downloadAuthenticatedBinary,
-  getSupabaseBrowserClient,
+  isActionCancelled,
 } from '../lib/supabaseClient';
+import { confirmAndRunAction } from '../lib/actionConfirmBus';
 
 interface TeacherViewProps {
   uiMode: UiMode;
   language: SupportedLanguage;
   organizationId: string;
+  onBackToDesk?: () => void;
 }
 
 interface DeterministicRanking {
@@ -66,6 +69,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
   uiMode,
   language,
   organizationId,
+  onBackToDesk,
 }) => {
   const [state, setState] = useState<Phase3TeacherState>({
     classes: [],
@@ -145,6 +149,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
       await loadState();
       setSelectedClassId(res.teacherClass.id);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur création classe.');
     }
   }
@@ -160,6 +165,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
       setNotice(cls.archived ? 'Classe restaurée.' : 'Classe archivée.');
       await loadState();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur archivage classe.');
     }
   }
@@ -178,6 +184,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
       setNotice('Classe partagée avec le co-enseignant.');
       await loadState();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur partage classe.');
     }
   }
@@ -202,6 +209,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
       setNotice(`${res.importedCount} élève(s) importé(s) depuis la liste CSV.`);
       await loadState();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur import CSV.');
     }
   }
@@ -231,22 +239,11 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
       await loadState();
       setSelectedAssessId(res.assessment.id);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur création séance / barème.');
     } finally {
       setCreatingAssess(false);
     }
-  }
-
-  async function getAuthHeaders(): Promise<Record<string, string>> {
-    const headers: Record<string, string> = {};
-    const supa = getSupabaseBrowserClient();
-    if (supa) {
-      const { data } = await supa.auth.getSession();
-      if (data.session?.access_token) {
-        headers.Authorization = `Bearer ${data.session.access_token}`;
-      }
-    }
-    return headers;
   }
 
   async function handleEvaluateCopy(e: React.FormEvent) {
@@ -272,20 +269,20 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
       fd.append('language', language);
       if (copyFile) fd.append('file', copyFile);
 
-      const headers = await getAuthHeaders();
-      const res = await fetch('/api/phase3/teacher/evaluate-copy', {
+      await apiFetch('/api/phase3/teacher/evaluate-copy', {
         method: 'POST',
-        headers,
         body: fd,
+        confirmTitle: `Analyser la copie de ${copyStudentName.trim()}`,
+        confirmDescription: 'Confirmez la correction assistée de cette copie (la note finale restera soumise à votre validation).',
+        successMessage: 'Copie analysée et prête pour validation humaine.',
       });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json?.error || 'Erreur correction assistée.');
 
       setCopyStudentName('');
       setCopyText('');
       setCopyFile(null);
       await loadState();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur lors de la correction.');
     } finally {
       setEvaluatingCopy(false);
@@ -308,19 +305,19 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
       fd.append('language', language);
       Array.from(batchFiles).forEach((f) => fd.append('files', f));
 
-      const headers = await getAuthHeaders();
-      const res = await fetch('/api/phase3/teacher/evaluate-batch', {
+      const json = await apiFetch<{ count: number }>('/api/phase3/teacher/evaluate-batch', {
         method: 'POST',
-        headers,
         body: fd,
+        confirmTitle: `Lancer la correction par lot (${batchFiles.length} copie(s))`,
+        confirmDescription: 'Confirmez l’OCR et l’analyse groupée de ces copies avant votre validation finale.',
+        successMessage: `${batchFiles.length} copie(s) analysée(s) et mise(s) en attente de validation enseignant.`,
       });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json?.error || 'Erreur correction par lot.');
 
       setBatchFiles(null);
       setNotice(`${json.count} copie(s) analysée(s) et mise(s) en attente de confirmation enseignant.`);
       await loadState();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur correction par lot.');
     } finally {
       setEvaluatingCopy(false);
@@ -343,28 +340,38 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
       });
       await loadState();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible de confirmer la note.');
     }
   }
 
   function handleExportCsv() {
     if (!activeClass || !summary) return;
-    const headers = ['Rang', 'Ex-aequo', 'Élève', `Moyenne pondérée /${activeClass.gradingScale}`, 'Copies confirmées'];
-    const rows = summary.rankings.map((r) => [
-      r.rank,
-      r.isExAequo ? 'Oui' : 'Non',
-      r.studentName,
-      r.weightedAverage.toFixed(2),
-      r.confirmedCount,
-    ]);
-    const csv = [headers, ...rows].map((row) => row.map(escapeCsvCell).join(';')).join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `bulletin-${activeClass.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    void confirmAndRunAction(
+      {
+        title: `Exporter le bulletin CSV (${activeClass.name})`,
+        description: 'Confirmez le téléchargement du classement et des moyennes au format CSV.',
+        successMessage: `Bulletin CSV de ${activeClass.name} téléchargé.`,
+      },
+      () => {
+        const headers = ['Rang', 'Ex-aequo', 'Élève', `Moyenne pondérée /${activeClass.gradingScale}`, 'Copies confirmées'];
+        const rows = summary.rankings.map((r) => [
+          r.rank,
+          r.isExAequo ? 'Oui' : 'Non',
+          r.studentName,
+          r.weightedAverage.toFixed(2),
+          r.confirmedCount,
+        ]);
+        const csv = [headers, ...rows].map((row) => row.map(escapeCsvCell).join(';')).join('\n');
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `bulletin-${activeClass.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`;
+        a.click();
+        URL.revokeObjectURL(url);
+      },
+    );
   }
 
   async function handleExportBinaryReport(format: 'pdf' | 'xlsx' | 'docx') {
@@ -379,6 +386,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
         `bulletin-${activeClass.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.${format}`,
       );
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur export bulletin.');
     }
   }
@@ -400,6 +408,16 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 font-mono-tabular shrink-0">
+          {onBackToDesk && (
+            <button
+              type="button"
+              onClick={onBackToDesk}
+              className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 font-sans font-semibold inline-flex items-center gap-1.5 whitespace-nowrap mr-1"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Retour au Bureau & Chat IA
+            </button>
+          )}
           <span>{visibleClasses.length} classe(s)</span>
           <span aria-hidden="true">·</span>
           <span>{classAssessments.length} devoir(s)</span>

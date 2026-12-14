@@ -37,6 +37,7 @@ import {
   testByomConfig,
 } from '../services/byomRouter.ts';
 import { isR2Configured, uploadBufferToR2 } from '../services/r2.ts';
+import { adminPlatformStore } from '../services/adminPlatformStore.ts';
 
 const proofUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
 const previewExpansion: ExpansionProposal[] = [];
@@ -67,10 +68,12 @@ router.get('/phase711/state', verifySupabaseAuth, async (req: AuthenticatedReque
       email: req.authUser?.email || 'session@locale.privee',
     };
 
-    const [boot, p46, p711] = await Promise.all([
+    const [boot, p46, p711, dynamicPacks, effectiveGateway] = await Promise.all([
       repository.getBootstrapData(userId, email, orgId),
       phase46Repo.getState(orgId),
       phase711Repo.getState(orgId),
+      adminPlatformStore.listCreditPacks(false),
+      adminPlatformStore.getEffectiveTreasuryAndReadiness(),
     ]);
 
     const performance = computeRealPerformance(boot.agents, boot.missions, p46.softwareActions);
@@ -78,9 +81,9 @@ router.get('/phase711/state', verifySupabaseAuth, async (req: AuthenticatedReque
     res.json({
       ...p711,
       performance,
-      paymentReadiness: getPaymentReadiness(),
-      treasury: getPublicTreasuryCoordinates(),
-      packs: CREDIT_PACKS,
+      paymentReadiness: effectiveGateway.readiness,
+      treasury: effectiveGateway.treasury,
+      packs: dynamicPacks.length > 0 ? dynamicPacks : CREDIT_PACKS,
     });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur lors du chargement des services.' });
@@ -255,7 +258,9 @@ router.post('/phase711/payments/create', verifySupabaseAuth, async (req: Authent
       res.status(400).json({ error: 'Moyen de paiement non pris en charge.' });
       return;
     }
-    const pack = CREDIT_PACKS.find((p) => p.id === packId);
+    const dynamicPacks = await adminPlatformStore.listCreditPacks(false);
+    const pack =
+      dynamicPacks.find((p) => p.id === packId) || CREDIT_PACKS.find((p) => p.id === packId);
     if (!pack) {
       res.status(400).json({ error: 'Pack de crédits inconnu.' });
       return;
@@ -265,7 +270,9 @@ router.post('/phase711/payments/create', verifySupabaseAuth, async (req: Authent
     const safeCurrency = currency === 'EUR' ? 'EUR' : 'XOF';
     const amount = safeCurrency === 'EUR' ? pack.amountEur : pack.amountXof;
     const referenceCode = `UWF-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
-    const readiness = getPaymentReadiness();
+    const effectiveGateway = await adminPlatformStore.getEffectiveTreasuryAndReadiness();
+    const readiness = effectiveGateway.readiness;
+    const totalCredits = Number(pack.credits || 0) + Number((pack as any).bonusCredits || 0);
 
     if (rail === 'crypto') {
       if (!cryptoTxHash || !isValidCryptoTxHash(String(cryptoTxHash))) {
@@ -278,7 +285,7 @@ router.post('/phase711/payments/create', verifySupabaseAuth, async (req: Authent
         organizationId: String(organizationId),
         rail: 'crypto',
         planOrPack: pack.label,
-        creditsToGrant: pack.credits,
+        creditsToGrant: totalCredits,
         amount,
         currency: safeCurrency,
         referenceCode,
@@ -298,7 +305,7 @@ router.post('/phase711/payments/create', verifySupabaseAuth, async (req: Authent
         organizationId: String(organizationId),
         rail: 'bank_transfer',
         planOrPack: pack.label,
-        creditsToGrant: pack.credits,
+        creditsToGrant: totalCredits,
         amount,
         currency: safeCurrency,
         referenceCode,
@@ -317,7 +324,7 @@ router.post('/phase711/payments/create', verifySupabaseAuth, async (req: Authent
         organizationId: String(organizationId),
         rail: 'feexpay',
         planOrPack: pack.label,
-        creditsToGrant: pack.credits,
+        creditsToGrant: totalCredits,
         amount,
         currency: safeCurrency,
         referenceCode,
@@ -341,7 +348,7 @@ router.post('/phase711/payments/create', verifySupabaseAuth, async (req: Authent
       organizationId: String(organizationId),
       rail: 'feexpay',
       planOrPack: pack.label,
-      creditsToGrant: pack.credits,
+      creditsToGrant: totalCredits,
       amount,
       currency: safeCurrency,
       referenceCode,
@@ -414,6 +421,17 @@ router.post(
         riskClass: 'E',
         decision: 'approved',
         metadata: { rail: order.rail, credits: order.creditsToGrant, ref: order.referenceCode },
+      });
+      await adminPlatformStore.createInvoice({
+        organizationId: order.organizationId,
+        organizationName: order.organizationId,
+        paymentOrderId: order.id,
+        type: 'invoice',
+        description: `${order.planOrPack} (${order.referenceCode})`,
+        subtotal: order.amount,
+        taxRatePercent: 0,
+        currency: order.currency,
+        status: 'paid',
       });
 
       res.json({ order: confirmed });
@@ -589,8 +607,9 @@ router.post(
 
 // ==================== SUBSCRIPTION PLANS & QUOTAS ====================
 
-router.get('/phase711/plans', (_req, res) => {
-  res.json({ plans: PLAN_CATALOG });
+router.get('/phase711/plans', async (_req, res) => {
+  const plans = await adminPlatformStore.listPlans(false);
+  res.json({ plans: plans.length > 0 ? plans : PLAN_CATALOG });
 });
 
 router.post('/phase711/plans/upgrade', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
@@ -603,11 +622,12 @@ router.post('/phase711/plans/upgrade', verifySupabaseAuth, async (req: Authentic
     }
     await ensureAccess(req, String(organizationId));
     await repository.assertAdminAuthority(userId, String(organizationId));
-    const spec = getPlanSpec(planTier as PlanTier);
+    const dynamicPlan = await adminPlatformStore.getPlanById(String(planTier));
+    const spec = dynamicPlan || getPlanSpec(planTier as PlanTier);
     const organization = await repository.updateOrganizationPlan(
       userId,
       String(organizationId),
-      spec.id,
+      spec.id as PlanTier,
       spec.monthlyIncludedCredits,
     );
     res.json({ organization, plan: spec });
@@ -893,9 +913,13 @@ router.get('/phase711/support', verifySupabaseAuth, async (req: AuthenticatedReq
       return;
     }
     await ensureAccess(req, orgId);
+    const helpArticles = await adminPlatformStore.listHelpArticles(true);
     const admin = getSupabaseAdmin();
     if (!admin) {
-      res.json({ tickets: previewTickets.filter((t) => t.organizationId === orgId) });
+      const enriched = await adminPlatformStore.enrichTicketsWithReplies(
+        previewTickets.filter((t) => t.organizationId === orgId),
+      );
+      res.json({ tickets: enriched, helpArticles });
       return;
     }
     const { data, error } = await admin
@@ -905,25 +929,49 @@ router.get('/phase711/support', verifySupabaseAuth, async (req: AuthenticatedReq
       .order('created_at', { ascending: false })
       .limit(40);
     if (error && isMissingSchemaTableError(error)) {
-      res.json({ tickets: previewTickets.filter((t) => t.organizationId === orgId) });
+      const enriched = await adminPlatformStore.enrichTicketsWithReplies(
+        previewTickets.filter((t) => t.organizationId === orgId),
+      );
+      res.json({ tickets: enriched, helpArticles });
       return;
     }
-    res.json({
-      tickets: (data || []).map((r) => ({
-        id: r.id,
-        organizationId: r.organization_id,
-        subject: r.subject,
-        category: r.category,
-        priority: r.priority,
-        description: r.description,
-        status: r.status,
-        adminResponse: r.admin_response,
-        createdAt: r.created_at,
-        updatedAt: r.updated_at,
-      })),
-    });
+    const mapped: SupportTicket[] = (data || []).map((r) => ({
+      id: r.id,
+      organizationId: r.organization_id,
+      subject: r.subject,
+      category: r.category,
+      priority: r.priority,
+      description: r.description,
+      status: r.status,
+      adminResponse: r.admin_response,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }));
+    const enriched = await adminPlatformStore.enrichTicketsWithReplies(mapped);
+    res.json({ tickets: enriched, helpArticles });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur chargement tickets support.' });
+  }
+});
+
+router.post('/phase711/support/:id/user-reply', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId, content } = req.body || {};
+    if (!organizationId || !content || !String(content).trim()) {
+      res.status(400).json({ error: 'Message requis.' });
+      return;
+    }
+    await ensureAccess(req, String(organizationId));
+    const reply = await adminPlatformStore.addTicketReply({
+      ticketId: req.params.id,
+      authorName: req.authUser?.email || 'Client',
+      authorRole: 'user',
+      content: String(content),
+      nextStatus: 'open',
+    });
+    res.status(201).json({ reply });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur envoi message.' });
   }
 });
 

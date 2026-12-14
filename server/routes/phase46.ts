@@ -44,6 +44,7 @@ import { getSupabaseAdmin, isMissingSchemaTableError } from '../services/supabas
 import { GoogleGenAI, Type } from '@google/genai';
 import crypto from 'node:crypto';
 import type { WorkstyleWorkflow } from '../../src/shared/types.ts';
+import { adminPlatformStore } from '../services/adminPlatformStore.ts';
 
 const previewWorkstyles: WorkstyleWorkflow[] = [];
 
@@ -94,10 +95,15 @@ router.get('/phase46/state', verifySupabaseAuth, async (req: AuthenticatedReques
       return;
     }
     await ensureAccess(req, orgId);
-    const state = await phase46Repo.getState(orgId);
+    const [state, dynamicSoftware, dynamicExtensions] = await Promise.all([
+      phase46Repo.getState(orgId),
+      adminPlatformStore.listSoftware(false),
+      adminPlatformStore.listExtensions(false),
+    ]);
     res.json({
       ...state,
-      softwareCatalog: EXTENSIBLE_SOFTWARE_CATALOG,
+      softwareCatalog: dynamicSoftware.length > 0 ? dynamicSoftware : EXTENSIBLE_SOFTWARE_CATALOG,
+      extensionsCatalog: dynamicExtensions,
       platformPolicies: PLATFORM_RUNTIME_POLICIES,
     });
   } catch (err: any) {

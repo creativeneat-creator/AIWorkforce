@@ -2,10 +2,13 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Code2,
   Copy,
   Globe2,
   Loader2,
+  MessagesSquare,
   RotateCcw,
   ShieldCheck,
   Sparkles,
@@ -20,7 +23,8 @@ import type {
   UiMode,
 } from '../shared/types';
 import { computeUnlockedRoleCapabilities } from '../shared/roleIntelligence';
-import { apiFetch } from '../lib/supabaseClient';
+import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
+import { confirmAndRunAction } from '../lib/actionConfirmBus';
 
 interface SeoAndDevStudioProps {
   initialTab?: 'seo' | 'dev';
@@ -29,6 +33,7 @@ interface SeoAndDevStudioProps {
   organizationId: string;
   agents: AgentRecord[];
   isPlatformAdmin?: boolean;
+  onOpenAgentDesk?: (agentId?: string) => void;
 }
 
 export const SeoAndDevStudioView: React.FC<SeoAndDevStudioProps> = ({
@@ -38,6 +43,7 @@ export const SeoAndDevStudioView: React.FC<SeoAndDevStudioProps> = ({
   organizationId,
   agents,
   isPlatformAdmin = false,
+  onOpenAgentDesk,
 }) => {
   const caps = computeUnlockedRoleCapabilities(agents, isPlatformAdmin);
   const [tab, setTab] = useState<'seo' | 'dev'>(
@@ -52,6 +58,15 @@ export const SeoAndDevStudioView: React.FC<SeoAndDevStudioProps> = ({
     else if (initialTab === 'dev' && caps.canDevStudio) setTab('dev');
   }, [initialTab, caps.canSeoStudio, caps.canDevStudio]);
 
+  const techAgents = React.useMemo(() => {
+    const matched = agents.filter((a) =>
+      /dev|d[ée]velopp|ing[ée]nieur|web|seo|tech|code|logiciel|programm|site|it/i.test(
+        `${a.roleTitle} ${a.department}`,
+      ),
+    );
+    return matched.length > 0 ? matched : agents;
+  }, [agents]);
+
   const [connectedSites, setConnectedSites] = useState<CmsConnection[]>([]);
 
   // SEO Crawler state
@@ -63,15 +78,24 @@ export const SeoAndDevStudioView: React.FC<SeoAndDevStudioProps> = ({
   // Dev Patch Studio state
   const [patches, setPatches] = useState<DevPatchProposal[]>([]);
   const [selectedPatchId, setSelectedPatchId] = useState<string | null>(null);
-  const [agentId, setAgentId] = useState(agents[0]?.id || '');
-  const [filePath, setFilePath] = useState('src/utils/pricing.ts');
+  const [agentId, setAgentId] = useState(techAgents[0]?.id || '');
+  const [showAdvancedCode, setShowAdvancedCode] = useState(uiMode === 'expert');
+  const [filePath, setFilePath] = useState('site-vitrine / page-tarifs');
   const [originalContent, setOriginalContent] = useState(
-    `export function calculateTotal(price: number, qty: number) {\n  return price * qty;\n}`,
+    `// Optionnel : collez ici un extrait technique si vous souhaitez un diff ligne par ligne.\nexport function calculateTotal(price: number, qty: number) {\n  return price * qty;\n}`,
   );
-  const [instruction, setInstruction] = useState(
-    'Ajouter une validation des quantités négatives et la gestion des remises avec typage strict.',
-  );
+  const [instruction, setInstruction] = useState('');
   const [generatingPatch, setGeneratingPatch] = useState(false);
+
+  useEffect(() => {
+    setShowAdvancedCode(uiMode === 'expert');
+  }, [uiMode]);
+
+  useEffect(() => {
+    if (!agentId || !techAgents.some((a) => a.id === agentId)) {
+      setAgentId(techAgents[0]?.id || '');
+    }
+  }, [techAgents]);
 
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -133,6 +157,7 @@ export const SeoAndDevStudioView: React.FC<SeoAndDevStudioProps> = ({
       setNotice(`Audit SEO terminé (${res.audit.checks.length} points analysés en direct).`);
       await loadAll();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible d’auditer cette URL.');
     } finally {
       setRunningAudit(false);
@@ -161,6 +186,7 @@ export const SeoAndDevStudioView: React.FC<SeoAndDevStudioProps> = ({
       setNotice('Correctif et diff unifié préparés avec revue de risque.');
       await loadAll();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible de générer le correctif.');
     } finally {
       setGeneratingPatch(false);
@@ -178,6 +204,7 @@ export const SeoAndDevStudioView: React.FC<SeoAndDevStudioProps> = ({
       setNotice(action === 'apply' ? 'Correctif marqué comme appliqué.' : 'Point de restauration rétabli.');
       await loadAll();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur mise à jour patch.');
     }
   }
@@ -202,36 +229,47 @@ export const SeoAndDevStudioView: React.FC<SeoAndDevStudioProps> = ({
           </p>
         </div>
 
-        {(caps.canSeoStudio || caps.canDevStudio) && (
-          <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 shrink-0">
-            {caps.canSeoStudio && (
-              <button
-                type="button"
-                onClick={() => setTab('seo')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
-                  tab === 'seo'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400'
-                }`}
-              >
-                <Globe2 className="w-3.5 h-3.5" /> Audit SEO (Vos Sites)
-              </button>
-            )}
-            {caps.canDevStudio && (
-              <button
-                type="button"
-                onClick={() => setTab('dev')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
-                  tab === 'dev'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400'
-                }`}
-              >
-                <Code2 className="w-3.5 h-3.5" /> Atelier Dev & Diff
-              </button>
-            )}
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onOpenAgentDesk && (
+            <button
+              type="button"
+              onClick={() => onOpenAgentDesk(agentId || techAgents[0]?.id)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/30 text-sky-800 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/40 whitespace-nowrap"
+            >
+              <MessagesSquare className="w-3.5 h-3.5" /> Discuter dans le Bureau IA
+            </button>
+          )}
+          {(caps.canSeoStudio || caps.canDevStudio) && (
+            <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 shrink-0">
+              {caps.canSeoStudio && (
+                <button
+                  type="button"
+                  onClick={() => setTab('seo')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                    tab === 'seo'
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  <Globe2 className="w-3.5 h-3.5" /> Audit SEO (Vos Sites)
+                </button>
+              )}
+              {caps.canDevStudio && (
+                <button
+                  type="button"
+                  onClick={() => setTab('dev')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                    tab === 'dev'
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  <Code2 className="w-3.5 h-3.5" /> Atelier Technique
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       {notice && <p className="text-sm text-emerald-700 dark:text-emerald-400">{notice}</p>}
@@ -367,8 +405,17 @@ export const SeoAndDevStudioView: React.FC<SeoAndDevStudioProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            navigator.clipboard.writeText(activeAudit.jsonLdSuggested || '');
-                            setNotice('JSON-LD copié dans le presse-papiers.');
+                            void confirmAndRunAction(
+                              {
+                                title: 'Copier le Schema.org JSON-LD',
+                                description: 'Confirmez la copie du bloc JSON-LD dans votre presse-papiers.',
+                                successMessage: 'JSON-LD copié dans le presse-papiers.',
+                              },
+                              async () => {
+                                await navigator.clipboard.writeText(activeAudit.jsonLdSuggested || '');
+                                setNotice('JSON-LD copié dans le presse-papiers.');
+                              },
+                            );
                           }}
                           className="inline-flex items-center gap-1 text-xs text-sky-700 dark:text-sky-400 hover:underline"
                         >
@@ -391,56 +438,121 @@ export const SeoAndDevStudioView: React.FC<SeoAndDevStudioProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <form
             onSubmit={handleProposePatch}
-            className="lg:col-span-5 p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3"
+            className="lg:col-span-5 p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4"
           >
-            <h2 className="text-sm font-semibold">Proposer un correctif & diff unifié</h2>
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                type="text"
-                value={filePath}
-                onChange={(e) => setFilePath(e.target.value)}
-                placeholder="Chemin du fichier"
-                className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono-tabular"
-              />
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                {uiMode === 'simple'
+                  ? 'Demander une amélioration technique sécurisée'
+                  : 'Proposer un correctif & diff unifié'}
+              </h2>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Expliquez ce que vous voulez modifier ou corriger : l’employé technique prépare la proposition et vérifie les risques avant toute application.
+              </p>
+            </div>
+
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                Employé technique assigné
+              </label>
               <select
                 value={agentId}
                 onChange={(e) => setAgentId(e.target.value)}
-                className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
               >
-                <option value="">Ingénieur IA (optionnel)</option>
-                {agents.map((a) => (
+                <option value="">Sélection automatique (Spécialiste technique)</option>
+                {techAgents.map((a) => (
                   <option key={a.id} value={a.id}>
-                    {a.name}
+                    {a.name} — {a.roleTitle}
                   </option>
                 ))}
               </select>
             </div>
-            <textarea
-              rows={6}
-              value={originalContent}
-              onChange={(e) => setOriginalContent(e.target.value)}
-              placeholder="Code source actuel..."
-              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono-tabular"
-            />
-            <textarea
-              rows={3}
-              value={instruction}
-              onChange={(e) => setInstruction(e.target.value)}
-              placeholder="Modification demandée et garde-fous..."
-              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-            />
+
+            {connectedSites.length > 0 && (
+              <div className="space-y-1">
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Projet / Site concerné
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {connectedSites.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => setFilePath(s.label)}
+                      className={`px-2.5 py-1 text-xs rounded-lg border transition-colors ${
+                        filePath === s.label
+                          ? 'border-sky-600 bg-sky-50 dark:bg-sky-950/30 text-sky-800 dark:text-sky-300 font-medium'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                Ce que vous voulez faire (en français simple)
+              </label>
+              <textarea
+                rows={4}
+                required
+                value={instruction}
+                onChange={(e) => setInstruction(e.target.value)}
+                placeholder="Ex. : Vérifier le formulaire de commande pour empêcher les quantités négatives et ajouter une remise fidélité de 10%."
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+
+            <div className="border-t border-slate-100 dark:border-slate-800 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowAdvancedCode((v) => !v)}
+                className="text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 inline-flex items-center gap-1"
+              >
+                {showAdvancedCode ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                {showAdvancedCode
+                  ? 'Masquer le code source avancé'
+                  : 'Code source avancé (optionnel pour développeurs)'}
+              </button>
+
+              {showAdvancedCode && (
+                <div className="mt-3 space-y-2">
+                  <input
+                    type="text"
+                    value={filePath}
+                    onChange={(e) => setFilePath(e.target.value)}
+                    placeholder="Nom du module ou chemin du fichier (ex. src/utils/pricing.ts)"
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono-tabular"
+                  />
+                  <textarea
+                    rows={5}
+                    value={originalContent}
+                    onChange={(e) => setOriginalContent(e.target.value)}
+                    placeholder="Code source actuel (optionnel)..."
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono-tabular"
+                  />
+                </div>
+              )}
+            </div>
+
             <button
               type="submit"
-              disabled={generatingPatch}
+              disabled={generatingPatch || !instruction.trim()}
               className="w-full py-2.5 px-4 rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-2"
             >
               {generatingPatch ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-              Générer le diff & analyse 12 points
+              {uiMode === 'simple'
+                ? 'Préparer la proposition & contrôler les risques'
+                : 'Générer le diff & analyse 12 points'}
             </button>
 
             {patches.length > 0 && (
               <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2">
-                <div className="text-xs font-semibold">Historique des correctifs ({patches.length})</div>
+                <div className="text-xs font-semibold">Propositions récentes ({patches.length})</div>
                 {patches.map((p) => (
                   <button
                     key={p.id}
@@ -464,8 +576,20 @@ export const SeoAndDevStudioView: React.FC<SeoAndDevStudioProps> = ({
 
           <div className="lg:col-span-7 p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
             {!activePatch ? (
-              <div className="py-12 text-center text-sm text-slate-500 dark:text-slate-400">
-                Soumettez un fichier et une instruction à gauche pour inspecter le diff unifié avant application.
+              <div className="py-12 text-center space-y-3 text-sm text-slate-500 dark:text-slate-400">
+                <p>
+                  Décrivez votre besoin à gauche pour obtenir une proposition claire avec contrôle de sécurité avant toute modification.
+                </p>
+                {onOpenAgentDesk && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenAgentDesk(agentId || techAgents[0]?.id)}
+                    className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+                  >
+                    <MessagesSquare className="w-3.5 h-3.5 text-sky-600" />
+                    Ou discuter en direct dans le Bureau & Chat IA
+                  </button>
+                )}
               </div>
             ) : (
               <>

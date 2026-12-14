@@ -17,7 +17,7 @@ import type {
   SupportedLanguage,
   UiMode,
 } from '../shared/types';
-import { apiFetch } from '../lib/supabaseClient';
+import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
 
 interface NetworkAndPerfProps {
   uiMode: UiMode;
@@ -105,6 +105,7 @@ export const NetworkAndPerformanceView: React.FC<NetworkAndPerfProps> = ({
       setNotice('Propositions d’auto-expansion générées à partir de votre activité réelle.');
       await loadData();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur analyse auto-expansion.');
     } finally {
       setBusy(false);
@@ -122,6 +123,7 @@ export const NetworkAndPerformanceView: React.FC<NetworkAndPerfProps> = ({
       setNotice(decision === 'approved' ? 'Proposition validée et ajoutée à votre catalogue.' : 'Proposition refusée.');
       await Promise.all([loadData(), onRefreshWorkspace()]);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur décision auto-expansion.');
     } finally {
       setBusy(false);
@@ -165,6 +167,7 @@ export const NetworkAndPerformanceView: React.FC<NetworkAndPerfProps> = ({
       setNotice('Ressource soumise à la file de modération communautaire avec attribution créateur.');
       await loadData();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur soumission ressource.');
     } finally {
       setBusy(false);
@@ -180,6 +183,7 @@ export const NetworkAndPerformanceView: React.FC<NetworkAndPerfProps> = ({
       });
       await loadData();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur modération.');
     }
   }
@@ -196,6 +200,7 @@ export const NetworkAndPerformanceView: React.FC<NetworkAndPerfProps> = ({
       setNotice('Ressource installée dans votre catalogue privé de métiers.');
       await Promise.all([loadData(), onRefreshWorkspace()]);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur installation.');
     } finally {
       setBusy(false);
@@ -214,6 +219,7 @@ export const NetworkAndPerformanceView: React.FC<NetworkAndPerfProps> = ({
       });
       setAiReview(res.review);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur revue de performance.');
     } finally {
       setReviewing(false);
@@ -235,6 +241,7 @@ export const NetworkAndPerformanceView: React.FC<NetworkAndPerfProps> = ({
       });
       await Promise.all([loadData(), onRefreshWorkspace()]);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur mise à jour statut.');
     }
   }

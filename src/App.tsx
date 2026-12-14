@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
-import { Home, LogOut, Moon, Sun } from 'lucide-react';
+import { Home, LogOut, Moon, ShieldCheck, Sun, UserCheck } from 'lucide-react';
 import type {
   AgentRecord,
   AgentSchedule,
@@ -37,6 +37,7 @@ import {
   setPlatformSessionToken,
 } from './lib/supabaseClient';
 import { resetAllBodyScrollLocks } from './lib/scrollLock';
+import { confirmAndRunAction, emitGlobalToast } from './lib/actionConfirmBus';
 import { DesktopSidebar, MobileBottomNav } from './components/Navigation';
 import { LandingPage } from './components/LandingPage';
 import { AuthGate } from './components/AuthGate';
@@ -53,15 +54,11 @@ import { SeoAndDevStudioView } from './components/SeoAndDevStudioView';
 import { SoftwareAndRuntimeView } from './components/SoftwareAndRuntimeView';
 import { NetworkAndPerformanceView } from './components/NetworkAndPerformanceView';
 import { PaymentsAndTwinView } from './components/PaymentsAndTwinView';
-import {
-  AdminBackOfficeView,
-  BYOMView,
-  HelpAndSupportView,
-} from './components/ByomAndAdminView';
-import { AdminSiteSettingsView, type SiteSettingsTab } from './components/AdminSiteSettingsView';
-import { GenuisSeoWarRoomView } from './components/GenuisSeoWarRoomView';
-import { AdminDatabaseView } from './components/AdminDatabaseView';
+import { BYOMView, HelpAndSupportView } from './components/ByomAndAdminView';
+import { AdminSuperCenterView } from './components/AdminSuperCenterView';
 import { LocalSeoPageView } from './components/LocalSeoPageView';
+import { TeamAndAiWorkforceTab } from './components/TeamAndAiWorkforceTab';
+import { AgentDeskView } from './components/AgentDeskView';
 
 interface BootstrapPayload {
   readiness: IntegrationReadiness;
@@ -123,8 +120,9 @@ export default function App() {
   );
   const [authMode, setAuthMode] = useState<'signup' | 'signin'>('signup');
   const [activeSection, setActiveSection] = useState<NavSectionId>('overview');
+  const [workspaceViewMode, setWorkspaceViewMode] = useState<'user' | 'admin'>('user');
+  const [deskTargetAgentId, setDeskTargetAgentId] = useState<string | null>(null);
   const [selectedDepartmentFilter, setSelectedDepartmentFilter] = useState<string | null>(null);
-  const [targetSiteSettingsTab, setTargetSiteSettingsTab] = useState<SiteSettingsTab>('identity');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [uiMode, setUiMode] = useState<UiMode>('simple');
 
@@ -178,39 +176,66 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
 
   const handleChangeLanguage = useCallback((next: SupportedLanguage) => {
-    setLanguage(next);
-    try {
-      localStorage.setItem(LANG_STORAGE_KEY, next);
-      localStorage.setItem(HAS_MANUAL_SELECTION_KEY, 'true');
-    } catch {
-      // ignore
-    }
+    void confirmAndRunAction(
+      {
+        title: 'Changer la langue de l’interface',
+        description: `Confirmez le passage de l’interface en « ${next.toUpperCase()} ».`,
+        successMessage: `Langue appliquée (${next.toUpperCase()}).`,
+      },
+      () => {
+        setLanguage(next);
+        try {
+          localStorage.setItem(LANG_STORAGE_KEY, next);
+          localStorage.setItem(HAS_MANUAL_SELECTION_KEY, 'true');
+        } catch {
+          // ignore
+        }
+      },
+    );
   }, []);
 
   const handleChangeCurrency = useCallback((next: SupportedCurrency) => {
-    setCurrency(next);
-    try {
-      localStorage.setItem(CURRENCY_STORAGE_KEY, next);
-      localStorage.setItem(HAS_MANUAL_SELECTION_KEY, 'true');
-    } catch {
-      // ignore
-    }
+    void confirmAndRunAction(
+      {
+        title: 'Changer la devise d’affichage',
+        description: `Confirmez la conversion des tarifs et montants en « ${next} ».`,
+        successMessage: `Devise mise à jour (${next}).`,
+      },
+      () => {
+        setCurrency(next);
+        try {
+          localStorage.setItem(CURRENCY_STORAGE_KEY, next);
+          localStorage.setItem(HAS_MANUAL_SELECTION_KEY, 'true');
+        } catch {
+          // ignore
+        }
+      },
+    );
   }, []);
 
   const handleResetAutoLocale = useCallback(() => {
-    const fresh = detectLocalGeoContext();
-    setGeoContext(fresh);
-    setLanguage(fresh.language);
-    setCurrency(fresh.currency);
-    try {
-      localStorage.removeItem(LANG_STORAGE_KEY);
-      localStorage.removeItem(CURRENCY_STORAGE_KEY);
-      localStorage.removeItem(HAS_MANUAL_SELECTION_KEY);
-      localStorage.removeItem('uaw_preferred_language');
-      localStorage.removeItem('uaw_preferred_currency');
-    } catch {
-      // ignore
-    }
+    void confirmAndRunAction(
+      {
+        title: 'Réinitialiser la détection automatique',
+        description: 'Confirmez la réinitialisation de la langue et de la devise selon votre fuseau horaire.',
+        successMessage: 'Langue et devise réinitialisées automatiquement.',
+      },
+      () => {
+        const fresh = detectLocalGeoContext();
+        setGeoContext(fresh);
+        setLanguage(fresh.language);
+        setCurrency(fresh.currency);
+        try {
+          localStorage.removeItem(LANG_STORAGE_KEY);
+          localStorage.removeItem(CURRENCY_STORAGE_KEY);
+          localStorage.removeItem(HAS_MANUAL_SELECTION_KEY);
+          localStorage.removeItem('uaw_preferred_language');
+          localStorage.removeItem('uaw_preferred_currency');
+        } catch {
+          // ignore
+        }
+      },
+    );
   }, []);
 
   const handleOpenLegal = useCallback((tab: LegalDocTab, from: Exclude<AppView, 'legal'>) => {
@@ -230,31 +255,67 @@ export default function App() {
   }, []);
 
   const handleToggleTheme = useCallback(() => {
-    setTheme((prev) => {
-      const next = prev === 'light' ? 'dark' : 'light';
-      try {
-        localStorage.setItem(THEME_MANUAL_KEY, next);
-      } catch {
-        // ignore
-      }
-      return next;
+    const nextTheme: ThemeMode = theme === 'light' ? 'dark' : 'light';
+    void confirmAndRunAction(
+      {
+        title: nextTheme === 'dark' ? 'Activer le thème sombre' : 'Activer le thème clair',
+        description: `Confirmez le basculement vers le mode ${nextTheme === 'dark' ? 'sombre' : 'clair'}.`,
+        successMessage: `Thème ${nextTheme === 'dark' ? 'sombre' : 'clair'} activé.`,
+      },
+      () => {
+        setTheme(nextTheme);
+        try {
+          localStorage.setItem(THEME_MANUAL_KEY, nextTheme);
+        } catch {
+          // ignore
+        }
+      },
+    );
+  }, [theme]);
+
+  const handleOpenAgentDesk = useCallback((agentId?: string) => {
+    setDeskTargetAgentId(agentId || null);
+    setActiveSection('agent_desk');
+  }, []);
+
+  const handleSwitchWorkspaceView = useCallback((nextMode: 'user' | 'admin') => {
+    setWorkspaceViewMode(nextMode);
+    resetAllBodyScrollLocks();
+    emitGlobalToast({
+      type: 'success',
+      title: nextMode === 'admin' ? 'Vue Admin Complet activée' : 'Vue Utilisateur activée',
+      message:
+        nextMode === 'admin'
+          ? 'Console Super-Admin A→Z chargée (gestion plateforme séparée).'
+          : 'Retour à l’espace de travail utilisateur standard.',
     });
   }, []);
 
   const handleSignOut = useCallback(async () => {
-    setPlatformSessionToken(null);
-    setPlatformUser(null);
-    setPreviewBypassed(false);
-    try {
-      const client = getSupabaseBrowserClient();
-      if (client) {
-        await client.auth.signOut().catch(() => null);
-      }
-    } catch {
-      // ignore
-    }
-    setData(null);
-    setAppView('auth');
+    await confirmAndRunAction(
+      {
+        title: 'Se déconnecter de la session',
+        description: 'Confirmez votre déconnexion de cet espace de travail sécurisé.',
+        confirmLabel: 'Confirmer la déconnexion',
+        tone: 'danger',
+        successMessage: 'Vous êtes déconnecté en toute sécurité.',
+      },
+      async () => {
+        setPlatformSessionToken(null);
+        setPlatformUser(null);
+        setPreviewBypassed(false);
+        try {
+          const client = getSupabaseBrowserClient();
+          if (client) {
+            await client.auth.signOut().catch(() => null);
+          }
+        } catch {
+          // ignore
+        }
+        setData(null);
+        setAppView('auth');
+      },
+    );
   }, []);
 
   const refreshPublicSiteConfig = useCallback(async () => {
@@ -412,7 +473,13 @@ export default function App() {
 
   useEffect(() => {
     resetAllBodyScrollLocks();
-  }, [appView, activeSection]);
+  }, [appView, activeSection, workspaceViewMode]);
+
+  useEffect(() => {
+    if (!data?.isPlatformAdmin && workspaceViewMode === 'admin') {
+      setWorkspaceViewMode('user');
+    }
+  }, [data?.isPlatformAdmin, workspaceViewMode]);
 
   const texts = getUiTexts(language, uiMode);
   const pendingApprovalsCount =
@@ -527,6 +594,28 @@ export default function App() {
     );
   }
 
+  if (appView === 'workspace' && workspaceViewMode === 'admin' && data?.isPlatformAdmin) {
+    return (
+      <AdminSuperCenterView
+        organizationId={data.activeOrganization.id}
+        organizationName={data.activeOrganization.name}
+        userEmail={platformUser?.email || authUser?.email || null}
+        siteName={siteSettings?.siteName}
+        logoUrl={siteSettings?.logoUrl}
+        language={language}
+        currency={currency}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
+        onSwitchToUserView={() => handleSwitchWorkspaceView('user')}
+        onGoHomeLanding={() => setAppView('landing')}
+        onSignOut={handleSignOut}
+        onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
+        onSiteContentChanged={refreshPublicSiteConfig}
+        onOpenLocalPagePreview={(countryCode, slug) => handleOpenLocalPage(countryCode, slug)}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       <DesktopSidebar
@@ -538,6 +627,9 @@ export default function App() {
         uiMode={uiMode}
         pendingApprovalsCount={pendingApprovalsCount}
         isPlatformAdmin={Boolean(data?.isPlatformAdmin)}
+        onSwitchToAdminView={
+          data?.isPlatformAdmin ? () => handleSwitchWorkspaceView('admin') : undefined
+        }
         agents={data?.agents || []}
         activeDepartmentFilter={selectedDepartmentFilter}
         onSelectDepartment={(dept) => setSelectedDepartmentFilter(dept)}
@@ -566,7 +658,19 @@ export default function App() {
               <select
                 aria-label="Organisation active"
                 value={data.activeOrganization.id}
-                onChange={(e) => setSelectedOrgId(e.target.value)}
+                onChange={(e) => {
+                  const nextOrgId = e.target.value;
+                  const orgName =
+                    data.organizations.find((o) => o.id === nextOrgId)?.name || 'Organisation';
+                  void confirmAndRunAction(
+                    {
+                      title: `Changer vers « ${orgName} »`,
+                      description: 'Confirmez le basculement vers cet espace d’organisation.',
+                      successMessage: `Espace actif : ${orgName}.`,
+                    },
+                    () => setSelectedOrgId(nextOrgId),
+                  );
+                }}
                 className="max-w-[220px] truncate px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100"
               >
                 {data.organizations.map((org) => (
@@ -579,10 +683,41 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {data?.isPlatformAdmin && (
+              <div className="flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                <button
+                  type="button"
+                  onClick={() => handleSwitchWorkspaceView('user')}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-300 shadow-xs whitespace-nowrap"
+                >
+                  <UserCheck className="w-3.5 h-3.5" />
+                  <span className="hidden md:inline">Vue Utilisateur</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSwitchWorkspaceView('admin')}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md text-slate-700 dark:text-slate-200 hover:bg-slate-900 hover:text-white dark:hover:bg-amber-600 transition-colors whitespace-nowrap"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                  <span>Vue Admin Complet</span>
+                </button>
+              </div>
+            )}
+
             <div className="flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
               <button
                 type="button"
-                onClick={() => setUiMode('simple')}
+                onClick={() => {
+                  if (uiMode === 'simple') return;
+                  void confirmAndRunAction(
+                    {
+                      title: 'Passer en Mode Simple',
+                      description: 'Confirmez l’affichage simplifié de l’espace de travail.',
+                      successMessage: 'Mode Simple activé.',
+                    },
+                    () => setUiMode('simple'),
+                  );
+                }}
                 className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                   uiMode === 'simple'
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
@@ -593,7 +728,17 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setUiMode('expert')}
+                onClick={() => {
+                  if (uiMode === 'expert') return;
+                  void confirmAndRunAction(
+                    {
+                      title: 'Passer en Mode Expert',
+                      description: 'Confirmez l’affichage détaillé avec options avancées.',
+                      successMessage: 'Mode Expert activé.',
+                    },
+                    () => setUiMode('expert'),
+                  );
+                }}
                 className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                   uiMode === 'expert'
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
@@ -689,6 +834,21 @@ export default function App() {
                       wallet={data.wallet}
                       isPlatformAdmin={Boolean(data.isPlatformAdmin)}
                       onNavigate={setActiveSection}
+                      onOpenAgentDesk={handleOpenAgentDesk}
+                    />
+                  )}
+                  {activeSection === 'agent_desk' && (
+                    <AgentDeskView
+                      uiMode={uiMode}
+                      language={language}
+                      organizationId={data.activeOrganization.id}
+                      organizationName={data.activeOrganization.name}
+                      agents={data.agents}
+                      schedules={data.schedules}
+                      initialAgentId={deskTargetAgentId}
+                      onClearInitialAgent={() => setDeskTargetAgentId(null)}
+                      onNavigate={setActiveSection}
+                      onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
                     />
                   )}
                   {activeSection === 'workforce' && (
@@ -710,7 +870,33 @@ export default function App() {
                       onClearDepartmentFilter={() => setSelectedDepartmentFilter(null)}
                       onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
                       onNavigate={setActiveSection}
+                      onOpenAgentDesk={handleOpenAgentDesk}
                     />
+                  )}
+                  {activeSection === 'team' && (
+                    <div className="space-y-6 studio-enter">
+                      <div className="border-b border-slate-200 dark:border-slate-800 pb-5">
+                        <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
+                          {uiMode === 'simple'
+                            ? 'Équipe & Personnel IA de l’entreprise'
+                            : 'Annuaire Collaborateurs Humains & Personnel IA Déployé'}
+                        </h1>
+                        <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+                          Pilotez l’ensemble du personnel IA de {data.activeOrganization.name} et gérez les collaborateurs humains de votre équipe avec leurs rôles d’accès.
+                        </p>
+                      </div>
+                      <TeamAndAiWorkforceTab
+                        organizationId={data.activeOrganization.id}
+                        organizationName={data.activeOrganization.name}
+                        agents={data.agents}
+                        professions={data.professions}
+                        schedules={data.schedules}
+                        permissions={data.permissions}
+                        onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
+                        onNavigateToWorkforce={() => setActiveSection('workforce')}
+                        onOpenAgentDesk={handleOpenAgentDesk}
+                      />
+                    </div>
                   )}
                   {activeSection === 'missions' && (
                     <MissionsView
@@ -748,8 +934,14 @@ export default function App() {
                       activeOrganization={data.activeOrganization}
                       authUser={authUser}
                       platformUserEmail={platformUser?.email || null}
+                      agents={data.agents}
+                      professions={data.professions}
+                      schedules={data.schedules}
+                      permissions={data.permissions}
                       onSelectOrganization={(id) => setSelectedOrgId(id)}
                       onRefresh={() => loadWorkspace(data.activeOrganization.id)}
+                      onNavigateToWorkforce={() => setActiveSection('workforce')}
+                      onOpenAgentDesk={handleOpenAgentDesk}
                       onSignedOut={() => {
                         setPlatformSessionToken(null);
                         setPlatformUser(null);
@@ -763,6 +955,7 @@ export default function App() {
                       uiMode={uiMode}
                       language={language}
                       organizationId={data.activeOrganization.id}
+                      onBackToDesk={() => setActiveSection('agent_desk')}
                     />
                   )}
                   {activeSection === 'teacher' && (
@@ -770,6 +963,7 @@ export default function App() {
                       uiMode={uiMode}
                       language={language}
                       organizationId={data.activeOrganization.id}
+                      onBackToDesk={() => setActiveSection('agent_desk')}
                     />
                   )}
                   {activeSection === 'creative' && (
@@ -790,6 +984,7 @@ export default function App() {
                       organizationId={data.activeOrganization.id}
                       agents={data.agents}
                       isPlatformAdmin={Boolean(data.isPlatformAdmin)}
+                      onOpenAgentDesk={handleOpenAgentDesk}
                     />
                   )}
                   {activeSection === 'dev_studio' && (
@@ -800,6 +995,7 @@ export default function App() {
                       organizationId={data.activeOrganization.id}
                       agents={data.agents}
                       isPlatformAdmin={Boolean(data.isPlatformAdmin)}
+                      onOpenAgentDesk={handleOpenAgentDesk}
                     />
                   )}
                   {activeSection === 'runtime' && (
@@ -838,44 +1034,44 @@ export default function App() {
                       uiMode={uiMode}
                       organizationId={data.activeOrganization.id}
                       isPlatformAdmin={Boolean(data.isPlatformAdmin)}
+                      hideAdminTab={true}
                       currency={currency}
                       language={language}
                       wallet={data.wallet}
                       onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
                     />
                   )}
-                  {activeSection === 'admin_backoffice' && (
-                    <AdminBackOfficeView
-                      organizationId={data.activeOrganization.id}
-                      currency={currency}
-                      language={language}
-                      onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
-                    />
-                  )}
-                  {activeSection === 'site_settings' && (
-                    <AdminSiteSettingsView
-                      organizationId={data.activeOrganization.id}
-                      initialTab={targetSiteSettingsTab}
-                      onJumpToWarRoom={() => setActiveSection('genuis_seo')}
-                      onSiteSettingsSaved={refreshPublicSiteConfig}
-                    />
-                  )}
-                  {activeSection === 'genuis_seo' && (
-                    <GenuisSeoWarRoomView
-                      organizationId={data.activeOrganization.id}
-                      onOpenSettingsTab={(tab) => {
-                        setTargetSiteSettingsTab(tab);
-                        setActiveSection('site_settings');
-                      }}
-                      onOpenLocalPagePreview={(countryCode, slug) => handleOpenLocalPage(countryCode, slug)}
-                      onSiteContentChanged={refreshPublicSiteConfig}
-                    />
-                  )}
-                  {activeSection === 'admin_database' && (
-                    <AdminDatabaseView
-                      organizationId={data.activeOrganization.id}
-                      onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
-                    />
+                  {(activeSection === 'admin_backoffice' ||
+                    activeSection === 'site_settings' ||
+                    activeSection === 'genuis_seo' ||
+                    activeSection === 'admin_database') && (
+                    <div className="p-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 max-w-2xl mx-auto text-center space-y-4">
+                      <ShieldCheck className="w-10 h-10 mx-auto text-amber-600" />
+                      <h2 className="font-display text-xl font-bold text-slate-900 dark:text-slate-100">
+                        Outil déplacé dans la Vue Admin Complet
+                      </h2>
+                      <p className="text-sm text-slate-600 dark:text-slate-400">
+                        La Vue Utilisateur et la Console Super-Admin sont désormais entièrement séparées pour plus de clarté.
+                      </p>
+                      <div className="flex justify-center gap-3">
+                        {data.isPlatformAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => handleSwitchWorkspaceView('admin')}
+                            className="px-4 py-2 text-xs font-semibold rounded-lg bg-slate-900 hover:bg-slate-800 text-white"
+                          >
+                            Ouvrir Vue Admin Complet (1 clic)
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setActiveSection('overview')}
+                          className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+                        >
+                          Retour au tableau de bord
+                        </button>
+                      </div>
+                    </div>
                   )}
                   {activeSection === 'help' && (
                     <HelpAndSupportView

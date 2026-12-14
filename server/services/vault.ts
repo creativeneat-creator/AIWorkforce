@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { getSupabaseAdmin } from './supabase.ts';
 
-export type VaultSecretKind = 'cms_token' | 'byom_api_key';
+export type VaultSecretKind = 'cms_token' | 'byom_api_key' | 'gateway_secret' | 'platform_secret';
 
 interface EncryptedPayload {
   encryptedPayload: string;
@@ -11,6 +11,7 @@ interface EncryptedPayload {
 }
 
 const EPHEMERAL_FALLBACK_KEY = crypto.randomBytes(32);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function getVaultMasterKey(): Buffer {
   const configured = (process.env.VAULT_ENCRYPTION_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
@@ -62,6 +63,10 @@ function vaultMapKey(organizationId: string, kind: VaultSecretKind, targetId: st
   return `${organizationId}:${kind}:${targetId}`;
 }
 
+function shouldUsePlatformVault(organizationId: string, kind: VaultSecretKind): boolean {
+  return !UUID_RE.test(organizationId) || kind === 'gateway_secret' || kind === 'platform_secret';
+}
+
 export async function storeVaultSecret(input: {
   organizationId: string;
   kind: VaultSecretKind;
@@ -75,6 +80,26 @@ export async function storeVaultSecret(input: {
 
   if (!admin) {
     previewVault.set(vaultMapKey(input.organizationId, input.kind, input.targetId), sealed);
+    return sealed.keyMasked;
+  }
+
+  if (shouldUsePlatformVault(input.organizationId, input.kind)) {
+    const { error } = await admin.from('platform_secrets_vault').upsert(
+      {
+        scope_id: input.organizationId,
+        secret_kind: input.kind,
+        target_id: input.targetId,
+        encrypted_payload: sealed.encryptedPayload,
+        iv_hex: sealed.ivHex,
+        auth_tag_hex: sealed.authTagHex,
+        key_masked: sealed.keyMasked,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'scope_id,secret_kind,target_id' },
+    );
+    if (error) {
+      previewVault.set(vaultMapKey(input.organizationId, input.kind, input.targetId), sealed);
+    }
     return sealed.keyMasked;
   }
 
@@ -93,7 +118,6 @@ export async function storeVaultSecret(input: {
   );
 
   if (error) {
-    // Keep preview fallback in memory if migration 005 hasn't been applied yet
     previewVault.set(vaultMapKey(input.organizationId, input.kind, input.targetId), sealed);
   }
   return sealed.keyMasked;
@@ -108,23 +132,45 @@ export async function readVaultSecret(input: {
   const admin = getSupabaseAdmin();
 
   if (admin) {
-    const { data } = await admin
-      .from('organization_secrets_vault')
-      .select('encrypted_payload, iv_hex, auth_tag_hex')
-      .eq('organization_id', input.organizationId)
-      .eq('secret_kind', input.kind)
-      .eq('target_id', input.targetId)
-      .maybeSingle();
+    if (shouldUsePlatformVault(input.organizationId, input.kind)) {
+      const { data } = await admin
+        .from('platform_secrets_vault')
+        .select('encrypted_payload, iv_hex, auth_tag_hex')
+        .eq('scope_id', input.organizationId)
+        .eq('secret_kind', input.kind)
+        .eq('target_id', input.targetId)
+        .maybeSingle();
 
-    if (data?.encrypted_payload) {
-      try {
-        return decryptSecretValue({
-          encryptedPayload: data.encrypted_payload,
-          ivHex: data.iv_hex,
-          authTagHex: data.auth_tag_hex,
-        });
-      } catch {
-        return undefined;
+      if (data?.encrypted_payload) {
+        try {
+          return decryptSecretValue({
+            encryptedPayload: data.encrypted_payload,
+            ivHex: data.iv_hex,
+            authTagHex: data.auth_tag_hex,
+          });
+        } catch {
+          return undefined;
+        }
+      }
+    } else {
+      const { data } = await admin
+        .from('organization_secrets_vault')
+        .select('encrypted_payload, iv_hex, auth_tag_hex')
+        .eq('organization_id', input.organizationId)
+        .eq('secret_kind', input.kind)
+        .eq('target_id', input.targetId)
+        .maybeSingle();
+
+      if (data?.encrypted_payload) {
+        try {
+          return decryptSecretValue({
+            encryptedPayload: data.encrypted_payload,
+            ivHex: data.iv_hex,
+            authTagHex: data.auth_tag_hex,
+          });
+        } catch {
+          return undefined;
+        }
       }
     }
   }
@@ -145,7 +191,15 @@ export async function deleteVaultSecret(input: {
 }): Promise<void> {
   previewVault.delete(vaultMapKey(input.organizationId, input.kind, input.targetId));
   const admin = getSupabaseAdmin();
-  if (admin) {
+  if (!admin) return;
+  if (shouldUsePlatformVault(input.organizationId, input.kind)) {
+    await admin
+      .from('platform_secrets_vault')
+      .delete()
+      .eq('scope_id', input.organizationId)
+      .eq('secret_kind', input.kind)
+      .eq('target_id', input.targetId);
+  } else {
     await admin
       .from('organization_secrets_vault')
       .delete()

@@ -10,6 +10,7 @@ import {
   Play,
   ShieldAlert,
   ShieldBan,
+  Sparkles,
   Terminal,
   Trash2,
   XCircle,
@@ -37,6 +38,7 @@ import {
   getConnectorSpec,
 } from '../shared/roleIntelligence';
 import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
+import { AgentSiteAutopilotModal } from './AgentSiteAutopilotModal';
 
 interface SoftwareAndRuntimeProps {
   uiMode: UiMode;
@@ -78,6 +80,7 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
   onRefreshWorkspace,
 }) => {
   const [tab, setTab] = useState<'cms' | 'software' | 'runtime' | 'browser' | 'workstyle'>('cms');
+  const [autopilotModalOpen, setAutopilotModalOpen] = useState(false);
   const [data, setData] = useState<Phase46StatePayload>({
     cmsConnections: [],
     devices: [],
@@ -512,6 +515,34 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
 
       {tab === 'cms' && (
         <div className="space-y-6">
+          {/* Autopilot Smart Discovery Banner */}
+          <div className="p-5 rounded-2xl border border-sky-200 dark:border-sky-800 bg-linear-to-r from-sky-50/90 via-white to-sky-50/70 dark:from-sky-950/40 dark:via-slate-900 dark:to-sky-950/30 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="flex items-start gap-3.5">
+              <div className="p-3 rounded-xl bg-sky-600 text-white shrink-0 shadow-xs">
+                <Sparkles className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <div className="font-display text-sm font-bold text-slate-900 dark:text-slate-100 flex flex-wrap items-center gap-2">
+                  Pilote Automatique de Site Web (IA Autopilot)
+                  <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-sky-100 dark:bg-sky-900/60 text-sky-700 dark:text-sky-300">
+                    Scan & Passeport de droits
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-400 max-w-xl">
+                  Liez un employé IA à votre site ou boutique (WordPress, Shopify, Webflow, Custom...). L’agent analyse votre stack en direct, déduit la matrice stricte des autorisations nécessaires et commence à travailler en toute sécurité.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAutopilotModalOpen(true)}
+              className="px-4 py-2.5 text-xs font-semibold rounded-xl bg-sky-600 hover:bg-sky-700 text-white flex items-center justify-center gap-2 shadow-xs shrink-0 transition-colors"
+            >
+              <Globe className="w-4 h-4" />
+              Scanner & Lier un site web
+            </button>
+          </div>
+
           {/* Category Filter Strip */}
           <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 w-fit">
             <button
@@ -1233,6 +1264,17 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
           </div>
         </div>
       )}
+
+      <AgentSiteAutopilotModal
+        isOpen={autopilotModalOpen}
+        onClose={() => setAutopilotModalOpen(false)}
+        organizationId={organizationId}
+        agents={agents}
+        onConnectionSuccess={async () => {
+          await loadPhase46();
+          await onRefreshWorkspace();
+        }}
+      />
     </div>
   );
 };

@@ -12,6 +12,7 @@ import {
   FileSpreadsheet,
   FileText,
   FileVideo,
+  Globe,
   GraduationCap,
   Image as ImageIcon,
   Layers,
@@ -31,6 +32,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { AgentSiteAutopilotModal } from './AgentSiteAutopilotModal';
 import type {
   AgentInteractionMode,
   AgentRecord,
@@ -194,6 +196,8 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
   const [meetingTopic, setMeetingTopic] = useState('');
   const [meetingAgentIds, setMeetingAgentIds] = useState<string[]>([]);
   const [meetingBusy, setMeetingBusy] = useState(false);
+  const [siteAutopilotOpen, setSiteAutopilotOpen] = useState(false);
+  const [siteAutopilotAgentId, setSiteAutopilotAgentId] = useState<string | null>(null);
 
   async function loadDeskState(preferredAgentId?: string | null) {
     setLoading(true);
@@ -932,6 +936,19 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSiteAutopilotAgentId(activeThread.directAgentId || selectedAgent?.id || null);
+                          setSiteAutopilotOpen(true);
+                        }}
+                        className="px-2.5 py-1.5 text-[11px] font-semibold rounded-lg border border-sky-300 dark:border-sky-700 bg-sky-50 dark:bg-sky-950/40 text-sky-800 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/50 inline-flex items-center gap-1.5 whitespace-nowrap shadow-2xs transition-colors"
+                        title="Lier l'agent à votre site web avec scan automatique et passeport d'autorisations"
+                      >
+                        <Globe className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                        <span className="hidden sm:inline">Lier mon site web</span>
+                        <span className="sm:hidden">Lier site</span>
+                      </button>
                       {activeThread.type === 'meeting' && (
                         <button
                           type="button"
@@ -2001,6 +2018,18 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
           </div>
         </div>
       )}
+
+      <AgentSiteAutopilotModal
+        isOpen={siteAutopilotOpen}
+        onClose={() => setSiteAutopilotOpen(false)}
+        organizationId={organizationId}
+        agents={agents}
+        initialAgentId={siteAutopilotAgentId}
+        onConnectionSuccess={async () => {
+          await loadDeskState(siteAutopilotAgentId);
+          setNotice('Site relié avec succès ! L’agent a pris en compte vos directives.');
+        }}
+      />
     </div>
   );
 };

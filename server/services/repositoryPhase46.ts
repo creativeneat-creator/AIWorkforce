@@ -104,6 +104,11 @@ export class Phase46Repository {
             lastVerifiedAt: r.last_verified_at,
             lastError: r.last_error,
             createdAt: r.created_at,
+            assignedAgentId: r.assigned_agent_id || null,
+            detectedStack: r.detected_stack || null,
+            permissionsMatrix: r.permissions_matrix || [],
+            autonomyLevel: r.autonomy_level || 'assistant',
+            dryRunResult: r.dry_run_result || null,
           }));
     const dbDevices =
       devRes.error && isMissingSchemaTableError(devRes.error)
@@ -302,6 +307,11 @@ export class Phase46Repository {
         username: input.username || null,
         auth_secret_masked: input.authSecretMasked || null,
         status: input.status,
+        assigned_agent_id: input.assignedAgentId || null,
+        detected_stack: input.detectedStack || {},
+        permissions_matrix: input.permissionsMatrix || [],
+        autonomy_level: input.autonomyLevel || 'assistant',
+        dry_run_result: input.dryRunResult || {},
       })
       .select('*')
       .single();
@@ -327,6 +337,11 @@ export class Phase46Repository {
       lastVerifiedAt: data.last_verified_at,
       lastError: data.last_error,
       createdAt: data.created_at,
+      assignedAgentId: data.assigned_agent_id || null,
+      detectedStack: data.detected_stack || null,
+      permissionsMatrix: data.permissions_matrix || [],
+      autonomyLevel: data.autonomy_level || 'assistant',
+      dryRunResult: data.dry_run_result || null,
     };
   }
 
@@ -356,6 +371,11 @@ export class Phase46Repository {
       lastVerifiedAt: data.last_verified_at,
       lastError: data.last_error,
       createdAt: data.created_at,
+      assignedAgentId: data.assigned_agent_id || null,
+      detectedStack: data.detected_stack || null,
+      permissionsMatrix: data.permissions_matrix || [],
+      autonomyLevel: data.autonomy_level || 'assistant',
+      dryRunResult: data.dry_run_result || null,
     };
   }
 

@@ -41,6 +41,7 @@ import { ensureSupabaseSchemaBootstrapped } from './server/services/databaseSync
 import { adminAiModelsRouter } from './server/routes/adminAiModels.ts';
 import agentDeskRouter from './server/routes/agentDesk.ts';
 import adminSuperCenterRouter from './server/routes/adminSuperCenter.ts';
+import { siteAutopilotRouter } from './server/routes/siteAutopilot.ts';
 import { recordFinanceSplitEntry } from './server/services/adminAiCatalogStore.ts';
 import { detectBotName, injectSeoIntoHtml } from './server/services/htmlSeoInjector.ts';
 import { getAppBaseUrl } from './server/services/authSecurityStore.ts';
@@ -898,6 +899,7 @@ app.use('/api', adminDatabaseRouter);
 app.use('/api', adminAiModelsRouter);
 app.use('/api', agentDeskRouter);
 app.use('/api', adminSuperCenterRouter);
+app.use('/api', siteAutopilotRouter);
 
 function isHtmlPageRequest(req: express.Request): boolean {
   if (req.method !== 'GET') return false;

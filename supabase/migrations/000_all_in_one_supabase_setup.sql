@@ -431,6 +431,14 @@ CREATE TABLE IF NOT EXISTS public.cms_connections (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE public.cms_connections
+  ADD COLUMN IF NOT EXISTS assigned_agent_id UUID REFERENCES public.agents(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS detected_stack JSONB NOT NULL DEFAULT '{}'::jsonb,
+  ADD COLUMN IF NOT EXISTS permissions_matrix JSONB NOT NULL DEFAULT '[]'::jsonb,
+  ADD COLUMN IF NOT EXISTS autonomy_level TEXT NOT NULL DEFAULT 'assistant',
+  ADD COLUMN IF NOT EXISTS dry_run_result JSONB NOT NULL DEFAULT '{}'::jsonb,
+  ADD COLUMN IF NOT EXISTS auth_payload_encrypted TEXT;
+
 CREATE TABLE IF NOT EXISTS public.companion_devices (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,

@@ -729,6 +729,72 @@ export type CmsProvider =
   | 'notion'
   | 'custom_rest';
 
+export type SitePermissionCategory = 'read' | 'draft' | 'publish' | 'forbidden';
+
+export interface AgentSitePermissionItem {
+  id: string;
+  category: SitePermissionCategory;
+  label: string;
+  description: string;
+  granted: boolean;
+  requiredForRole: boolean;
+  isSensitive: boolean;
+}
+
+export type SiteAutonomyLevel = 'assistant' | 'semi_autonomous' | 'autopilot';
+
+export interface SiteDetectedStack {
+  url: string;
+  normalizedUrl: string;
+  detectedCms: 'wordpress' | 'shopify' | 'prestashop' | 'webflow' | 'ghost' | 'woocommerce' | 'custom_rest' | 'unknown';
+  cmsLabel: string;
+  framework: string;
+  serverHeader?: string;
+  httpStatus: number;
+  latencyMs: number;
+  hasWaf: boolean;
+  wafProvider?: string | null;
+  hasRestApi: boolean;
+  restEndpoint?: string | null;
+  hasSitemap: boolean;
+  sitemapUrl?: string | null;
+  hasRss: boolean;
+  rssUrl?: string | null;
+  discoveredEndpoints: string[];
+  detectedPlugins: string[];
+  pageTitle: string;
+  metaDescription?: string;
+}
+
+export interface SiteDryRunResult {
+  success: boolean;
+  testedAt: string;
+  latencyMs: number;
+  readTested: boolean;
+  writeSandboxTested: boolean;
+  reportSummary: string;
+  verifiedCapabilities: string[];
+  nextActions: string[];
+}
+
+export interface SiteAutopilotAnalysisPayload {
+  siteUrl: string;
+  agentId?: string | null;
+  agentName?: string | null;
+  agentRole?: string | null;
+  stack: SiteDetectedStack;
+  permissionsMatrix: AgentSitePermissionItem[];
+  recommendedAutonomyLevel: SiteAutonomyLevel;
+  setupInstructions: {
+    title: string;
+    description: string;
+    credentialLabel: string;
+    credentialPlaceholder: string;
+    quickHelpLink?: string;
+    steps: string[];
+  };
+}
+
 export interface CmsConnection {
   id: string;
   organizationId: string;
@@ -741,6 +807,12 @@ export interface CmsConnection {
   lastVerifiedAt?: string | null;
   lastError?: string | null;
   createdAt: string;
+  assignedAgentId?: string | null;
+  assignedAgentName?: string | null;
+  detectedStack?: SiteDetectedStack | null;
+  permissionsMatrix?: AgentSitePermissionItem[];
+  autonomyLevel?: SiteAutonomyLevel;
+  dryRunResult?: SiteDryRunResult | null;
 }
 
 export type IntegrationLayer = 'native_api' | 'extension' | 'gui_automation' | 'controlled_script';

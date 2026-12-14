@@ -9,7 +9,10 @@ import type {
   EmailProviderType,
   OAuthProviderConfigPublic,
   OAuthProviderId,
+  TeamMemberRecord,
+  TeamMemberRole,
   TwoFactorMethod,
+  UserProfileDetails,
 } from '../../src/shared/types.ts';
 import { getSupabaseAdmin } from './supabase.ts';
 import { decryptSecretValue, encryptSecretValue, maskSecret } from './vault.ts';
@@ -158,6 +161,8 @@ function getMemStore() {
       ),
       domainRules: new Map(),
       events: [],
+      userProfiles: new Map<string, UserProfileDetails>(),
+      teamMembers: new Map<string, TeamMemberRecord[]>(),
     };
   }
   return g.__authSecStore;
@@ -1080,6 +1085,208 @@ export class AuthSecurityStore {
     }
     return getMemStore().events.slice(0, limit);
   }
+
+  async getUserProfile(userId: string, email: string): Promise<UserProfileDetails> {
+    const mem = getMemStore();
+    const existing = mem.userProfiles.get(userId) || mem.userProfiles.get(email.toLowerCase());
+    if (existing) return existing;
+
+    const admin = getSupabaseAdmin();
+    if (admin) {
+      try {
+        const { data } = await admin
+          .from('user_profiles')
+          .select('*')
+          .eq('id', userId)
+          .maybeSingle();
+        if (data) {
+          const p: UserProfileDetails = {
+            id: data.id,
+            email: data.email || email,
+            fullName: data.full_name || email.split('@')[0],
+            phone: data.phone || '+33 6 12 34 56 78',
+            jobTitle: data.job_title || 'Directeur Général & Fondateur',
+            avatarUrl:
+              data.avatar_url ||
+              'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=256&q=80',
+            country: data.country || 'FR',
+            city: data.city || 'Paris',
+            bio:
+              data.bio ||
+              'Supervision générale de l’espace de travail, gouvernance des équipes IA et pilotage des missions.',
+            companyName: data.company_name || 'Groupe Genuis Box',
+            notifyMissions: data.notify_missions !== false,
+            notifySecurity: data.notify_security !== false,
+            notifyApprovals: data.notify_approvals !== false,
+            isPlatformAdmin: Boolean(data.is_platform_admin),
+            updatedAt: data.updated_at || new Date().toISOString(),
+          };
+          mem.userProfiles.set(userId, p);
+          mem.userProfiles.set(email.toLowerCase(), p);
+          return p;
+        }
+      } catch {
+        // fallback
+      }
+    }
+
+    const initialName = email.includes('@')
+      ? email.split('@')[0].replace(/[._-]/g, ' ')
+      : 'Administrateur';
+    const capName = initialName.charAt(0).toUpperCase() + initialName.slice(1);
+    const fallback: UserProfileDetails = {
+      id: userId,
+      email,
+      fullName: capName,
+      phone: '+33 6 12 34 56 78',
+      jobTitle: 'Directeur Général & Fondateur',
+      avatarUrl:
+        'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=256&q=80',
+      country: 'FR',
+      city: 'Paris',
+      bio:
+        'Supervision générale de l’espace de travail, gouvernance des équipes IA et pilotage des missions.',
+      companyName: 'Groupe Genuis Box',
+      notifyMissions: true,
+      notifySecurity: true,
+      notifyApprovals: true,
+      isPlatformAdmin: email === 'codjiabernadette@gmail.com' || email.includes('admin'),
+      updatedAt: new Date().toISOString(),
+    };
+    mem.userProfiles.set(userId, fallback);
+    mem.userProfiles.set(email.toLowerCase(), fallback);
+    return fallback;
+  }
+
+  async updateUserProfile(
+    userId: string,
+    email: string,
+    updates: Partial<UserProfileDetails>,
+  ): Promise<UserProfileDetails> {
+    const current = await this.getUserProfile(userId, email);
+    const updated: UserProfileDetails = {
+      ...current,
+      ...updates,
+      id: userId,
+      email: updates.email ? updates.email.trim().toLowerCase() : current.email,
+      fullName: updates.fullName ? updates.fullName.trim() : current.fullName,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const mem = getMemStore();
+    mem.userProfiles.set(userId, updated);
+    mem.userProfiles.set(updated.email.toLowerCase(), updated);
+
+    const admin = getSupabaseAdmin();
+    if (admin) {
+      try {
+        await admin.from('user_profiles').upsert({
+          id: userId,
+          email: updated.email,
+          full_name: updated.fullName,
+          phone: updated.phone,
+          job_title: updated.jobTitle,
+          avatar_url: updated.avatarUrl,
+          country: updated.country,
+          city: updated.city,
+          bio: updated.bio,
+          company_name: updated.companyName,
+          notify_missions: updated.notifyMissions,
+          notify_security: updated.notifySecurity,
+          notify_approvals: updated.notifyApprovals,
+          updated_at: updated.updatedAt,
+        });
+      } catch {
+        // non-blocking
+      }
+    }
+
+    return updated;
+  }
+
+  async getOrganizationMembers(organizationId: string): Promise<TeamMemberRecord[]> {
+    const mem = getMemStore();
+    let list = mem.teamMembers.get(organizationId);
+    if (!list || list.length === 0) {
+      list = [
+        {
+          id: `mem-${organizationId}-owner`,
+          organizationId,
+          fullName: 'Bernadette Codjia',
+          email: 'codjiabernadette@gmail.com',
+          role: 'owner',
+          department: 'Direction Générale',
+          avatarUrl:
+            'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=256&q=80',
+          status: 'active',
+          invitedAt: new Date(Date.now() - 30 * 86400000).toISOString(),
+          lastActiveAt: new Date().toISOString(),
+        },
+        {
+          id: `mem-${organizationId}-admin`,
+          organizationId,
+          fullName: 'Alexandre Martin',
+          email: 'alex.martin@workforce.pro',
+          role: 'admin',
+          department: 'Opérations & Projets',
+          avatarUrl:
+            'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=256&q=80',
+          status: 'active',
+          invitedAt: new Date(Date.now() - 14 * 86400000).toISOString(),
+          lastActiveAt: new Date(Date.now() - 3600000).toISOString(),
+        },
+        {
+          id: `mem-${organizationId}-manager`,
+          organizationId,
+          fullName: 'Sophie Chen',
+          email: 'sophie.chen@workforce.pro',
+          role: 'manager',
+          department: 'Finance & Comptabilité',
+          avatarUrl:
+            'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=256&q=80',
+          status: 'active',
+          invitedAt: new Date(Date.now() - 7 * 86400000).toISOString(),
+          lastActiveAt: new Date(Date.now() - 7200000).toISOString(),
+        },
+      ];
+      mem.teamMembers.set(organizationId, list);
+    }
+    return list;
+  }
+
+  async addOrganizationMember(input: {
+    organizationId: string;
+    email: string;
+    fullName: string;
+    role: TeamMemberRole;
+    department?: string;
+  }): Promise<TeamMemberRecord> {
+    const members = await this.getOrganizationMembers(input.organizationId);
+    const newMember: TeamMemberRecord = {
+      id: `mem-${crypto.randomUUID().slice(0, 8)}`,
+      organizationId: input.organizationId,
+      email: input.email.trim().toLowerCase(),
+      fullName: input.fullName.trim(),
+      role: input.role,
+      department: input.department || 'Général',
+      avatarUrl: `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(input.fullName)}`,
+      status: 'invited',
+      invitedAt: new Date().toISOString(),
+      lastActiveAt: null,
+    };
+    const updated = [newMember, ...members];
+    const mem = getMemStore();
+    mem.teamMembers.set(input.organizationId, updated);
+    return newMember;
+  }
+
+  async removeOrganizationMember(organizationId: string, memberId: string): Promise<void> {
+    const members = await this.getOrganizationMembers(organizationId);
+    const filtered = members.filter((m) => m.id !== memberId && m.role !== 'owner');
+    const mem = getMemStore();
+    mem.teamMembers.set(organizationId, filtered);
+  }
 }
 
 export const authSecurityStore = new AuthSecurityStore();
+

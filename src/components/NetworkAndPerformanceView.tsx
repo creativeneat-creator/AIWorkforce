@@ -25,6 +25,7 @@ interface NetworkAndPerfProps {
   organizationId: string;
   organizationName: string;
   professions: ProfessionDefinition[];
+  isPlatformAdmin?: boolean;
   onRefreshWorkspace: () => Promise<void>;
 }
 
@@ -39,6 +40,7 @@ export const NetworkAndPerformanceView: React.FC<NetworkAndPerfProps> = ({
   organizationId,
   organizationName,
   professions,
+  isPlatformAdmin = false,
   onRefreshWorkspace,
 }) => {
   const [tab, setTab] = useState<'network' | 'performance' | 'expansion'>('network');
@@ -243,18 +245,18 @@ export const NetworkAndPerformanceView: React.FC<NetworkAndPerfProps> = ({
         <div>
           <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
             {uiMode === 'simple'
-              ? 'Réseau partagé et performance réelle des agents'
-              : 'Shared Workforce Network & Performance Management (Phases 7–8)'}
+              ? 'Bibliothèque communautaire, performance réelle & auto-expansion'
+              : 'Bibliothèque Partagée, Performance des Agents & Auto-Expansion IA'}
           </h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Partagez ou installez des compétences versionnées et modérées, et suivez les résultats exacts des agents sans aucune métrique fabriquée.
+            1) Installez ou partagez des modèles de postes · 2) Suivez les résultats exacts de vos agents actifs · 3) Générez des propositions d’évolution selon votre activité.
           </p>
         </div>
 
         <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 shrink-0">
           {[
-            { id: 'network' as const, label: 'Réseau & Marketplace' },
-            { id: 'performance' as const, label: 'Performance Réelle' },
+            { id: 'network' as const, label: 'Bibliothèque Communautaire' },
+            { id: 'performance' as const, label: 'Performance Agents' },
             { id: 'expansion' as const, label: 'Auto-Expansion IA' },
           ].map((item) => (
             <button
@@ -399,7 +401,7 @@ export const NetworkAndPerformanceView: React.FC<NetworkAndPerfProps> = ({
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-300">{res.description}</p>
                 <div className="flex flex-wrap gap-2 pt-1">
-                  {res.moderationStatus === 'pending_review' && (
+                  {isPlatformAdmin && res.moderationStatus === 'pending_review' && (
                     <>
                       <button
                         type="button"
@@ -416,6 +418,11 @@ export const NetworkAndPerformanceView: React.FC<NetworkAndPerfProps> = ({
                         <XCircle className="w-3.5 h-3.5" /> Refuser
                       </button>
                     </>
+                  )}
+                  {!isPlatformAdmin && res.moderationStatus === 'pending_review' && (
+                    <span className="text-xs text-amber-700 dark:text-amber-400">
+                      En attente de validation par la modération plateforme.
+                    </span>
                   )}
                   {res.moderationStatus === 'approved' && (
                     <button

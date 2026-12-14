@@ -6,6 +6,10 @@ import {
   type RuntimePlatform,
   type SupportedLanguage,
 } from '../../src/shared/types.ts';
+import {
+  computeUnlockedRoleCapabilities,
+  PLATFORM_CONNECTORS_CATALOG,
+} from '../../src/shared/roleIntelligence.ts';
 import { verifySupabaseAuth, type AuthenticatedRequest } from '../services/supabase.ts';
 import { repository } from '../services/repository.ts';
 import { phase46Repo } from '../services/repositoryPhase46.ts';
@@ -49,9 +53,37 @@ function getActorId(req: AuthenticatedRequest) {
   return req.authUser?.id || 'preview-user';
 }
 
+function getActorEmail(req: AuthenticatedRequest) {
+  return req.authUser?.email || 'session@locale.privee';
+}
+
 async function ensureAccess(req: AuthenticatedRequest, orgId: string) {
   if (req.isPreviewSession || !req.authUser) return;
   await repository.assertOrganizationAccess(req.authUser.id, orgId);
+}
+
+class StudioAccessError extends Error {
+  status = 403;
+}
+
+async function assertTechStudioAccess(
+  req: AuthenticatedRequest,
+  orgId: string,
+  studio: 'seo' | 'dev',
+) {
+  await ensureAccess(req, orgId);
+  const boot = await repository.getBootstrapData(getActorId(req), getActorEmail(req), orgId);
+  const caps = computeUnlockedRoleCapabilities(boot.agents, Boolean(boot.isPlatformAdmin));
+  if (studio === 'seo' && !caps.canSeoStudio) {
+    throw new StudioAccessError(
+      'Accès verrouillé : recrutez et activez d’abord un poste SEO / Acquisition Web pour débloquer l’Audit Visibilité Web sur vos sites.',
+    );
+  }
+  if (studio === 'dev' && !caps.canDevStudio) {
+    throw new StudioAccessError(
+      'Accès verrouillé : recrutez et activez d’abord un poste Développeur / Ingénieur Logiciel / Webmaster pour débloquer l’Atelier Technique.',
+    );
+  }
 }
 
 router.get('/phase46/state', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
@@ -205,8 +237,12 @@ router.post('/phase46/cms', verifySupabaseAuth, async (req: AuthenticatedRequest
     await ensureAccess(req, String(organizationId));
 
     const safeUrl = assertSafeExternalHttpsUrl(String(siteUrl));
-    const allowedProviders: CmsProvider[] = ['wordpress', 'shopify', 'webflow', 'ghost', 'custom_rest'];
-    const safeProvider: CmsProvider = allowedProviders.includes(provider) ? provider : 'wordpress';
+    const allowedProviders: CmsProvider[] = PLATFORM_CONNECTORS_CATALOG.map((c) => c.provider);
+    const safeProvider: CmsProvider = allowedProviders.includes(provider) ? provider : 'custom_rest';
+    const normalizedUrl =
+      safeUrl.pathname && safeUrl.pathname !== '/'
+        ? `${safeUrl.origin}${safeUrl.pathname}`.replace(/\/$/, '')
+        : safeUrl.origin;
 
     const masked = secretToken
       ? `${String(secretToken).slice(0, 3)}••••${String(secretToken).slice(-2)}`
@@ -217,7 +253,7 @@ router.post('/phase46/cms', verifySupabaseAuth, async (req: AuthenticatedRequest
         organizationId: String(organizationId),
         provider: safeProvider,
         label: String(label).trim(),
-        siteUrl: safeUrl.origin,
+        siteUrl: normalizedUrl,
         username: username ? String(username).trim() : null,
         authSecretMasked: masked,
         status: 'configured',
@@ -227,7 +263,22 @@ router.post('/phase46/cms', verifySupabaseAuth, async (req: AuthenticatedRequest
 
     res.status(201).json({ connection: conn });
   } catch (err: any) {
-    res.status(400).json({ error: err?.message || 'Erreur configuration connecteur CMS.' });
+    res.status(400).json({ error: err?.message || 'Erreur configuration connecteur plateforme.' });
+  }
+});
+
+router.delete('/phase46/cms/:id', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.query.organizationId || req.body?.organizationId || '');
+    if (!orgId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await ensureAccess(req, orgId);
+    await phase46Repo.deleteCmsConnection(orgId, req.params.id);
+    res.json({ deleted: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur suppression connecteur.' });
   }
 });
 
@@ -606,7 +657,7 @@ router.get('/phase46/seo/audits', verifySupabaseAuth, async (req: AuthenticatedR
       res.status(400).json({ error: 'organizationId requis.' });
       return;
     }
-    await ensureAccess(req, orgId);
+    await assertTechStudioAccess(req, orgId, 'seo');
     const admin = getSupabaseAdmin();
     if (!admin) {
       res.json({ audits: previewSeoAudits.filter((a) => a.organizationId === orgId) });
@@ -636,7 +687,8 @@ router.get('/phase46/seo/audits', verifySupabaseAuth, async (req: AuthenticatedR
       })),
     });
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Erreur chargement audits SEO.' });
+    const status = err instanceof StudioAccessError ? 403 : 500;
+    res.status(status).json({ error: err?.message || 'Erreur chargement audits SEO.' });
   }
 });
 
@@ -647,7 +699,7 @@ router.post('/phase46/seo/audit', verifySupabaseAuth, async (req: AuthenticatedR
       res.status(400).json({ error: 'Organisation et URL HTTPS requis.' });
       return;
     }
-    await ensureAccess(req, String(organizationId));
+    await assertTechStudioAccess(req, String(organizationId), 'seo');
     const report = await runRealSeoAudit({
       organizationId: String(organizationId),
       targetUrl: String(targetUrl),
@@ -655,7 +707,8 @@ router.post('/phase46/seo/audit', verifySupabaseAuth, async (req: AuthenticatedR
     });
     res.status(201).json({ audit: report });
   } catch (err: any) {
-    res.status(400).json({ error: err?.message || 'Erreur exécution audit SEO.' });
+    const status = err instanceof StudioAccessError ? 403 : 400;
+    res.status(status).json({ error: err?.message || 'Erreur exécution audit SEO.' });
   }
 });
 
@@ -668,7 +721,7 @@ router.get('/phase46/dev/patches', verifySupabaseAuth, async (req: Authenticated
       res.status(400).json({ error: 'organizationId requis.' });
       return;
     }
-    await ensureAccess(req, orgId);
+    await assertTechStudioAccess(req, orgId, 'dev');
     const admin = getSupabaseAdmin();
     if (!admin) {
       res.json({ patches: previewDevPatches.filter((p) => p.organizationId === orgId) });
@@ -701,7 +754,8 @@ router.get('/phase46/dev/patches', verifySupabaseAuth, async (req: Authenticated
       })),
     });
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Erreur chargement correctifs.' });
+    const status = err instanceof StudioAccessError ? 403 : 500;
+    res.status(status).json({ error: err?.message || 'Erreur chargement correctifs.' });
   }
 });
 
@@ -712,7 +766,7 @@ router.post('/phase46/dev/propose-patch', verifySupabaseAuth, async (req: Authen
       res.status(400).json({ error: 'Chemin de fichier, code source et instruction requis.' });
       return;
     }
-    await ensureAccess(req, String(organizationId));
+    await assertTechStudioAccess(req, String(organizationId), 'dev');
     const patch = await generateDevPatchProposal({
       organizationId: String(organizationId),
       agentId: agentId ? String(agentId) : null,
@@ -723,7 +777,8 @@ router.post('/phase46/dev/propose-patch', verifySupabaseAuth, async (req: Authen
     });
     res.status(201).json({ patch });
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Erreur génération correctif.' });
+    const status = err instanceof StudioAccessError ? 403 : 500;
+    res.status(status).json({ error: err?.message || 'Erreur génération correctif.' });
   }
 });
 
@@ -734,7 +789,7 @@ router.post('/phase46/dev/patches/:id/apply', verifySupabaseAuth, async (req: Au
       res.status(400).json({ error: 'organizationId requis.' });
       return;
     }
-    await ensureAccess(req, String(organizationId));
+    await assertTechStudioAccess(req, String(organizationId), 'dev');
     const admin = getSupabaseAdmin();
     if (!admin) {
       const idx = previewDevPatches.findIndex((p) => p.id === req.params.id && p.organizationId === organizationId);
@@ -781,7 +836,8 @@ router.post('/phase46/dev/patches/:id/apply', verifySupabaseAuth, async (req: Au
       },
     });
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Erreur application patch.' });
+    const status = err instanceof StudioAccessError ? 403 : 500;
+    res.status(status).json({ error: err?.message || 'Erreur application patch.' });
   }
 });
 
@@ -792,7 +848,7 @@ router.post('/phase46/dev/patches/:id/revert', verifySupabaseAuth, async (req: A
       res.status(400).json({ error: 'organizationId requis.' });
       return;
     }
-    await ensureAccess(req, String(organizationId));
+    await assertTechStudioAccess(req, String(organizationId), 'dev');
     const admin = getSupabaseAdmin();
     if (!admin) {
       const idx = previewDevPatches.findIndex((p) => p.id === req.params.id && p.organizationId === organizationId);
@@ -839,7 +895,8 @@ router.post('/phase46/dev/patches/:id/revert', verifySupabaseAuth, async (req: A
       },
     });
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Erreur restauration rollback.' });
+    const status = err instanceof StudioAccessError ? 403 : 500;
+    res.status(status).json({ error: err?.message || 'Erreur restauration rollback.' });
   }
 });
 

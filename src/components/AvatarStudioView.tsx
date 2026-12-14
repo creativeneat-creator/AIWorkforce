@@ -9,9 +9,20 @@ import {
   Sparkles,
   UserCircle2,
 } from 'lucide-react';
-import type { AgentRecord, AvatarProfile, AvatarRenderMode, UiMode } from '../shared/types';
+import type {
+  AgentAvatarCustomization,
+  AgentRecord,
+  AvatarProfile,
+  AvatarRenderMode,
+  UiMode,
+} from '../shared/types';
 import { apiFetch } from '../lib/supabaseClient';
 import {
+  AVATAR_ATTIRE_OPTIONS,
+  AVATAR_HAIR_COLORS,
+  AVATAR_HAIR_STYLES,
+  AVATAR_OUTFIT_PALETTES,
+  AVATAR_SKIN_TONES,
   WORLD_AVATARS_CATALOG,
   getWorldAvatarDataUrl,
   searchWorldAvatars,
@@ -83,6 +94,15 @@ export const AvatarStudioView: React.FC<AvatarStudioProps> = ({
   const [languagesInput, setLanguagesInput] = useState('fr, en');
   const [traitsInput, setTraitsInput] = useState('Rigoureux, Bienveillant');
   const [professionalIdentity, setProfessionalIdentity] = useState('');
+  const [skinTone, setSkinTone] = useState('#C68B59');
+  const [attireType, setAttireType] =
+    useState<NonNullable<AgentAvatarCustomization['attireType']>>('suit');
+  const [hairStyle, setHairStyle] =
+    useState<NonNullable<AgentAvatarCustomization['hairStyle']>>('short');
+  const [hairColor, setHairColor] = useState('#18181B');
+  const [selectedBaseAvatar, setSelectedBaseAvatar] = useState<WorldAvatarItem>(
+    WORLD_AVATARS_CATALOG[0],
+  );
   const [imageUrl, setImageUrl] = useState<string>(imgExecClassic);
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
@@ -106,13 +126,33 @@ export const AvatarStudioView: React.FC<AvatarStudioProps> = ({
     worldPage * WORLD_PAGE_SIZE,
   );
 
+  function refreshLiveCartoonUrl(overrides?: Partial<AgentAvatarCustomization>) {
+    const nextCust: AgentAvatarCustomization = {
+      skinTone: overrides?.skinTone ?? skinTone,
+      attireType: overrides?.attireType ?? attireType,
+      hairStyle: overrides?.hairStyle ?? hairStyle,
+      hairColor: overrides?.hairColor ?? hairColor,
+      palettePrimary: overrides?.palettePrimary ?? palettePrimary,
+      paletteAccent: overrides?.paletteAccent ?? paletteAccent,
+      culturalAttire: overrides?.culturalAttire ?? culturalAttire,
+    };
+    const nextUrl = getWorldAvatarDataUrl(selectedBaseAvatar, 'cartoon', custom3dOverrides, nextCust);
+    setVisualStyle('2D');
+    setImageUrl(nextUrl);
+  }
+
   function applyWorldAvatar(item: WorldAvatarItem) {
     const rawName = item.name.replace(/\s*\([A-Z]{2}\)$/, '');
+    setSelectedBaseAvatar(item);
     setDisplayName(rawName);
     setVisualStyle(avatarRenderMode === 'realistic_3d' ? '3D' : item.visualStyle);
     setPalettePrimary(item.palettePrimary);
     setPaletteAccent(item.paletteAccent);
     setCulturalAttire(item.culturalAttire);
+    setSkinTone(item.skinTone);
+    setAttireType(item.attireType);
+    setHairStyle((item.hairStyle === 'wavy' ? 'curly' : item.hairStyle) as NonNullable<AgentAvatarCustomization['hairStyle']>);
+    setHairColor(item.hairColor);
     setVoicePersona(item.voicePersona);
     setLanguagesInput(item.spokenLanguages.join(', '));
     setProfessionalIdentity(item.role);
@@ -173,6 +213,10 @@ export const AvatarStudioView: React.FC<AvatarStudioProps> = ({
           palettePrimary,
           paletteAccent,
           culturalAttire,
+          skinTone,
+          attireType,
+          hairStyle,
+          hairColor,
           voicePersona,
           spokenLanguages: languagesInput.split(',').map((s) => s.trim()).filter(Boolean),
           personalityTraits: traitsInput.split(',').map((s) => s.trim()).filter(Boolean),
@@ -471,19 +515,131 @@ export const AvatarStudioView: React.FC<AvatarStudioProps> = ({
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                Style vestimentaire / culturel (volontaire)
+                Tenue & habits du métier
               </label>
               <select
-                value={culturalAttire}
-                onChange={(e) => setCulturalAttire(e.target.value)}
+                value={attireType}
+                onChange={(e) => {
+                  const nextType = e.target.value as NonNullable<AgentAvatarCustomization['attireType']>;
+                  const opt = AVATAR_ATTIRE_OPTIONS.find((a) => a.id === nextType);
+                  setAttireType(nextType);
+                  const nextCultural = opt?.culturalAttireLabel || culturalAttire;
+                  setCulturalAttire(nextCultural);
+                  refreshLiveCartoonUrl({ attireType: nextType, culturalAttire: nextCultural });
+                }}
                 className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
               >
-                <option value="professionnel-neutre">Professionnel neutre</option>
-                <option value="costume-formel">Costume / Tailleur formel</option>
-                <option value="tenue-traditionnelle-elegante">Tenue traditionnelle élégante</option>
-                <option value="foulard-sobre">Foulard professionnel sobre</option>
-                <option value="atelier-creatif">Tenue studio créatif</option>
+                {AVATAR_ATTIRE_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                Coiffure
+              </label>
+              <select
+                value={hairStyle}
+                onChange={(e) => {
+                  const nextHair = e.target.value as NonNullable<AgentAvatarCustomization['hairStyle']>;
+                  setHairStyle(nextHair);
+                  refreshLiveCartoonUrl({ hairStyle: nextHair });
+                }}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              >
+                {AVATAR_HAIR_STYLES.map((hs) => (
+                  <option key={hs.id} value={hs.id}>
+                    {hs.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="sm:col-span-2 space-y-1.5">
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
+                Teint de peau
+              </label>
+              <div className="grid grid-cols-6 sm:grid-cols-12 gap-1.5">
+                {AVATAR_SKIN_TONES.map((tone) => {
+                  const active = skinTone.toLowerCase() === tone.hex.toLowerCase();
+                  return (
+                    <button
+                      key={tone.id}
+                      type="button"
+                      title={tone.label}
+                      onClick={() => {
+                        setSkinTone(tone.hex);
+                        refreshLiveCartoonUrl({ skinTone: tone.hex });
+                      }}
+                      className={`h-7 rounded-md border flex items-center justify-center ${
+                        active ? 'ring-2 ring-sky-600 border-white dark:border-slate-900' : 'border-slate-300 dark:border-slate-700'
+                      }`}
+                      style={{ backgroundColor: tone.hex }}
+                    >
+                      {active && <Check className="w-3 h-3 text-white drop-shadow" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  Couleur des habits
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {AVATAR_OUTFIT_PALETTES.map((pal) => {
+                    const active = palettePrimary.toLowerCase() === pal.primary.toLowerCase();
+                    return (
+                      <button
+                        key={pal.id}
+                        type="button"
+                        title={pal.label}
+                        onClick={() => {
+                          setPalettePrimary(pal.primary);
+                          setPaletteAccent(pal.accent);
+                          refreshLiveCartoonUrl({ palettePrimary: pal.primary, paletteAccent: pal.accent });
+                        }}
+                        className={`px-2 py-1 rounded border text-[11px] inline-flex items-center gap-1.5 ${
+                          active ? 'border-sky-600 bg-sky-50 dark:bg-sky-950/30 font-semibold' : 'border-slate-300 dark:border-slate-700'
+                        }`}
+                      >
+                        <span
+                          className="w-3 h-3 rounded-full"
+                          style={{ background: `linear-gradient(135deg, ${pal.primary} 50%, ${pal.accent} 50%)` }}
+                        />
+                        {pal.label.split(' ')[0]}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  Couleur des cheveux
+                </label>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {AVATAR_HAIR_COLORS.map((hc) => {
+                    const active = hairColor.toLowerCase() === hc.hex.toLowerCase();
+                    return (
+                      <button
+                        key={hc.id}
+                        type="button"
+                        title={hc.label}
+                        onClick={() => {
+                          setHairColor(hc.hex);
+                          refreshLiveCartoonUrl({ hairColor: hc.hex });
+                        }}
+                        className={`w-6 h-6 rounded-full border ${
+                          active ? 'ring-2 ring-sky-600 border-white dark:border-slate-900' : 'border-slate-300 dark:border-slate-700'
+                        }`}
+                        style={{ backgroundColor: hc.hex }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">

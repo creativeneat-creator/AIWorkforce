@@ -305,7 +305,14 @@ export class Phase46Repository {
       })
       .select('*')
       .single();
-    if (error && isMissingSchemaTableError(error)) return createMem();
+    if (
+      error &&
+      (isMissingSchemaTableError(error) ||
+        error.code === '23514' ||
+        /check constraint/i.test(error.message || ''))
+    ) {
+      return createMem();
+    }
     if (error || !data) throw new Error(error?.message || 'Erreur enregistrement CMS.');
     if (rawSecret) await this.setCmsSecretToken(input.organizationId, data.id, rawSecret);
     return {
@@ -379,6 +386,22 @@ export class Phase46Repository {
       })
       .eq('id', id)
       .eq('organization_id', organizationId);
+  }
+
+  async deleteCmsConnection(organizationId: string, id: string): Promise<void> {
+    preview46.cmsConnections = preview46.cmsConnections.filter(
+      (c) => !(c.organizationId === organizationId && c.id === id),
+    );
+    const admin = getSupabaseAdmin();
+    if (!admin) return;
+    const { error } = await admin
+      .from('cms_connections')
+      .delete()
+      .eq('id', id)
+      .eq('organization_id', organizationId);
+    if (error && !isMissingSchemaTableError(error)) {
+      throw new Error(error.message || 'Erreur suppression connecteur.');
+    }
   }
 
   async registerDevice(

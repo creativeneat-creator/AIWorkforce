@@ -243,67 +243,176 @@ export async function testByomConfig(organizationId: string, configId: string): 
   }
 }
 
-export async function callExternalByomCompletion(
-  cfg: ByomProviderConfig,
-  apiKey: string,
-  prompt: string,
-): Promise<string> {
-  if (cfg.provider === 'anthropic') {
-    const endpoint = cfg.endpointUrl || 'https://api.anthropic.com/v1/messages';
+export interface DirectProviderCompletionResult {
+  text: string;
+  tokensInput: number;
+  tokensOutput: number;
+}
+
+export async function callDirectProviderCompletionWithUsage(input: {
+  provider: ByomProvider | 'google';
+  modelName: string;
+  apiKey: string;
+  prompt: string;
+  systemInstruction?: string;
+  endpointUrl?: string | null;
+  maxTokens?: number;
+  jsonMode?: boolean;
+}): Promise<DirectProviderCompletionResult> {
+  const maxTokens = Math.max(128, Math.min(8192, input.maxTokens || 2400));
+
+  if (input.provider === 'google') {
+    const ai = new GoogleGenAI({
+      apiKey: input.apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+    const response = await ai.models.generateContent({
+      model: input.modelName || 'gemini-3.5-flash-lite',
+      contents: input.prompt,
+      config: {
+        ...(input.systemInstruction ? { systemInstruction: input.systemInstruction } : {}),
+        ...(input.jsonMode ? { responseMimeType: 'application/json' } : {}),
+      },
+    });
+    const usage = (response as any)?.usageMetadata;
+    const text = (response.text || '').trim();
+    return {
+      text,
+      tokensInput: Number(usage?.promptTokenCount) || Math.ceil(input.prompt.length / 4),
+      tokensOutput: Number(usage?.candidatesTokenCount) || Math.ceil(text.length / 4),
+    };
+  }
+
+  if (input.provider === 'anthropic') {
+    const endpoint = input.endpointUrl || 'https://api.anthropic.com/v1/messages';
     assertSafeExternalHttpsUrl(endpoint);
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-api-key': apiKey,
+        'x-api-key': input.apiKey,
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model: cfg.modelName,
-        max_tokens: 512,
-        messages: [{ role: 'user', content: prompt }],
+        model: input.modelName,
+        max_tokens: maxTokens,
+        ...(input.systemInstruction ? { system: input.systemInstruction } : {}),
+        messages: [{ role: 'user', content: input.prompt }],
       }),
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(25000),
     });
     const json: any = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(json?.error?.message || `Anthropic HTTP ${res.status}`);
-    return json?.content?.[0]?.text || '';
+    const text = json?.content?.[0]?.text || '';
+    return {
+      text,
+      tokensInput: Number(json?.usage?.input_tokens) || Math.ceil(input.prompt.length / 4),
+      tokensOutput: Number(json?.usage?.output_tokens) || Math.ceil(text.length / 4),
+    };
   }
 
-  // OpenAI / Mistral / Ollama-compatible Chat Completions
+  if (input.provider === 'cohere') {
+    const endpoint = input.endpointUrl || 'https://api.cohere.com/v2/chat';
+    assertSafeExternalHttpsUrl(endpoint);
+    const messages: { role: string; content: string }[] = [];
+    if (input.systemInstruction) {
+      messages.push({ role: 'system', content: input.systemInstruction });
+    }
+    messages.push({ role: 'user', content: input.prompt });
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${input.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: input.modelName,
+        messages,
+        max_tokens: maxTokens,
+      }),
+      signal: AbortSignal.timeout(25000),
+    });
+    const json: any = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(json?.message || json?.error?.message || `Cohere HTTP ${res.status}`);
+    const text = json?.message?.content?.[0]?.text || '';
+    return {
+      text,
+      tokensInput: Number(json?.usage?.tokens?.input_tokens) || Math.ceil(input.prompt.length / 4),
+      tokensOutput: Number(json?.usage?.tokens?.output_tokens) || Math.ceil(text.length / 4),
+    };
+  }
+
+  // Direct 1st-party OpenAI-compatible endpoints (DeepSeek, Mistral, Alibaba Qwen, OpenAI, Ollama-compatible)
   const defaultBase =
-    cfg.provider === 'mistral'
-      ? 'https://api.mistral.ai/v1/chat/completions'
-      : cfg.provider === 'openai'
-        ? 'https://api.openai.com/v1/chat/completions'
-        : `${(cfg.endpointUrl || '').replace(/\/$/, '')}/v1/chat/completions`;
+    input.provider === 'deepseek'
+      ? 'https://api.deepseek.com/v1/chat/completions'
+      : input.provider === 'mistral'
+        ? 'https://api.mistral.ai/v1/chat/completions'
+        : input.provider === 'qwen'
+          ? 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions'
+          : input.provider === 'openai'
+            ? 'https://api.openai.com/v1/chat/completions'
+            : `${(input.endpointUrl || '').replace(/\/$/, '')}/v1/chat/completions`;
 
   const endpoint =
-    cfg.provider === 'ollama_compatible'
+    input.provider === 'ollama_compatible'
       ? defaultBase
-      : cfg.endpointUrl
-        ? cfg.endpointUrl
+      : input.endpointUrl
+        ? input.endpointUrl
         : defaultBase;
 
   assertSafeExternalHttpsUrl(endpoint);
 
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+  if (input.apiKey) headers.Authorization = `Bearer ${input.apiKey}`;
+
+  const messages: { role: string; content: string }[] = [];
+  if (input.systemInstruction) {
+    messages.push({ role: 'system', content: input.systemInstruction });
+  }
+  messages.push({ role: 'user', content: input.prompt });
+
+  const bodyPayload: Record<string, unknown> = {
+    model: input.modelName,
+    messages,
+    max_tokens: maxTokens,
+  };
+  if (input.jsonMode && input.provider !== 'deepseek' && input.modelName !== 'deepseek-reasoner') {
+    bodyPayload.response_format = { type: 'json_object' };
+  }
 
   const res = await fetch(endpoint, {
     method: 'POST',
     headers,
-    body: JSON.stringify({
-      model: cfg.modelName,
-      messages: [{ role: 'user', content: prompt }],
-      max_tokens: 512,
-    }),
-    signal: AbortSignal.timeout(15000),
+    body: JSON.stringify(bodyPayload),
+    signal: AbortSignal.timeout(30000),
   });
   const json: any = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(json?.error?.message || `Provider HTTP ${res.status}`);
-  return json?.choices?.[0]?.message?.content || '';
+  const text = json?.choices?.[0]?.message?.content || '';
+  return {
+    text,
+    tokensInput: Number(json?.usage?.prompt_tokens) || Math.ceil(input.prompt.length / 4),
+    tokensOutput: Number(json?.usage?.completion_tokens) || Math.ceil(text.length / 4),
+  };
 }
+
+export async function callExternalByomCompletion(
+  cfg: ByomProviderConfig,
+  apiKey: string,
+  prompt: string,
+): Promise<string> {
+  const result = await callDirectProviderCompletionWithUsage({
+    provider: cfg.provider,
+    modelName: cfg.modelName,
+    apiKey,
+    prompt,
+    endpointUrl: cfg.endpointUrl,
+    maxTokens: 512,
+  });
+  return result.text;
+}
+
 
 // Gemini Native TTS (gemini-3.8-flash-lite-tts via v1beta returning real audio/wav)
 export async function generateSpeechWavWithGemini(input: {

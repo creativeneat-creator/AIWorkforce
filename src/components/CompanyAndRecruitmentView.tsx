@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   ArrowRightLeft,
@@ -58,10 +59,13 @@ import {
 } from 'lucide-react';
 import type {
   AgentAssignment,
+  AgentAvatarCustomization,
   AgentRecord,
+  AgentRoleProfile,
   AgentSchedule,
   AutoMissionSeed,
   AvatarRenderMode,
+  CmsConnection,
   CompanyBlueprintProposal,
   CompanyCategoryTemplate,
   CreditWallet,
@@ -70,6 +74,7 @@ import type {
   MissionRecord,
   Organization,
   OrganizationQuotaStatus,
+  PlanTierSpec,
   SupportedLanguage,
   UiMode,
   WorkSchedulePreset,
@@ -91,10 +96,21 @@ import {
 } from '../shared/worldCompanyTemplates';
 import {
   WORLD_AVATARS_CATALOG,
+  applyAvatarCustomization,
   getWorldAvatarDataUrl,
   type WorldAvatarItem,
 } from '../shared/worldAvatarsCatalog';
+import {
+  buildExpertSystemPrompt,
+  extractAgentRoleProfile,
+  findCountrySpec,
+  getConnectorSpec,
+  getSuggestedPlatformGrants,
+} from '../shared/roleIntelligence';
 import { WorldAvatarPickerModal } from './WorldAvatarPickerModal';
+import { RoleConfigFields } from './RoleConfigFields';
+import { CountrySelect } from './CountrySelect';
+import { useBodyScrollLock } from '../lib/scrollLock';
 
 interface CompanyAndRecruitmentProps {
   uiMode: UiMode;
@@ -107,6 +123,8 @@ interface CompanyAndRecruitmentProps {
   agents: AgentRecord[];
   missions: MissionRecord[];
   schedules?: AgentSchedule[];
+  departmentFilter?: string | null;
+  onClearDepartmentFilter?: () => void;
   onRefreshWorkspace: () => Promise<void>;
   onNavigateToMissions?: () => void;
   onNavigateToPayments?: () => void;
@@ -133,8 +151,38 @@ interface DraftPositionItem {
   schedule: WorkSchedulePreset;
   avatarId: string;
   avatarMode?: AvatarRenderMode;
+  avatarCustomization?: AgentAvatarCustomization;
   agentName: string;
   initialMissions: AutoMissionSeed[];
+  roleProfile: AgentRoleProfile;
+}
+
+function buildDefaultRoleProfile(params: {
+  title: string;
+  department: string;
+  responsibilities?: string[];
+  country: string;
+  existing?: AgentRoleProfile;
+}): AgentRoleProfile {
+  const effectiveCountry = params.existing?.interventionCountry || params.country || 'FR';
+  return {
+    interventionCountry: effectiveCountry,
+    specificContext: params.existing?.specificContext || {},
+    customNeeds: params.existing?.customNeeds || [],
+    expertSystemPrompt:
+      params.existing?.expertSystemPrompt ||
+      buildExpertSystemPrompt({
+        title: params.title || 'Spécialiste',
+        department: params.department,
+        responsibilities: params.responsibilities,
+        interventionCountry: effectiveCountry,
+      }),
+    userInstructions: params.existing?.userInstructions || '',
+    platformAccessGrants:
+      params.existing?.platformAccessGrants && params.existing.platformAccessGrants.length > 0
+        ? params.existing.platformAccessGrants
+        : getSuggestedPlatformGrants(params.title || '', params.department || ''),
+  };
 }
 
 const WEEK_DAYS = [
@@ -197,15 +245,29 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
   agents,
   missions,
   schedules = [],
+  departmentFilter = null,
+  onClearDepartmentFilter,
   onRefreshWorkspace,
   onNavigateToMissions,
   onNavigateToPayments,
 }) => {
   const [phase2, setPhase2] = useState<Phase2State>({ positions: [], assignments: [], movements: [] });
   const [quota, setQuota] = useState<OrganizationQuotaStatus | null>(null);
+  const [planCatalog, setPlanCatalog] = useState<PlanTierSpec[]>([]);
+  const [availableConnectors, setAvailableConnectors] = useState<CmsConnection[]>([]);
   const [avatarMode, setAvatarMode] = useState<AvatarRenderMode>('realistic_3d');
   const [custom3dOverrides, setCustom3dOverrides] = useState<Record<string, string>>({});
   const [unlockingQuota, setUnlockingQuota] = useState(false);
+
+  // Edit Organization / Quota Strip Modal
+  const [showStripEditModal, setShowStripEditModal] = useState(false);
+  const [orgEditName, setOrgEditName] = useState(organization?.name || '');
+  const [orgEditSector, setOrgEditSector] = useState(organization?.sector || '');
+  const [orgEditCountry, setOrgEditCountry] = useState(organization?.country || country || 'FR');
+  const [orgEditCurrency, setOrgEditCurrency] = useState(organization?.currency || currency || 'EUR');
+  const [orgEditTimezone, setOrgEditTimezone] = useState(organization?.timezone || 'Europe/Paris');
+  const [savingOrgEdit, setSavingOrgEdit] = useState(false);
+  const [extraSlotsInput, setExtraSlotsInput] = useState(1);
 
   const [entryMode, setEntryMode] = useState<'company' | 'direct'>('company');
   const [categorySearch, setCategorySearch] = useState('');
@@ -240,7 +302,13 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
   const [directSchedule, setDirectSchedule] = useState<WorkSchedulePreset>({ ...DEFAULT_WORK_SCHEDULE });
   const [directAvatarId, setDirectAvatarId] = useState<string>(WORLD_AVATARS_CATALOG[0].id);
   const [directAvatarMode, setDirectAvatarMode] = useState<AvatarRenderMode>('realistic_3d');
+  const [directAvatarCustomization, setDirectAvatarCustomization] = useState<
+    AgentAvatarCustomization | undefined
+  >(undefined);
   const [directMissions, setDirectMissions] = useState<AutoMissionSeed[]>([]);
+  const [directRoleProfile, setDirectRoleProfile] = useState<AgentRoleProfile>(() =>
+    buildDefaultRoleProfile({ title: '', department: '', country }),
+  );
   const [selectedTemplate, setSelectedTemplate] = useState<WorldJobPositionTemplate | null>(null);
   const [showTitleSuggestions, setShowTitleSuggestions] = useState(false);
   const [showCatalogModal, setShowCatalogModal] = useState(false);
@@ -252,20 +320,46 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
   const [editingPosId, setEditingPosId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editDept, setEditDept] = useState('');
+  const [editAgentName, setEditAgentName] = useState('');
   const [editResponsibilitiesText, setEditResponsibilitiesText] = useState('');
   const [editObjectivesText, setEditObjectivesText] = useState('');
   const [editEscalation, setEditEscalation] = useState(false);
   const [editSchedule, setEditSchedule] = useState<WorkSchedulePreset>({ ...DEFAULT_WORK_SCHEDULE });
   const [editAvatarId, setEditAvatarId] = useState<string>(WORLD_AVATARS_CATALOG[0].id);
   const [editAvatarMode, setEditAvatarMode] = useState<AvatarRenderMode>('realistic_3d');
+  const [editAvatarCustomization, setEditAvatarCustomization] = useState<
+    AgentAvatarCustomization | undefined
+  >(undefined);
   const [editLinkedAgentId, setEditLinkedAgentId] = useState<string | undefined>(undefined);
+  const [editRoleProfile, setEditRoleProfile] = useState<AgentRoleProfile>(() =>
+    buildDefaultRoleProfile({ title: '', department: '', country }),
+  );
   const [savingEdit, setSavingEdit] = useState(false);
 
   // World Avatar Picker Modal target
   const [avatarPickerTarget, setAvatarPickerTarget] = useState<
-    | { mode: 'draft'; draftId: string; currentAvatarId: string; currentMode: AvatarRenderMode }
-    | { mode: 'direct'; currentAvatarId: string; currentMode: AvatarRenderMode }
-    | { mode: 'edit'; currentAvatarId: string; currentMode: AvatarRenderMode }
+    | {
+        mode: 'draft';
+        draftId: string;
+        currentAvatarId: string;
+        currentMode: AvatarRenderMode;
+        customization?: AgentAvatarCustomization;
+        agentName?: string;
+      }
+    | {
+        mode: 'direct';
+        currentAvatarId: string;
+        currentMode: AvatarRenderMode;
+        customization?: AgentAvatarCustomization;
+        agentName?: string;
+      }
+    | {
+        mode: 'edit';
+        currentAvatarId: string;
+        currentMode: AvatarRenderMode;
+        customization?: AgentAvatarCustomization;
+        agentName?: string;
+      }
     | null
   >(null);
 
@@ -286,21 +380,26 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
 
   async function loadPhase2() {
     try {
-      const [stateRes, quotaRes, lib3dRes] = await Promise.all([
+      const [stateRes, quotaRes, lib3dRes, runtimeRes] = await Promise.all([
         apiFetch<Phase2State>(
           `/api/phase2/state?organizationId=${encodeURIComponent(organizationId)}`,
         ),
-        apiFetch<{ quota: OrganizationQuotaStatus }>(
+        apiFetch<{ quota: OrganizationQuotaStatus; plans?: PlanTierSpec[] }>(
           `/api/phase2/quota-status?organizationId=${encodeURIComponent(organizationId)}`,
         ).catch(() => null),
         apiFetch<{ overrides: Record<string, string> }>('/api/phase2/avatars-3d-library').catch(
           () => ({ overrides: {} }),
         ),
+        apiFetch<{ cmsConnections?: CmsConnection[] }>(
+          `/api/phase46/state?organizationId=${encodeURIComponent(organizationId)}`,
+        ).catch(() => null),
       ]);
       setPhase2(stateRes);
       if (quotaRes?.quota) setQuota(quotaRes.quota);
       else if (stateRes.quota) setQuota(stateRes.quota);
+      if (quotaRes?.plans) setPlanCatalog(quotaRes.plans);
       if (lib3dRes?.overrides) setCustom3dOverrides(lib3dRes.overrides);
+      if (runtimeRes?.cmsConnections) setAvailableConnectors(runtimeRes.cmsConnections);
       if (!moveTargetPosId && stateRes.positions[0]) setMoveTargetPosId(stateRes.positions[0].id);
     } catch {
       // handled gracefully by workspace shell
@@ -322,7 +421,23 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
   }
 
   useEffect(() => {
-    if (draftPositions.length === 0 || avatarPickerTarget || showCatalogModal) return;
+    if (showStripEditModal) {
+      const onStripKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') setShowStripEditModal(false);
+      };
+      window.addEventListener('keydown', onStripKeyDown);
+      return () => window.removeEventListener('keydown', onStripKeyDown);
+    }
+    if (showCatalogModal) {
+      const onCatalogKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          setShowCatalogModal(false);
+        }
+      };
+      window.addEventListener('keydown', onCatalogKeyDown);
+      return () => window.removeEventListener('keydown', onCatalogKeyDown);
+    }
+    if (draftPositions.length === 0 || avatarPickerTarget) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         closeCompanyModal();
@@ -330,7 +445,50 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [draftPositions.length, avatarPickerTarget, showCatalogModal]);
+  }, [draftPositions.length, avatarPickerTarget, showCatalogModal, showStripEditModal]);
+
+  const anyModalOpen =
+    draftPositions.length > 0 || showCatalogModal || Boolean(avatarPickerTarget) || showStripEditModal;
+  useBodyScrollLock(anyModalOpen);
+
+  function openStripEditModal() {
+    setOrgEditName(organization?.name || '');
+    setOrgEditSector(organization?.sector || 'Multi-activité');
+    setOrgEditCountry(organization?.country || country || 'FR');
+    setOrgEditCurrency(organization?.currency || currency || 'EUR');
+    setOrgEditTimezone(organization?.timezone || 'Europe/Paris');
+    setExtraSlotsInput(1);
+    setShowStripEditModal(true);
+  }
+
+  async function handleSaveStripOrgEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!orgEditName.trim()) {
+      setError('Le nom de l’entreprise ou espace est requis (2 caractères min).');
+      return;
+    }
+    setSavingOrgEdit(true);
+    setError(null);
+    try {
+      await apiFetch(`/api/organizations/${encodeURIComponent(organizationId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: orgEditName.trim(),
+          sector: orgEditSector.trim() || 'Multi-activité',
+          country: orgEditCountry,
+          currency: orgEditCurrency,
+          timezone: orgEditTimezone.trim() || 'Europe/Paris',
+        }),
+      });
+      setNotice('Paramètres de l’entreprise, pays par défaut et préférences enregistrés.');
+      setShowStripEditModal(false);
+      await Promise.all([loadPhase2(), onRefreshWorkspace()]);
+    } catch (err: any) {
+      setError(err?.message || 'Impossible de mettre à jour l’entreprise.');
+    } finally {
+      setSavingOrgEdit(false);
+    }
+  }
 
   const filteredCategories = useMemo(() => {
     const q = categorySearch.trim().toLowerCase();
@@ -366,6 +524,13 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
         avatarMode,
         agentName: `${firstName} · ${p.title}`,
         initialMissions: [...p.initialMissions],
+        roleProfile: buildDefaultRoleProfile({
+          title: p.title,
+          department: p.department,
+          responsibilities: p.responsibilities,
+          country,
+          existing: p.roleProfile,
+        }),
       };
     });
     setDraftPositions(items);
@@ -378,18 +543,20 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
     const idx = draftPositions.length;
     const av = getAvatarByIdOrFallback(undefined, idx * 13);
     const firstName = av.name.split(' (')[0];
+    const customTitle = `Poste personnalisé #${idx + 1}`;
+    const customResp = [
+      'Exécuter les missions opérationnelles confiées sur ce poste',
+      'Rendre compte des indicateurs clés à la direction',
+    ];
     const newDraft: DraftPositionItem = {
       draftId: `custom-draft-${Date.now()}-${idx}`,
       selected: true,
-      title: `Poste personnalisé #${idx + 1}`,
+      title: customTitle,
       department: 'Opérations',
       hierarchyTier: 2,
       requiresHumanEscalation: false,
       requiredSoftware: ['Suite Bureautique', 'Notion Workspace'],
-      responsibilities: [
-        'Exécuter les missions opérationnelles confiées sur ce poste',
-        'Rendre compte des indicateurs clés à la direction',
-      ],
+      responsibilities: customResp,
       performanceObjectives: ['Atteindre 95% de complétion des livrables dans les délais'],
       kpiTargets: [{ label: 'Respect délais', target: '≥ 95%' }],
       schedule: { ...DEFAULT_WORK_SCHEDULE },
@@ -404,6 +571,12 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
           riskClass: 'A',
         },
       ],
+      roleProfile: buildDefaultRoleProfile({
+        title: customTitle,
+        department: 'Opérations',
+        responsibilities: customResp,
+        country,
+      }),
     };
     setDraftPositions((prev) => [newDraft, ...prev]);
     setExpandedDraftId(newDraft.draftId);
@@ -452,6 +625,12 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
           avatarMode,
           agentName: `${firstName} · ${pos.title}`,
           initialMissions: enriched.initialMissions,
+          roleProfile: buildDefaultRoleProfile({
+            title: pos.title,
+            department: pos.department,
+            responsibilities: enriched.responsibilities,
+            country,
+          }),
         };
       });
       setDraftPositions(items);
@@ -574,14 +753,16 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
             schedule: d.schedule,
             avatarId: d.avatarId,
             avatarMode: d.avatarMode || avatarMode,
+            avatarCustomization: d.avatarCustomization,
             agentName: d.agentName,
             initialMissions: d.initialMissions,
+            roleProfile: d.roleProfile,
           })),
         }),
       });
       if (res.quota) setQuota(res.quota);
       setNotice(
-        `${res.recruitedCount} postes et agents déployés avec avatars, horaires et ${res.missionsCreatedCount} missions créées automatiquement ci-dessous.`,
+        `${res.recruitedCount} postes et agents déployés avec avatars, horaires, pays, instructions expert et ${res.missionsCreatedCount} missions créées automatiquement ci-dessous.`,
       );
       closeCompanyModal();
       await Promise.all([loadPhase2(), onRefreshWorkspace()]);
@@ -611,6 +792,14 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
     setDirectAvatarId(enrichment.suggestedAvatar.id);
     setDirectAgentName(`${enrichment.suggestedAvatar.name.split(' (')[0]} · ${tmpl.title}`);
     setDirectMissions(enrichment.initialMissions);
+    setDirectRoleProfile(
+      buildDefaultRoleProfile({
+        title: tmpl.title,
+        department: tmpl.department,
+        responsibilities: enrichment.responsibilities,
+        country: directRoleProfile.interventionCountry || country,
+      }),
+    );
     setSelectedTemplate(tmpl);
     setShowTitleSuggestions(false);
     setShowCatalogModal(false);
@@ -636,6 +825,19 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
       if (!directObjectivesText) {
         setDirectObjectivesText(enrich.performanceObjectives.join('\n'));
       }
+      setDirectRoleProfile((prev) =>
+        buildDefaultRoleProfile({
+          title: val.trim(),
+          department: directDept || 'Opérations',
+          responsibilities: enrich.responsibilities,
+          country: prev.interventionCountry || country,
+          existing: {
+            ...prev,
+            expertSystemPrompt: undefined,
+            platformAccessGrants: getSuggestedPlatformGrants(val.trim(), directDept || 'Opérations'),
+          },
+        }),
+      );
     }
   }
 
@@ -674,21 +876,25 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
           schedule: directSchedule,
           avatarId: directAvatarId,
           avatarMode: directAvatarMode,
+          avatarCustomization: directAvatarCustomization,
           agentName: directAgentName.trim() || undefined,
           initialMissions: directMissions.length > 0 ? directMissions : undefined,
+          roleProfile: directRoleProfile,
         }),
       });
 
       if (res.quota) setQuota(res.quota);
       setNotice(
-        `Poste « ${res.position.title} » + agent « ${res.agent.name} » créés avec ${res.createdMissions.length} missions automatiques affichées ci-dessous.`,
+        `Poste « ${res.position.title} » + agent « ${res.agent.name} » créés avec contexte pays, instructions expert et ${res.createdMissions.length} missions automatiques.`,
       );
       setDirectTitle('');
       setDirectDept('');
       setDirectAgentName('');
+      setDirectAvatarCustomization(undefined);
       setDirectResponsibilitiesText('');
       setDirectObjectivesText('');
       setDirectMissions([]);
+      setDirectRoleProfile(buildDefaultRoleProfile({ title: '', department: '', country }));
       setSelectedTemplate(null);
       await Promise.all([loadPhase2(), onRefreshWorkspace()]);
     } catch (err: any) {
@@ -707,6 +913,7 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
     setEditingPosId(pos.id);
     setEditTitle(pos.title);
     setEditDept(pos.department);
+    setEditAgentName(linkedAgent?.name || '');
     setEditResponsibilitiesText((pos.responsibilities || []).join('\n'));
     const objectivesFromAgent =
       pos.performanceObjectives ||
@@ -714,6 +921,16 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
     setEditObjectivesText(objectivesFromAgent.join('\n'));
     setEditEscalation(pos.requiresHumanEscalation);
     setEditLinkedAgentId(linkedAgent?.id);
+    const existingProfile = extractAgentRoleProfile(linkedAgent || pos);
+    setEditRoleProfile(
+      buildDefaultRoleProfile({
+        title: pos.title,
+        department: pos.department,
+        responsibilities: pos.responsibilities,
+        country,
+        existing: existingProfile,
+      }),
+    );
     setEditSchedule(
       linkedSchedule
         ? {
@@ -727,11 +944,19 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
           }
         : { ...DEFAULT_WORK_SCHEDULE },
     );
-    const matchedAvatar = WORLD_AVATARS_CATALOG.find((a) =>
-      linkedAgent?.agentOsMemory?.preferences?.some((pref) => pref.includes(a.countryName)),
+    const existingCustomization =
+      linkedAgent?.avatarConfig?.customization || existingProfile?.avatarCustomization;
+    const matchedAvatar = WORLD_AVATARS_CATALOG.find(
+      (a) =>
+        (existingCustomization?.avatarId && a.id === existingCustomization.avatarId) ||
+        linkedAgent?.agentOsMemory?.preferences?.some((pref) => pref.includes(a.countryName)),
     );
     setEditAvatarId(matchedAvatar?.id || WORLD_AVATARS_CATALOG[0].id);
-    setEditAvatarMode(linkedAgent?.avatarConfig?.imageUrl?.startsWith('data:image/svg+xml') ? 'cartoon' : 'realistic_3d');
+    setEditAvatarMode(
+      existingCustomization?.renderMode ||
+        (linkedAgent?.avatarConfig?.imageUrl?.startsWith('data:image/svg+xml') ? 'cartoon' : 'realistic_3d'),
+    );
+    setEditAvatarCustomization(existingCustomization);
   }
 
   async function handleSavePositionEdit(e: React.FormEvent) {
@@ -746,6 +971,7 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
           organizationId,
           title: editTitle.trim(),
           department: editDept.trim(),
+          agentName: editAgentName.trim() || undefined,
           requiresHumanEscalation: editEscalation,
           responsibilities: editResponsibilitiesText
             .split('\n')
@@ -758,10 +984,12 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
           linkedAgentId: editLinkedAgentId,
           avatarId: editAvatarId,
           avatarMode: editAvatarMode,
+          avatarCustomization: editAvatarCustomization,
           schedule: editSchedule,
+          roleProfile: editRoleProfile,
         }),
       });
-      setNotice(`Poste « ${editTitle.trim()} », horaires, attributions et avatar mis à jour.`);
+      setNotice(`Poste « ${editTitle.trim()} », nom d’agent, pays, instructions, modèle IA et avatar mis à jour.`);
       setEditingPosId(null);
       await Promise.all([loadPhase2(), onRefreshWorkspace()]);
     } catch (err: any) {
@@ -988,6 +1216,15 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
             +1 agent ({unitCredits} cr.)
           </button>
 
+          <button
+            type="button"
+            onClick={openStripEditModal}
+            className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Pencil className="w-3.5 h-3.5 text-sky-700 dark:text-sky-400" />
+            Éditer
+          </button>
+
           {onNavigateToPayments && (
             <button
               type="button"
@@ -1114,18 +1351,20 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
           </div>
 
           {/* LARGE RESPONSIVE COMPANY RECRUITMENT MODAL (replaces inline card expansion) */}
-          {draftPositions.length > 0 && (
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-label={`Recrutement ${companyTitle}`}
-              onClick={closeCompanyModal}
-              className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-slate-950/70 backdrop-blur-xs"
-            >
+          {draftPositions.length > 0 &&
+            typeof document !== 'undefined' &&
+            createPortal(
               <div
-                onClick={(e) => e.stopPropagation()}
-                className="w-full h-[94dvh] sm:h-auto sm:max-h-[92vh] sm:max-w-5xl rounded-t-2xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl flex flex-col overflow-hidden studio-enter"
+                role="dialog"
+                aria-modal="true"
+                aria-label={`Recrutement ${companyTitle}`}
+                onClick={closeCompanyModal}
+                className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center sm:p-4 bg-slate-950/75 backdrop-blur-sm overflow-y-auto overscroll-contain"
               >
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-full h-[94dvh] sm:h-auto sm:max-h-[90dvh] sm:my-auto sm:max-w-5xl rounded-t-2xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl flex flex-col overflow-hidden studio-enter"
+                >
                 {/* Sticky Modal Header */}
                 <div className="px-4 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col gap-3 shrink-0">
                   <div className="flex items-start justify-between gap-3">
@@ -1225,7 +1464,12 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
                   {draftPositions.map((draft) => {
                     const av = getAvatarByIdOrFallback(draft.avatarId);
                     const rowMode = draft.avatarMode || avatarMode;
-                    const avUrl = getWorldAvatarDataUrl(av, rowMode, custom3dOverrides);
+                    const avUrl = getWorldAvatarDataUrl(
+                      av,
+                      rowMode,
+                      custom3dOverrides,
+                      draft.avatarCustomization,
+                    );
                     const isExpanded = expandedDraftId === draft.draftId;
 
                     return (
@@ -1255,9 +1499,11 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
                                   draftId: draft.draftId,
                                   currentAvatarId: draft.avatarId,
                                   currentMode: rowMode,
+                                  customization: draft.avatarCustomization,
+                                  agentName: draft.agentName,
                                 })
                               }
-                              title="Choisir un portrait 3D réaliste ou cartoon"
+                              title="Choisir un portrait, teint, tenue ou nom d’agent"
                               className="relative group shrink-0"
                             >
                               <img
@@ -1301,7 +1547,7 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
                               className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 inline-flex items-center gap-1.5"
                             >
                               <Pencil className="w-3.5 h-3.5" />
-                              {isExpanded ? 'Masquer édition' : 'Éditer rôle / horaires'}
+                              {isExpanded ? 'Masquer configuration' : 'Pays, besoins, instructions & accès'}
                             </button>
                             <button
                               type="button"
@@ -1464,6 +1710,27 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
                                 />
                                 Escalade humaine obligatoire pour les actions sensibles
                               </label>
+                            </div>
+
+                            <div className="lg:col-span-2 pt-1">
+                              <RoleConfigFields
+                                organizationId={organizationId}
+                                currency={currency}
+                                language={language}
+                                title={draft.title}
+                                department={draft.department}
+                                responsibilities={draft.responsibilities}
+                                defaultCountry={country}
+                                value={draft.roleProfile}
+                                onChange={(nextProfile) =>
+                                  updateDraft(draft.draftId, (it) => ({
+                                    ...it,
+                                    roleProfile: nextProfile,
+                                  }))
+                                }
+                                availableConnectors={availableConnectors}
+                                compact
+                              />
                             </div>
                           </div>
                         )}
@@ -1710,8 +1977,9 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
                   </div>
                 </div>
               </div>
-            </div>
-          )}
+            </div>,
+              document.body,
+            )}
         </div>
       )}
 
@@ -1930,13 +2198,21 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
             {/* Right Preview: Avatar 1:1 + Auto-Missions */}
             <div className="lg:col-span-5 p-4 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 space-y-4">
               {(() => {
-                const av = getAvatarByIdOrFallback(directAvatarId);
+                const av = applyAvatarCustomization(
+                  getAvatarByIdOrFallback(directAvatarId),
+                  directAvatarCustomization,
+                );
                 return (
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
                         <img
-                          src={getWorldAvatarDataUrl(av, directAvatarMode, custom3dOverrides)}
+                          src={getWorldAvatarDataUrl(
+                            av,
+                            directAvatarMode,
+                            custom3dOverrides,
+                            directAvatarCustomization,
+                          )}
                           alt={av.name}
                           className="w-14 h-14 rounded-full object-cover border-2 border-white dark:border-slate-800 shadow-xs shrink-0"
                         />
@@ -1956,11 +2232,13 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
                             mode: 'direct',
                             currentAvatarId: directAvatarId,
                             currentMode: directAvatarMode,
+                            customization: directAvatarCustomization,
+                            agentName: directAgentName,
                           })
                         }
                         className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
                       >
-                        Changer avatar
+                        Avatar, teint & habits
                       </button>
                     </div>
 
@@ -2061,6 +2339,22 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
               </button>
             </div>
           </div>
+
+          <RoleConfigFields
+            organizationId={organizationId}
+            currency={currency}
+            language={language}
+            title={directTitle || 'Nouveau poste'}
+            department={directDept || 'Opérations'}
+            responsibilities={directResponsibilitiesText
+              .split('\n')
+              .map((s) => s.trim())
+              .filter(Boolean)}
+            defaultCountry={country}
+            value={directRoleProfile}
+            onChange={setDirectRoleProfile}
+            availableConnectors={availableConnectors}
+          />
         </form>
       )}
 
@@ -2074,19 +2368,30 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
                 Organigramme Actif, Postes & Missions Automatiques ({phase2.positions.length} postes)
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Chaque carte regroupe le poste, son agent 1:1, son avatar, ses horaires, ses KPI et ses missions actives.
+                Chaque carte regroupe le poste, son agent 1:1, son pays d’intervention, ses accès plateformes, ses horaires et ses missions.
               </p>
             </div>
           </div>
-          {onNavigateToMissions && (
-            <button
-              type="button"
-              onClick={onNavigateToMissions}
-              className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 whitespace-nowrap"
-            >
-              Ouvrir le Centre des Missions →
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {departmentFilter && onClearDepartmentFilter && (
+              <button
+                type="button"
+                onClick={onClearDepartmentFilter}
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-sky-800 dark:text-sky-300 hover:bg-sky-100"
+              >
+                Filtre : {departmentFilter} · Tout afficher ×
+              </button>
+            )}
+            {onNavigateToMissions && (
+              <button
+                type="button"
+                onClick={onNavigateToMissions}
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 whitespace-nowrap"
+              >
+                Ouvrir le Centre des Missions →
+              </button>
+            )}
+          </div>
         </div>
 
         {phase2.positions.length === 0 ? (
@@ -2098,7 +2403,13 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
           </div>
         ) : (
           <div className="space-y-4">
-            {phase2.positions.map((pos) => {
+            {phase2.positions
+              .filter(
+                (pos) =>
+                  !departmentFilter ||
+                  pos.department.toLowerCase() === departmentFilter.toLowerCase(),
+              )
+              .map((pos) => {
               const activeAssign = phase2.assignments.find(
                 (a) => a.positionId === pos.id && a.status === 'active',
               );
@@ -2113,6 +2424,9 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
                 : [];
               const avatarUrl = linkedAgent?.avatarConfig?.imageUrl;
               const isEditingThis = editingPosId === pos.id;
+              const roleProf = extractAgentRoleProfile(linkedAgent || pos);
+              const countrySpec = findCountrySpec(roleProf.interventionCountry);
+              const enabledPlatforms = (roleProf.platformAccessGrants || []).filter((g) => g.enabled);
 
               return (
                 <div
@@ -2152,6 +2466,21 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
                             </span>
                           )}
                         </div>
+                        {(countrySpec || roleProf.interventionCountry || enabledPlatforms.length > 0) && (
+                          <div className="text-xs text-sky-800 dark:text-sky-300 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            {(countrySpec || roleProf.interventionCountry) && (
+                              <span>
+                                Pays d’intervention : <strong>{countrySpec?.name || roleProf.interventionCountry}</strong>
+                              </span>
+                            )}
+                            {enabledPlatforms.length > 0 && (
+                              <span>
+                                · Accès actifs :{' '}
+                                {enabledPlatforms.map((g) => getConnectorSpec(g.provider).label.split(' ')[0]).join(', ')}
+                              </span>
+                            )}
+                          </div>
+                        )}
                         {pos.responsibilities?.length > 0 && (
                           <div className="text-xs text-slate-600 dark:text-slate-400">
                             Attributions : {pos.responsibilities.slice(0, 3).join(' · ')}
@@ -2198,13 +2527,13 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
                     </div>
                   </div>
 
-                  {/* Inline Position / Schedule / Avatar Editor */}
+                  {/* Inline Position / Schedule / Avatar / Country / RoleProfile Editor */}
                   {isEditingThis && (
                     <form
                       onSubmit={handleSavePositionEdit}
-                      className="p-4 rounded-xl border border-sky-200 dark:border-sky-800 bg-white dark:bg-slate-900 space-y-3 text-xs studio-enter"
+                      className="p-4 rounded-xl border border-sky-200 dark:border-sky-800 bg-white dark:bg-slate-900 space-y-4 text-xs studio-enter"
                     >
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <div>
                           <label className="block font-medium text-slate-600 dark:text-slate-400 mb-1">
                             Intitulé du poste
@@ -2213,6 +2542,18 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
                             type="text"
                             value={editTitle}
                             onChange={(e) => setEditTitle(e.target.value)}
+                            className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-medium text-slate-600 dark:text-slate-400 mb-1">
+                            Nom de l’agent
+                          </label>
+                          <input
+                            type="text"
+                            value={editAgentName}
+                            onChange={(e) => setEditAgentName(e.target.value)}
+                            placeholder="Nom personnalisé de l’agent"
                             className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
                           />
                         </div>
@@ -2252,6 +2593,24 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
                           />
                         </div>
                       </div>
+
+                      <RoleConfigFields
+                        organizationId={organizationId}
+                        currency={currency}
+                        language={language}
+                        title={editTitle}
+                        department={editDept}
+                        responsibilities={editResponsibilitiesText
+                          .split('\n')
+                          .map((s) => s.trim())
+                          .filter(Boolean)}
+                        defaultCountry={country}
+                        value={editRoleProfile}
+                        onChange={setEditRoleProfile}
+                        availableConnectors={availableConnectors}
+                        compact
+                      />
+
                       <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <CalendarClock className="w-4 h-4 text-sky-700 dark:text-sky-400" />
@@ -2279,11 +2638,13 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
                                 mode: 'edit',
                                 currentAvatarId: editAvatarId,
                                 currentMode: editAvatarMode,
+                                customization: editAvatarCustomization,
+                                agentName: editAgentName,
                               })
                             }
                             className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1"
                           >
-                            <UserCircle2 className="w-3.5 h-3.5" /> Changer avatar ({editAvatarMode === 'realistic_3d' ? '3D' : 'Cartoon'})
+                            <UserCircle2 className="w-3.5 h-3.5" /> Avatar, teint & habits ({editAvatarMode === 'realistic_3d' ? '3D' : 'Cartoon'})
                           </button>
                         </div>
 
@@ -2474,9 +2835,20 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
       )}
 
       {/* World Job Catalog Modal */}
-      {showCatalogModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs">
-          <div className="w-full max-w-4xl max-h-[85vh] rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl flex flex-col overflow-hidden studio-enter">
+      {showCatalogModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Catalogue Mondial des Postes"
+            onClick={() => setShowCatalogModal(false)}
+            className="fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-6 bg-slate-950/75 backdrop-blur-sm overflow-y-auto overscroll-contain"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-4xl max-h-[88dvh] my-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl flex flex-col overflow-hidden studio-enter"
+            >
             <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
               <div>
                 <h2 className="text-base sm:text-lg font-display font-semibold text-slate-900 dark:text-slate-100">
@@ -2574,34 +2946,305 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
               ))}
             </div>
           </div>
-        </div>
-      )}
+        </div>,
+          document.body,
+        )}
+
+      {/* Strip Edit Modal: Active Organization, Default Country, Avatar Style & Quota */}
+      {showStripEditModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Éditer l’entreprise et le forfait actif"
+            onClick={() => setShowStripEditModal(false)}
+            className="fixed inset-0 z-[115] flex items-center justify-center p-3 sm:p-6 bg-slate-950/75 backdrop-blur-sm overflow-y-auto overscroll-contain"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-2xl max-h-[90dvh] my-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl flex flex-col overflow-hidden studio-enter"
+            >
+              <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base sm:text-lg font-display font-semibold text-slate-900 dark:text-slate-100">
+                    Éditer l’espace, le pays par défaut & le forfait
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Modifiez l’organisation active, son pays réglementaire par défaut, le style d’avatar et votre capacité d’agents.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowStripEditModal(false)}
+                  className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-6 text-xs">
+                <form onSubmit={handleSaveStripOrgEdit} className="space-y-4">
+                  <div className="font-semibold text-slate-900 dark:text-slate-100 text-sm">
+                    1. Entreprise / espace de travail actif
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                        Nom de l’entreprise ou espace
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        minLength={2}
+                        value={orgEditName}
+                        onChange={(e) => setOrgEditName(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                        Secteur d’activité
+                      </label>
+                      <input
+                        type="text"
+                        value={orgEditSector}
+                        onChange={(e) => setOrgEditSector(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Pays d’intervention par défaut (tous pays classés par continent)
+                    </label>
+                    <CountrySelect
+                      value={orgEditCountry}
+                      onChange={(code) => {
+                        setOrgEditCountry(code);
+                        const spec = findCountrySpec(code);
+                        if (spec?.currency) setOrgEditCurrency(spec.currency);
+                      }}
+                      showContinentFilter
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                        Devise de référence
+                      </label>
+                      <input
+                        type="text"
+                        value={orgEditCurrency}
+                        onChange={(e) => setOrgEditCurrency(e.target.value.toUpperCase())}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-mono-tabular"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                        Fuseau horaire
+                      </label>
+                      <input
+                        type="text"
+                        value={orgEditTimezone}
+                        onChange={(e) => setOrgEditTimezone(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={savingOrgEdit || !orgEditName.trim()}
+                      className="px-4 py-2 rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white font-semibold"
+                    >
+                      {savingOrgEdit ? 'Enregistrement...' : 'Enregistrer l’organisation'}
+                    </button>
+                  </div>
+                </form>
+
+                <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-4">
+                  <div className="font-semibold text-slate-900 dark:text-slate-100 text-sm">
+                    2. Style d’avatar, capacité & forfait ({quota?.planName || 'Découverte'} · {activeAgentsCount}/{totalMaxAgents} agents)
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50">
+                    <div>
+                      <div className="font-semibold text-slate-900 dark:text-slate-100">
+                        Style d’avatar par défaut
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Appliqué aux nouveaux recrutements et prévisualisations.
+                      </div>
+                    </div>
+                    <div className="inline-flex rounded-lg p-0.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAvatarMode('realistic_3d');
+                          setDirectAvatarMode('realistic_3d');
+                        }}
+                        className={`px-3 py-1.5 rounded-md font-medium ${
+                          avatarMode === 'realistic_3d'
+                            ? 'bg-sky-700 text-white'
+                            : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        3D Réaliste (540)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAvatarMode('cartoon');
+                          setDirectAvatarMode('cartoon');
+                        }}
+                        className={`px-3 py-1.5 rounded-md font-medium ${
+                          avatarMode === 'cartoon'
+                            ? 'bg-sky-700 text-white'
+                            : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        Cartoon (540)
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 space-y-2.5">
+                    <div className="font-semibold text-slate-900 dark:text-slate-100">
+                      Ajouter des emplacements agents supplémentaires
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="number"
+                        min={1}
+                        max={50}
+                        value={extraSlotsInput}
+                        onChange={(e) =>
+                          setExtraSlotsInput(Math.max(1, Math.min(50, Number(e.target.value) || 1)))
+                        }
+                        className="w-20 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-tabular"
+                      />
+                      <button
+                        type="button"
+                        disabled={unlockingQuota}
+                        onClick={() => handleUnlockExtraAgents('extra_slots_credits', extraSlotsInput)}
+                        className="px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white font-semibold disabled:opacity-50"
+                      >
+                        Débloquer +{extraSlotsInput} ({extraSlotsInput * unitCredits} crédits)
+                      </button>
+                      <button
+                        type="button"
+                        disabled={unlockingQuota}
+                        onClick={() => handleUnlockExtraAgents('extra_slots_order', extraSlotsInput)}
+                        className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
+                      >
+                        Commander +{extraSlotsInput} ({formatCurrencyAmount(extraSlotsInput * unitPriceEur, currency, language, extraSlotsInput * unitPriceXof)})
+                      </button>
+                    </div>
+                  </div>
+
+                  {planCatalog.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="font-semibold text-slate-900 dark:text-slate-100">
+                        Changer de forfait
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {planCatalog.map((plan) => {
+                          const isCurrent = quota?.planTier === plan.id;
+                          return (
+                            <div
+                              key={plan.id}
+                              className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${
+                                isCurrent
+                                  ? 'border-sky-600 bg-sky-50/70 dark:bg-sky-950/30'
+                                  : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950'
+                              }`}
+                            >
+                              <div>
+                                <div className="font-semibold text-slate-900 dark:text-slate-100">
+                                  {plan.name} · {plan.maxAgents} agents
+                                </div>
+                                <div className="text-[11px] text-slate-500">
+                                  {formatCurrencyAmount(
+                                    plan.monthlyPriceEur,
+                                    currency,
+                                    language,
+                                    plan.monthlyPriceXof,
+                                  )}
+                                  /mois
+                                </div>
+                              </div>
+                              {isCurrent ? (
+                                <span className="text-[11px] font-semibold text-sky-700 dark:text-sky-400">
+                                  Actif
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={unlockingQuota}
+                                  onClick={() =>
+                                    handleUnlockExtraAgents('upgrade_plan', 1, plan.id)
+                                  }
+                                  className="px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 font-semibold text-[11px]"
+                                >
+                                  Activer
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
 
       {/* World Avatar Picker Modal */}
       <WorldAvatarPickerModal
         open={Boolean(avatarPickerTarget)}
+        organizationId={organizationId}
         selectedAvatarId={avatarPickerTarget?.currentAvatarId}
         initialMode={avatarPickerTarget?.currentMode || avatarMode}
+        initialCustomization={avatarPickerTarget?.customization}
+        initialAgentName={avatarPickerTarget?.agentName}
         custom3dOverrides={custom3dOverrides}
         onClose={() => setAvatarPickerTarget(null)}
-        onSelect={(av, chosenMode) => {
+        onSelect={(av, chosenMode, _resolvedUrl, chosenCustomization, chosenAgentName) => {
           if (!avatarPickerTarget) return;
           if (avatarPickerTarget.mode === 'draft') {
             updateDraft(avatarPickerTarget.draftId, (it) => ({
               ...it,
               avatarId: av.id,
               avatarMode: chosenMode,
-              agentName: `${av.name.split(' (')[0]} · ${it.title}`,
+              avatarCustomization: chosenCustomization,
+              agentName:
+                chosenAgentName?.trim() || `${av.name.split(' (')[0]} · ${it.title}`,
             }));
           } else if (avatarPickerTarget.mode === 'direct') {
             setDirectAvatarId(av.id);
             setDirectAvatarMode(chosenMode);
-            if (!directAgentName || directAgentName.includes(' · ')) {
+            setDirectAvatarCustomization(chosenCustomization);
+            if (chosenAgentName?.trim()) {
+              setDirectAgentName(chosenAgentName.trim());
+            } else if (!directAgentName || directAgentName.includes(' · ')) {
               setDirectAgentName(`${av.name.split(' (')[0]} · ${directTitle || 'Agent'}`);
             }
           } else if (avatarPickerTarget.mode === 'edit') {
             setEditAvatarId(av.id);
             setEditAvatarMode(chosenMode);
+            setEditAvatarCustomization(chosenCustomization);
+            if (chosenAgentName?.trim()) {
+              setEditAgentName(chosenAgentName.trim());
+            }
           }
         }}
       />

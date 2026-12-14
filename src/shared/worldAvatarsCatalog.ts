@@ -4,7 +4,7 @@
 // Couvre tous les Continents & plus de 180 Pays avec Rendu Vectoriel SVG Pur
 // ============================================================================
 
-import type { AvatarRenderMode } from './types';
+import type { AgentAvatarCustomization, AvatarRenderMode } from './types';
 
 export type WorldContinent = 'Afrique' | 'Europe' | 'Amériques' | 'Asie' | 'Océanie';
 
@@ -22,10 +22,104 @@ export interface WorldAvatarItem {
   hairColor: string;
   hairStyle: 'short' | 'curly' | 'long' | 'braids' | 'fade' | 'bun' | 'hijab' | 'afro' | 'wavy';
   culturalAttire: string;
-  attireType: 'suit' | 'traditional' | 'tech_casual' | 'blazer' | 'lab_coat' | 'creative';
+  attireType:
+    | 'suit'
+    | 'traditional'
+    | 'tech_casual'
+    | 'blazer'
+    | 'lab_coat'
+    | 'creative'
+    | 'safety_vest'
+    | 'chef_apron'
+    | 'hijab_pro';
   voicePersona: string;
   spokenLanguages: string[];
   realistic3dUrl: string;
+}
+
+export const AVATAR_SKIN_TONES: { id: string; label: string; hex: string }[] = [
+  { id: 'porcelain', label: 'Très clair', hex: '#FDE2D4' },
+  { id: 'ivory', label: 'Clair rosé', hex: '#F5CBA7' },
+  { id: 'warm_beige', label: 'Beige doré', hex: '#E8C39E' },
+  { id: 'olive', label: 'Olive / Méditerranéen', hex: '#D8A97F' },
+  { id: 'amber', label: 'Ambre / Hâlé', hex: '#C68B59' },
+  { id: 'caramel', label: 'Caramel', hex: '#B47448' },
+  { id: 'bronze', label: 'Bronze', hex: '#9B603A' },
+  { id: 'chestnut', label: 'Châtaigne', hex: '#844D2E' },
+  { id: 'espresso', label: 'Ébène chaud', hex: '#6A3B21' },
+  { id: 'mahogany', label: 'Acajou', hex: '#522C18' },
+  { id: 'obsidian', label: 'Ébène profond', hex: '#3D2012' },
+  { id: 'cool_cocoa', label: 'Cacao neutre', hex: '#7A4930' },
+];
+
+export const AVATAR_ATTIRE_OPTIONS: {
+  id: NonNullable<AgentAvatarCustomization['attireType']>;
+  label: string;
+  culturalAttireLabel: string;
+}[] = [
+  { id: 'suit', label: 'Costume & Cravate formelle', culturalAttireLabel: 'Costume direction formel' },
+  { id: 'blazer', label: 'Blazer moderne & col ouvert', culturalAttireLabel: 'Blazer conseil moderne' },
+  { id: 'traditional', label: 'Tunique Wax / Bazin brodée', culturalAttireLabel: 'Tunique traditionnelle brodée' },
+  { id: 'lab_coat', label: 'Blouse médicale / Laboratoire', culturalAttireLabel: 'Blouse blanche professionnelle' },
+  { id: 'safety_vest', label: 'Gilet haute visibilité BTP', culturalAttireLabel: 'Équipement chantier BTP' },
+  { id: 'chef_apron', label: 'Tablier Chef / Artisan', culturalAttireLabel: 'Tablier métier & atelier' },
+  { id: 'tech_casual', label: 'Polo / Pull Tech Studio', culturalAttireLabel: 'Tenue Tech & Ingénierie' },
+  { id: 'creative', label: 'Veste Studio Créatif', culturalAttireLabel: 'Tenue studio créatif' },
+  { id: 'hijab_pro', label: 'Foulard professionnel & veste', culturalAttireLabel: 'Foulard professionnel sobre' },
+];
+
+export const AVATAR_HAIR_STYLES: {
+  id: NonNullable<AgentAvatarCustomization['hairStyle']>;
+  label: string;
+}[] = [
+  { id: 'short', label: 'Coupe courte classique' },
+  { id: 'fade', label: 'Dégradé court (Fade)' },
+  { id: 'afro', label: 'Afro naturel' },
+  { id: 'curly', label: 'Bouclé volumineux' },
+  { id: 'braids', label: 'Tresses / Nattes' },
+  { id: 'long', label: 'Cheveux longs' },
+  { id: 'bun', label: 'Chignon professionnel' },
+  { id: 'hijab', label: 'Foulard drapé sobre' },
+];
+
+export const AVATAR_HAIR_COLORS: { id: string; label: string; hex: string }[] = [
+  { id: 'black', label: 'Noir intense', hex: '#18181B' },
+  { id: 'dark_brown', label: 'Brun foncé', hex: '#3B2314' },
+  { id: 'chestnut', label: 'Châtain', hex: '#6B4226' },
+  { id: 'auburn', label: 'Cuivré / Roux', hex: '#8B3A1E' },
+  { id: 'blonde', label: 'Blond doré', hex: '#C69F59' },
+  { id: 'silver', label: 'Gris / Argent', hex: '#94A3B8' },
+];
+
+export const AVATAR_OUTFIT_PALETTES: { id: string; label: string; primary: string; accent: string }[] = [
+  { id: 'sky_exec', label: 'Bleu Nuit & Ciel', primary: '#0F4C81', accent: '#38BDF8' },
+  { id: 'emerald_pro', label: 'Émeraude & Menthe', primary: '#065F46', accent: '#34D399' },
+  { id: 'royal_gold', label: 'Indigo & Or', primary: '#1E3A8A', accent: '#F59E0B' },
+  { id: 'terracotta', label: 'Terracotta & Sable', primary: '#9A3412', accent: '#FB923C' },
+  { id: 'slate_noir', label: 'Anthracite & Argent', primary: '#1E293B', accent: '#94A3B8' },
+  { id: 'plum_studio', label: 'Prune & Corail', primary: '#581C87', accent: '#F472B6' },
+];
+
+export function applyAvatarCustomization(
+  avatar: WorldAvatarItem,
+  customization?: AgentAvatarCustomization,
+): WorldAvatarItem {
+  if (!customization) return avatar;
+  const attireType = customization.attireType || avatar.attireType;
+  const attireMeta = AVATAR_ATTIRE_OPTIONS.find((a) => a.id === attireType);
+  return {
+    ...avatar,
+    skinTone: customization.skinTone || avatar.skinTone,
+    attireType,
+    culturalAttire:
+      customization.culturalAttire || attireMeta?.culturalAttireLabel || avatar.culturalAttire,
+    hairStyle:
+      (customization.hairStyle as WorldAvatarItem['hairStyle']) ||
+      (attireType === 'hijab_pro' ? 'hijab' : avatar.hairStyle),
+    hairColor: customization.hairColor || avatar.hairColor,
+    palettePrimary: customization.palettePrimary || avatar.palettePrimary,
+    paletteAccent: customization.paletteAccent || avatar.paletteAccent,
+  };
 }
 
 export const REALISTIC_3D_PORTRAITS = {
@@ -769,11 +863,16 @@ function generate540WorldAvatars(): WorldAvatarItem[] {
 export const WORLD_AVATARS_CATALOG: WorldAvatarItem[] = generate540WorldAvatars();
 
 export function getWorldAvatarDataUrl(
-  avatar: WorldAvatarItem,
+  baseAvatar: WorldAvatarItem,
   mode: AvatarRenderMode = 'cartoon',
   custom3dOverrides?: Record<string, string>,
+  customization?: AgentAvatarCustomization,
 ): string {
+  const avatar = applyAvatarCustomization(baseAvatar, customization);
   if (mode === 'realistic_3d') {
+    if (customization?.customImageUrl) {
+      return customization.customImageUrl;
+    }
     return (custom3dOverrides && custom3dOverrides[avatar.id]) || avatar.realistic3dUrl;
   }
   const p = avatar.palettePrimary || '#0284C7';
@@ -788,10 +887,15 @@ export function getWorldAvatarDataUrl(
     hairSvg = `
       <path d="M40 52 C36 28, 84 28, 80 52 C78 72, 82 86, 76 96 C72 90, 76 68, 72 56 C68 46, 52 46, 48 56 C44 68, 48 90, 44 96 C38 86, 42 72, 40 52 Z" fill="${h}" />
     `;
-  } else if (avatar.hairStyle === 'hijab') {
+  } else if (avatar.hairStyle === 'bun') {
     hairSvg = `
-      <path d="M38 52 C36 28, 84 28, 82 52 C84 76, 78 94, 74 100 L46 100 C42 94, 36 76, 38 52 Z" fill="${a}" />
-      <ellipse cx="60" cy="58" rx="14" ry="17" fill="${s}" />
+      <circle cx="60" cy="30" r="9" fill="${h}" />
+      <path d="M42 56 C39 34, 81 34, 78 56 C71 44, 49 44, 42 56 Z" fill="${h}" />
+    `;
+  } else if (avatar.hairStyle === 'hijab' || avatar.attireType === 'hijab_pro') {
+    hairSvg = `
+      <path d="M36 52 C34 26, 86 26, 84 52 C86 78, 79 96, 74 102 L46 102 C41 96, 34 78, 36 52 Z" fill="${a}" />
+      <ellipse cx="60" cy="58" rx="14.5" ry="17.5" fill="${s}" />
     `;
   } else if (avatar.hairStyle === 'fade') {
     hairSvg = `
@@ -802,32 +906,57 @@ export function getWorldAvatarDataUrl(
   }
 
   let attireSvg = `
-    <!-- Suit / Blazer -->
     <path d="M28 120 L44 88 L52 98 L60 92 L68 98 L76 88 L92 120 Z" fill="${p}" />
     <path d="M52 98 L60 120 L68 98 L60 92 Z" fill="#FFFFFF" />
     <polygon points="58,96 62,96 61,114 59,114" fill="${a}" />
   `;
 
-  if (avatar.attireType === 'traditional') {
+  if (avatar.attireType === 'blazer') {
     attireSvg = `
-      <!-- Traditional Tunic with Pattern -->
+      <path d="M28 120 L43 87 L53 96 L60 91 L67 96 L77 87 L92 120 Z" fill="${p}" />
+      <path d="M52 94 L60 118 L68 94 Z" fill="#F8FAFC" />
+      <path d="M48 89 L56 106 L52 94 Z" fill="${a}" />
+      <path d="M72 89 L64 106 L68 94 Z" fill="${a}" />
+    `;
+  } else if (avatar.attireType === 'traditional') {
+    attireSvg = `
       <path d="M26 120 L40 86 L60 92 L80 86 L94 120 Z" fill="${p}" />
-      <path d="M48 88 L60 120 L72 88 Z" fill="${a}" opacity="0.85" />
+      <path d="M48 88 L60 120 L72 88 Z" fill="${a}" opacity="0.9" />
       <line x1="60" y1="92" x2="60" y2="120" stroke="#FFFFFF" stroke-width="2" stroke-dasharray="2,2" />
+      <circle cx="53" cy="98" r="1.4" fill="#FFFFFF" opacity="0.85" />
+      <circle cx="67" cy="98" r="1.4" fill="#FFFFFF" opacity="0.85" />
     `;
   } else if (avatar.attireType === 'tech_casual' || avatar.attireType === 'creative') {
     attireSvg = `
-      <!-- Tech Casual Crew / Polo -->
       <path d="M28 120 L42 88 C50 94, 70 94, 78 88 L92 120 Z" fill="${p}" />
       <ellipse cx="60" cy="89" rx="12" ry="5" fill="${a}" />
     `;
   } else if (avatar.attireType === 'lab_coat') {
     attireSvg = `
-      <!-- Lab Coat / Healthcare White -->
       <path d="M28 120 L42 86 L60 94 L78 86 L92 120 Z" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5" />
       <path d="M50 92 L60 120 L70 92 Z" fill="${p}" />
       <rect x="70" y="98" width="10" height="12" rx="1" fill="#E2E8F0" />
       <line x1="72" y1="102" x2="78" y2="102" stroke="${a}" stroke-width="2" />
+    `;
+  } else if (avatar.attireType === 'safety_vest') {
+    attireSvg = `
+      <path d="M28 120 L42 87 L60 93 L78 87 L92 120 Z" fill="${p}" />
+      <path d="M36 120 L43 87 L53 91 L53 120 Z" fill="#F97316" />
+      <path d="M67 120 L67 91 L77 87 L84 120 Z" fill="#F97316" />
+      <rect x="38" y="101" width="15" height="3" fill="#FDE047" />
+      <rect x="67" y="101" width="15" height="3" fill="#FDE047" />
+    `;
+  } else if (avatar.attireType === 'chef_apron') {
+    attireSvg = `
+      <path d="M28 120 L43 87 L77 87 L92 120 Z" fill="${p}" />
+      <path d="M44 92 L76 92 L80 120 L40 120 Z" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2" />
+      <line x1="48" y1="88" x2="48" y2="94" stroke="#E2E8F0" stroke-width="2" />
+      <line x1="72" y1="88" x2="72" y2="94" stroke="#E2E8F0" stroke-width="2" />
+    `;
+  } else if (avatar.attireType === 'hijab_pro') {
+    attireSvg = `
+      <path d="M28 120 L42 88 L78 88 L92 120 Z" fill="${p}" />
+      <path d="M44 90 Q60 105 76 90 L72 108 Q60 114 48 108 Z" fill="${a}" />
     `;
   }
 

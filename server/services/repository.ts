@@ -448,7 +448,12 @@ export class WorkforceRepository {
         activeOrganization: activeOrg,
         professions: previewStore.professions,
         skills: previewStore.skills,
-        agents: previewStore.agents.filter((a) => a.organizationId === activeOrg.id),
+        agents: previewStore.agents
+          .filter((a) => a.organizationId === activeOrg.id)
+          .map((a) => ({
+            ...a,
+            roleProfile: a.roleProfile || a.agentOsMemory?.roleProfile,
+          })),
         schedules: previewStore.schedules.filter((s) => s.organizationId === activeOrg.id),
         permissions: previewStore.permissions.filter((p) => p.organizationId === activeOrg.id),
         missions: previewStore.missions.filter((m) => m.organizationId === activeOrg.id),
@@ -840,6 +845,76 @@ export class WorkforceRepository {
     return this.mapOrg(data);
   }
 
+  async updateOrganizationProfile(
+    userId: string,
+    orgId: string,
+    patch: {
+      name?: string;
+      sector?: string;
+      country?: string;
+      currency?: string;
+      timezone?: string;
+    },
+  ): Promise<Organization> {
+    const admin = getSupabaseAdmin();
+    const cleanPatch: Record<string, string> = {};
+    if (patch.name && patch.name.trim().length >= 2) cleanPatch.name = patch.name.trim();
+    if (patch.sector && patch.sector.trim()) cleanPatch.sector = patch.sector.trim();
+    if (patch.country && patch.country.trim()) cleanPatch.country = patch.country.trim().toUpperCase();
+    if (patch.currency && patch.currency.trim()) cleanPatch.currency = patch.currency.trim().toUpperCase();
+    if (patch.timezone && patch.timezone.trim()) cleanPatch.timezone = patch.timezone.trim();
+
+    if (!admin) {
+      const idx = previewStore.organizations.findIndex((o) => o.id === orgId);
+      if (idx === -1) throw new Error('Organisation introuvable.');
+      previewStore.organizations[idx] = {
+        ...previewStore.organizations[idx],
+        ...cleanPatch,
+      };
+      return previewStore.organizations[idx];
+    }
+
+    const dbPatch: Record<string, string> = {
+      updated_at: new Date().toISOString(),
+    };
+    if (cleanPatch.name) dbPatch.name = cleanPatch.name;
+    if (cleanPatch.sector) dbPatch.sector = cleanPatch.sector;
+    if (cleanPatch.country) dbPatch.country = cleanPatch.country;
+    if (cleanPatch.currency) dbPatch.currency = cleanPatch.currency;
+    if (cleanPatch.timezone) dbPatch.timezone = cleanPatch.timezone;
+
+    const { data, error } = await admin
+      .from('organizations')
+      .update(dbPatch)
+      .eq('id', orgId)
+      .select('*')
+      .single();
+
+    if (error && this.isMissingTableErr(error)) {
+      const idx = previewStore.organizations.findIndex((o) => o.id === orgId);
+      if (idx >= 0) {
+        previewStore.organizations[idx] = { ...previewStore.organizations[idx], ...cleanPatch };
+        return previewStore.organizations[idx];
+      }
+      throw new Error('Organisation introuvable.');
+    }
+
+    if (error || !data) throw new Error(error?.message || 'Erreur mise à jour organisation.');
+
+    await this.recordAudit(orgId, {
+      actorType: 'human',
+      actorId: userId,
+      action: 'organization.profile_updated',
+      targetType: 'organization',
+      targetId: orgId,
+      riskClass: 'B',
+      decision: 'approved',
+      metadata: cleanPatch,
+    });
+
+    return this.mapOrg(data);
+  }
+
   async getOrganizationQuotaSnapshot(organizationId: string): Promise<{
     organization: Organization;
     activeAgentsCount: number;
@@ -1071,6 +1146,7 @@ export class WorkforceRepository {
     const saveAgentMemory = async () => {
       const agent: AgentRecord = {
         ...input,
+        roleProfile: input.roleProfile || input.agentOsMemory?.roleProfile,
         id: crypto.randomUUID(),
         version: 1,
         createdAt: new Date().toISOString(),
@@ -1176,7 +1252,14 @@ export class WorkforceRepository {
     const updateMemory = () => {
       const idx = previewStore.agents.findIndex((a) => a.id === agentId && a.organizationId === orgId);
       if (idx === -1) throw new Error('Agent introuvable');
-      previewStore.agents[idx] = { ...previewStore.agents[idx], ...patch };
+      previewStore.agents[idx] = {
+        ...previewStore.agents[idx],
+        ...patch,
+        roleProfile:
+          patch.agentOsMemory?.roleProfile ||
+          previewStore.agents[idx].roleProfile ||
+          previewStore.agents[idx].agentOsMemory?.roleProfile,
+      };
       return previewStore.agents[idx];
     };
     const admin = getSupabaseAdmin();
@@ -1509,6 +1592,131 @@ export class WorkforceRepository {
     return this.mapMission(data);
   }
 
+  async findMission(orgId: string, missionId: string): Promise<MissionRecord | null> {
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      return previewStore.missions.find((m) => m.id === missionId && m.organizationId === orgId) || null;
+    }
+    const { data, error } = await admin
+      .from('missions')
+      .select('*')
+      .eq('id', missionId)
+      .eq('organization_id', orgId)
+      .maybeSingle();
+    if (error && this.isMissingTableErr(error)) {
+      return previewStore.missions.find((m) => m.id === missionId && m.organizationId === orgId) || null;
+    }
+    return data
+      ? this.mapMission(data)
+      : previewStore.missions.find((m) => m.id === missionId && m.organizationId === orgId) || null;
+  }
+
+  async updateMission(
+    userId: string,
+    orgId: string,
+    missionId: string,
+    patch: Partial<
+      Pick<
+        MissionRecord,
+        'title' | 'objective' | 'agentId' | 'triggerType' | 'status' | 'riskClass' | 'steps' | 'resultSummary' | 'modelUsed' | 'interventionCountry'
+      >
+    >,
+  ): Promise<MissionRecord> {
+    const updateMemory = async (): Promise<MissionRecord> => {
+      const idx = previewStore.missions.findIndex((m) => m.id === missionId && m.organizationId === orgId);
+      if (idx === -1) throw new Error('Mission introuvable');
+      const next: MissionRecord = {
+        ...previewStore.missions[idx],
+        ...patch,
+      };
+      previewStore.missions[idx] = next;
+      await this.recordAudit(orgId, {
+        actorType: 'human',
+        actorId: userId,
+        action: 'mission.updated',
+        targetType: 'mission',
+        targetId: missionId,
+        riskClass: next.riskClass,
+        decision: 'allowed',
+        metadata: { title: next.title, status: next.status },
+      });
+      return next;
+    };
+
+    const admin = getSupabaseAdmin();
+    if (!admin) return updateMemory();
+
+    const updateFields: Record<string, unknown> = { updated_at: new Date().toISOString() };
+    if (patch.title !== undefined) updateFields.title = patch.title;
+    if (patch.objective !== undefined) updateFields.objective = patch.objective;
+    if (patch.agentId !== undefined) updateFields.agent_id = patch.agentId;
+    if (patch.triggerType !== undefined) updateFields.trigger_type = patch.triggerType;
+    if (patch.status !== undefined) updateFields.status = patch.status;
+    if (patch.riskClass !== undefined) updateFields.risk_class = patch.riskClass;
+    if (patch.steps !== undefined) updateFields.steps = patch.steps;
+    if (patch.resultSummary !== undefined) updateFields.result_summary = patch.resultSummary;
+    if (patch.modelUsed !== undefined) updateFields.model_used = patch.modelUsed;
+
+    const { data, error } = await admin
+      .from('missions')
+      .update(updateFields)
+      .eq('id', missionId)
+      .eq('organization_id', orgId)
+      .select('*')
+      .single();
+
+    if (error && this.isMissingTableErr(error)) return updateMemory();
+    if (!data) {
+      if (previewStore.missions.some((m) => m.id === missionId && m.organizationId === orgId)) {
+        return updateMemory();
+      }
+      throw new Error(error?.message || 'Mission introuvable');
+    }
+
+    const mapped = this.mapMission(data);
+    if (patch.interventionCountry !== undefined) mapped.interventionCountry = patch.interventionCountry;
+
+    await this.recordAudit(orgId, {
+      actorType: 'human',
+      actorId: userId,
+      action: 'mission.updated',
+      targetType: 'mission',
+      targetId: missionId,
+      riskClass: mapped.riskClass,
+      decision: 'allowed',
+      metadata: { title: mapped.title, status: mapped.status },
+    });
+
+    return mapped;
+  }
+
+  async deleteMission(userId: string, orgId: string, missionId: string): Promise<void> {
+    previewStore.missions = previewStore.missions.filter(
+      (m) => !(m.id === missionId && m.organizationId === orgId),
+    );
+    const admin = getSupabaseAdmin();
+    if (admin) {
+      const { error } = await admin
+        .from('missions')
+        .delete()
+        .eq('id', missionId)
+        .eq('organization_id', orgId);
+      if (error && !this.isMissingTableErr(error)) {
+        throw new Error(error.message || 'Erreur suppression mission');
+      }
+    }
+    await this.recordAudit(orgId, {
+      actorType: 'human',
+      actorId: userId,
+      action: 'mission.deleted',
+      targetType: 'mission',
+      targetId: missionId,
+      riskClass: 'D',
+      decision: 'approved',
+      metadata: {},
+    });
+  }
+
   async registerAsset(userId: string, asset: Omit<StorageAsset, 'id' | 'createdAt' | 'signedUrl'>) {
     const saveMemory = async () => {
       const record: StorageAsset = {
@@ -1800,6 +2008,7 @@ export class WorkforceRepository {
   }
 
   private mapAgent(r: Record<string, any>): AgentRecord {
+    const memory = r.agent_os_memory || { facts: [], procedures: [], preferences: [] };
     return {
       id: r.id,
       organizationId: r.organization_id,
@@ -1813,7 +2022,8 @@ export class WorkforceRepository {
       preferredModelTier: r.preferred_model_tier,
       status: r.status,
       avatarConfig: r.avatar_config || { style: 'monogram', accentColor: '#0284C7' },
-      agentOsMemory: r.agent_os_memory || { facts: [], procedures: [], preferences: [] },
+      agentOsMemory: memory,
+      roleProfile: memory.roleProfile || undefined,
       version: r.version || 1,
       createdAt: r.created_at,
     };

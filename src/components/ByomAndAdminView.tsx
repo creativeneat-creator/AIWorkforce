@@ -1,9 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
-  Cpu,
   HelpCircle,
-  KeyRound,
   LifeBuoy,
   Loader2,
   Send,
@@ -13,235 +11,35 @@ import {
   XCircle,
 } from 'lucide-react';
 import type {
-  ByomProvider,
-  ByomProviderConfig,
   PaymentOrder,
   SharedWorkforceResource,
+  SupportedLanguage,
   SupportTicket,
   UiMode,
+  CreditWallet,
 } from '../shared/types';
 import { apiFetch } from '../lib/supabaseClient';
+import type { SupportedCurrency } from '../lib/localeCurrency';
 import { AdminSecurityConsole } from './AdminSecurityConsole';
+import { AdminAiCatalogPanel } from './AdminAiCatalogPanel';
+import { AiHubAndModelsView, type AiHubAndModelsViewProps } from './AiHubAndModelsView';
 
-// ==================== 1. BYOM VIEW (EXTERNAL ONLY — NO GEMINI KEY UI) ====================
+export { AiHubAndModelsView };
 
-export const BYOMView: React.FC<{ uiMode: UiMode; organizationId: string }> = ({
-  uiMode,
-  organizationId,
-}) => {
-  const [configs, setConfigs] = useState<ByomProviderConfig[]>([]);
-  const [provider, setProvider] = useState<ByomProvider>('openai');
-  const [label, setLabel] = useState('');
-  const [modelName, setModelName] = useState('gpt-4o-mini');
-  const [endpointUrl, setEndpointUrl] = useState('');
-  const [apiKey, setApiKey] = useState('');
-  const [isDefault, setIsDefault] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+// ==================== 1. AI HUB & MODELS VIEW (OFFICIAL CATALOG, BYOM, CHARTS & ADMIN) ====================
 
-  async function loadConfigs() {
-    try {
-      const res = await apiFetch<{ configs: ByomProviderConfig[] }>(
-        `/api/phase711/byom?organizationId=${encodeURIComponent(organizationId)}`,
-      );
-      setConfigs(res.configs || []);
-    } catch {
-      // handled cleanly
-    }
-  }
-
-  useEffect(() => {
-    loadConfigs();
-  }, [organizationId]);
-
-  function handleProviderChange(next: ByomProvider) {
-    setProvider(next);
-    if (next === 'openai') setModelName('gpt-4o-mini');
-    else if (next === 'anthropic') setModelName('claude-3-5-sonnet-latest');
-    else if (next === 'mistral') setModelName('mistral-large-latest');
-    else setModelName('llama3.1:8b');
-  }
-
-  async function handleSave(e: React.FormEvent) {
-    e.preventDefault();
-    if (!label.trim() || !modelName.trim()) return;
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    try {
-      await apiFetch('/api/phase711/byom', {
-        method: 'POST',
-        body: JSON.stringify({
-          organizationId,
-          provider,
-          label: label.trim(),
-          modelName: modelName.trim(),
-          endpointUrl: endpointUrl.trim() || undefined,
-          apiKey: apiKey.trim() || undefined,
-          isDefault,
-        }),
-      });
-      setLabel('');
-      setApiKey('');
-      setNotice('Modèle externe chiffré et enregistré avec succès.');
-      await loadConfigs();
-    } catch (err: any) {
-      setError(err?.message || 'Erreur configuration fournisseur externe.');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleTest(id: string) {
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const res = await apiFetch<{ ok: boolean; details: string }>(`/api/phase711/byom/${id}/test`, {
-        method: 'POST',
-        body: JSON.stringify({ organizationId }),
-      });
-      if (res.ok) setNotice(res.details);
-      else setError(res.details);
-      await loadConfigs();
-    } catch (err: any) {
-      setError(err?.message || 'Test échoué.');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="space-y-8 studio-enter">
-      <div className="border-b border-slate-200 dark:border-slate-800 pb-5">
-        <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
-          {uiMode === 'simple'
-            ? 'Connecter vos modèles IA externes'
-            : 'Routeur IA Externe · OpenAI, Anthropic, Mistral & Serveurs privés'}
-        </h1>
-        <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          Branchez vos propres accès OpenAI, Anthropic, Mistral ou serveurs privés compatibles. Vos clés sont chiffrées côté serveur et le moteur principal reste disponible à tout moment.
-        </p>
-      </div>
-
-      {notice && <p className="text-sm text-emerald-700 dark:text-emerald-400">{notice}</p>}
-      {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
-
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <form
-          onSubmit={handleSave}
-          className="lg:col-span-5 p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3"
-        >
-          <div className="flex items-center gap-2">
-            <KeyRound className="w-5 h-5 text-sky-700 dark:text-sky-400" />
-            <h2 className="text-sm font-semibold">Ajouter un fournisseur externe</h2>
-          </div>
-
-          <select
-            value={provider}
-            onChange={(e) => handleProviderChange(e.target.value as ByomProvider)}
-            className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-          >
-            <option value="openai">OpenAI (API officielle)</option>
-            <option value="anthropic">Anthropic (Claude)</option>
-            <option value="mistral">Mistral AI</option>
-            <option value="ollama_compatible">Ollama / Endpoint compatible OpenAI</option>
-          </select>
-
-          <input
-            type="text"
-            value={label}
-            onChange={(e) => setLabel(e.target.value)}
-            placeholder="Nom de la connexion (ex. : OpenAI Production)"
-            className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-          />
-          <input
-            type="text"
-            value={modelName}
-            onChange={(e) => setModelName(e.target.value)}
-            placeholder="Identifiant du modèle"
-            className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono-tabular"
-          />
-          {provider === 'ollama_compatible' && (
-            <input
-              type="url"
-              value={endpointUrl}
-              onChange={(e) => setEndpointUrl(e.target.value)}
-              placeholder="https://mon-endpoint-ollama.example.com/v1/chat/completions"
-              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono-tabular"
-            />
-          )}
-          <input
-            type="password"
-            value={apiKey}
-            onChange={(e) => setApiKey(e.target.value)}
-            placeholder="Clé API du fournisseur externe"
-            className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-          />
-
-          <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
-            <input
-              type="checkbox"
-              checked={isDefault}
-              onChange={(e) => setIsDefault(e.target.checked)}
-            />
-            Définir comme modèle externe prioritaire pour l’organisation
-          </label>
-
-          <button
-            type="submit"
-            disabled={busy || !label.trim() || !modelName.trim()}
-            className="w-full py-2.5 px-4 rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white text-xs font-semibold"
-          >
-            Enregistrer dans le coffre chiffré
-          </button>
-        </form>
-
-        <div className="lg:col-span-7 p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
-          <h3 className="text-sm font-semibold">Fournisseurs configurés ({configs.length})</h3>
-          {configs.length === 0 ? (
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Aucun fournisseur externe configuré. Le moteur intégré gère actuellement toutes vos missions.
-            </p>
-          ) : (
-            <div className="divide-y divide-slate-200 dark:divide-slate-800">
-              {configs.map((cfg) => (
-                <div key={cfg.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                  <div>
-                    <div className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                      <Cpu className="w-4 h-4 text-sky-700 dark:text-sky-400" />
-                      {cfg.label} · {cfg.provider}
-                      {cfg.isDefault && <span className="text-sky-700 dark:text-sky-400">(Par défaut)</span>}
-                    </div>
-                    <div className="text-slate-500 dark:text-slate-400 font-mono-tabular mt-0.5">
-                      Modèle : {cfg.modelName} · Clé : {cfg.keyMasked || 'Non fournie'} · Statut : {cfg.status}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => handleTest(cfg.id)}
-                    className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium whitespace-nowrap"
-                  >
-                    Tester en direct
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
+export const BYOMView: React.FC<AiHubAndModelsViewProps> = (props) => {
+  return <AiHubAndModelsView {...props} />;
 };
 
 // ==================== 2. ADMIN BACK-OFFICE VIEW ====================
 
 export const AdminBackOfficeView: React.FC<{
   organizationId: string;
+  currency?: SupportedCurrency;
+  language?: SupportedLanguage;
   onRefreshWorkspace: () => Promise<void>;
-}> = ({ organizationId, onRefreshWorkspace }) => {
+}> = ({ organizationId, currency = 'EUR', language = 'fr', onRefreshWorkspace }) => {
   const [data, setData] = useState<{
     pendingResources: SharedWorkforceResource[];
     pendingPayments: PaymentOrder[];
@@ -399,6 +197,13 @@ export const AdminBackOfficeView: React.FC<{
 
       <AdminSecurityConsole
         organizationId={organizationId}
+        onRefreshWorkspace={onRefreshWorkspace}
+      />
+
+      <AdminAiCatalogPanel
+        organizationId={organizationId}
+        currency={currency}
+        language={language}
         onRefreshWorkspace={onRefreshWorkspace}
       />
 

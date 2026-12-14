@@ -1754,3 +1754,108 @@ authSecurityApiRouter.post('/auth/admin/demos/restore-all', verifySupabaseAuth, 
     res.status(403).json({ error: err?.message || 'Erreur restauration des comptes démo.' });
   }
 });
+
+// ==================== User Profile & Identity Management ====================
+
+router.get('/user/profile', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const userId = req.authUser?.id || 'preview-user';
+    const email = req.authUser?.email || 'codjiabernadette@gmail.com';
+    const profile = await authSecurityStore.getUserProfile(userId, email);
+    res.json({ profile });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur chargement profil utilisateur.' });
+  }
+});
+
+router.patch('/user/profile', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const userId = req.authUser?.id || 'preview-user';
+    const email = req.authUser?.email || 'codjiabernadette@gmail.com';
+    const updates = req.body || {};
+    const profile = await authSecurityStore.updateUserProfile(userId, email, updates);
+    res.json({ profile, message: 'Profil utilisateur mis à jour avec succès.' });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur mise à jour profil.' });
+  }
+});
+
+router.post('/user/change-password', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const userId = req.authUser?.id;
+    const email = req.authUser?.email;
+    const { newPassword } = req.body || {};
+    if (!newPassword || typeof newPassword !== 'string' || newPassword.length < 6) {
+      res.status(400).json({ error: 'Le nouveau mot de passe doit comporter au moins 6 caractères.' });
+      return;
+    }
+    const admin = getSupabaseAdmin();
+    if (admin && userId && !req.isPreviewSession) {
+      const { error } = await admin.auth.admin.updateUserById(userId, {
+        password: newPassword,
+      });
+      if (error) {
+        throw new Error(error.message);
+      }
+    }
+    await authSecurityStore.logSecurityEvent({
+      eventType: 'password_changed',
+      email: email || undefined,
+      ipAddress: getClientIp(req),
+    });
+    res.json({ ok: true, message: 'Mot de passe modifié avec succès.' });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur lors du changement de mot de passe.' });
+  }
+});
+
+// ==================== Organization Team Members Management ====================
+
+router.get('/organizations/:id/members', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.params.id || '').trim();
+    if (!orgId) {
+      res.status(400).json({ error: 'Identifiant organisation requis.' });
+      return;
+    }
+    const members = await authSecurityStore.getOrganizationMembers(orgId);
+    res.json({ members });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur chargement équipe.' });
+  }
+});
+
+router.post('/organizations/:id/members', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.params.id || '').trim();
+    const { email, fullName, role, department } = req.body || {};
+    if (!email || !fullName) {
+      res.status(400).json({ error: 'E-mail et nom complet requis.' });
+      return;
+    }
+    const member = await authSecurityStore.addOrganizationMember({
+      organizationId: orgId,
+      email: String(email).trim().toLowerCase(),
+      fullName: String(fullName).trim(),
+      role: role || 'manager',
+      department: department || 'Général',
+    });
+    const members = await authSecurityStore.getOrganizationMembers(orgId);
+    res.status(201).json({ member, members, message: 'Nouveau collaborateur invité avec succès.' });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur ajout collaborateur.' });
+  }
+});
+
+router.delete('/organizations/:id/members/:memberId', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.params.id || '').trim();
+    const memberId = String(req.params.memberId || '').trim();
+    await authSecurityStore.removeOrganizationMember(orgId, memberId);
+    const members = await authSecurityStore.getOrganizationMembers(orgId);
+    res.json({ members, message: 'Collaborateur retiré de l’équipe.' });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur suppression collaborateur.' });
+  }
+});
+

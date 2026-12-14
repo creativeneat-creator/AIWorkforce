@@ -14,6 +14,7 @@ import {
   GraduationCap,
   HelpCircle,
   Laptop,
+  Layers,
   LayoutDashboard,
   LogOut,
   Palette,
@@ -24,7 +25,8 @@ import {
   ShieldAlert,
   SlidersHorizontal,
 } from 'lucide-react';
-import type { SupportedLanguage, UiMode } from '../shared/types';
+import type { AgentRecord, SupportedLanguage, UiMode } from '../shared/types';
+import { computeUnlockedRoleCapabilities } from '../shared/roleIntelligence';
 import { getUiTexts, type NavSectionId } from '../lib/i18n';
 
 interface NavigationProps {
@@ -36,18 +38,22 @@ interface NavigationProps {
   uiMode: UiMode;
   pendingApprovalsCount: number;
   isPlatformAdmin?: boolean;
+  agents?: AgentRecord[];
+  activeDepartmentFilter?: string | null;
+  onSelectDepartment?: (department: string | null) => void;
   siteName?: string;
   logoUrl?: string;
   userEmail?: string | null;
   onSignOut?: () => void;
 }
 
-interface NavGroup {
-  groupTitle: string;
-  items: { id: NavSectionId; icon: React.ComponentType<{ className?: string }>; adminOnly?: boolean }[];
+interface NavItemSpec {
+  id: NavSectionId;
+  icon: React.ComponentType<{ className?: string }>;
+  adminOnly?: boolean;
 }
 
-const NAV_GROUPS: NavGroup[] = [
+const CORE_GROUPS: { groupTitle: string; items: NavItemSpec[] }[] = [
   {
     groupTitle: 'Pilotage & Clarté',
     items: [
@@ -60,32 +66,20 @@ const NAV_GROUPS: NavGroup[] = [
     groupTitle: 'Capital Humain IA',
     items: [{ id: 'workforce', icon: BriefcaseBusiness }],
   },
-  {
-    groupTitle: 'Métiers & Studios Spécialisés',
-    items: [
-      { id: 'tutor', icon: BookOpen },
-      { id: 'teacher', icon: GraduationCap },
-      { id: 'creative', icon: Palette },
-      { id: 'seo_studio', icon: Globe2 },
-      { id: 'dev_studio', icon: Code2 },
-      { id: 'runtime', icon: Laptop },
-    ],
-  },
-  {
-    groupTitle: 'Écosystème & Gouvernance',
-    items: [
-      { id: 'network', icon: Share2 },
-      { id: 'byom', icon: Cpu },
-      { id: 'payments', icon: CreditCard },
-      { id: 'storage', icon: FolderArchive },
-      { id: 'site_settings', icon: SlidersHorizontal, adminOnly: true },
-      { id: 'genuis_seo', icon: Radar, adminOnly: true },
-      { id: 'admin_database', icon: Database, adminOnly: true },
-      { id: 'admin_backoffice', icon: ShieldAlert, adminOnly: true },
-      { id: 'help', icon: HelpCircle },
-      { id: 'settings', icon: Settings },
-    ],
-  },
+];
+
+const ECOSYSTEM_ITEMS: NavItemSpec[] = [
+  { id: 'runtime', icon: Laptop },
+  { id: 'network', icon: Share2 },
+  { id: 'byom', icon: Cpu },
+  { id: 'payments', icon: CreditCard },
+  { id: 'storage', icon: FolderArchive },
+  { id: 'site_settings', icon: SlidersHorizontal, adminOnly: true },
+  { id: 'genuis_seo', icon: Radar, adminOnly: true },
+  { id: 'admin_database', icon: Database, adminOnly: true },
+  { id: 'admin_backoffice', icon: ShieldAlert, adminOnly: true },
+  { id: 'help', icon: HelpCircle },
+  { id: 'settings', icon: Settings },
 ];
 
 export const DesktopSidebar: React.FC<NavigationProps> = ({
@@ -97,12 +91,61 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
   uiMode,
   pendingApprovalsCount,
   isPlatformAdmin = false,
+  agents = [],
+  activeDepartmentFilter = null,
+  onSelectDepartment,
   siteName,
   logoUrl,
   userEmail,
   onSignOut,
 }) => {
   const texts = getUiTexts(language, uiMode);
+  const caps = computeUnlockedRoleCapabilities(agents, isPlatformAdmin);
+
+  const unlockedSpecialtyStudios: NavItemSpec[] = [
+    ...(caps.canTutor ? [{ id: 'tutor' as const, icon: BookOpen }] : []),
+    ...(caps.canTeacher ? [{ id: 'teacher' as const, icon: GraduationCap }] : []),
+    ...(caps.canCreative ? [{ id: 'creative' as const, icon: Palette }] : []),
+    ...(caps.canSeoStudio ? [{ id: 'seo_studio' as const, icon: Globe2 }] : []),
+    ...(caps.canDevStudio ? [{ id: 'dev_studio' as const, icon: Code2 }] : []),
+  ];
+
+  const hasDynamicRolesOrStudios =
+    unlockedSpecialtyStudios.length > 0 || caps.activeDepartments.length > 0;
+
+  const visibleEcosystemItems = ECOSYSTEM_ITEMS.filter((i) => !i.adminOnly || isPlatformAdmin);
+
+  const renderNavButton = (item: NavItemSpec) => {
+    const Icon = item.icon;
+    const active =
+      activeSection === item.id &&
+      !(item.id === 'workforce' && Boolean(activeDepartmentFilter));
+    const label = texts.label(item.id);
+    return (
+      <button
+        key={item.id}
+        type="button"
+        onClick={() => {
+          onSelectDepartment?.(null);
+          onSelect(item.id);
+        }}
+        title={collapsed ? label : undefined}
+        className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-sky-600 ${
+          active
+            ? 'bg-sky-50/90 text-sky-900 dark:bg-sky-950/70 dark:text-sky-200 font-semibold shadow-xs ring-1 ring-sky-200/70 dark:ring-sky-800/60'
+            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-slate-100'
+        }`}
+      >
+        <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-sky-600 dark:text-sky-400' : ''}`} />
+        {!collapsed && <span className="truncate flex-1 text-left">{label}</span>}
+        {!collapsed && item.id === 'missions' && pendingApprovalsCount > 0 && (
+          <span className="font-mono-tabular text-xs font-semibold text-amber-700 dark:text-amber-400">
+            {pendingApprovalsCount}
+          </span>
+        )}
+      </button>
+    );
+  };
 
   return (
     <aside
@@ -136,47 +179,76 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
       </div>
 
       <nav className="flex-1 overflow-y-auto py-4 px-3 space-y-5" aria-label="Navigation principale">
-        {NAV_GROUPS.map((group) => {
-          const visibleItems = group.items.filter((i) => !i.adminOnly || isPlatformAdmin);
-          if (visibleItems.length === 0) return null;
-          return (
-            <div key={group.groupTitle}>
-              {!collapsed && (
-                <div className="px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                  {group.groupTitle}
-                </div>
-              )}
-              <div className="space-y-0.5">
-                {visibleItems.map((item) => {
-                  const Icon = item.icon;
-                  const active = activeSection === item.id;
-                  const label = texts.label(item.id);
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => onSelect(item.id)}
-                      title={collapsed ? label : undefined}
-                      className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-sky-600 ${
-                        active
-                          ? 'bg-sky-50/90 text-sky-900 dark:bg-sky-950/70 dark:text-sky-200 font-semibold shadow-xs ring-1 ring-sky-200/70 dark:ring-sky-800/60'
-                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-slate-100'
-                      }`}
-                    >
-                      <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-sky-600 dark:text-sky-400' : ''}`} />
-                      {!collapsed && <span className="truncate flex-1 text-left">{label}</span>}
-                      {!collapsed && item.id === 'missions' && pendingApprovalsCount > 0 && (
-                        <span className="font-mono-tabular text-xs font-semibold text-amber-700 dark:text-amber-400">
-                          {pendingApprovalsCount}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
+        {CORE_GROUPS.map((group) => (
+          <div key={group.groupTitle}>
+            {!collapsed && (
+              <div className="px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                {group.groupTitle}
               </div>
+            )}
+            <div className="space-y-0.5">{group.items.map(renderNavButton)}</div>
+          </div>
+        ))}
+
+        {hasDynamicRolesOrStudios && (
+          <div>
+            {!collapsed && (
+              <div className="px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                Mes Métiers & Studios Actifs
+              </div>
+            )}
+            <div className="space-y-0.5">
+              {unlockedSpecialtyStudios.map(renderNavButton)}
+              {caps.activeDepartments.map((dept) => {
+                const isDeptActive =
+                  activeSection === 'workforce' && activeDepartmentFilter === dept.department;
+                return (
+                  <button
+                    key={dept.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectDepartment?.(dept.department);
+                      onSelect('workforce');
+                    }}
+                    title={
+                      collapsed
+                        ? `${dept.department} (${dept.count})`
+                        : `${dept.sampleTitles.join(', ')}`
+                    }
+                    className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-sky-600 ${
+                      isDeptActive
+                        ? 'bg-sky-50/90 text-sky-900 dark:bg-sky-950/70 dark:text-sky-200 font-semibold shadow-xs ring-1 ring-sky-200/70 dark:ring-sky-800/60'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-slate-100'
+                    }`}
+                  >
+                    <Layers
+                      className={`w-4 h-4 shrink-0 ${
+                        isDeptActive ? 'text-sky-600 dark:text-sky-400' : ''
+                      }`}
+                    />
+                    {!collapsed && (
+                      <>
+                        <span className="truncate flex-1 text-left">{dept.department}</span>
+                        <span className="font-mono-tabular text-xs font-semibold text-slate-400 dark:text-slate-500">
+                          {dept.count}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                );
+              })}
             </div>
-          );
-        })}
+          </div>
+        )}
+
+        <div>
+          {!collapsed && (
+            <div className="px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+              Écosystème & Gouvernance
+            </div>
+          )}
+          <div className="space-y-0.5">{visibleEcosystemItems.map(renderNavButton)}</div>
+        </div>
       </nav>
 
       <div className="border-t border-slate-200 dark:border-slate-800 p-3 space-y-2 shrink-0">
@@ -219,7 +291,7 @@ export const MobileBottomNav: React.FC<{
     { id: 'overview', label: 'Accueil', icon: LayoutDashboard },
     { id: 'workforce', label: 'Équipes IA', icon: BriefcaseBusiness },
     { id: 'missions', label: 'Missions', icon: Play },
-    { id: 'creative', label: 'Studios', icon: Palette },
+    { id: 'runtime', label: 'Extensions', icon: Laptop },
     { id: 'settings', label: 'Réglages', icon: Settings },
   ];
 

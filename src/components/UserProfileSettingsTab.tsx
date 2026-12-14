@@ -1,0 +1,515 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Bell,
+  Camera,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Lock,
+  Mail,
+  Phone,
+  Save,
+  ShieldCheck,
+  Sparkles,
+  User,
+} from 'lucide-react';
+import type { UserProfileDetails } from '../shared/types';
+import { apiFetch } from '../lib/supabaseClient';
+import { CountrySelect } from './CountrySelect';
+
+interface UserProfileSettingsTabProps {
+  currentEmail: string;
+  onProfileUpdated?: (profile: UserProfileDetails) => void;
+}
+
+const AVATAR_PRESETS = [
+  { id: 'av-1', url: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=256&q=80', label: 'Professionnelle 1' },
+  { id: 'av-2', url: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=256&q=80', label: 'Professionnel 2' },
+  { id: 'av-3', url: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=256&q=80', label: 'Professionnelle 3' },
+  { id: 'av-4', url: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=256&q=80', label: 'Professionnel 4' },
+  { id: 'av-5', url: 'https://images.unsplash.com/photo-1580489944761-15a19d654956?auto=format&fit=crop&w=256&q=80', label: 'Professionnelle 5' },
+  { id: 'av-6', url: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?auto=format&fit=crop&w=256&q=80', label: 'Professionnel 6' },
+  { id: 'av-7', url: 'https://api.dicebear.com/7.x/bottts/svg?seed=WorkforceLeader', label: 'Avatar IA Électro' },
+  { id: 'av-8', url: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Directrice', label: 'Illustrée 1' },
+  { id: 'av-9', url: 'https://api.dicebear.com/7.x/avataaars/svg?seed=DirecteurPro', label: 'Illustré 2' },
+];
+
+export const UserProfileSettingsTab: React.FC<UserProfileSettingsTabProps> = ({
+  currentEmail,
+  onProfileUpdated,
+}) => {
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [profile, setProfile] = useState<UserProfileDetails>({
+    id: '',
+    email: currentEmail,
+    fullName: '',
+    phone: '',
+    jobTitle: '',
+    avatarUrl: AVATAR_PRESETS[0].url,
+    country: 'FR',
+    city: '',
+    bio: '',
+    companyName: '',
+    notifyMissions: true,
+    notifySecurity: true,
+    notifyApprovals: true,
+  });
+
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  // Password change state
+  const [showPasswordSection, setShowPasswordSection] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPasswords, setShowPasswords] = useState(false);
+  const [passwordBusy, setPasswordBusy] = useState(false);
+  const [passwordNotice, setPasswordNotice] = useState<string | null>(null);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+
+  async function loadProfile() {
+    setLoading(true);
+    try {
+      const res = await apiFetch<{ profile: UserProfileDetails }>('/api/user/profile');
+      if (res.profile) {
+        setProfile(res.profile);
+      }
+    } catch {
+      // non blocking
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadProfile();
+  }, [currentEmail]);
+
+  async function handleSaveProfile(e: React.FormEvent) {
+    e.preventDefault();
+    if (!profile.fullName.trim()) {
+      setError('Veuillez renseigner votre nom complet.');
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiFetch<{ profile: UserProfileDetails; message: string }>('/api/user/profile', {
+        method: 'PATCH',
+        body: JSON.stringify(profile),
+      });
+      setProfile(res.profile);
+      setNotice(res.message || 'Profil mis à jour avec succès.');
+      onProfileUpdated?.(res.profile);
+    } catch (err: any) {
+      setError(err?.message || 'Erreur lors de la sauvegarde du profil.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleChangePassword(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newPassword || newPassword.length < 6) {
+      setPasswordError('Le nouveau mot de passe doit comporter au moins 6 caractères.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError('La confirmation du mot de passe ne correspond pas.');
+      return;
+    }
+    setPasswordBusy(true);
+    setPasswordError(null);
+    setPasswordNotice(null);
+    try {
+      const res = await apiFetch<{ ok: boolean; message: string }>('/api/user/change-password', {
+        method: 'POST',
+        body: JSON.stringify({ newPassword }),
+      });
+      setPasswordNotice(res.message || 'Mot de passe modifié avec succès.');
+      setNewPassword('');
+      setConfirmPassword('');
+      setShowPasswordSection(false);
+    } catch (err: any) {
+      setPasswordError(err?.message || 'Erreur lors du changement de mot de passe.');
+    } finally {
+      setPasswordBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      {notice && (
+        <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold text-emerald-800 dark:text-emerald-300 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+            <span>{notice}</span>
+          </div>
+          <button type="button" onClick={() => setNotice(null)} className="text-emerald-600 hover:underline">
+            Fermer
+          </button>
+        </div>
+      )}
+
+      {error && (
+        <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs font-semibold text-red-800 dark:text-red-300 flex items-center justify-between">
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)} className="text-red-600 hover:underline">
+            Fermer
+          </button>
+        </div>
+      )}
+
+      <form onSubmit={handleSaveProfile} className="space-y-6">
+        {/* Profile Card Header with Avatar Selection */}
+        <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-5">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-5 pb-5 border-b border-slate-200 dark:border-slate-800">
+            <div className="relative group shrink-0">
+              <img
+                src={profile.avatarUrl || AVATAR_PRESETS[0].url}
+                alt={profile.fullName || 'Photo de profil'}
+                className="w-24 h-24 rounded-2xl object-cover border-2 border-sky-600/30 dark:border-sky-400/30 shadow-md"
+              />
+              <div className="absolute inset-0 rounded-2xl bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-xs font-semibold pointer-events-none">
+                <Camera className="w-5 h-5" />
+              </div>
+            </div>
+
+            <div className="space-y-1.5 flex-1 min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-xl font-bold font-display text-slate-900 dark:text-slate-100 truncate">
+                  {profile.fullName || 'Votre Nom'}
+                </h2>
+                {profile.isPlatformAdmin && (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300 border border-sky-300 dark:border-sky-800">
+                    Propriétaire / Administrateur
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-500 font-mono-tabular flex items-center gap-1.5">
+                <Mail className="w-3.5 h-3.5 text-slate-400" />
+                {profile.email} · Compte vérifié
+              </p>
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                {profile.jobTitle || 'Directeur Général & Fondateur'} — {profile.companyName || 'Mon Organisation'}
+              </p>
+            </div>
+          </div>
+
+          {/* Quick Avatar Selector */}
+          <div className="space-y-2">
+            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between">
+              <span>Choisir un avatar de profil prédéfini ou saisir une URL d'image :</span>
+              <span className="text-[11px] text-slate-400 font-normal">Formats 3D réalistes & cartoons</span>
+            </label>
+
+            <div className="grid grid-cols-5 sm:grid-cols-9 gap-2">
+              {AVATAR_PRESETS.map((p) => {
+                const isSelected = profile.avatarUrl === p.url;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setProfile((prev) => ({ ...prev, avatarUrl: p.url }))}
+                    title={p.label}
+                    className={`p-1 rounded-xl border transition-all ${
+                      isSelected
+                        ? 'border-sky-600 ring-2 ring-sky-500/30 scale-105 bg-sky-50 dark:bg-sky-950'
+                        : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                    }`}
+                  >
+                    <img src={p.url} alt={p.label} className="w-12 h-12 rounded-lg object-cover mx-auto" />
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="pt-1">
+              <input
+                type="url"
+                value={profile.avatarUrl || ''}
+                onChange={(e) => setProfile((prev) => ({ ...prev, avatarUrl: e.target.value }))}
+                placeholder="Ou collez une URL d'image personnalisée (https://...)"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono-tabular"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Identity & Contact Fields */}
+        <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+          <div className="flex items-center gap-2">
+            <User className="w-5 h-5 text-sky-700 dark:text-sky-400" />
+            <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+              Coordonnées & Informations Professionnelles
+            </h3>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+            <div className="space-y-1">
+              <label className="font-semibold text-slate-700 dark:text-slate-300">
+                Nom complet (Prénom & Nom) <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="text"
+                required
+                value={profile.fullName}
+                onChange={(e) => setProfile((prev) => ({ ...prev, fullName: e.target.value }))}
+                placeholder="Ex. : Bernadette Codjia"
+                className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="font-semibold text-slate-700 dark:text-slate-300">
+                Adresse E-mail principale
+              </label>
+              <input
+                type="email"
+                disabled
+                value={profile.email}
+                className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800/50 text-slate-500 font-mono-tabular cursor-not-allowed"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                <Phone className="w-3.5 h-3.5 text-sky-600" /> Numéro WhatsApp / Téléphone direct
+              </label>
+              <input
+                type="tel"
+                value={profile.phone || ''}
+                onChange={(e) => setProfile((prev) => ({ ...prev, phone: e.target.value }))}
+                placeholder="Ex. : +229 97 00 00 00 ou +33 6 12 34 56 78"
+                className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono-tabular"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="font-semibold text-slate-700 dark:text-slate-300">
+                Poste ou Titre dans l'entreprise
+              </label>
+              <input
+                type="text"
+                value={profile.jobTitle || ''}
+                onChange={(e) => setProfile((prev) => ({ ...prev, jobTitle: e.target.value }))}
+                placeholder="Ex. : Fondateur & Directeur Général"
+                className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="font-semibold text-slate-700 dark:text-slate-300">
+                Nom de l'entreprise ou structure
+              </label>
+              <input
+                type="text"
+                value={profile.companyName || ''}
+                onChange={(e) => setProfile((prev) => ({ ...prev, companyName: e.target.value }))}
+                placeholder="Ex. : Groupe Genuis Box"
+                className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="font-semibold text-slate-700 dark:text-slate-300">
+                Ville de résidence / Siège
+              </label>
+              <input
+                type="text"
+                value={profile.city || ''}
+                onChange={(e) => setProfile((prev) => ({ ...prev, city: e.target.value }))}
+                placeholder="Ex. : Cotonou / Paris / Abidjan"
+                className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+
+            <div className="sm:col-span-2 space-y-1">
+              <label className="font-semibold text-slate-700 dark:text-slate-300">
+                Pays d'intervention & fiscalité applicable
+              </label>
+              <CountrySelect
+                value={profile.country || 'FR'}
+                onChange={(val) => setProfile((prev) => ({ ...prev, country: val }))}
+                showCurrency={false}
+                className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+
+            <div className="sm:col-span-2 space-y-1">
+              <label className="font-semibold text-slate-700 dark:text-slate-300">
+                Biographie / Présentation synthétique
+              </label>
+              <textarea
+                rows={3}
+                value={profile.bio || ''}
+                onChange={(e) => setProfile((prev) => ({ ...prev, bio: e.target.value }))}
+                placeholder="Décrivez votre rôle, vos objectifs stratégiques et le cadre de pilotage de vos équipes IA..."
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 leading-relaxed"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Notification Preferences */}
+        <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+          <div className="flex items-center gap-2">
+            <Bell className="w-5 h-5 text-sky-700 dark:text-sky-400" />
+            <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+              Préférences de Notification & Alertes
+            </h3>
+          </div>
+
+          <div className="space-y-3 text-xs">
+            <label className="flex items-center justify-between p-3 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950 cursor-pointer">
+              <div>
+                <span className="font-semibold text-slate-900 dark:text-slate-100 block">
+                  Alertes des validations de missions
+                </span>
+                <span className="text-slate-500 text-[11px]">
+                  Recevoir une alerte immédiate dès qu’un agent IA sollicite votre approbation humaine.
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(profile.notifyApprovals)}
+                onChange={(e) => setProfile((prev) => ({ ...prev, notifyApprovals: e.target.checked }))}
+                className="rounded border-slate-300 text-sky-600 focus:ring-sky-500 w-4 h-4"
+              />
+            </label>
+
+            <label className="flex items-center justify-between p-3 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950 cursor-pointer">
+              <div>
+                <span className="font-semibold text-slate-900 dark:text-slate-100 block">
+                  Rapports de fin de mission
+                </span>
+                <span className="text-slate-500 text-[11px]">
+                  Notification et synthèse des livrables générés par vos agents autonomes.
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(profile.notifyMissions)}
+                onChange={(e) => setProfile((prev) => ({ ...prev, notifyMissions: e.target.checked }))}
+                className="rounded border-slate-300 text-sky-600 focus:ring-sky-500 w-4 h-4"
+              />
+            </label>
+
+            <label className="flex items-center justify-between p-3 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950 cursor-pointer">
+              <div>
+                <span className="font-semibold text-slate-900 dark:text-slate-100 block">
+                  Alertes de sécurité & connexions
+                </span>
+                <span className="text-slate-500 text-[11px]">
+                  Notification lors des nouvelles connexions, modifications 2FA ou activations de clés.
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(profile.notifySecurity)}
+                onChange={(e) => setProfile((prev) => ({ ...prev, notifySecurity: e.target.checked }))}
+                className="rounded border-slate-300 text-sky-600 focus:ring-sky-500 w-4 h-4"
+              />
+            </label>
+          </div>
+        </div>
+
+        {/* Save Button */}
+        <div className="flex items-center justify-between pt-2">
+          <button
+            type="button"
+            onClick={() => setShowPasswordSection(!showPasswordSection)}
+            className="text-xs font-semibold text-sky-700 dark:text-sky-300 hover:underline inline-flex items-center gap-1.5"
+          >
+            <KeyRound className="w-4 h-4" />
+            {showPasswordSection ? 'Masquer la modification de mot de passe' : 'Modifier mon mot de passe'}
+          </button>
+
+          <button
+            type="submit"
+            disabled={saving}
+            className="px-6 py-2.5 rounded-xl bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-2 shadow-sm"
+          >
+            <Save className="w-4 h-4" />
+            {saving ? 'Sauvegarde...' : 'Enregistrer mon profil'}
+          </button>
+        </div>
+      </form>
+
+      {/* Expandable Password Modification Section */}
+      {showPasswordSection && (
+        <form
+          onSubmit={handleChangePassword}
+          className="p-6 rounded-2xl border border-sky-200 dark:border-sky-900/60 bg-sky-50/40 dark:bg-slate-900 space-y-4 animate-in fade-in duration-200"
+        >
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Lock className="w-5 h-5 text-sky-700 dark:text-sky-400" />
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Sécurité du Compte · Modifier votre mot de passe
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowPasswords(!showPasswords)}
+              className="text-xs text-slate-500 hover:text-slate-800 inline-flex items-center gap-1"
+            >
+              {showPasswords ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              {showPasswords ? 'Masquer' : 'Afficher'}
+            </button>
+          </div>
+
+          {passwordNotice && (
+            <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">{passwordNotice}</p>
+          )}
+          {passwordError && (
+            <p className="text-xs font-semibold text-red-600 dark:text-red-400">{passwordError}</p>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+            <div className="space-y-1">
+              <label className="font-semibold text-slate-700 dark:text-slate-300">
+                Nouveau mot de passe (6 caractères min.)
+              </label>
+              <input
+                type={showPasswords ? 'text' : 'password'}
+                required
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="••••••••••••"
+                className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono-tabular"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="font-semibold text-slate-700 dark:text-slate-300">
+                Confirmer le nouveau mot de passe
+              </label>
+              <input
+                type={showPasswords ? 'text' : 'password'}
+                required
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="••••••••••••"
+                className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono-tabular"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end pt-1">
+            <button
+              type="submit"
+              disabled={passwordBusy || !newPassword}
+              className="px-5 py-2 rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-2"
+            >
+              {passwordBusy ? 'Mise à jour...' : 'Confirmer le changement de mot de passe'}
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+};

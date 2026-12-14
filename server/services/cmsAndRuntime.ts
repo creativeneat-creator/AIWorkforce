@@ -181,6 +181,8 @@ export async function testCmsEndpointLive(input: {
   let endpoint = safeUrl.toString();
   if (input.provider === 'wordpress') {
     endpoint = new URL('/wp-json/wp/v2/posts?per_page=1', safeUrl.origin).toString();
+  } else if (input.provider === 'woocommerce') {
+    endpoint = new URL('/wp-json/wc/v3/products?per_page=1', safeUrl.origin).toString();
   } else if (input.provider === 'shopify') {
     endpoint = new URL('/admin/api/2024-01/shop.json', safeUrl.origin).toString();
   } else if (input.provider === 'ghost') {
@@ -189,14 +191,24 @@ export async function testCmsEndpointLive(input: {
 
   const headers: Record<string, string> = {
     Accept: 'application/json',
+    'User-Agent': 'UniversalAIWorkforce-Connector/1.0',
   };
   if (input.secretToken) {
-    if (input.username && input.provider === 'wordpress') {
+    if (input.username && (input.provider === 'wordpress' || input.provider === 'woocommerce')) {
       headers.Authorization = `Basic ${Buffer.from(`${input.username}:${input.secretToken}`).toString('base64')}`;
     } else if (input.provider === 'shopify') {
       headers['X-Shopify-Access-Token'] = input.secretToken;
     } else if (input.provider === 'ghost') {
       headers.Authorization = `Ghost ${input.secretToken}`;
+    } else if (input.provider === 'notion') {
+      headers.Authorization = `Bearer ${input.secretToken}`;
+      headers['Notion-Version'] = '2022-06-28';
+    } else if (input.provider === 'github_repo') {
+      headers.Authorization = `Bearer ${input.secretToken}`;
+      headers.Accept = 'application/vnd.github+json';
+    } else if (input.provider === 'email_smtp') {
+      headers['api-key'] = input.secretToken;
+      headers.Authorization = `Bearer ${input.secretToken}`;
     } else {
       headers.Authorization = `Bearer ${input.secretToken}`;
     }

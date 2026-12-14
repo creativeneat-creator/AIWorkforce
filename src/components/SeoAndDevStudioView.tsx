@@ -13,11 +13,13 @@ import {
 } from 'lucide-react';
 import type {
   AgentRecord,
+  CmsConnection,
   DevPatchProposal,
   SeoAuditReport,
   SupportedLanguage,
   UiMode,
 } from '../shared/types';
+import { computeUnlockedRoleCapabilities } from '../shared/roleIntelligence';
 import { apiFetch } from '../lib/supabaseClient';
 
 interface SeoAndDevStudioProps {
@@ -26,6 +28,7 @@ interface SeoAndDevStudioProps {
   language: SupportedLanguage;
   organizationId: string;
   agents: AgentRecord[];
+  isPlatformAdmin?: boolean;
 }
 
 export const SeoAndDevStudioView: React.FC<SeoAndDevStudioProps> = ({
@@ -34,11 +37,22 @@ export const SeoAndDevStudioView: React.FC<SeoAndDevStudioProps> = ({
   language,
   organizationId,
   agents,
+  isPlatformAdmin = false,
 }) => {
-  const [tab, setTab] = useState<'seo' | 'dev'>(initialTab);
+  const caps = computeUnlockedRoleCapabilities(agents, isPlatformAdmin);
+  const [tab, setTab] = useState<'seo' | 'dev'>(
+    initialTab === 'dev' && caps.canDevStudio
+      ? 'dev'
+      : caps.canSeoStudio
+        ? 'seo'
+        : 'dev',
+  );
   useEffect(() => {
-    setTab(initialTab);
-  }, [initialTab]);
+    if (initialTab === 'seo' && caps.canSeoStudio) setTab('seo');
+    else if (initialTab === 'dev' && caps.canDevStudio) setTab('dev');
+  }, [initialTab, caps.canSeoStudio, caps.canDevStudio]);
+
+  const [connectedSites, setConnectedSites] = useState<CmsConnection[]>([]);
 
   // SEO Crawler state
   const [seoUrl, setSeoUrl] = useState('https://');
@@ -64,14 +78,26 @@ export const SeoAndDevStudioView: React.FC<SeoAndDevStudioProps> = ({
 
   async function loadAll() {
     try {
-      const [seoRes, devRes] = await Promise.all([
-        apiFetch<{ audits: SeoAuditReport[] }>(
-          `/api/phase46/seo/audits?organizationId=${encodeURIComponent(organizationId)}`,
-        ),
-        apiFetch<{ patches: DevPatchProposal[] }>(
-          `/api/phase46/dev/patches?organizationId=${encodeURIComponent(organizationId)}`,
-        ),
-      ]);
+      const requests: Promise<any>[] = [
+        apiFetch<{ cmsConnections: CmsConnection[] }>(
+          `/api/phase46/state?organizationId=${encodeURIComponent(organizationId)}`,
+        ).catch(() => ({ cmsConnections: [] })),
+        caps.canSeoStudio
+          ? apiFetch<{ audits: SeoAuditReport[] }>(
+              `/api/phase46/seo/audits?organizationId=${encodeURIComponent(organizationId)}`,
+            ).catch(() => ({ audits: [] }))
+          : Promise.resolve({ audits: [] }),
+        caps.canDevStudio
+          ? apiFetch<{ patches: DevPatchProposal[] }>(
+              `/api/phase46/dev/patches?organizationId=${encodeURIComponent(organizationId)}`,
+            ).catch(() => ({ patches: [] }))
+          : Promise.resolve({ patches: [] }),
+      ];
+      const [runtimeRes, seoRes, devRes] = await Promise.all(requests);
+      const userSites = (runtimeRes.cmsConnections || []).filter((c: CmsConnection) =>
+        ['wordpress', 'shopify', 'webflow', 'ghost', 'woocommerce', 'prestashop', 'custom_app_hosting', 'github_repo', 'custom_rest'].includes(c.provider),
+      );
+      setConnectedSites(userSites);
       setAudits(seoRes.audits || []);
       if (!selectedAuditId && seoRes.audits?.[0]) setSelectedAuditId(seoRes.audits[0].id);
       setPatches(devRes.patches || []);
@@ -83,7 +109,7 @@ export const SeoAndDevStudioView: React.FC<SeoAndDevStudioProps> = ({
 
   useEffect(() => {
     loadAll();
-  }, [organizationId]);
+  }, [organizationId, caps.canSeoStudio, caps.canDevStudio]);
 
   const activeAudit = audits.find((a) => a.id === selectedAuditId) || audits[0] || null;
   const activePatch = patches.find((p) => p.id === selectedPatchId) || patches[0] || null;
@@ -171,35 +197,41 @@ export const SeoAndDevStudioView: React.FC<SeoAndDevStudioProps> = ({
           </h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
             {tab === 'seo'
-              ? 'Exploration HTTP réelle d’URL HTTPS publiques (filtrage de sécurité actif) : aucune métrique de trafic ni positionnement n’est inventée.'
-              : 'Préparez des modifications de code traçables avec diff unifié, analyse sécurité et restauration immédiate.'}
+              ? 'Cet espace analyse uniquement vos propres sites web et applications connectées (jamais les données globales de la plateforme).'
+              : 'Atelier réservé à vos dépôts et applications connectées : diff unifié, revue de risque et restauration immédiate.'}
           </p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 shrink-0">
-          <button
-            type="button"
-            onClick={() => setTab('seo')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
-              tab === 'seo'
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400'
-            }`}
-          >
-            <Globe2 className="w-3.5 h-3.5" /> Audit SEO (32 pts)
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('dev')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
-              tab === 'dev'
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400'
-            }`}
-          >
-            <Code2 className="w-3.5 h-3.5" /> Atelier Dev & Diff
-          </button>
-        </div>
+        {(caps.canSeoStudio || caps.canDevStudio) && (
+          <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 shrink-0">
+            {caps.canSeoStudio && (
+              <button
+                type="button"
+                onClick={() => setTab('seo')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                  tab === 'seo'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                <Globe2 className="w-3.5 h-3.5" /> Audit SEO (Vos Sites)
+              </button>
+            )}
+            {caps.canDevStudio && (
+              <button
+                type="button"
+                onClick={() => setTab('dev')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                  tab === 'dev'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                <Code2 className="w-3.5 h-3.5" /> Atelier Dev & Diff
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {notice && <p className="text-sm text-emerald-700 dark:text-emerald-400">{notice}</p>}
@@ -207,6 +239,23 @@ export const SeoAndDevStudioView: React.FC<SeoAndDevStudioProps> = ({
 
       {tab === 'seo' && (
         <div className="space-y-6">
+          {connectedSites.length > 0 && (
+            <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 mr-1">
+                Vos sites connectés :
+              </span>
+              {connectedSites.map((site) => (
+                <button
+                  key={site.id}
+                  type="button"
+                  onClick={() => setSeoUrl(site.siteUrl)}
+                  className="px-2.5 py-1 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:border-sky-500 text-slate-800 dark:text-slate-200"
+                >
+                  {site.label} ({site.siteUrl})
+                </button>
+              ))}
+            </div>
+          )}
           <form
             onSubmit={handleRunSeoAudit}
             className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col sm:flex-row gap-3"
@@ -216,7 +265,7 @@ export const SeoAndDevStudioView: React.FC<SeoAndDevStudioProps> = ({
               required
               value={seoUrl}
               onChange={(e) => setSeoUrl(e.target.value)}
-              placeholder="https://votre-site-public.com"
+              placeholder="https://votre-site-client.com"
               className="flex-1 px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono-tabular"
             />
             <button

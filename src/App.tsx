@@ -21,6 +21,7 @@ import type {
   ThemeMode,
   UiMode,
 } from './shared/types';
+import { computeUnlockedRoleCapabilities } from './shared/roleIntelligence';
 import { getUiTexts, isRtlLanguage, type NavSectionId } from './lib/i18n';
 import {
   detectLocalGeoContext,
@@ -35,6 +36,7 @@ import {
   initSupabaseBrowserClient,
   setPlatformSessionToken,
 } from './lib/supabaseClient';
+import { resetAllBodyScrollLocks } from './lib/scrollLock';
 import { DesktopSidebar, MobileBottomNav } from './components/Navigation';
 import { LandingPage } from './components/LandingPage';
 import { AuthGate } from './components/AuthGate';
@@ -121,6 +123,7 @@ export default function App() {
   );
   const [authMode, setAuthMode] = useState<'signup' | 'signin'>('signup');
   const [activeSection, setActiveSection] = useState<NavSectionId>('overview');
+  const [selectedDepartmentFilter, setSelectedDepartmentFilter] = useState<string | null>(null);
   const [targetSiteSettingsTab, setTargetSiteSettingsTab] = useState<SiteSettingsTab>('identity');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [uiMode, setUiMode] = useState<UiMode>('simple');
@@ -407,9 +410,35 @@ export default function App() {
     }
   }, [authReady, appView, authUser, platformUser, previewBypassed, publicReadiness?.supabaseAuthReady, selectedOrgId, loadWorkspace]);
 
+  useEffect(() => {
+    resetAllBodyScrollLocks();
+  }, [appView, activeSection]);
+
   const texts = getUiTexts(language, uiMode);
   const pendingApprovalsCount =
     data?.missions.filter((m) => m.status === 'awaiting_approval').length || 0;
+  const roleCapabilities = computeUnlockedRoleCapabilities(
+    data?.agents || [],
+    Boolean(data?.isPlatformAdmin),
+  );
+
+  const isSectionUnlocked = (section: NavSectionId): boolean => {
+    const isAdmin = Boolean(data?.isPlatformAdmin);
+    if (
+      section === 'admin_backoffice' ||
+      section === 'site_settings' ||
+      section === 'genuis_seo' ||
+      section === 'admin_database'
+    ) {
+      return isAdmin;
+    }
+    if (section === 'tutor') return roleCapabilities.canTutor;
+    if (section === 'teacher') return roleCapabilities.canTeacher;
+    if (section === 'creative') return roleCapabilities.canCreative;
+    if (section === 'seo_studio') return roleCapabilities.canSeoStudio;
+    if (section === 'dev_studio') return roleCapabilities.canDevStudio;
+    return true;
+  };
 
   if (appView === 'local_seo' && localRoute) {
     return (
@@ -509,6 +538,9 @@ export default function App() {
         uiMode={uiMode}
         pendingApprovalsCount={pendingApprovalsCount}
         isPlatformAdmin={Boolean(data?.isPlatformAdmin)}
+        agents={data?.agents || []}
+        activeDepartmentFilter={selectedDepartmentFilter}
+        onSelectDepartment={(dept) => setSelectedDepartmentFilter(dept)}
         siteName={siteSettings?.siteName}
         logoUrl={siteSettings?.logoUrl}
         userEmail={platformUser?.email || authUser?.email || null}
@@ -617,198 +649,241 @@ export default function App() {
             </div>
           ) : data ? (
             <>
-              {activeSection === 'overview' && (
-                <OverviewView
-                  uiMode={uiMode}
-                  organization={data.activeOrganization}
-                  readiness={data.readiness}
-                  agents={data.agents}
-                  professions={data.professions}
-                  permissions={data.permissions}
-                  missions={data.missions}
-                  assets={data.assets}
-                  wallet={data.wallet}
-                  onNavigate={setActiveSection}
-                />
-              )}
-              {activeSection === 'workforce' && (
-                <WorkforceStudioView
-                  uiMode={uiMode}
-                  language={language}
-                  currency={currency}
-                  organization={data.activeOrganization}
-                  wallet={data.wallet}
-                  organizationId={data.activeOrganization.id}
-                  country={data.activeOrganization.country}
-                  agents={data.agents}
-                  professions={data.professions}
-                  skills={data.skills}
-                  schedules={data.schedules}
-                  permissions={data.permissions}
-                  missions={data.missions}
-                  onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
-                  onNavigate={setActiveSection}
-                />
-              )}
-              {activeSection === 'missions' && (
-                <MissionsView
-                  uiMode={uiMode}
-                  language={language}
-                  organizationId={data.activeOrganization.id}
-                  agents={data.agents}
-                  missions={data.missions}
-                  onRefresh={() => loadWorkspace(data.activeOrganization.id)}
-                />
-              )}
-              {activeSection === 'storage' && (
-                <StorageView
-                  uiMode={uiMode}
-                  organizationId={data.activeOrganization.id}
-                  readiness={data.readiness}
-                  assets={data.assets}
-                  onRefresh={() => loadWorkspace(data.activeOrganization.id)}
-                />
-              )}
-              {activeSection === 'control' && (
-                <ControlRoomView
-                  uiMode={uiMode}
-                  auditLogs={data.auditLogs}
-                  wallet={data.wallet}
-                  ledger={data.ledger}
-                />
-              )}
-              {activeSection === 'settings' && (
-                <SettingsView
-                  uiMode={uiMode}
-                  readiness={data.readiness}
-                  organizations={data.organizations}
-                  activeOrganization={data.activeOrganization}
-                  authUser={authUser}
-                  platformUserEmail={platformUser?.email || null}
-                  onSelectOrganization={(id) => setSelectedOrgId(id)}
-                  onRefresh={() => loadWorkspace(data.activeOrganization.id)}
-                  onSignedOut={() => {
-                    setPlatformSessionToken(null);
-                    setPlatformUser(null);
-                    setData(null);
-                    setAppView('auth');
-                  }}
-                />
-              )}
-              {activeSection === 'tutor' && (
-                <TutorView
-                  uiMode={uiMode}
-                  language={language}
-                  organizationId={data.activeOrganization.id}
-                />
-              )}
-              {activeSection === 'teacher' && (
-                <TeacherView
-                  uiMode={uiMode}
-                  language={language}
-                  organizationId={data.activeOrganization.id}
-                />
-              )}
-              {activeSection === 'creative' && (
-                <CreativeStudioView
-                  uiMode={uiMode}
-                  language={language}
-                  organizationId={data.activeOrganization.id}
-                  readiness={data.readiness}
-                  agents={data.agents}
-                  onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
-                />
-              )}
-              {activeSection === 'seo_studio' && (
-                <SeoAndDevStudioView
-                  initialTab="seo"
-                  uiMode={uiMode}
-                  language={language}
-                  organizationId={data.activeOrganization.id}
-                  agents={data.agents}
-                />
-              )}
-              {activeSection === 'dev_studio' && (
-                <SeoAndDevStudioView
-                  initialTab="dev"
-                  uiMode={uiMode}
-                  language={language}
-                  organizationId={data.activeOrganization.id}
-                  agents={data.agents}
-                />
-              )}
-              {activeSection === 'runtime' && (
-                <SoftwareAndRuntimeView
-                  uiMode={uiMode}
-                  language={language}
-                  organizationId={data.activeOrganization.id}
-                  agents={data.agents}
-                  missions={data.missions}
-                  onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
-                />
-              )}
-              {activeSection === 'network' && (
-                <NetworkAndPerformanceView
-                  uiMode={uiMode}
-                  language={language}
-                  organizationId={data.activeOrganization.id}
-                  organizationName={data.activeOrganization.name}
-                  professions={data.professions}
-                  onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
-                />
-              )}
-              {activeSection === 'payments' && (
-                <PaymentsAndTwinView
-                  uiMode={uiMode}
-                  language={language}
-                  currency={currency}
-                  organizationId={data.activeOrganization.id}
-                  wallet={data.wallet}
-                  onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
-                />
-              )}
-              {activeSection === 'byom' && (
-                <BYOMView
-                  uiMode={uiMode}
-                  organizationId={data.activeOrganization.id}
-                />
-              )}
-              {activeSection === 'admin_backoffice' && (
-                <AdminBackOfficeView
-                  organizationId={data.activeOrganization.id}
-                  onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
-                />
-              )}
-              {activeSection === 'site_settings' && (
-                <AdminSiteSettingsView
-                  organizationId={data.activeOrganization.id}
-                  initialTab={targetSiteSettingsTab}
-                  onJumpToWarRoom={() => setActiveSection('genuis_seo')}
-                  onSiteSettingsSaved={refreshPublicSiteConfig}
-                />
-              )}
-              {activeSection === 'genuis_seo' && (
-                <GenuisSeoWarRoomView
-                  organizationId={data.activeOrganization.id}
-                  onOpenSettingsTab={(tab) => {
-                    setTargetSiteSettingsTab(tab);
-                    setActiveSection('site_settings');
-                  }}
-                  onOpenLocalPagePreview={(countryCode, slug) => handleOpenLocalPage(countryCode, slug)}
-                  onSiteContentChanged={refreshPublicSiteConfig}
-                />
-              )}
-              {activeSection === 'admin_database' && (
-                <AdminDatabaseView
-                  organizationId={data.activeOrganization.id}
-                  onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
-                />
-              )}
-              {activeSection === 'help' && (
-                <HelpAndSupportView
-                  uiMode={uiMode}
-                  organizationId={data.activeOrganization.id}
-                />
+              {!isSectionUnlocked(activeSection) ? (
+                <div className="p-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 max-w-2xl mx-auto text-center space-y-4">
+                  <h2 className="font-display text-xl font-bold text-slate-900 dark:text-slate-100">
+                    Espace verrouillé selon vos postes actifs
+                  </h2>
+                  <p className="text-sm text-slate-600 dark:text-slate-400">
+                    Cet atelier est masqué par défaut et ne s’active que lorsque vous recrutez et activez le poste correspondant (Répétiteur, Enseignant, Studio Créatif, SEO / Web ou Développeur).
+                  </p>
+                  <div className="flex justify-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setActiveSection('workforce')}
+                      className="px-4 py-2 text-xs font-semibold rounded-lg bg-sky-700 hover:bg-sky-800 text-white"
+                    >
+                      Recruter & activer un poste
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveSection('overview')}
+                      className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+                    >
+                      Retour au tableau de bord
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {activeSection === 'overview' && (
+                    <OverviewView
+                      uiMode={uiMode}
+                      organization={data.activeOrganization}
+                      readiness={data.readiness}
+                      agents={data.agents}
+                      professions={data.professions}
+                      permissions={data.permissions}
+                      missions={data.missions}
+                      assets={data.assets}
+                      wallet={data.wallet}
+                      isPlatformAdmin={Boolean(data.isPlatformAdmin)}
+                      onNavigate={setActiveSection}
+                    />
+                  )}
+                  {activeSection === 'workforce' && (
+                    <WorkforceStudioView
+                      uiMode={uiMode}
+                      language={language}
+                      currency={currency}
+                      organization={data.activeOrganization}
+                      wallet={data.wallet}
+                      organizationId={data.activeOrganization.id}
+                      country={data.activeOrganization.country}
+                      agents={data.agents}
+                      professions={data.professions}
+                      skills={data.skills}
+                      schedules={data.schedules}
+                      permissions={data.permissions}
+                      missions={data.missions}
+                      departmentFilter={selectedDepartmentFilter}
+                      onClearDepartmentFilter={() => setSelectedDepartmentFilter(null)}
+                      onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
+                      onNavigate={setActiveSection}
+                    />
+                  )}
+                  {activeSection === 'missions' && (
+                    <MissionsView
+                      uiMode={uiMode}
+                      language={language}
+                      organizationId={data.activeOrganization.id}
+                      organizationCountry={data.activeOrganization.country}
+                      agents={data.agents}
+                      missions={data.missions}
+                      onRefresh={() => loadWorkspace(data.activeOrganization.id)}
+                    />
+                  )}
+                  {activeSection === 'storage' && (
+                    <StorageView
+                      uiMode={uiMode}
+                      organizationId={data.activeOrganization.id}
+                      readiness={data.readiness}
+                      assets={data.assets}
+                      onRefresh={() => loadWorkspace(data.activeOrganization.id)}
+                    />
+                  )}
+                  {activeSection === 'control' && (
+                    <ControlRoomView
+                      uiMode={uiMode}
+                      auditLogs={data.auditLogs}
+                      wallet={data.wallet}
+                      ledger={data.ledger}
+                    />
+                  )}
+                  {activeSection === 'settings' && (
+                    <SettingsView
+                      uiMode={uiMode}
+                      readiness={data.readiness}
+                      organizations={data.organizations}
+                      activeOrganization={data.activeOrganization}
+                      authUser={authUser}
+                      platformUserEmail={platformUser?.email || null}
+                      onSelectOrganization={(id) => setSelectedOrgId(id)}
+                      onRefresh={() => loadWorkspace(data.activeOrganization.id)}
+                      onSignedOut={() => {
+                        setPlatformSessionToken(null);
+                        setPlatformUser(null);
+                        setData(null);
+                        setAppView('auth');
+                      }}
+                    />
+                  )}
+                  {activeSection === 'tutor' && (
+                    <TutorView
+                      uiMode={uiMode}
+                      language={language}
+                      organizationId={data.activeOrganization.id}
+                    />
+                  )}
+                  {activeSection === 'teacher' && (
+                    <TeacherView
+                      uiMode={uiMode}
+                      language={language}
+                      organizationId={data.activeOrganization.id}
+                    />
+                  )}
+                  {activeSection === 'creative' && (
+                    <CreativeStudioView
+                      uiMode={uiMode}
+                      language={language}
+                      organizationId={data.activeOrganization.id}
+                      readiness={data.readiness}
+                      agents={data.agents}
+                      onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
+                    />
+                  )}
+                  {activeSection === 'seo_studio' && (
+                    <SeoAndDevStudioView
+                      initialTab="seo"
+                      uiMode={uiMode}
+                      language={language}
+                      organizationId={data.activeOrganization.id}
+                      agents={data.agents}
+                      isPlatformAdmin={Boolean(data.isPlatformAdmin)}
+                    />
+                  )}
+                  {activeSection === 'dev_studio' && (
+                    <SeoAndDevStudioView
+                      initialTab="dev"
+                      uiMode={uiMode}
+                      language={language}
+                      organizationId={data.activeOrganization.id}
+                      agents={data.agents}
+                      isPlatformAdmin={Boolean(data.isPlatformAdmin)}
+                    />
+                  )}
+                  {activeSection === 'runtime' && (
+                    <SoftwareAndRuntimeView
+                      uiMode={uiMode}
+                      language={language}
+                      organizationId={data.activeOrganization.id}
+                      agents={data.agents}
+                      missions={data.missions}
+                      onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
+                    />
+                  )}
+                  {activeSection === 'network' && (
+                    <NetworkAndPerformanceView
+                      uiMode={uiMode}
+                      language={language}
+                      organizationId={data.activeOrganization.id}
+                      organizationName={data.activeOrganization.name}
+                      professions={data.professions}
+                      isPlatformAdmin={Boolean(data.isPlatformAdmin)}
+                      onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
+                    />
+                  )}
+                  {activeSection === 'payments' && (
+                    <PaymentsAndTwinView
+                      uiMode={uiMode}
+                      language={language}
+                      currency={currency}
+                      organizationId={data.activeOrganization.id}
+                      wallet={data.wallet}
+                      onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
+                    />
+                  )}
+                  {activeSection === 'byom' && (
+                    <BYOMView
+                      uiMode={uiMode}
+                      organizationId={data.activeOrganization.id}
+                      isPlatformAdmin={Boolean(data.isPlatformAdmin)}
+                      currency={currency}
+                      language={language}
+                      wallet={data.wallet}
+                      onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
+                    />
+                  )}
+                  {activeSection === 'admin_backoffice' && (
+                    <AdminBackOfficeView
+                      organizationId={data.activeOrganization.id}
+                      currency={currency}
+                      language={language}
+                      onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
+                    />
+                  )}
+                  {activeSection === 'site_settings' && (
+                    <AdminSiteSettingsView
+                      organizationId={data.activeOrganization.id}
+                      initialTab={targetSiteSettingsTab}
+                      onJumpToWarRoom={() => setActiveSection('genuis_seo')}
+                      onSiteSettingsSaved={refreshPublicSiteConfig}
+                    />
+                  )}
+                  {activeSection === 'genuis_seo' && (
+                    <GenuisSeoWarRoomView
+                      organizationId={data.activeOrganization.id}
+                      onOpenSettingsTab={(tab) => {
+                        setTargetSiteSettingsTab(tab);
+                        setActiveSection('site_settings');
+                      }}
+                      onOpenLocalPagePreview={(countryCode, slug) => handleOpenLocalPage(countryCode, slug)}
+                      onSiteContentChanged={refreshPublicSiteConfig}
+                    />
+                  )}
+                  {activeSection === 'admin_database' && (
+                    <AdminDatabaseView
+                      organizationId={data.activeOrganization.id}
+                      onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
+                    />
+                  )}
+                  {activeSection === 'help' && (
+                    <HelpAndSupportView
+                      uiMode={uiMode}
+                      organizationId={data.activeOrganization.id}
+                    />
+                  )}
+                </>
               )}
             </>
           ) : null}

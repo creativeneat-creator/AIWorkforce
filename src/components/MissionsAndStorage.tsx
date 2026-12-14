@@ -1,18 +1,28 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
+  ArrowDown,
+  ArrowUp,
   BriefcaseBusiness,
   CheckCircle2,
   Clock,
   ExternalLink,
   FileText,
   FolderArchive,
+  Globe2,
   LayoutGrid,
   ListChecks,
   Loader2,
+  Pause,
+  Pencil,
   Play,
+  Plus,
+  RotateCw,
   ShieldAlert,
+  Sparkles,
   Trash2,
   Upload,
+  X,
   XCircle,
 } from 'lucide-react';
 import type {
@@ -20,18 +30,25 @@ import type {
   AssetCategory,
   IntegrationReadiness,
   MissionRecord,
+  MissionStatus,
+  MissionStep,
+  RiskClass,
   StorageAsset,
   SupportedLanguage,
   TriggerType,
   UiMode,
 } from '../shared/types';
 import { RISK_LABELS } from '../lib/i18n';
+import { extractAgentRoleProfile, findCountrySpec } from '../shared/roleIntelligence';
 import { apiFetch, getSupabaseBrowserClient } from '../lib/supabaseClient';
+import { useBodyScrollLock } from '../lib/scrollLock';
+import { CountrySelect } from './CountrySelect';
 
 interface MissionsViewProps {
   uiMode: UiMode;
   language: SupportedLanguage;
   organizationId: string;
+  organizationCountry?: string;
   agents: AgentRecord[];
   missions: MissionRecord[];
   onRefresh: () => Promise<void>;
@@ -51,6 +68,7 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
   uiMode,
   language,
   organizationId,
+  organizationCountry = 'FR',
   agents,
   missions,
   onRefresh,
@@ -59,21 +77,72 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
   const [title, setTitle] = useState('');
   const [objective, setObjective] = useState('');
   const [triggerType, setTriggerType] = useState<TriggerType>('one_off');
+  const [missionCountry, setMissionCountry] = useState(organizationCountry || 'FR');
   const [viewMode, setViewMode] = useState<'by_agent' | 'timeline'>('by_agent');
   const [statusFilter, setStatusFilter] = useState<'all' | 'awaiting_approval' | 'completed' | 'active'>('all');
   const [running, setRunning] = useState(false);
+  const [busyMissionId, setBusyMissionId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Mission Edit Modal State
+  const [editingMission, setEditingMission] = useState<MissionRecord | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editObjective, setEditObjective] = useState('');
+  const [editAgentId, setEditAgentId] = useState('');
+  const [editTriggerType, setEditTriggerType] = useState<TriggerType>('one_off');
+  const [editRiskClass, setEditRiskClass] = useState<RiskClass>('B');
+  const [editStatus, setEditStatus] = useState<MissionStatus>('queued');
+  const [editCountry, setEditCountry] = useState(organizationCountry || 'FR');
+  const [editResultSummary, setEditResultSummary] = useState('');
+  const [editSteps, setEditSteps] = useState<MissionStep[]>([]);
+  const [editReplan, setEditReplan] = useState(false);
+  const [savingEdit, setSavingEdit] = useState(false);
 
   useEffect(() => {
     if (!agentId && agents[0]) setAgentId(agents[0].id);
   }, [agents, agentId]);
 
+  useEffect(() => {
+    const selected = agents.find((a) => a.id === agentId);
+    const prof = extractAgentRoleProfile(selected);
+    setMissionCountry(prof.interventionCountry || organizationCountry || 'FR');
+  }, [agentId, agents, organizationCountry]);
+
+  useBodyScrollLock(Boolean(editingMission));
+
+  useEffect(() => {
+    if (!editingMission) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setEditingMission(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [editingMission]);
+
+  function openEditModal(mission: MissionRecord) {
+    const matchedAgent = agents.find((a) => a.id === mission.agentId);
+    const prof = extractAgentRoleProfile(matchedAgent);
+    setEditingMission(mission);
+    setEditTitle(mission.title);
+    setEditObjective(mission.objective);
+    setEditAgentId(mission.agentId);
+    setEditTriggerType(mission.triggerType);
+    setEditRiskClass(mission.riskClass);
+    setEditStatus(mission.status);
+    setEditCountry(mission.interventionCountry || prof.interventionCountry || organizationCountry || 'FR');
+    setEditResultSummary(mission.resultSummary || '');
+    setEditSteps((mission.steps || []).map((s, idx) => ({ ...s, index: idx + 1 })));
+    setEditReplan(false);
+  }
+
   const filteredMissions = useMemo(() => {
     return missions.filter((m) => {
       if (statusFilter === 'awaiting_approval') return m.status === 'awaiting_approval';
       if (statusFilter === 'completed') return m.status === 'completed';
-      if (statusFilter === 'active') return m.status === 'running' || m.status === 'queued';
+      if (statusFilter === 'active') return m.status === 'running' || m.status === 'queued' || m.status === 'paused';
       return true;
     });
   }, [missions, statusFilter]);
@@ -102,7 +171,7 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
       all: missions.length,
       awaiting: missions.filter((m) => m.status === 'awaiting_approval').length,
       completed: missions.filter((m) => m.status === 'completed').length,
-      active: missions.filter((m) => m.status === 'running' || m.status === 'queued').length,
+      active: missions.filter((m) => m.status === 'running' || m.status === 'queued' || m.status === 'paused').length,
     }),
     [missions],
   );
@@ -129,6 +198,7 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
             title: title.trim(),
             objective: objective.trim(),
             triggerType,
+            interventionCountry: missionCountry,
             language,
           }),
         },
@@ -140,6 +210,7 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
       } else {
         setTitle('');
         setObjective('');
+        setNotice('Mission planifiée et lancée avec contexte pays & métier.');
       }
       await onRefresh();
     } catch (err: any) {
@@ -162,17 +233,134 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
     }
   }
 
+  async function handleTogglePause(mission: MissionRecord) {
+    setBusyMissionId(mission.id);
+    setError(null);
+    try {
+      const nextStatus: MissionStatus = mission.status === 'paused' ? 'queued' : 'paused';
+      await apiFetch(`/api/missions/${mission.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ organizationId, status: nextStatus }),
+      });
+      setNotice(nextStatus === 'paused' ? 'Mission mise en pause.' : 'Mission reprise.');
+      await onRefresh();
+    } catch (err: any) {
+      setError(err?.message || 'Erreur lors du changement de statut.');
+    } finally {
+      setBusyMissionId(null);
+    }
+  }
+
+  async function handleRerunMission(mission: MissionRecord) {
+    setBusyMissionId(mission.id);
+    setError(null);
+    setNotice(null);
+    try {
+      await apiFetch(`/api/missions/${mission.id}/rerun`, {
+        method: 'POST',
+        body: JSON.stringify({ organizationId, language }),
+      });
+      setNotice(`Mission « ${mission.title} » relancée avec le contexte actualisé.`);
+      await onRefresh();
+    } catch (err: any) {
+      setError(err?.message || 'Erreur lors de la relance de la mission.');
+    } finally {
+      setBusyMissionId(null);
+    }
+  }
+
+  async function handleDeleteMission(mission: MissionRecord) {
+    setBusyMissionId(mission.id);
+    setError(null);
+    try {
+      await apiFetch(
+        `/api/missions/${mission.id}?orgId=${encodeURIComponent(organizationId)}`,
+        { method: 'DELETE' },
+      );
+      setNotice(`Mission « ${mission.title} » supprimée.`);
+      await onRefresh();
+    } catch (err: any) {
+      setError(err?.message || 'Erreur lors de la suppression de la mission.');
+    } finally {
+      setBusyMissionId(null);
+    }
+  }
+
+  async function handleSaveMissionEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingMission || !editTitle.trim() || !editObjective.trim()) return;
+    setSavingEdit(true);
+    setError(null);
+    try {
+      const normalizedSteps = editSteps.map((s, idx) => ({ ...s, index: idx + 1 }));
+      await apiFetch(`/api/missions/${editingMission.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          organizationId,
+          title: editTitle.trim(),
+          objective: editObjective.trim(),
+          agentId: editAgentId,
+          triggerType: editTriggerType,
+          riskClass: editRiskClass,
+          status: editStatus,
+          interventionCountry: editCountry,
+          resultSummary: editResultSummary,
+          steps: normalizedSteps,
+          replan: editReplan,
+          language,
+        }),
+      });
+      setNotice(
+        editReplan
+          ? `Mission « ${editTitle.trim()} » mise à jour et re-planifiée par l’agent.`
+          : `Mission « ${editTitle.trim()} » modifiée.`,
+      );
+      setEditingMission(null);
+      await onRefresh();
+    } catch (err: any) {
+      setError(err?.message || 'Impossible de enregistrer les modifications.');
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  function handleMoveStep(idx: number, dir: -1 | 1) {
+    const target = idx + dir;
+    if (target < 0 || target >= editSteps.length) return;
+    const copy = [...editSteps];
+    const [moved] = copy.splice(idx, 1);
+    copy.splice(target, 0, moved);
+    setEditSteps(copy.map((s, i) => ({ ...s, index: i + 1 })));
+  }
+
+  function handleAddStep() {
+    setEditSteps((prev) => [
+      ...prev,
+      {
+        index: prev.length + 1,
+        title: `Nouvelle étape ${prev.length + 1}`,
+        actionType: 'internal_analysis',
+        riskClass: 'A',
+        requiresApproval: false,
+        status: 'pending',
+        output: '',
+      },
+    ]);
+  }
+
   function renderMissionCard(mission: MissionRecord, showAgentHeader: boolean) {
     const agent = agents.find((a) => a.id === mission.agentId);
     const awaiting = mission.status === 'awaiting_approval';
+    const isBusy = busyMissionId === mission.id;
     const imgUrl = (agent?.avatarConfig as { imageUrl?: string } | undefined)?.imageUrl;
+    const countrySpec = findCountrySpec(mission.interventionCountry);
 
     return (
       <div
         key={mission.id}
         className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4"
       >
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3.5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3.5">
           <div className="flex items-start gap-3 min-w-0">
             {showAgentHeader && (
               imgUrl ? (
@@ -192,12 +380,21 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
               <h3 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-slate-100">
                 {mission.title}
               </h3>
-              <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-1.5">
+              <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                 <span className="font-medium text-slate-700 dark:text-slate-300">
                   {agent ? `${agent.name} (${agent.roleTitle})` : 'Agent assigné'}
                 </span>
                 <span aria-hidden="true">·</span>
                 <span>{mission.triggerType}</span>
+                {mission.interventionCountry && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="inline-flex items-center gap-1 text-sky-700 dark:text-sky-400 font-medium">
+                      <Globe2 className="w-3 h-3" />
+                      {countrySpec?.name || mission.interventionCountry}
+                    </span>
+                  </>
+                )}
                 <span aria-hidden="true">·</span>
                 <span>
                   {uiMode === 'simple'
@@ -214,7 +411,7 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             {awaiting ? (
               <>
                 <button
@@ -234,12 +431,14 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
               </>
             ) : (
               <span
-                className={`text-xs font-medium inline-flex items-center gap-1 ${
+                className={`text-xs font-medium inline-flex items-center gap-1 mr-1 ${
                   mission.status === 'completed'
                     ? 'text-emerald-700 dark:text-emerald-400'
                     : mission.status === 'failed' || mission.status === 'cancelled'
                       ? 'text-red-600 dark:text-red-400'
-                      : 'text-sky-700 dark:text-sky-400'
+                      : mission.status === 'paused'
+                        ? 'text-amber-700 dark:text-amber-400'
+                        : 'text-sky-700 dark:text-sky-400'
                 }`}
               >
                 {mission.status === 'completed' ? (
@@ -250,16 +449,70 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
                 {STATUS_LABELS[mission.status] || mission.status}
               </span>
             )}
+
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => openEditModal(mission)}
+              className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap"
+            >
+              <Pencil className="w-3.5 h-3.5" /> Éditer
+            </button>
+
+            {mission.status !== 'completed' && mission.status !== 'cancelled' && (
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => handleTogglePause(mission)}
+                className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap"
+              >
+                {mission.status === 'paused' ? (
+                  <>
+                    <Play className="w-3.5 h-3.5" /> Reprendre
+                  </>
+                ) : (
+                  <>
+                    <Pause className="w-3.5 h-3.5" /> Pause
+                  </>
+                )}
+              </button>
+            )}
+
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => handleRerunMission(mission)}
+              title="Relancer cette mission"
+              className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-sky-50 dark:hover:bg-sky-950/30 text-sky-700 dark:text-sky-300 inline-flex items-center gap-1 whitespace-nowrap"
+            >
+              {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCw className="w-3.5 h-3.5" />}
+              Relancer
+            </button>
+
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => handleDeleteMission(mission)}
+              title="Supprimer cette mission"
+              className="p-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-red-50 dark:hover:bg-red-950/30 text-slate-500 hover:text-red-600 dark:hover:text-red-400 inline-flex items-center"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
 
+        <p className="text-xs text-slate-600 dark:text-slate-400">
+          <span className="font-medium text-slate-800 dark:text-slate-200">Objectif :</span>{' '}
+          {mission.objective}
+        </p>
+
         {mission.resultSummary && (
-          <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 whitespace-pre-line">
+          <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 whitespace-pre-line bg-slate-50/70 dark:bg-slate-950/50 p-3 rounded-lg border border-slate-200/60 dark:border-slate-800">
             {mission.resultSummary}
           </p>
         )}
 
-        {/* Horizontal/Vertical 4-Stage Step Pipeline */}
+        {/* Steps Pipeline */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-1">
           {mission.steps.map((step) => (
             <div
@@ -298,10 +551,10 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
           <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
             {uiMode === 'simple'
               ? 'Missions automatiques, suivi par poste & validations'
-              : 'Mission Autopilot · Groupement par Poste, Déduplication & Validations'}
+              : 'Mission Autopilot · Groupement par Poste, Édition & Validations'}
           </h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Chaque poste créé génère automatiquement ses missions de départ. Contrôlez leur progression par agent ou chronologie et validez les étapes sensibles.
+            Chaque poste créé génère ses missions de départ. Modifiez librement les objectifs, le pays d’intervention, les étapes ou relancez vos agents à tout moment.
           </p>
         </div>
 
@@ -339,7 +592,7 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
           <Play className="w-4 h-4 text-sky-700 dark:text-sky-400" />
           Confier une nouvelle mission à un poste / agent
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
           <div>
             <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
               Poste & Agent assigné
@@ -365,7 +618,18 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Ex. : Préparer le planning chantier T2"
+              placeholder="Ex. : Déclaration TVA & loi de finances"
+              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+              Pays d’intervention
+            </label>
+            <CountrySelect
+              value={missionCountry}
+              onChange={setMissionCountry}
+              showCurrency={false}
               className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
             />
           </div>
@@ -394,7 +658,7 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
             rows={2}
             value={objective}
             onChange={(e) => setObjective(e.target.value)}
-            placeholder="Ex. : Analyser le cahier des charges, produire le livrable structuré et soumettre à validation humaine."
+            placeholder="Ex. : Vérifier les règles fiscales applicables dans le pays d’intervention, produire le livrable structuré et soumettre à validation humaine."
             className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
           />
         </div>
@@ -489,6 +753,316 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
           {filteredMissions.map((mission) => renderMissionCard(mission, true))}
         </div>
       )}
+
+      {/* Centered Viewport Portal Mission Edit Modal */}
+      {editingMission &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Éditer mission ${editingMission.title}`}
+            onClick={() => setEditingMission(null)}
+            className="fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-6 bg-slate-950/75 backdrop-blur-sm overflow-y-auto overscroll-contain"
+          >
+            <form
+              onSubmit={handleSaveMissionEdit}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-4xl max-h-[90dvh] my-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl flex flex-col overflow-hidden studio-enter"
+            >
+              <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-sky-700 dark:text-sky-400">
+                    Édition complète de la mission
+                  </div>
+                  <h2 className="text-base sm:text-lg font-display font-semibold text-slate-900 dark:text-slate-100">
+                    {editingMission.title}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditingMission(null)}
+                  className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Titre de la mission
+                    </label>
+                    <input
+                      type="text"
+                      value={editTitle}
+                      onChange={(e) => setEditTitle(e.target.value)}
+                      required
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Poste & Agent assigné
+                    </label>
+                    <select
+                      value={editAgentId}
+                      onChange={(e) => setEditAgentId(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                    >
+                      {agents.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name} · {a.roleTitle}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Objectif détaillé & livrable attendu
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={editObjective}
+                    onChange={(e) => setEditObjective(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Pays d’intervention
+                    </label>
+                    <CountrySelect
+                      value={editCountry}
+                      onChange={setEditCountry}
+                      showCurrency={false}
+                      className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Déclenchement
+                    </label>
+                    <select
+                      value={editTriggerType}
+                      onChange={(e) => setEditTriggerType(e.target.value as TriggerType)}
+                      className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    >
+                      <option value="one_off">Ponctuelle</option>
+                      <option value="recurring">Récurrente</option>
+                      <option value="conditional">Conditionnelle</option>
+                      <option value="continuous">Continue</option>
+                      <option value="multi_agent">Multi-agents</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Classe de risque
+                    </label>
+                    <select
+                      value={editRiskClass}
+                      onChange={(e) => setEditRiskClass(e.target.value as RiskClass)}
+                      className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    >
+                      {(['A', 'B', 'C', 'D', 'E'] as RiskClass[]).map((r) => (
+                        <option key={r} value={r}>
+                          Classe {r}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Statut
+                    </label>
+                    <select
+                      value={editStatus}
+                      onChange={(e) => setEditStatus(e.target.value as MissionStatus)}
+                      className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    >
+                      {(Object.keys(STATUS_LABELS) as MissionStatus[]).map((st) => (
+                        <option key={st} value={st}>
+                          {STATUS_LABELS[st]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Replan toggle */}
+                <label className="flex items-start gap-2.5 p-3 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editReplan}
+                    onChange={(e) => setEditReplan(e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300 text-sky-700"
+                  />
+                  <div>
+                    <div className="font-semibold text-slate-900 dark:text-slate-100 inline-flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-sky-700 dark:text-sky-400" />
+                      Re-planifier automatiquement les étapes par l’agent selon le nouvel objectif & pays
+                    </div>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                      Si activé, l’agent recalculera entièrement les étapes, la synthèse et les références réglementaires du pays sélectionné.
+                    </p>
+                  </div>
+                </label>
+
+                {!editReplan && (
+                  <>
+                    <div>
+                      <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                        Synthèse / Résultat actuel
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={editResultSummary}
+                        onChange={(e) => setEditResultSummary(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-slate-900 dark:text-slate-100">
+                          Étapes de la mission ({editSteps.length})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleAddStep}
+                          className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1 font-medium"
+                        >
+                          <Plus className="w-3.5 h-3.5" /> Ajouter une étape
+                        </button>
+                      </div>
+
+                      <div className="space-y-2">
+                        {editSteps.map((st, idx) => (
+                          <div
+                            key={`${idx}-${st.index}`}
+                            className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 space-y-2"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-mono-tabular font-semibold text-sky-700 dark:text-sky-400">
+                                Étape {idx + 1}
+                              </span>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={idx === 0}
+                                  onClick={() => handleMoveStep(idx, -1)}
+                                  className="p-1 rounded border border-slate-200 dark:border-slate-700 disabled:opacity-30"
+                                >
+                                  <ArrowUp className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={idx === editSteps.length - 1}
+                                  onClick={() => handleMoveStep(idx, 1)}
+                                  className="p-1 rounded border border-slate-200 dark:border-slate-700 disabled:opacity-30"
+                                >
+                                  <ArrowDown className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditSteps((prev) =>
+                                      prev
+                                        .filter((_, i) => i !== idx)
+                                        .map((item, i) => ({ ...item, index: i + 1 })),
+                                    )
+                                  }
+                                  className="p-1 rounded border border-slate-200 dark:border-slate-700 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                              <input
+                                type="text"
+                                value={st.title}
+                                onChange={(e) =>
+                                  setEditSteps((prev) =>
+                                    prev.map((item, i) =>
+                                      i === idx ? { ...item, title: e.target.value } : item,
+                                    ),
+                                  )
+                                }
+                                placeholder="Titre de l’étape"
+                                className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                              />
+                              <select
+                                value={st.status}
+                                onChange={(e) =>
+                                  setEditSteps((prev) =>
+                                    prev.map((item, i) =>
+                                      i === idx
+                                        ? {
+                                            ...item,
+                                            status: e.target.value as MissionStep['status'],
+                                          }
+                                        : item,
+                                    ),
+                                  )
+                                }
+                                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                              >
+                                <option value="pending">En attente</option>
+                                <option value="awaiting_approval">Attente accord</option>
+                                <option value="completed">Exécutée</option>
+                                <option value="blocked">Bloquée</option>
+                                <option value="skipped">Ignorée</option>
+                              </select>
+                            </div>
+                            <input
+                              type="text"
+                              value={st.output || ''}
+                              onChange={(e) =>
+                                setEditSteps((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx ? { ...item, output: e.target.value } : item,
+                                  ),
+                                )
+                              }
+                              placeholder="Résultat ou consigne de l’étape"
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <div className="px-5 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex items-center justify-end gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setEditingMission(null)}
+                  className="px-4 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEdit}
+                  className="px-5 py-2 text-xs font-semibold rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white inline-flex items-center gap-1.5"
+                >
+                  {savingEdit && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  {editReplan ? 'Enregistrer et re-planifier' : 'Enregistrer les modifications'}
+                </button>
+              </div>
+            </form>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 };

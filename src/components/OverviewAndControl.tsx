@@ -38,6 +38,7 @@ import type {
 } from '../shared/types';
 import type { NavSectionId } from '../lib/i18n';
 import { RISK_LABELS } from '../lib/i18n';
+import { computeUnlockedRoleCapabilities } from '../shared/roleIntelligence';
 
 interface OverviewProps {
   uiMode: UiMode;
@@ -49,6 +50,7 @@ interface OverviewProps {
   missions: MissionRecord[];
   assets: StorageAsset[];
   wallet: CreditWallet;
+  isPlatformAdmin?: boolean;
   onNavigate: (section: NavSectionId) => void;
 }
 
@@ -136,10 +138,25 @@ export const OverviewView: React.FC<OverviewProps> = ({
   missions,
   assets,
   wallet,
+  isPlatformAdmin = false,
   onNavigate,
 }) => {
   const [goalQuery, setGoalQuery] = useState('');
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
+
+  const caps = useMemo(
+    () => computeUnlockedRoleCapabilities(agents, isPlatformAdmin),
+    [agents, isPlatformAdmin],
+  );
+
+  const isTargetUnlocked = (target: NavSectionId) => {
+    if (target === 'tutor') return caps.canTutor;
+    if (target === 'teacher') return caps.canTeacher;
+    if (target === 'creative') return caps.canCreative;
+    if (target === 'seo_studio') return caps.canSeoStudio;
+    if (target === 'dev_studio') return caps.canDevStudio;
+    return true;
+  };
 
   const pendingApprovals = missions.filter((m) => m.status === 'awaiting_approval');
   const activeAgents = agents.filter((a) => a.status === 'active').length;
@@ -150,15 +167,15 @@ export const OverviewView: React.FC<OverviewProps> = ({
     e.preventDefault();
     const q = goalQuery.toLowerCase();
     if (q.includes('répétiteur') || q.includes('repetiteur') || q.includes('élève') || q.includes('devoir')) {
-      onNavigate('tutor');
+      onNavigate(caps.canTutor ? 'tutor' : 'workforce');
     } else if (q.includes('enseignant') || q.includes('classe') || q.includes('copie') || q.includes('bulletin')) {
-      onNavigate('teacher');
+      onNavigate(caps.canTeacher ? 'teacher' : 'workforce');
     } else if (q.includes('seo') || q.includes('référencement')) {
-      onNavigate('seo_studio');
+      onNavigate(caps.canSeoStudio ? 'seo_studio' : 'workforce');
     } else if (q.includes('code') || q.includes('dev') || q.includes('patch')) {
-      onNavigate('dev_studio');
+      onNavigate(caps.canDevStudio ? 'dev_studio' : 'workforce');
     } else if (q.includes('créa') || q.includes('vidéo') || q.includes('tournage') || q.includes('image') || q.includes('pdf')) {
-      onNavigate('creative');
+      onNavigate(caps.canCreative ? 'creative' : 'workforce');
     } else {
       onNavigate('workforce');
     }
@@ -522,11 +539,12 @@ export const OverviewView: React.FC<OverviewProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {CONCRETE_OBJECTIVES.map((item) => {
             const Icon = item.icon;
+            const unlocked = isTargetUnlocked(item.target);
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => onNavigate(item.target)}
+                onClick={() => onNavigate(unlocked ? item.target : 'workforce')}
                 className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 hover:border-sky-500 hover:bg-white dark:hover:bg-slate-900 text-left flex flex-col justify-between gap-3 transition-colors group"
               >
                 <div className="space-y-2">
@@ -546,7 +564,7 @@ export const OverviewView: React.FC<OverviewProps> = ({
                   </p>
                 </div>
                 <div className="text-xs font-medium text-sky-700 dark:text-sky-400 inline-flex items-center gap-1 pt-2 border-t border-slate-200/70 dark:border-slate-800/70">
-                  <span>Accéder</span>
+                  <span>{unlocked ? 'Accéder' : 'Créer & activer ce poste'}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </div>
               </button>

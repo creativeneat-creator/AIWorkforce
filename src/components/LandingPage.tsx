@@ -32,6 +32,7 @@ import { getUiTexts } from '../lib/i18n';
 import { formatCurrencyAmount, type SupportedCurrency } from '../lib/localeCurrency';
 import { LocaleCurrencySelector } from './LocaleCurrencySelector';
 import type { LegalDocTab } from './LegalPagesView';
+import { useBodyScrollLock } from '../lib/scrollLock';
 
 interface LandingPageProps {
   onOpenAuth: (mode: 'signup' | 'signin') => void;
@@ -303,14 +304,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [contactStatus, setContactStatus] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
   const [contactFeedback, setContactFeedback] = useState('');
 
-  useEffect(() => {
-    if (!showContactModal) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = prev;
-    };
-  }, [showContactModal]);
+  useBodyScrollLock(showContactModal);
 
   const texts = getUiTexts(language, 'simple');
   const brandName = siteSettings?.siteName || 'Universal AI Workforce';

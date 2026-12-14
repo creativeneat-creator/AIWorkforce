@@ -190,10 +190,59 @@ export interface SkillDefinition {
   createdAt: string;
 }
 
+export interface CustomNeedField {
+  id: string;
+  label: string;
+  value: string;
+}
+
+export interface AgentPlatformAccessGrant {
+  connectorId?: string;
+  provider: CmsProvider;
+  label: string;
+  scopes: string[];
+  requireHumanApproval: boolean;
+  enabled: boolean;
+}
+
+export interface AgentAvatarCustomization {
+  avatarId?: string;
+  renderMode?: AvatarRenderMode;
+  skinTone?: string;
+  attireType?: 'suit' | 'blazer' | 'traditional' | 'lab_coat' | 'safety_vest' | 'chef_apron' | 'tech_casual' | 'creative' | 'hijab_pro';
+  culturalAttire?: string;
+  hairStyle?: 'short' | 'fade' | 'afro' | 'curly' | 'braids' | 'long' | 'bun' | 'hijab';
+  hairColor?: string;
+  palettePrimary?: string;
+  paletteAccent?: string;
+  customImageUrl?: string;
+}
+
+export interface AgentAiModelPreference {
+  mode: 'auto' | 'admin_catalog' | 'user_byom';
+  catalogModelId?: string;
+  byomConfigId?: string;
+  dualBrainEnabled?: boolean;
+  secondaryCatalogModelId?: string;
+  estimatedMonthlyMissions?: number;
+}
+
+export interface AgentRoleProfile {
+  interventionCountry?: string;
+  specificContext?: Record<string, string>;
+  customNeeds?: CustomNeedField[];
+  expertSystemPrompt?: string;
+  userInstructions?: string;
+  platformAccessGrants?: AgentPlatformAccessGrant[];
+  aiModelPreference?: AgentAiModelPreference;
+  avatarCustomization?: AgentAvatarCustomization;
+}
+
 export interface AgentMemoryOS {
   facts: string[];
   procedures: string[];
   preferences: string[];
+  roleProfile?: AgentRoleProfile;
 }
 
 export interface AgentRecord {
@@ -213,8 +262,10 @@ export interface AgentRecord {
     accentColor: string;
     voicePersona?: string;
     imageUrl?: string;
+    customization?: AgentAvatarCustomization;
   };
   agentOsMemory: AgentMemoryOS;
+  roleProfile?: AgentRoleProfile;
   version: number;
   createdAt: string;
 }
@@ -276,6 +327,7 @@ export interface MissionRecord {
   deliverableAssetIds: string[];
   modelUsed?: string | null;
   creditsSpent: number;
+  interventionCountry?: string | null;
   createdAt: string;
 }
 
@@ -372,6 +424,7 @@ export interface CompanyPositionTemplate {
   defaultSchedule: WorkSchedulePreset;
   suggestedAvatarId?: string;
   initialMissions: AutoMissionSeed[];
+  roleProfile?: AgentRoleProfile;
 }
 
 export interface CompanyCategoryTemplate {
@@ -399,6 +452,7 @@ export interface JobPosition {
   responsibilities: string[];
   performanceObjectives?: string[];
   kpiTargets?: KpiTarget[];
+  roleProfile?: AgentRoleProfile;
   status: 'open' | 'filled' | 'paused' | 'archived';
   createdAt: string;
 }
@@ -446,6 +500,10 @@ export interface AvatarProfile {
   palettePrimary: string;
   paletteAccent: string;
   culturalAttire: string;
+  skinTone?: string;
+  hairStyle?: string;
+  hairColor?: string;
+  attireType?: string;
   voicePersona: string;
   spokenLanguages: string[];
   personalityTraits: string[];
@@ -647,7 +705,27 @@ export interface DevPatchProposal {
 
 // --- Phase 5 & 6: Software Control, CMS, Companion & Workstyle 11-Step Learning ---
 
-export type CmsProvider = 'wordpress' | 'shopify' | 'webflow' | 'ghost' | 'custom_rest';
+export type CmsProvider =
+  | 'wordpress'
+  | 'shopify'
+  | 'webflow'
+  | 'ghost'
+  | 'woocommerce'
+  | 'prestashop'
+  | 'facebook'
+  | 'instagram'
+  | 'linkedin'
+  | 'x_twitter'
+  | 'tiktok'
+  | 'youtube'
+  | 'whatsapp'
+  | 'telegram'
+  | 'email_smtp'
+  | 'github_repo'
+  | 'custom_app_hosting'
+  | 'google_workspace'
+  | 'notion'
+  | 'custom_rest';
 
 export interface CmsConnection {
   id: string;
@@ -835,7 +913,14 @@ export interface DigitalTwinScenario {
   createdAt: string;
 }
 
-export type ByomProvider = 'openai' | 'anthropic' | 'mistral' | 'ollama_compatible';
+export type ByomProvider =
+  | 'deepseek'
+  | 'openai'
+  | 'anthropic'
+  | 'mistral'
+  | 'qwen'
+  | 'cohere'
+  | 'ollama_compatible';
 
 export interface ByomProviderConfig {
   id: string;
@@ -1226,4 +1311,181 @@ export interface SiteContactMessage {
   updatedAt: string;
 }
 
+// --- Phase 15: Direct 1st-Party AI Models Catalog, Role-Fit Engine & Just-in-Time Split Ledger ---
+
+export type DirectAiProvider =
+  | 'deepseek'
+  | 'google'
+  | 'mistral'
+  | 'qwen'
+  | 'openai'
+  | 'anthropic'
+  | 'cohere';
+
+export type AiModelPriorityTier = 'best_value_power' | 'affordable_elite' | 'premium_frontier';
+
+export type AiRoleDomain =
+  | 'coding'
+  | 'finance_tax'
+  | 'legal'
+  | 'pedagogy'
+  | 'marketing_social'
+  | 'creative_media'
+  | 'support_ops'
+  | 'general';
+
+export interface AdminAiModelSpec {
+  id: string;
+  provider: DirectAiProvider;
+  providerLabel: string;
+  modelId: string;
+  displayName: string;
+  priorityTier: AiModelPriorityTier;
+  priorityRank: number;
+  isEnabled: boolean;
+  isDefaultPlatform: boolean;
+  isDualBrainPrepCandidate?: boolean;
+  wholesaleInputPer1MTokensEur: number;
+  wholesaleOutputPer1MTokensEur: number;
+  markupPercent: number;
+  avgTokensPerMissionInput: number;
+  avgTokensPerMissionOutput: number;
+  overrideMissionPriceEur?: number | null;
+  overrideMissionCredits?: number | null;
+  eurPerCredit: number;
+  reliabilityByDomain: Record<AiRoleDomain, number>;
+  roleSkillsByDomain: Partial<Record<AiRoleDomain, string[]>>;
+  strengthsSummary: string;
+  limitationsNote?: string;
+  updatedAt: string;
+}
+
+export interface AdminProviderConnectionPublic {
+  provider: DirectAiProvider;
+  label: string;
+  directApiBaseUrl: string;
+  billingDashboardUrl: string;
+  hasKey: boolean;
+  keyMasked: string;
+  keySource: 'admin_vault' | 'env' | 'unconfigured';
+  status: 'configured' | 'verified' | 'error' | 'unconfigured';
+  lastTestedAt?: string | null;
+  lastError?: string | null;
+  autoReserveEnabled: boolean;
+  providerReserveBalanceEur: number;
+  notes?: string;
+}
+
+export interface AdminFinanceLedgerEntry {
+  id: string;
+  organizationId: string;
+  missionId?: string | null;
+  agentName?: string | null;
+  provider: DirectAiProvider | 'byom';
+  modelId: string;
+  modelDisplayName: string;
+  tokensInput: number;
+  tokensOutput: number;
+  creditsCharged: number;
+  grossClientAmountEur: number;
+  supplierReserveEur: number;
+  netProfitEur: number;
+  settlementStatus: 'reserved_pending_topup' | 'settled_to_supplier' | 'byom_zero_cost';
+  settledAt?: string | null;
+  createdAt: string;
+}
+
+export interface AdminFinanceProviderBreakdown {
+  provider: DirectAiProvider | 'byom';
+  label: string;
+  executionsCount: number;
+  grossClientAmountEur: number;
+  supplierReservePendingEur: number;
+  supplierSettledEur: number;
+  netProfitEur: number;
+}
+
+export interface AdminFinanceSummary {
+  totalExecutions: number;
+  totalGrossClientEur: number;
+  totalSupplierReservePendingEur: number;
+  totalSupplierSettledEur: number;
+  totalNetProfitEur: number;
+  averageMarginPercent: number;
+  byProvider: AdminFinanceProviderBreakdown[];
+  recentEntries: AdminFinanceLedgerEntry[];
+}
+
+export interface AiModelUsageStat {
+  modelId: string;
+  displayName: string;
+  provider: DirectAiProvider | 'byom';
+  providerLabel: string;
+  priorityTier: AiModelPriorityTier;
+  missionsCount: number;
+  sharePercent: number;
+  tokensInput: number;
+  tokensOutput: number;
+  totalTokens: number;
+  avgLatencyMs: number;
+  successRatePercent: number;
+  grossClientEur: number;
+  supplierReserveEur: number;
+  netProfitEur: number;
+  marginPercent: number;
+  reliabilityByDomain: Record<AiRoleDomain, number>;
+}
+
+export interface AiModelsCatalogStatsPayload {
+  totalMissions: number;
+  totalTokensInput: number;
+  totalTokensOutput: number;
+  totalClientSpendEur: number;
+  totalSupplierCostEur: number;
+  totalProfitEur: number;
+  averageMarginPercent: number;
+  modelStats: AiModelUsageStat[];
+  domainBenchmarks: {
+    domain: AiRoleDomain;
+    label: string;
+    avgReliability: number;
+    topModelName: string;
+  }[];
+}
+
+// --- User Profile & Team Management in Organization Settings ---
+
+export interface UserProfileDetails {
+  id: string;
+  email: string;
+  fullName: string;
+  phone?: string;
+  jobTitle?: string;
+  avatarUrl?: string;
+  country?: string;
+  city?: string;
+  bio?: string;
+  companyName?: string;
+  notifyMissions?: boolean;
+  notifySecurity?: boolean;
+  notifyApprovals?: boolean;
+  isPlatformAdmin?: boolean;
+  updatedAt?: string;
+}
+
+export type TeamMemberRole = 'owner' | 'admin' | 'manager' | 'viewer';
+
+export interface TeamMemberRecord {
+  id: string;
+  organizationId: string;
+  userId?: string;
+  fullName: string;
+  email: string;
+  role: TeamMemberRole;
+  department?: string;
+  avatarUrl?: string;
+  status: 'active' | 'invited' | 'suspended';
+  invitedAt: string;
+  lastActiveAt?: string | null;
+}
 

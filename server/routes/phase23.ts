@@ -6,6 +6,10 @@ import path from 'node:path';
 import { GoogleGenAI } from '@google/genai';
 import {
   SUPPORTED_LANGUAGES,
+  type AccessLevel,
+  type AgentAvatarCustomization,
+  type AgentPlatformAccessGrant,
+  type AgentRoleProfile,
   type AutoMissionSeed,
   type AvatarRenderMode,
   type CompanyBlueprintProposal,
@@ -13,6 +17,7 @@ import {
   type MissionRecord,
   type OrganizationQuotaStatus,
   type PlanTier,
+  type RiskClass,
   type SupportedLanguage,
   type WorkSchedulePreset,
   type WorkforceMovementType,
@@ -21,7 +26,9 @@ import {
   buildDefaultEnrichmentForJob,
   DEFAULT_WORK_SCHEDULE,
 } from '../../src/shared/worldCompanyTemplates.ts';
+import { buildExpertSystemPrompt } from '../../src/shared/roleIntelligence.ts';
 import {
+  applyAvatarCustomization,
   getWorldAvatarDataUrl,
   WORLD_AVATARS_CATALOG,
 } from '../../src/shared/worldAvatarsCatalog.ts';
@@ -354,6 +361,70 @@ router.get('/phase2/avatars-3d-library', async (_req, res) => {
   }
 });
 
+router.post('/phase2/avatars/customize-3d', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const {
+      organizationId,
+      avatarId,
+      agentName,
+      role,
+      countryName,
+      skinTone,
+      culturalAttire,
+      hairStyle,
+      hairColor,
+      palettePrimary,
+    } = req.body || {};
+
+    if (organizationId) {
+      await ensureAccess(req, String(organizationId));
+    }
+
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    if (!apiKey) {
+      res.status(503).json({
+        error: 'Moteur de portrait 3D indisponible sans clé serveur ; utilisez le mode Cartoon instantané.',
+      });
+      return;
+    }
+
+    const baseAvatar =
+      WORLD_AVATARS_CATALOG.find((a) => a.id === avatarId) || WORLD_AVATARS_CATALOG[0];
+    const displayRole = String(role || baseAvatar.role || 'Spécialiste').slice(0, 80);
+    const displayCountry = String(countryName || baseAvatar.countryName || 'International').slice(0, 60);
+    const attireDesc = String(culturalAttire || baseAvatar.culturalAttire || 'professional suit').slice(0, 80);
+    const skinDesc = String(skinTone || baseAvatar.skinTone || '#C68B59').slice(0, 24);
+    const hairDesc = `${String(hairStyle || baseAvatar.hairStyle)} (${String(hairColor || baseAvatar.hairColor)})`;
+    const colorDesc = String(palettePrimary || baseAvatar.palettePrimary || '#0F4C81');
+
+    const ai = new GoogleGenAI({ apiKey, httpOptions: { headers: { 'User-Agent': 'aistudio-build' } } });
+    const prompt = `High-end 3D CGI studio portrait of ${String(agentName || baseAvatar.name).slice(0, 50)}, a professional ${displayRole} from ${displayCountry}. Skin tone matching hex ${skinDesc}. Wearing ${attireDesc} in primary color ${colorDesc}. Hair style: ${hairDesc}. Natural softbox lighting, neutral slate background, centered head-and-shoulders portrait, crisp realistic eyes, no text, no watermark.`;
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-3.1-flash-lite-image',
+      contents: prompt,
+      config: {
+        responseModalities: ['IMAGE'],
+        imageConfig: { aspectRatio: '1:1' },
+      },
+    });
+
+    const part = response.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data);
+    const b64 = part?.inlineData?.data;
+    if (!b64) {
+      res.status(502).json({ error: 'Aucune image générée pour cette personnalisation.' });
+      return;
+    }
+
+    await fs.mkdir(AVATARS_3D_DIR, { recursive: true });
+    const fileName = `custom-${crypto.randomUUID().slice(0, 12)}.png`;
+    await fs.writeFile(path.join(AVATARS_3D_DIR, fileName), Buffer.from(b64, 'base64'));
+    res.json({ imageUrl: `/assets/avatars3d/${fileName}` });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur génération portrait 3D personnalisé.' });
+  }
+});
+
 router.post('/phase2/admin/generate-3d-avatars-batch', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const userId = getActorId(req);
@@ -610,6 +681,51 @@ router.post('/phase2/company-recruit-blueprint', verifySupabaseAuth, async (req:
   }
 });
 
+async function syncPlatformGrantsToPermissions(
+  userId: string,
+  organizationId: string,
+  agentId: string,
+  grants?: AgentPlatformAccessGrant[],
+) {
+  if (!Array.isArray(grants) || grants.length === 0) return;
+  const enabledGrants = grants.filter((g) => g.enabled && g.scopes.length > 0);
+  if (enabledGrants.length === 0) return;
+
+  for (const grant of enabledGrants) {
+    const accessLevels: AccessLevel[] = [];
+    if (grant.scopes.some((s) => s.includes('read') || s.includes('analytics'))) accessLevels.push('read');
+    if (grant.scopes.some((s) => s.includes('draft'))) accessLevels.push('create');
+    if (grant.scopes.some((s) => s.includes('reply') || s.includes('staging'))) accessLevels.push('update');
+    if (grant.scopes.some((s) => s.includes('publish'))) accessLevels.push('publish');
+    if (grant.scopes.some((s) => s.includes('deploy'))) accessLevels.push('execute');
+
+    const hasDeploy = grant.scopes.includes('full_site_deploy');
+    const hasWrite = grant.scopes.some((s) =>
+      ['publish', 'reply_comments', 'reply_messages', 'full_site_write_staging'].includes(s),
+    );
+    const riskClass: RiskClass = hasDeploy ? 'D' : hasWrite ? 'C' : 'A';
+    const requiresExplicitApproval = Boolean(grant.requireHumanApproval || hasDeploy || hasWrite);
+    const scopeList = grant.scopes.join(', ');
+
+    try {
+      await repository.createPermissionPolicy(userId, {
+        organizationId,
+        agentId,
+        naturalLanguageRule: `Accès ${grant.label} : [${scopeList}]${requiresExplicitApproval ? ' (validation humaine requise)' : ''}`,
+        compiledSummary: `Autorisation ${grant.label} (${scopeList})`,
+        accessLevels: accessLevels.length > 0 ? accessLevels : ['read'],
+        scopeType: grant.provider === 'custom_app_hosting' || grant.provider === 'github_repo' ? 'application' : 'api',
+        scopeTarget: `${grant.provider}:${grant.label}`,
+        riskClass,
+        requiresExplicitApproval,
+        expiresAt: null,
+      });
+    } catch {
+      // non-blocking sync
+    }
+  }
+}
+
 // Atomic helper: deploys 1 JobPosition = 1 Agent = 1 World Avatar = Schedule = Automatic Missions
 async function deployAtomicPositionWithAgent(
   userId: string,
@@ -626,11 +742,13 @@ async function deployAtomicPositionWithAgent(
     schedule?: Partial<WorkSchedulePreset>;
     avatarId?: string;
     avatarMode?: AvatarRenderMode;
+    avatarCustomization?: AgentAvatarCustomization;
     agentName?: string;
     initialMissions?: AutoMissionSeed[];
     managerPositionId?: string | null;
     managerAgentId?: string | null;
     reason?: string;
+    roleProfile?: AgentRoleProfile;
   },
   seedIndex = 0,
   custom3dOverrides?: Record<string, string>,
@@ -661,11 +779,41 @@ async function deployAtomicPositionWithAgent(
   const hierarchyTier = Math.min(5, Math.max(1, Number(spec.hierarchyTier) || 2));
   const requiresHumanEscalation = Boolean(spec.requiresHumanEscalation);
 
-  const chosenAvatar =
+  const chosenAvatarRaw =
     (spec.avatarId && WORLD_AVATARS_CATALOG.find((a) => a.id === spec.avatarId)) ||
     enrichment.suggestedAvatar;
-  const effectiveMode: AvatarRenderMode = spec.avatarMode === 'cartoon' ? 'cartoon' : 'realistic_3d';
-  const avatarImageUrl = getWorldAvatarDataUrl(chosenAvatar, effectiveMode, custom3dOverrides);
+  const effectiveCustomization = spec.avatarCustomization || spec.roleProfile?.avatarCustomization;
+  const chosenAvatar = applyAvatarCustomization(chosenAvatarRaw, effectiveCustomization);
+  const effectiveMode: AvatarRenderMode =
+    effectiveCustomization?.renderMode || (spec.avatarMode === 'cartoon' ? 'cartoon' : 'realistic_3d');
+  const avatarImageUrl = getWorldAvatarDataUrl(
+    chosenAvatarRaw,
+    effectiveMode,
+    custom3dOverrides,
+    effectiveCustomization,
+  );
+
+  const normalizedRoleProfile: AgentRoleProfile = {
+    interventionCountry: spec.roleProfile?.interventionCountry || 'FR',
+    specificContext: spec.roleProfile?.specificContext || {},
+    customNeeds: Array.isArray(spec.roleProfile?.customNeeds) ? spec.roleProfile.customNeeds : [],
+    userInstructions: spec.roleProfile?.userInstructions || '',
+    platformAccessGrants: Array.isArray(spec.roleProfile?.platformAccessGrants)
+      ? spec.roleProfile.platformAccessGrants
+      : [],
+    aiModelPreference: spec.roleProfile?.aiModelPreference,
+    avatarCustomization: effectiveCustomization,
+    expertSystemPrompt:
+      spec.roleProfile?.expertSystemPrompt?.trim() ||
+      buildExpertSystemPrompt({
+        title: spec.title.trim(),
+        department: spec.department.trim(),
+        responsibilities,
+        interventionCountry: spec.roleProfile?.interventionCountry || 'FR',
+        specificContext: spec.roleProfile?.specificContext,
+        customNeeds: spec.roleProfile?.customNeeds,
+      }),
+  };
 
   const jobPosition = await phase23Repo.createPosition({
     organizationId,
@@ -680,6 +828,7 @@ async function deployAtomicPositionWithAgent(
     responsibilities,
     performanceObjectives,
     kpiTargets,
+    roleProfile: normalizedRoleProfile,
     status: 'filled',
   });
 
@@ -700,9 +849,11 @@ async function deployAtomicPositionWithAgent(
       accentColor: chosenAvatar.palettePrimary,
       voicePersona: chosenAvatar.voicePersona,
       imageUrl: avatarImageUrl,
+      customization: effectiveCustomization,
     },
     agentOsMemory: {
       facts: [
+        `Pays d’intervention : ${normalizedRoleProfile.interventionCountry}`,
         `Département : ${spec.department.trim()}`,
         `Logiciels : ${requiredSoftware.join(', ')}`,
         ...kpiTargets.map((k) => `KPI ${k.label} : ${k.target}`),
@@ -716,8 +867,16 @@ async function deployAtomicPositionWithAgent(
       preferences: [
         `Avatar culturel : ${chosenAvatar.countryName} (${chosenAvatar.culturalAttire})`,
       ],
+      roleProfile: normalizedRoleProfile,
     },
   });
+
+  await syncPlatformGrantsToPermissions(
+    userId,
+    organizationId,
+    agent.id,
+    normalizedRoleProfile.platformAccessGrants,
+  );
 
   const mergedSchedule: WorkSchedulePreset = {
     ...DEFAULT_WORK_SCHEDULE,
@@ -892,11 +1051,13 @@ router.post('/phase2/deploy-workforce-batch', verifySupabaseAuth, async (req: Au
           schedule: p.schedule,
           avatarId: p.avatarId,
           avatarMode: (p.avatarMode || avatarMode) as AvatarRenderMode,
+          avatarCustomization: p.avatarCustomization,
           agentName: p.agentName,
           initialMissions: p.initialMissions,
           managerPositionId: i > 0 ? rootPosId : null,
           managerAgentId: i > 0 ? rootAgentId : null,
           reason: `Recrutement entreprise : ${companyName}`,
+          roleProfile: p.roleProfile,
         },
         i,
         custom3dOverrides,
@@ -962,11 +1123,13 @@ router.post('/phase2/positions-with-agent', verifySupabaseAuth, async (req: Auth
         schedule: body.schedule,
         avatarId: body.avatarId,
         avatarMode: (body.avatarMode || 'realistic_3d') as AvatarRenderMode,
+        avatarCustomization: body.avatarCustomization,
         agentName: body.agentName,
         initialMissions: body.initialMissions,
         managerPositionId: body.managerPositionId || null,
         managerAgentId: body.managerAgentId || null,
         reason: 'Création directe poste + agent + missions automatiques',
+        roleProfile: body.roleProfile,
       },
       0,
       custom3dOverrides,
@@ -988,6 +1151,7 @@ router.post('/phase2/positions-with-agent', verifySupabaseAuth, async (req: Auth
 
 router.patch('/phase2/positions/:id', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
+    const userId = getActorId(req);
     const body = req.body || {};
     if (!body.organizationId) {
       res.status(400).json({ error: 'organizationId requis.' });
@@ -1008,22 +1172,75 @@ router.patch('/phase2/positions/:id', verifySupabaseAuth, async (req: Authentica
         ? body.performanceObjectives
         : undefined,
       kpiTargets: Array.isArray(body.kpiTargets) ? body.kpiTargets : undefined,
+      roleProfile: body.roleProfile && typeof body.roleProfile === 'object' ? body.roleProfile : undefined,
       status: body.status || undefined,
     });
 
     // Also update linked agent, avatar, and schedule if provided
     if (body.linkedAgentId) {
       const agentId = String(body.linkedAgentId);
-      const chosenAvatar = body.avatarId
+      const chosenAvatarRaw = body.avatarId
         ? WORLD_AVATARS_CATALOG.find((a) => a.id === body.avatarId)
         : null;
-      const custom3dOverrides = chosenAvatar ? await loadPlatform3dAvatarOverrides() : undefined;
-      const editMode: AvatarRenderMode = body.avatarMode === 'cartoon' ? 'cartoon' : 'realistic_3d';
-      const avatarImageUrl = chosenAvatar
-        ? getWorldAvatarDataUrl(chosenAvatar, editMode, custom3dOverrides)
-        : undefined;
+      const effectiveCustomization: AgentAvatarCustomization | undefined =
+        body.avatarCustomization || body.roleProfile?.avatarCustomization;
+      const chosenAvatar = chosenAvatarRaw
+        ? applyAvatarCustomization(chosenAvatarRaw, effectiveCustomization)
+        : null;
+      const custom3dOverrides = chosenAvatarRaw ? await loadPlatform3dAvatarOverrides() : undefined;
+      const editMode: AvatarRenderMode =
+        effectiveCustomization?.renderMode || (body.avatarMode === 'cartoon' ? 'cartoon' : 'realistic_3d');
+      const avatarImageUrl = chosenAvatarRaw
+        ? getWorldAvatarDataUrl(chosenAvatarRaw, editMode, custom3dOverrides, effectiveCustomization)
+        : effectiveCustomization?.customImageUrl;
+
+      const nextAgentName =
+        typeof body.agentName === 'string' && body.agentName.trim()
+          ? body.agentName.trim()
+          : undefined;
+
+      const shouldUpdateMemory = Boolean(
+        body.performanceObjectives || body.kpiTargets || body.roleProfile || effectiveCustomization,
+      );
+      let mergedMemory: any = undefined;
+      if (shouldUpdateMemory) {
+        const boot = await repository.getBootstrapData(userId, req.authUser?.email || 'session@locale.privee', orgId);
+        const existingAgent = boot.agents.find((a) => a.id === agentId);
+        const existingMem = existingAgent?.agentOsMemory || { facts: [], procedures: [], preferences: [] };
+        const mergedProfile: AgentRoleProfile | undefined = body.roleProfile
+          ? {
+              ...(existingMem.roleProfile || {}),
+              ...body.roleProfile,
+              ...(effectiveCustomization ? { avatarCustomization: effectiveCustomization } : {}),
+            }
+          : effectiveCustomization
+            ? { ...(existingMem.roleProfile || {}), avatarCustomization: effectiveCustomization }
+            : existingMem.roleProfile;
+
+        mergedMemory = {
+          facts:
+            body.performanceObjectives || body.kpiTargets
+              ? [
+                  ...(mergedProfile?.interventionCountry
+                    ? [`Pays d’intervention : ${mergedProfile.interventionCountry}`]
+                    : []),
+                  `Département : ${updatedPosition.department}`,
+                  `Logiciels : ${updatedPosition.requiredSoftware.join(', ')}`,
+                  ...(Array.isArray(body.kpiTargets)
+                    ? body.kpiTargets.map((k: KpiTarget) => `KPI ${k.label} : ${k.target}`)
+                    : []),
+                ]
+              : existingMem.facts,
+          procedures: Array.isArray(body.performanceObjectives)
+            ? body.performanceObjectives.map((obj: string) => `Objectif : ${obj}`)
+            : existingMem.procedures,
+          preferences: existingMem.preferences || [],
+          ...(mergedProfile ? { roleProfile: mergedProfile } : {}),
+        };
+      }
 
       await repository.updateAgent(orgId, agentId, {
+        ...(nextAgentName ? { name: nextAgentName } : {}),
         roleTitle: updatedPosition.title,
         department: updatedPosition.department,
         missionSummary: updatedPosition.responsibilities.join(' · '),
@@ -1034,37 +1251,35 @@ router.patch('/phase2/positions/:id', verifySupabaseAuth, async (req: Authentica
                 accentColor: chosenAvatar.palettePrimary,
                 voicePersona: chosenAvatar.voicePersona,
                 imageUrl: avatarImageUrl,
+                customization: effectiveCustomization,
               },
             }
           : {}),
-        ...(body.performanceObjectives || body.kpiTargets
-          ? {
-              agentOsMemory: {
-                facts: [
-                  `Département : ${updatedPosition.department}`,
-                  `Logiciels : ${updatedPosition.requiredSoftware.join(', ')}`,
-                  ...(Array.isArray(body.kpiTargets)
-                    ? body.kpiTargets.map((k: KpiTarget) => `KPI ${k.label} : ${k.target}`)
-                    : []),
-                ],
-                procedures: Array.isArray(body.performanceObjectives)
-                  ? body.performanceObjectives.map((obj: string) => `Objectif : ${obj}`)
-                  : [],
-                preferences: [],
-              },
-            }
-          : {}),
+        ...(mergedMemory ? { agentOsMemory: mergedMemory } : {}),
       });
+
+      if (body.roleProfile?.platformAccessGrants) {
+        await syncPlatformGrantsToPermissions(
+          userId,
+          orgId,
+          agentId,
+          body.roleProfile.platformAccessGrants,
+        );
+      }
 
       if (chosenAvatar && avatarImageUrl) {
         await phase23Repo.saveAvatarProfile({
           organizationId: orgId,
           agentId,
-          displayName: `${chosenAvatar.name.split(' (')[0]} · ${updatedPosition.title}`,
+          displayName: nextAgentName || `${chosenAvatar.name.split(' (')[0]} · ${updatedPosition.title}`,
           visualStyle: chosenAvatar.visualStyle === '3D' ? '3D' : 'professional',
           palettePrimary: chosenAvatar.palettePrimary,
           paletteAccent: chosenAvatar.paletteAccent,
           culturalAttire: chosenAvatar.culturalAttire,
+          skinTone: chosenAvatar.skinTone,
+          attireType: chosenAvatar.attireType,
+          hairStyle: chosenAvatar.hairStyle,
+          hairColor: chosenAvatar.hairColor,
           voicePersona: chosenAvatar.voicePersona,
           spokenLanguages: chosenAvatar.spokenLanguages,
           personalityTraits: ['Rigoureux', 'Proactif'],
@@ -1491,6 +1706,17 @@ router.post('/phase2/scenario-communication-agency', verifySupabaseAuth, async (
               output: r.task,
             },
           ],
+          creditsSpent: 0.75,
+          splitAccounting: {
+            provider: 'google' as const,
+            modelId: 'workforce-planner-v1',
+            modelDisplayName: 'Planificateur Local',
+            tokensInput: 1200,
+            tokensOutput: 600,
+            creditsCharged: 0.75,
+            grossClientAmountEur: 0.03,
+            supplierReserveEur: 0.01,
+          },
         };
       }
 

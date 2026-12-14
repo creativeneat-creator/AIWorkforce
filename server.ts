@@ -37,6 +37,8 @@ import phase711Router from './server/routes/phase711.ts';
 import { authOAuthCallbackRouter, authSecurityApiRouter } from './server/routes/authSecurity.ts';
 import { siteAndSeoApiRouter, sitePublicRouter } from './server/routes/siteAndSeo.ts';
 import adminDatabaseRouter from './server/routes/adminDatabase.ts';
+import { adminAiModelsRouter } from './server/routes/adminAiModels.ts';
+import { recordFinanceSplitEntry } from './server/services/adminAiCatalogStore.ts';
 import { detectBotName, injectSeoIntoHtml } from './server/services/htmlSeoInjector.ts';
 import { getAppBaseUrl } from './server/services/authSecurityStore.ts';
 import { siteSeoStore } from './server/services/siteSeoStore.ts';
@@ -108,6 +110,33 @@ app.post('/api/organizations', verifySupabaseAuth, async (req: AuthenticatedRequ
     res.status(201).json({ organization: org });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur création organisation.' });
+  }
+});
+
+app.patch('/api/organizations/:id', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { userId } = getActor(req);
+    const orgId = String(req.params.id || '');
+    if (!orgId) {
+      res.status(400).json({ error: 'Identifiant d’organisation requis.' });
+      return;
+    }
+    await requireOrgAccess(req, orgId);
+    const { name, sector, country, currency, timezone } = req.body || {};
+    if (name !== undefined && (typeof name !== 'string' || name.trim().length < 2)) {
+      res.status(400).json({ error: 'Nom d’organisation requis (2 caractères min).' });
+      return;
+    }
+    const org = await repository.updateOrganizationProfile(userId, orgId, {
+      name: typeof name === 'string' ? name : undefined,
+      sector: typeof sector === 'string' ? sector : undefined,
+      country: typeof country === 'string' ? country : undefined,
+      currency: typeof currency === 'string' ? currency : undefined,
+      timezone: typeof timezone === 'string' ? timezone : undefined,
+    });
+    res.json({ organization: org });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur mise à jour organisation.' });
   }
 });
 
@@ -373,7 +402,7 @@ app.post('/api/permissions/:id/revoke', verifySupabaseAuth, async (req: Authenti
 // Mission Autopilot & Approval Queue
 app.post('/api/missions/run', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
-    const { userId } = getActor(req);
+    const { userId, email } = getActor(req);
     const {
       organizationId,
       agentId,
@@ -385,6 +414,7 @@ app.post('/api/missions/run', verifySupabaseAuth, async (req: AuthenticatedReque
       objective,
       triggerType = 'one_off',
       language = 'fr',
+      interventionCountry,
       deduplicationKey,
     } = req.body || {};
 
@@ -394,23 +424,53 @@ app.post('/api/missions/run', verifySupabaseAuth, async (req: AuthenticatedReque
     }
 
     await requireOrgAccess(req, String(organizationId));
+    const boot = await repository.getBootstrapData(userId, email, String(organizationId));
+    const matchedAgent = boot.agents.find((a) => a.id === String(agentId));
+    const roleProfile = matchedAgent?.roleProfile || matchedAgent?.agentOsMemory?.roleProfile;
+    const effectiveCountry =
+      (typeof interventionCountry === 'string' && interventionCountry.trim()) ||
+      roleProfile?.interventionCountry ||
+      boot.activeOrganization?.country ||
+      'FR';
+
     const dedupKey =
       typeof deduplicationKey === 'string' && deduplicationKey.trim()
         ? deduplicationKey.trim()
         : crypto
             .createHash('sha256')
-            .update(`${organizationId}:${agentId}:${title.trim()}:${objective.trim()}`)
+            .update(`${organizationId}:${agentId}:${title.trim()}:${objective.trim()}:${effectiveCountry}`)
             .digest('hex')
             .slice(0, 32);
 
+    const safeLang = (
+      SUPPORTED_LANGUAGES.includes(language as SupportedLanguage) ? language : 'fr'
+    ) as SupportedLanguage;
+
+    const availableCredits =
+      Number(boot.wallet?.monthlyIncludedCredits || 0) + Number(boot.wallet?.purchasedCredits || 0);
+
     const planned = await planAndRunMissionWithUAIE({
+      organizationId: String(organizationId),
+      availableCredits,
       title: String(title).trim(),
       objective: String(objective).trim(),
-      agentName: String(agentName || 'Agent'),
-      agentRole: String(agentRole || 'Opérateur'),
-      agentAutonomy: Number(agentAutonomy || 2) as 1 | 2 | 3 | 4 | 5,
-      agentRiskCeiling: (['A', 'B', 'C', 'D', 'E'].includes(agentRiskCeiling) ? agentRiskCeiling : 'B'),
-      language: (['fr', 'en', 'es', 'pt', 'de'].includes(language) ? language : 'fr') as SupportedLanguage,
+      agentName: matchedAgent?.name || String(agentName || 'Agent'),
+      agentRole: matchedAgent?.roleTitle || String(agentRole || 'Opérateur'),
+      agentDepartment: matchedAgent?.department,
+      agentAutonomy: matchedAgent?.autonomyLevel || (Number(agentAutonomy || 2) as 1 | 2 | 3 | 4 | 5),
+      agentRiskCeiling:
+        matchedAgent?.riskCeiling ||
+        (['A', 'B', 'C', 'D', 'E'].includes(agentRiskCeiling) ? agentRiskCeiling : 'B'),
+      language: safeLang,
+      interventionCountry: effectiveCountry,
+      expertSystemPrompt: roleProfile?.expertSystemPrompt,
+      userInstructions: roleProfile?.userInstructions,
+      specificContext: roleProfile?.specificContext,
+      customNeeds: roleProfile?.customNeeds,
+      platformAccessGrants: roleProfile?.platformAccessGrants,
+      aiModelPreference: roleProfile?.aiModelPreference,
+      memoryFacts: matchedAgent?.agentOsMemory?.facts,
+      memoryProcedures: matchedAgent?.agentOsMemory?.procedures,
     });
 
     const hasPendingApproval = planned.steps.some((s) => s.status === 'awaiting_approval');
@@ -428,13 +488,258 @@ app.post('/api/missions/run', verifySupabaseAuth, async (req: AuthenticatedReque
       resultSummary: planned.resultSummary,
       deliverableAssetIds: [],
       modelUsed: planned.modelUsed,
-      creditsSpent: 1.25,
+      creditsSpent: planned.creditsSpent,
+      interventionCountry: effectiveCountry,
     });
+
+    if (!result.deduplicated && planned.splitAccounting) {
+      await recordFinanceSplitEntry({
+        organizationId: String(organizationId),
+        missionId: result.mission.id,
+        agentName: matchedAgent?.name || String(agentName || 'Agent'),
+        ...planned.splitAccounting,
+      });
+    }
 
     res.status(result.deduplicated ? 200 : 201).json(result);
   } catch (err: any) {
     console.error('Mission run error:', err);
     res.status(500).json({ error: err?.message || 'Erreur lors de l’exécution de la mission.' });
+  }
+});
+
+app.patch('/api/missions/:id', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { userId, email } = getActor(req);
+    const {
+      organizationId,
+      title,
+      objective,
+      agentId,
+      triggerType,
+      status,
+      riskClass,
+      steps,
+      resultSummary,
+      interventionCountry,
+      replan = false,
+      language = 'fr',
+    } = req.body || {};
+
+    if (!organizationId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await requireOrgAccess(req, String(organizationId));
+
+    const existing = await repository.findMission(String(organizationId), req.params.id);
+    if (!existing) {
+      res.status(404).json({ error: 'Mission introuvable.' });
+      return;
+    }
+
+    const nextTitle = typeof title === 'string' && title.trim() ? title.trim() : existing.title;
+    const nextObjective =
+      typeof objective === 'string' && objective.trim() ? objective.trim() : existing.objective;
+    const nextAgentId = typeof agentId === 'string' && agentId.trim() ? agentId.trim() : existing.agentId;
+    const nextTrigger = triggerType || existing.triggerType;
+
+    let nextSteps = Array.isArray(steps) ? steps : existing.steps;
+    let nextResultSummary = resultSummary !== undefined ? resultSummary : existing.resultSummary;
+    let nextRisk = (['A', 'B', 'C', 'D', 'E'].includes(riskClass) ? riskClass : existing.riskClass) as
+      | 'A'
+      | 'B'
+      | 'C'
+      | 'D'
+      | 'E';
+    let nextStatus = status || existing.status;
+    let nextModel = existing.modelUsed;
+    let nextCountry =
+      typeof interventionCountry === 'string' ? interventionCountry.trim() : existing.interventionCountry;
+
+    if (replan) {
+      const boot = await repository.getBootstrapData(userId, email, String(organizationId));
+      const matchedAgent = boot.agents.find((a) => a.id === nextAgentId);
+      const roleProfile = matchedAgent?.roleProfile || matchedAgent?.agentOsMemory?.roleProfile;
+      const effectiveCountry =
+        nextCountry || roleProfile?.interventionCountry || boot.activeOrganization?.country || 'FR';
+      nextCountry = effectiveCountry;
+
+      const safeLang = (
+        SUPPORTED_LANGUAGES.includes(language as SupportedLanguage) ? language : 'fr'
+      ) as SupportedLanguage;
+
+      const availableCredits =
+        Number(boot.wallet?.monthlyIncludedCredits || 0) + Number(boot.wallet?.purchasedCredits || 0);
+
+      const planned = await planAndRunMissionWithUAIE({
+        organizationId: String(organizationId),
+        availableCredits,
+        title: nextTitle,
+        objective: nextObjective,
+        agentName: matchedAgent?.name || 'Agent',
+        agentRole: matchedAgent?.roleTitle || 'Opérateur',
+        agentDepartment: matchedAgent?.department,
+        agentAutonomy: matchedAgent?.autonomyLevel || 2,
+        agentRiskCeiling: matchedAgent?.riskCeiling || 'B',
+        language: safeLang,
+        interventionCountry: effectiveCountry,
+        expertSystemPrompt: roleProfile?.expertSystemPrompt,
+        userInstructions: roleProfile?.userInstructions,
+        specificContext: roleProfile?.specificContext,
+        customNeeds: roleProfile?.customNeeds,
+        platformAccessGrants: roleProfile?.platformAccessGrants,
+        aiModelPreference: roleProfile?.aiModelPreference,
+        memoryFacts: matchedAgent?.agentOsMemory?.facts,
+        memoryProcedures: matchedAgent?.agentOsMemory?.procedures,
+      });
+
+      nextSteps = planned.steps;
+      nextResultSummary = planned.resultSummary;
+      nextRisk = planned.overallRiskClass;
+      nextStatus = planned.steps.some((s) => s.status === 'awaiting_approval')
+        ? 'awaiting_approval'
+        : 'completed';
+      nextModel = planned.modelUsed;
+
+      if (planned.creditsSpent > 0) {
+        await repository.meterCredits(
+          String(organizationId),
+          'ai_reasoning',
+          -planned.creditsSpent,
+          `Re-planification mission : ${nextTitle}`,
+          `replan-${existing.id}-${Date.now()}`,
+        );
+      }
+      if (planned.splitAccounting) {
+        await recordFinanceSplitEntry({
+          organizationId: String(organizationId),
+          missionId: existing.id,
+          agentName: matchedAgent?.name || 'Agent',
+          ...planned.splitAccounting,
+        });
+      }
+    }
+
+    const mission = await repository.updateMission(userId, String(organizationId), req.params.id, {
+      title: nextTitle,
+      objective: nextObjective,
+      agentId: nextAgentId,
+      triggerType: nextTrigger,
+      status: nextStatus,
+      riskClass: nextRisk,
+      steps: nextSteps,
+      resultSummary: nextResultSummary,
+      modelUsed: nextModel,
+      interventionCountry: nextCountry,
+    });
+
+    res.json({ mission });
+  } catch (err: any) {
+    console.error('Mission update error:', err);
+    res.status(500).json({ error: err?.message || 'Erreur mise à jour mission.' });
+  }
+});
+
+app.post('/api/missions/:id/rerun', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { userId, email } = getActor(req);
+    const { organizationId, language = 'fr' } = req.body || {};
+    if (!organizationId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await requireOrgAccess(req, String(organizationId));
+    const existing = await repository.findMission(String(organizationId), req.params.id);
+    if (!existing) {
+      res.status(404).json({ error: 'Mission introuvable.' });
+      return;
+    }
+
+    const boot = await repository.getBootstrapData(userId, email, String(organizationId));
+    const matchedAgent = boot.agents.find((a) => a.id === existing.agentId);
+    const roleProfile = matchedAgent?.roleProfile || matchedAgent?.agentOsMemory?.roleProfile;
+    const effectiveCountry =
+      existing.interventionCountry ||
+      roleProfile?.interventionCountry ||
+      boot.activeOrganization?.country ||
+      'FR';
+    const safeLang = (
+      SUPPORTED_LANGUAGES.includes(language as SupportedLanguage) ? language : 'fr'
+    ) as SupportedLanguage;
+    const availableCredits =
+      Number(boot.wallet?.monthlyIncludedCredits || 0) + Number(boot.wallet?.purchasedCredits || 0);
+
+    const planned = await planAndRunMissionWithUAIE({
+      organizationId: String(organizationId),
+      availableCredits,
+      title: existing.title,
+      objective: existing.objective,
+      agentName: matchedAgent?.name || 'Agent',
+      agentRole: matchedAgent?.roleTitle || 'Opérateur',
+      agentDepartment: matchedAgent?.department,
+      agentAutonomy: matchedAgent?.autonomyLevel || 2,
+      agentRiskCeiling: matchedAgent?.riskCeiling || 'B',
+      language: safeLang,
+      interventionCountry: effectiveCountry,
+      expertSystemPrompt: roleProfile?.expertSystemPrompt,
+      userInstructions: roleProfile?.userInstructions,
+      specificContext: roleProfile?.specificContext,
+      customNeeds: roleProfile?.customNeeds,
+      platformAccessGrants: roleProfile?.platformAccessGrants,
+      aiModelPreference: roleProfile?.aiModelPreference,
+      memoryFacts: matchedAgent?.agentOsMemory?.facts,
+      memoryProcedures: matchedAgent?.agentOsMemory?.procedures,
+    });
+
+    const hasPending = planned.steps.some((s) => s.status === 'awaiting_approval');
+    const mission = await repository.updateMission(userId, String(organizationId), existing.id, {
+      steps: planned.steps,
+      resultSummary: planned.resultSummary,
+      riskClass: planned.overallRiskClass,
+      status: hasPending ? 'awaiting_approval' : 'completed',
+      modelUsed: planned.modelUsed,
+      interventionCountry: effectiveCountry,
+    });
+
+    if (planned.creditsSpent > 0) {
+      await repository.meterCredits(
+        String(organizationId),
+        'ai_reasoning',
+        -planned.creditsSpent,
+        `Relance mission : ${existing.title}`,
+        `rerun-${existing.id}-${Date.now()}`,
+      );
+    }
+    if (planned.splitAccounting) {
+      await recordFinanceSplitEntry({
+        organizationId: String(organizationId),
+        missionId: existing.id,
+        agentName: matchedAgent?.name || 'Agent',
+        ...planned.splitAccounting,
+      });
+    }
+
+    res.json({ mission });
+  } catch (err: any) {
+    console.error('Mission rerun error:', err);
+    res.status(500).json({ error: err?.message || 'Erreur lors de la relance.' });
+  }
+});
+
+app.delete('/api/missions/:id', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { userId } = getActor(req);
+    const orgId = String(req.query.orgId || req.body?.organizationId || '');
+    if (!orgId) {
+      res.status(400).json({ error: 'orgId requis.' });
+      return;
+    }
+    await requireOrgAccess(req, orgId);
+    await repository.deleteMission(userId, orgId, req.params.id);
+    res.json({ deleted: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur suppression mission.' });
   }
 });
 
@@ -587,6 +892,7 @@ app.use('/api', phase23Router);
 app.use('/api', phase46Router);
 app.use('/api', phase711Router);
 app.use('/api', adminDatabaseRouter);
+app.use('/api', adminAiModelsRouter);
 
 function isHtmlPageRequest(req: express.Request): boolean {
   if (req.method !== 'GET') return false;

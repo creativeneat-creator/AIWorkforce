@@ -40,6 +40,8 @@ interface WorkforceStudioProps {
   schedules: AgentSchedule[];
   permissions: PermissionPolicy[];
   missions: MissionRecord[];
+  departmentFilter?: string | null;
+  onClearDepartmentFilter?: () => void;
   onRefreshWorkspace: () => Promise<void>;
   onNavigate: (section: NavSectionId) => void;
 }
@@ -60,10 +62,16 @@ export const WorkforceStudioView: React.FC<WorkforceStudioProps> = ({
   schedules,
   permissions,
   missions,
+  departmentFilter = null,
+  onClearDepartmentFilter,
   onRefreshWorkspace,
   onNavigate,
 }) => {
   const [tab, setTab] = useState<WorkforceTab>('company');
+
+  React.useEffect(() => {
+    if (departmentFilter) setTab('company');
+  }, [departmentFilter]);
 
   function handleLaunchProfessionWorkspace(professionId: string) {
     if (professionId === 'sys-prof-home-tutor') {
@@ -131,6 +139,8 @@ export const WorkforceStudioView: React.FC<WorkforceStudioProps> = ({
           agents={agents}
           missions={missions}
           schedules={schedules}
+          departmentFilter={departmentFilter}
+          onClearDepartmentFilter={onClearDepartmentFilter}
           onRefreshWorkspace={onRefreshWorkspace}
           onNavigateToMissions={() => onNavigate('missions')}
           onNavigateToPayments={() => onNavigate('payments')}

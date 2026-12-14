@@ -8,6 +8,7 @@ import {
   getSupabaseBrowserClient,
   setPlatformSessionToken,
 } from '../lib/supabaseClient';
+import { CountrySelect } from './CountrySelect';
 
 interface SettingsViewProps {
   uiMode: UiMode;
@@ -386,12 +387,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             placeholder="Secteur"
             className="px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
           />
-          <input
-            type="text"
+          <CountrySelect
             value={country}
-            onChange={(e) => setCountry(e.target.value)}
-            placeholder="Pays (FR, BJ, CA...)"
-            className="px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+            onChange={setCountry}
+            showCurrency={false}
+            className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
           />
           <button
             type="submit"

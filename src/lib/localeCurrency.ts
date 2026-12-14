@@ -389,3 +389,71 @@ export function formatCurrencyAmount(
   }
   return `${spec.symbol}${formattedNum}`;
 }
+
+const LOCALE_MAP: Record<SupportedLanguage, string> = {
+  fr: 'fr-FR',
+  en: 'en-US',
+  es: 'es-ES',
+  pt: 'pt-PT',
+  de: 'de-DE',
+  it: 'it-IT',
+  ar: 'ar-EG',
+  sw: 'sw-KE',
+  yo: 'yo-NG',
+  wo: 'fr-SN',
+  zh: 'zh-CN',
+  ja: 'ja-JP',
+  hi: 'hi-IN',
+  id: 'id-ID',
+};
+
+export function formatMicroCurrencyAmount(
+  amountEur: number,
+  currency: SupportedCurrency,
+  language: SupportedLanguage = 'fr',
+): string {
+  if (!Number.isFinite(amountEur) || amountEur <= 0) {
+    return formatCurrencyAmount(0, currency, language);
+  }
+  const spec = CURRENCY_CATALOG[currency] || CURRENCY_CATALOG.EUR;
+  const raw = amountEur * spec.rateFromEur;
+  const locale = LOCALE_MAP[language] || 'fr-FR';
+
+  let formattedNum: string;
+  if (currency === 'XOF' || currency === 'XAF' || currency === 'JPY' || currency === 'IDR') {
+    const rounded = raw < 1 ? Math.max(1, Math.round(raw)) : Math.round(raw);
+    formattedNum = rounded.toLocaleString(locale);
+  } else if (raw < 0.01) {
+    formattedNum = raw.toLocaleString(locale, { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+  } else if (raw < 1) {
+    formattedNum = raw.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 3 });
+  } else if (raw < 20) {
+    formattedNum = raw.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  } else {
+    formattedNum = Math.round(raw).toLocaleString(locale);
+  }
+
+  if (currency === 'XOF' || currency === 'XAF') {
+    return `${formattedNum} FCFA`;
+  }
+  if (currency === 'EUR' || currency === 'CHF' || currency === 'MAD' || currency === 'AED') {
+    return `${formattedNum} ${spec.symbol}`;
+  }
+  return `${spec.symbol}${formattedNum}`;
+}
+
+export function formatCreditsCount(credits: number, language: SupportedLanguage = 'fr'): string {
+  const locale = LOCALE_MAP[language] || 'fr-FR';
+  const clean = credits < 0.1 ? Number(credits.toFixed(3)) : Number(credits.toFixed(2));
+  return `${clean.toLocaleString(locale)} cr.`;
+}
+
+export function formatDualCreditsAndCurrency(
+  credits: number,
+  amountEur: number,
+  currency: SupportedCurrency,
+  language: SupportedLanguage = 'fr',
+): string {
+  return `${formatCreditsCount(credits, language)} (≈ ${formatMicroCurrencyAmount(amountEur, currency, language)})`;
+}
+

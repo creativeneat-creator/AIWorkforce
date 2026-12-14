@@ -4,12 +4,14 @@ import {
   CheckCircle2,
   Cpu,
   Globe,
+  KeyRound,
   Laptop,
   Loader2,
   Play,
   ShieldAlert,
   ShieldBan,
   Terminal,
+  Trash2,
   XCircle,
 } from 'lucide-react';
 import type {
@@ -25,6 +27,13 @@ import type {
   UiMode,
   WorkstyleWorkflow,
 } from '../shared/types';
+import {
+  CONNECTOR_CATEGORY_LABELS,
+  PLATFORM_CONNECTORS_CATALOG,
+  type ConnectorCategory,
+  extractAgentRoleProfile,
+  getConnectorSpec,
+} from '../shared/roleIntelligence';
 import { apiFetch } from '../lib/supabaseClient';
 
 interface SoftwareAndRuntimeProps {
@@ -93,8 +102,9 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
   const [wsAgentId, setWsAgentId] = useState(agents[0]?.id || '');
   const [wsObservation, setWsObservation] = useState('');
 
-  // Tab 1: CMS / WordPress
-  const [cmsProvider, setCmsProvider] = useState<CmsProvider>('wordpress');
+  // Tab 1: Extensions, Réseaux, Messageries & Sites/Apps
+  const [connectorCategory, setConnectorCategory] = useState<'all' | ConnectorCategory>('all');
+  const [cmsProvider, setCmsProvider] = useState<CmsProvider>('facebook');
   const [cmsLabel, setCmsLabel] = useState('');
   const [cmsUrl, setCmsUrl] = useState('');
   const [cmsUser, setCmsUser] = useState('');
@@ -243,10 +253,10 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
       setCmsLabel('');
       setCmsUrl('');
       setCmsSecret('');
-      setNotice('Connecteur de site enregistré (adresse HTTPS vérifiée).');
+      setNotice('Extension / plateforme connectée et enregistrée (adresse HTTPS vérifiée).');
       await loadPhase46();
     } catch (err: any) {
-      setError(err?.message || 'Erreur configuration CMS.');
+      setError(err?.message || 'Erreur configuration connecteur.');
     } finally {
       setBusy(false);
     }
@@ -266,6 +276,24 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
       await loadPhase46();
     } catch (err: any) {
       setError(err?.message || 'Test échoué.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteCms(id: string, label: string) {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await apiFetch(
+        `/api/phase46/cms/${id}?organizationId=${encodeURIComponent(organizationId)}`,
+        { method: 'DELETE' },
+      );
+      setNotice(`Connecteur « ${label} » supprimé.`);
+      await loadPhase46();
+    } catch (err: any) {
+      setError(err?.message || 'Suppression du connecteur impossible.');
     } finally {
       setBusy(false);
     }
@@ -399,23 +427,29 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
     }
   }
 
+  const activeSpec = getConnectorSpec(cmsProvider);
+  const filteredCatalog =
+    connectorCategory === 'all'
+      ? PLATFORM_CONNECTORS_CATALOG
+      : PLATFORM_CONNECTORS_CATALOG.filter((c) => c.category === connectorCategory);
+
   return (
     <div className="space-y-8 studio-enter">
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
         <div>
           <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
             {uiMode === 'simple'
-              ? 'Sites WordPress, logiciels et appareils connectés'
-              : 'Software Control, WordPress/CMS & Cross-Platform Runtime (Phases 5–6)'}
+              ? 'Extensions, Réseaux Sociaux, Sites Web & Appareils connectés'
+              : 'Hub Extensions 20+ Plateformes, Logiciels & Continuité Multi-Appareils'}
           </h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Connecteurs CMS HTTPS vérifiés, contrôle encadré des logiciels locaux (API natives en priorité, blocage des scripts non vérifiés) et continuité entre Windows, macOS, Linux, Android, iOS et Web.
+            Configurez vos accès préconfigurés (Facebook, Instagram, WhatsApp, WordPress, Shopify, dépôt GitHub ou site/app complète) puis autorisez chaque poste à agir selon ses droits exacts.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 shrink-0">
           {[
-            { id: 'cms' as const, label: 'WordPress & CMS' },
+            { id: 'cms' as const, label: 'Extensions, Réseaux & Sites' },
             { id: 'software' as const, label: 'Logiciels' },
             { id: 'runtime' as const, label: 'Appareils' },
             { id: 'browser' as const, label: 'Navigateur IA' },
@@ -442,16 +476,53 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
 
       {tab === 'cms' && (
         <div className="space-y-6">
-          {uiMode === 'simple' && (
-            <div className="p-4 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 text-xs text-slate-700 dark:text-slate-300 space-y-1">
-              <div className="font-semibold text-slate-900 dark:text-slate-100">
-                Guide rapide WordPress (en 3 étapes, sans code) :
-              </div>
-              <p>
-                1. Dans votre tableau de bord WordPress, ouvrez <strong>Utilisateurs &gt; Profil</strong>. 2. Descendez jusqu’à <strong>Mots de passe d’application</strong>, saisissez « Studio Agents » et cliquez sur Ajouter. 3. Collez ce mot de passe ci-dessous avec votre identifiant et l’URL HTTPS de votre site.
-              </p>
+          {/* Category Filter Strip */}
+          <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 w-fit">
+            <button
+              type="button"
+              onClick={() => setConnectorCategory('all')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${
+                connectorCategory === 'all'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              Toutes ({PLATFORM_CONNECTORS_CATALOG.length})
+            </button>
+            {(Object.keys(CONNECTOR_CATEGORY_LABELS) as ConnectorCategory[]).map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => {
+                  setConnectorCategory(cat);
+                  const first = PLATFORM_CONNECTORS_CATALOG.find((c) => c.category === cat);
+                  if (first) setCmsProvider(first.provider);
+                }}
+                className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${
+                  connectorCategory === cat
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                {CONNECTOR_CATEGORY_LABELS[cat]}
+              </button>
+            ))}
+          </div>
+
+          {/* Dynamic 3-Step Guide for Selected Platform */}
+          <div className="p-4 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 text-xs text-slate-700 dark:text-slate-300 space-y-1.5">
+            <div className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+              <KeyRound className="w-4 h-4 text-sky-700 dark:text-sky-400" />
+              Guide de connexion · {activeSpec.label}
             </div>
-          )}
+            <p className="text-slate-600 dark:text-slate-400">{activeSpec.shortDesc}</p>
+            <ol className="list-decimal list-inside space-y-0.5 text-[11px] text-slate-700 dark:text-slate-300 pt-0.5">
+              {activeSpec.setupSteps.map((step, i) => (
+                <li key={i}>{step}</li>
+              ))}
+            </ol>
+          </div>
+
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <form
               onSubmit={handleSaveCms}
@@ -460,91 +531,128 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
               <div className="flex items-center gap-2">
                 <Globe className="w-5 h-5 text-sky-700 dark:text-sky-400" />
                 <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  Connecter un site WordPress ou CMS
-              </h2>
-            </div>
-            <select
-              value={cmsProvider}
-              onChange={(e) => setCmsProvider(e.target.value as CmsProvider)}
-              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-            >
-              <option value="wordpress">WordPress (REST API v2)</option>
-              <option value="shopify">Shopify Admin API</option>
-              <option value="webflow">Webflow CMS</option>
-              <option value="ghost">Ghost Admin</option>
-              <option value="custom_rest">API REST personnalisée</option>
-            </select>
-            <input
-              type="text"
-              value={cmsLabel}
-              onChange={(e) => setCmsLabel(e.target.value)}
-              placeholder="Nom du site (ex. : Blog Agence)"
-              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-            />
-            <input
-              type="url"
-              value={cmsUrl}
-              onChange={(e) => setCmsUrl(e.target.value)}
-              placeholder="https://monsite.com"
-              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-            />
-            <input
-              type="text"
-              value={cmsUser}
-              onChange={(e) => setCmsUser(e.target.value)}
-              placeholder="Identifiant WordPress (optionnel)"
-              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-            />
-            <input
-              type="password"
-              value={cmsSecret}
-              onChange={(e) => setCmsSecret(e.target.value)}
-              placeholder="Mot de passe d’application / Jeton Bearer"
-              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-            />
-            <button
-              type="submit"
-              disabled={busy || !cmsLabel.trim() || !cmsUrl.trim()}
-              className="w-full px-4 py-2 text-sm font-medium rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white"
-            >
-              Enregistrer le connecteur HTTPS
-            </button>
-          </form>
-
-          <div className="lg:col-span-7 space-y-6">
-            <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Sites configurés ({data.cmsConnections.length})
-              </h3>
-              {data.cmsConnections.length === 0 ? (
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Aucun site connecté. Seules les adresses HTTPS publiques vérifiées sont acceptées.
-                </p>
-              ) : (
-                <div className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {data.cmsConnections.map((c) => (
-                    <div key={c.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                      <div>
-                        <div className="font-semibold text-slate-900 dark:text-slate-100">
-                          {c.label} · {c.provider}
-                        </div>
-                        <div className="text-slate-500 dark:text-slate-400 font-mono-tabular">
-                          {c.siteUrl} · Statut : {c.status}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleTestCms(c.id)}
-                        disabled={busy}
-                        className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium"
-                      >
-                        Tester connexion réelle
-                      </button>
-                    </div>
+                  Configurer une extension ou un site
+                </h2>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Plateforme préconfigurée
+                </label>
+                <select
+                  value={cmsProvider}
+                  onChange={(e) => setCmsProvider(e.target.value as CmsProvider)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                >
+                  {filteredCatalog.map((item) => (
+                    <option key={item.provider} value={item.provider}>
+                      {item.label}
+                    </option>
                   ))}
-                </div>
-              )}
-            </div>
+                </select>
+              </div>
+              <input
+                type="text"
+                value={cmsLabel}
+                onChange={(e) => setCmsLabel(e.target.value)}
+                placeholder={`Nom interne (ex. : ${activeSpec.label.split(' ')[0]} Principal)`}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+              <input
+                type="url"
+                value={cmsUrl}
+                onChange={(e) => setCmsUrl(e.target.value)}
+                placeholder={activeSpec.defaultUrlPlaceholder}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+              <input
+                type="text"
+                value={cmsUser}
+                onChange={(e) => setCmsUser(e.target.value)}
+                placeholder={activeSpec.usernameLabel}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+              <input
+                type="password"
+                value={cmsSecret}
+                onChange={(e) => setCmsSecret(e.target.value)}
+                placeholder={activeSpec.secretLabel}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+              <button
+                type="submit"
+                disabled={busy || !cmsLabel.trim() || !cmsUrl.trim()}
+                className="w-full px-4 py-2 text-sm font-medium rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white"
+              >
+                Enregistrer le connecteur HTTPS
+              </button>
+            </form>
+
+            <div className="lg:col-span-7 space-y-6">
+              <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Plateformes, sites & extensions connectées ({data.cmsConnections.length})
+                </h3>
+                {data.cmsConnections.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Aucune plateforme connectée pour le moment. Connectez ici Facebook, WhatsApp, WordPress, votre dépôt GitHub ou votre application complète, puis assignez les accès dans chaque poste.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                    {data.cmsConnections.map((c) => {
+                      const spec = getConnectorSpec(c.provider);
+                      const grantedAgents = agents.filter((ag) => {
+                        if (ag.status !== 'active') return false;
+                        const prof = extractAgentRoleProfile(ag);
+                        return (prof.platformAccessGrants || []).some(
+                          (g) => g.enabled && g.provider === c.provider,
+                        );
+                      });
+                      return (
+                        <div
+                          key={c.id}
+                          className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                        >
+                          <div className="min-w-0 space-y-1">
+                            <div className="font-semibold text-slate-900 dark:text-slate-100">
+                              {c.label}{' '}
+                              <span className="font-normal text-slate-500 dark:text-slate-400">
+                                · {spec.label}
+                              </span>
+                            </div>
+                            <div className="text-slate-500 dark:text-slate-400 font-mono-tabular truncate">
+                              {c.siteUrl} · Statut : {c.status}
+                            </div>
+                            <div className="text-[11px] text-sky-800 dark:text-sky-300">
+                              {grantedAgents.length > 0
+                                ? `Agents autorisés : ${grantedAgents.map((a) => a.name).join(', ')}`
+                                : 'Aucun agent encore autorisé — activez l’accès dans « Entreprises, Postes & Agents ».'}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleTestCms(c.id)}
+                              disabled={busy}
+                              className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium whitespace-nowrap"
+                            >
+                              Tester connexion
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteCms(c.id, c.label)}
+                              disabled={busy}
+                              title="Supprimer ce connecteur"
+                              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
 
             {data.cmsConnections.some((c) => c.provider === 'wordpress') && (
               <form

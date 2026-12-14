@@ -235,15 +235,33 @@ export class Phase23Repository {
             createdAt: r.created_at,
           }));
 
+    const { data: agentRows } = await admin
+      .from('agents')
+      .select('id, agent_os_memory')
+      .eq('organization_id', organizationId);
+    const agentMemoryMap = new Map<string, any>(
+      (agentRows || []).map((a) => [a.id as string, a.agent_os_memory || {}]),
+    );
+    const allAssignments = [
+      ...dbAssignments,
+      ...memAssignments.filter((m) => !dbAssignments.some((d) => d.id === m.id)),
+    ];
+    const mergedPositions: JobPosition[] = [
+      ...(dbPositions as JobPosition[]),
+      ...memPositions.filter((m) => !dbPositions.some((d) => d.id === m.id)),
+    ].map((pos) => {
+      const memPos = memPositions.find((m) => m.id === pos.id);
+      const assigned = allAssignments.find((a) => a.positionId === pos.id && a.status === 'active');
+      const agentProfile = assigned ? agentMemoryMap.get(assigned.agentId)?.roleProfile : undefined;
+      return {
+        ...pos,
+        roleProfile: pos.roleProfile || memPos?.roleProfile || agentProfile,
+      };
+    });
+
     return {
-      positions: [
-        ...dbPositions,
-        ...memPositions.filter((m) => !dbPositions.some((d) => d.id === m.id)),
-      ],
-      assignments: [
-        ...dbAssignments,
-        ...memAssignments.filter((m) => !dbAssignments.some((d) => d.id === m.id)),
-      ],
+      positions: mergedPositions,
+      assignments: allAssignments,
       movements: [
         ...memMovements.filter((m) => !dbMovements.some((d) => d.id === m.id)),
         ...dbMovements,
@@ -320,6 +338,7 @@ export class Phase23Repository {
         | 'responsibilities'
         | 'performanceObjectives'
         | 'kpiTargets'
+        | 'roleProfile'
         | 'status'
       >
     >,
@@ -334,6 +353,13 @@ export class Phase23Repository {
     };
     const admin = getSupabaseAdmin();
     if (!admin) return updateMem();
+
+    const memIdx = preview23.positions.findIndex(
+      (p) => p.id === positionId && p.organizationId === organizationId,
+    );
+    if (memIdx !== -1 && patch.roleProfile !== undefined) {
+      preview23.positions[memIdx] = { ...preview23.positions[memIdx], roleProfile: patch.roleProfile };
+    }
 
     const updateFields: Record<string, unknown> = {};
     if (patch.title !== undefined) updateFields.title = patch.title;
@@ -369,6 +395,7 @@ export class Phase23Repository {
       responsibilities: data.responsibilities || [],
       performanceObjectives: patch.performanceObjectives,
       kpiTargets: patch.kpiTargets,
+      roleProfile: patch.roleProfile,
       status: data.status,
       createdAt: data.created_at,
     };

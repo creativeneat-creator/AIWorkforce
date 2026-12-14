@@ -1,7 +1,22 @@
 import React, { useEffect, useState } from 'react';
-import { UserCircle2 } from 'lucide-react';
-import type { AgentRecord, AvatarProfile, UiMode } from '../shared/types';
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Globe2,
+  Palette,
+  Search,
+  Sparkles,
+  UserCircle2,
+} from 'lucide-react';
+import type { AgentRecord, AvatarProfile, AvatarRenderMode, UiMode } from '../shared/types';
 import { apiFetch } from '../lib/supabaseClient';
+import {
+  WORLD_AVATARS_CATALOG,
+  getWorldAvatarDataUrl,
+  searchWorldAvatars,
+  type WorldAvatarItem,
+} from '../shared/worldAvatarsCatalog';
 import imgExecClassic from '../assets/images/avatar_exec_classic_1797192275768.jpg';
 import imgCreativeStudio from '../assets/images/avatar_creative_studio_1797192275289.jpg';
 import imgGlobalHeritage from '../assets/images/avatar_global_heritage_1797192277674.jpg';
@@ -72,12 +87,54 @@ export const AvatarStudioView: React.FC<AvatarStudioProps> = ({
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
 
+  // 500+ World Avatars Catalog State (3D Réaliste + Cartoon)
+  const [worldSearch, setWorldSearch] = useState('');
+  const [selectedContinent, setSelectedContinent] = useState<string>('ALL');
+  const [avatarRenderMode, setAvatarRenderMode] = useState<AvatarRenderMode>('realistic_3d');
+  const [custom3dOverrides, setCustom3dOverrides] = useState<Record<string, string>>({});
+  const [worldPage, setWorldPage] = useState(1);
+  const WORLD_PAGE_SIZE = 12;
+
+  const filteredWorldAvatars = searchWorldAvatars({
+    query: worldSearch,
+    continent: selectedContinent,
+  });
+
+  const totalWorldPages = Math.ceil(filteredWorldAvatars.length / WORLD_PAGE_SIZE) || 1;
+  const currentWorldAvatars = filteredWorldAvatars.slice(
+    (worldPage - 1) * WORLD_PAGE_SIZE,
+    worldPage * WORLD_PAGE_SIZE,
+  );
+
+  function applyWorldAvatar(item: WorldAvatarItem) {
+    const rawName = item.name.replace(/\s*\([A-Z]{2}\)$/, '');
+    setDisplayName(rawName);
+    setVisualStyle(avatarRenderMode === 'realistic_3d' ? '3D' : item.visualStyle);
+    setPalettePrimary(item.palettePrimary);
+    setPaletteAccent(item.paletteAccent);
+    setCulturalAttire(item.culturalAttire);
+    setVoicePersona(item.voicePersona);
+    setLanguagesInput(item.spokenLanguages.join(', '));
+    setProfessionalIdentity(item.role);
+    const url = getWorldAvatarDataUrl(item, avatarRenderMode, custom3dOverrides);
+    setImageUrl(url);
+    setSavedMsg(
+      `Avatar ${avatarRenderMode === 'realistic_3d' ? '3D réaliste' : 'cartoon'} sélectionné : ${rawName} (${item.countryName} · ${item.role}).`,
+    );
+  }
+
   async function loadAvatars() {
     try {
-      const res = await apiFetch<{ avatars: AvatarProfile[] }>(
-        `/api/phase2/state?organizationId=${encodeURIComponent(organizationId)}`,
-      );
+      const [res, lib3d] = await Promise.all([
+        apiFetch<{ avatars: AvatarProfile[] }>(
+          `/api/phase2/state?organizationId=${encodeURIComponent(organizationId)}`,
+        ),
+        apiFetch<{ overrides?: Record<string, string> }>('/api/phase2/avatars-3d-library').catch(
+          () => ({ overrides: {} }),
+        ),
+      ]);
       setAvatars(res.avatars || []);
+      if (lib3d?.overrides) setCustom3dOverrides(lib3d.overrides);
     } catch {
       // handled cleanly
     }
@@ -171,6 +228,191 @@ export const AvatarStudioView: React.FC<AvatarStudioProps> = ({
             </div>
           </button>
         ))}
+      </div>
+
+      {/* 500+ World Avatars Catalog (3D Réaliste & Cartoon) */}
+      <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4 shadow-sm">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4">
+          <div>
+            <div className="flex items-center gap-2">
+              <Globe2 className="w-5 h-5 text-sky-700 dark:text-sky-400" />
+              <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
+                Bibliothèque Mondiale : {WORLD_AVATARS_CATALOG.length} Portraits 3D Réalistes + {WORLD_AVATARS_CATALOG.length} Cartoons
+              </h2>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Basculez librement entre les visages humains 3D réalistes et les avatars cartoon illustrés · Inclus sans dépenser vos crédits
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="inline-flex rounded-xl p-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+              <button
+                type="button"
+                onClick={() => setAvatarRenderMode('realistic_3d')}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                  avatarRenderMode === 'realistic_3d'
+                    ? 'bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-300 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                3D Réaliste ({WORLD_AVATARS_CATALOG.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setAvatarRenderMode('cartoon')}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                  avatarRenderMode === 'cartoon'
+                    ? 'bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-300 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                }`}
+              >
+                <Palette className="w-3.5 h-3.5" />
+                Cartoon ({WORLD_AVATARS_CATALOG.length})
+              </button>
+            </div>
+
+            <div className="relative w-full sm:w-64">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+              <input
+                type="text"
+                value={worldSearch}
+                onChange={(e) => {
+                  setWorldSearch(e.target.value);
+                  setWorldPage(1);
+                }}
+                placeholder="Chercher (Bénin, France, BTP...)"
+                className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Continents filter tabs */}
+        <div className="flex gap-1.5 overflow-x-auto pb-1 text-xs">
+          {[
+            { id: 'ALL', label: 'Tous les continents' },
+            { id: 'Afrique', label: 'Afrique' },
+            { id: 'Europe', label: 'Europe' },
+            { id: 'Amériques', label: 'Amériques' },
+            { id: 'Asie', label: 'Asie' },
+            { id: 'Océanie', label: 'Océanie' },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => {
+                setSelectedContinent(tab.id);
+                setWorldPage(1);
+              }}
+              className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors font-medium ${
+                selectedContinent === tab.id
+                  ? 'bg-sky-700 text-white'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+          <span className="text-xs text-slate-400 dark:text-slate-500 self-center ml-auto font-mono-tabular shrink-0">
+            {filteredWorldAvatars.length} avatars ({avatarRenderMode === 'realistic_3d' ? '3D Réaliste' : 'Cartoon'})
+          </span>
+        </div>
+
+        {/* Avatars Grid */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
+          {currentWorldAvatars.map((item) => {
+            const dataUrl = getWorldAvatarDataUrl(item, avatarRenderMode, custom3dOverrides);
+            const isSelected = imageUrl === dataUrl;
+            return (
+              <div
+                key={item.id}
+                onClick={() => applyWorldAvatar(item)}
+                className={`group p-3 rounded-xl border text-center transition-all cursor-pointer flex flex-col justify-between items-center ${
+                  isSelected
+                    ? 'border-sky-600 ring-2 ring-sky-500/30 bg-sky-50/50 dark:bg-sky-950/30'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/40 hover:border-sky-400 dark:hover:border-sky-700'
+                }`}
+              >
+                <div className="relative mb-2">
+                  <img
+                    src={dataUrl}
+                    alt={item.name}
+                    className="w-16 h-16 rounded-full object-cover shadow-sm mx-auto group-hover:scale-105 transition-transform"
+                  />
+                </div>
+
+                <div className="w-full space-y-1">
+                  <div className="font-semibold text-xs text-slate-900 dark:text-slate-100 truncate">
+                    {item.name.replace(/\s*\([A-Z]{2}\)$/, '')}
+                  </div>
+                  <div className="text-[10px] text-sky-700 dark:text-sky-400 font-medium truncate">
+                    {item.countryName} · {item.continent}
+                  </div>
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400 line-clamp-2 leading-tight">
+                    {item.role}
+                  </div>
+                  <div className="text-[9px] text-slate-400 dark:text-slate-500 truncate pt-0.5">
+                    {item.culturalAttire}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    applyWorldAvatar(item);
+                  }}
+                  className={`mt-2.5 w-full py-1 text-[11px] font-medium rounded-lg transition-colors flex items-center justify-center gap-1 ${
+                    isSelected
+                      ? 'bg-sky-700 text-white font-semibold'
+                      : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-sky-50 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  {isSelected ? (
+                    <>
+                      <Check className="w-3 h-3" /> Sélectionné
+                    </>
+                  ) : (
+                    'Choisir'
+                  )}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Pagination bar */}
+        <div className="flex items-center justify-between border-t border-slate-100 dark:border-slate-800 pt-3 text-xs text-slate-500 dark:text-slate-400">
+          <div>
+            Affichage de {(worldPage - 1) * WORLD_PAGE_SIZE + 1} à{' '}
+            {Math.min(worldPage * WORLD_PAGE_SIZE, filteredWorldAvatars.length)} sur{' '}
+            {filteredWorldAvatars.length} avatars
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={worldPage <= 1}
+              onClick={() => setWorldPage((p) => Math.max(1, p - 1))}
+              className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" /> Précédent
+            </button>
+            <span className="font-mono-tabular font-medium text-slate-700 dark:text-slate-300">
+              Page {worldPage} / {totalWorldPages}
+            </span>
+            <button
+              type="button"
+              disabled={worldPage >= totalWorldPages}
+              onClick={() => setWorldPage((p) => Math.min(totalWorldPages, p + 1))}
+              className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1"
+            >
+              Suivant <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

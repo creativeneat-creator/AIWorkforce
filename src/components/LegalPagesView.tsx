@@ -1,15 +1,16 @@
 import React from 'react';
-import { ArrowLeft, FileText, Lock, Scale, ShieldCheck } from 'lucide-react';
-import type { SupportedLanguage } from '../shared/types';
+import { ArrowLeft, Building2, FileText, Lock, Scale, ShieldCheck } from 'lucide-react';
+import type { SitePublicSettings, SupportedLanguage } from '../shared/types';
 import { getUiTexts } from '../lib/i18n';
 
-export type LegalDocTab = 'legal' | 'privacy' | 'terms';
+export type LegalDocTab = 'about' | 'legal' | 'privacy' | 'terms';
 
 interface LegalPagesViewProps {
   activeTab: LegalDocTab;
   language: SupportedLanguage;
   onSelectTab: (tab: LegalDocTab) => void;
   onBack: () => void;
+  siteSettings?: SitePublicSettings | null;
 }
 
 export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
@@ -17,8 +18,17 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
   language,
   onSelectTab,
   onBack,
+  siteSettings,
 }) => {
   const texts = getUiTexts(language, 'simple');
+  const brand = siteSettings?.siteName || 'Universal AI Workforce';
+  const legalEmail = siteSettings?.legalEmail || 'legal@universalworkforce.app';
+  const supportEmail = siteSettings?.supportEmail || 'support@universalworkforce.app';
+  const dpoEmail = siteSettings?.dpoEmail || 'dpo@universalworkforce.app';
+  const heroPhoto =
+    activeTab === 'about' && siteSettings?.aboutHeroUrl
+      ? siteSettings.aboutHeroUrl
+      : '/src/assets/images/security_vault_trust_1797193931703.jpg';
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
@@ -33,8 +43,9 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
             Retour à la plateforme
           </button>
 
-          <nav className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+          <nav className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-x-auto">
             {[
+              { id: 'about' as const, label: 'À propos' },
               { id: 'legal' as const, label: texts.legalNotice },
               { id: 'privacy' as const, label: texts.privacyPolicy },
               { id: 'terms' as const, label: texts.termsOfUse },
@@ -60,19 +71,24 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 lg:p-8">
           <div className="lg:col-span-7 space-y-3">
             <div className="text-xs font-medium text-sky-700 dark:text-sky-400">
-              Conformité, gouvernance et transparence contractuelle
+              {activeTab === 'about'
+                ? `Identité & Mission · ${brand} · Groupe Genuis Box`
+                : `Conformité, gouvernance et transparence contractuelle · Groupe Genuis Box`}
             </div>
             <h1 className="font-display text-2xl lg:text-3xl font-bold tracking-tight">
-              {activeTab === 'legal'
-                ? texts.legalNotice
-                : activeTab === 'privacy'
-                  ? texts.privacyPolicy
-                  : texts.termsOfUse}
+              {activeTab === 'about'
+                ? siteSettings?.legalTexts.aboutHeadline || `À propos de ${brand}`
+                : activeTab === 'legal'
+                  ? texts.legalNotice
+                  : activeTab === 'privacy'
+                    ? texts.privacyPolicy
+                    : texts.termsOfUse}
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              Universal AI Workforce applique des engagements stricts de confidentialité, de cloisonnement
-              d’entreprise et de supervision humaine afin de protéger aussi bien les organisations internationales
-              que les particuliers et familles.
+              {activeTab === 'about'
+                ? siteSettings?.siteDescription ||
+                  `${brand} applique des engagements stricts de confidentialité, de cloisonnement d’entreprise et de supervision humaine.`
+                : `${brand} applique des engagements stricts de confidentialité, de cloisonnement d’entreprise et de supervision humaine afin de protéger aussi bien les organisations internationales que les particuliers et familles.`}
             </p>
             <div className="pt-2 flex flex-wrap gap-4 text-xs text-slate-500 dark:text-slate-400">
               <span>Chiffrement de bout en bout</span>
@@ -84,13 +100,62 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
           </div>
           <div className="lg:col-span-5 h-48 lg:h-56 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-950">
             <img
-              src="/src/assets/images/security_vault_trust_1797193931703.jpg"
-              alt="Coffre de protection et de gouvernance des données"
+              src={heroPhoto}
+              alt={`${brand} · Gouvernance et présentation`}
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover"
             />
           </div>
         </div>
+
+        {activeTab === 'about' && (
+          <article className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 lg:p-10 space-y-8 text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+            <section className="space-y-2">
+              <div className="flex items-center gap-2 text-slate-900 dark:text-slate-100 font-semibold text-base">
+                <Building2 className="w-4 h-4 text-sky-700 dark:text-sky-400" />
+                <h2>Notre mission</h2>
+              </div>
+              <p>
+                {siteSettings?.legalTexts.aboutMission ||
+                  'Rendre accessibles les meilleurs assistants spécialisés dans tous les métiers du monde avec une gouvernance humaine transparente.'}
+              </p>
+            </section>
+
+            <section className="space-y-2 border-t border-slate-200 dark:border-slate-800 pt-6">
+              <h2 className="font-semibold text-base text-slate-900 dark:text-slate-100">
+                Vision internationale & souveraineté
+              </h2>
+              <p>
+                {siteSettings?.legalTexts.aboutVision ||
+                  'Déployer des équipes autonomes adaptées à la langue, à la devise et aux réalités réglementaires de chaque pays.'}
+              </p>
+            </section>
+
+            {siteSettings && (
+              <section className="space-y-3 border-t border-slate-200 dark:border-slate-800 pt-6">
+                <h2 className="font-semibold text-base text-slate-900 dark:text-slate-100">
+                  Coordonnées officielles & engagement de service
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
+                    <div className="font-semibold text-slate-900 dark:text-slate-100">Support & Contact direct</div>
+                    <div>Adresse : {siteSettings.physicalAddress}</div>
+                    <div>Téléphones : {siteSettings.contactPhone1} · {siteSettings.contactPhone2}</div>
+                    <div>WhatsApp : {siteSettings.whatsappNumber}</div>
+                    <div>Email : {supportEmail} · {siteSettings.supportHours}</div>
+                  </div>
+                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
+                    <div className="font-semibold text-slate-900 dark:text-slate-100">Règlement & Trésorerie</div>
+                    <div>{siteSettings.supportSla} · {siteSettings.hotlineAvailability}</div>
+                    <div>Virements : {siteSettings.bankBeneficiary} ({siteSettings.bankName})</div>
+                    <div className="font-mono">IBAN : {siteSettings.bankIban}</div>
+                    <div className="font-mono">BIC : {siteSettings.bankBic}</div>
+                  </div>
+                </div>
+              </section>
+            )}
+          </article>
+        )}
 
         {activeTab === 'legal' && (
           <article className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 lg:p-10 space-y-8 text-sm leading-relaxed text-slate-700 dark:text-slate-300">
@@ -100,13 +165,15 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
                 <h2>1. Éditeur de la plateforme</h2>
               </div>
               <p>
-                La plateforme <strong>Universal AI Workforce</strong> est un service numérique dédié à l’orchestration
-                d’équipes intelligentes multi-métiers pour les entreprises, institutions, indépendants et particuliers.
+                {siteSettings?.legalTexts.legalNoticeIntro ||
+                  `La plateforme ${brand} appartient au groupe Genuis Box et est dédiée à l’orchestration d’équipes intelligentes multi-métiers.`}
               </p>
               <p>
-                Directrice de la publication et coordination opérationnelle : Direction Universal AI Workforce.
-                Contact officiel : <span className="font-medium text-slate-900 dark:text-slate-100">legal@universalworkforce.app</span> · Support utilisateurs :{' '}
-                <span className="font-medium text-slate-900 dark:text-slate-100">support@universalworkforce.app</span>.
+                {siteSettings?.legalTexts.legalPublisherDetails || `Éditeur et développement : ${siteSettings?.companyLegalName || brand} (Groupe Genuis Box).`}{' '}
+                Ce site appartient au <strong>groupe Genuis Box</strong> et est développé par <strong>{siteSettings?.developerCreditName || 'Genuis Box'}</strong>.{' '}
+                Contact officiel : <span className="font-medium text-slate-900 dark:text-slate-100">{legalEmail}</span> · Support utilisateurs :{' '}
+                <span className="font-medium text-slate-900 dark:text-slate-100">{supportEmail}</span> · DPO :{' '}
+                <span className="font-medium text-slate-900 dark:text-slate-100">{dpoEmail}</span>.
               </p>
             </section>
 
@@ -115,9 +182,8 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
                 2. Hébergement et sécurité d’infrastructure
               </h2>
               <p>
-                L’ensemble des espaces de travail, documents et archives multimédias est hébergé sur des infrastructures
-                hautement sécurisées dotées de redondance géographique, de cloisonnement logique strict entre chaque
-                organisation et d’un chiffrement permanent au repos et en transit.
+                {siteSettings?.legalTexts.legalHostingDetails ||
+                  'L’ensemble des espaces de travail, documents et archives multimédias est hébergé sur des infrastructures hautement sécurisées.'}
               </p>
             </section>
 
@@ -127,8 +193,7 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
               </h2>
               <p>
                 Tous les documents, créations graphiques, supports pédagogiques, codes et rapports générés ou déposés
-                dans votre espace demeurent votre propriété exclusive. L’architecture logicielle, les marques, les
-                visuels éditoriaux et les référentiels système restent la propriété de l’éditeur.
+                dans votre espace demeurent votre propriété exclusive.
               </p>
             </section>
 
@@ -138,8 +203,7 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
               </h2>
               <p>
                 Les assistants dédiés aux domaines réglementés (santé, juridique, finance, enseignement) agissent
-                exclusivement comme outils d’aide à la préparation, à la structuration et à l’analyse. Ils ne se
-                substituent jamais à l’avis, au diagnostic ou à la signature d’un professionnel humain qualifié.
+                exclusivement comme outils d’aide à la préparation et ne se substituent jamais à la validation d’un professionnel humain qualifié.
               </p>
             </section>
           </article>
@@ -153,9 +217,8 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
                 <h2>1. Engagement absolu de confidentialité</h2>
               </div>
               <p>
-                Vos données professionnelles, scolaires et personnelles vous appartiennent intégralement. Nous ne
-                vendons, ne louons et n’exploitons jamais vos fichiers, conversations, copies d’élèves ou documents
-                internes à des fins publicitaires ou de revente commerciale.
+                {siteSettings?.legalTexts.privacySummary ||
+                  'Vos données professionnelles, scolaires et personnelles vous appartiennent intégralement.'}
               </p>
             </section>
 
@@ -176,32 +239,17 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
                   <strong>Coffre documentaire</strong> : fichiers PDF, documents bureautiques et médias téléversés,
                   accessibles uniquement via des liens temporaires signés et vérifiés.
                 </li>
-                <li>
-                  <strong>Langue et devise locales</strong> : détectées localement directement depuis les réglages de
-                  votre navigateur sans pistage publicitaire ni appel à des services tiers de géolocalisation.
-                </li>
               </ul>
             </section>
 
             <section className="space-y-2 border-t border-slate-200 dark:border-slate-800 pt-6">
               <h2 className="font-semibold text-base text-slate-900 dark:text-slate-100">
-                3. Protection renforcée des mineurs et des données sensibles
+                3. Vos droits (Accès, Export, Rectification, Suppression)
               </h2>
               <p>
-                Dans le cadre de l’accompagnement scolaire, les profils d’élèves mineurs bénéficient d’un mode de
-                supervision parentale et de garde-fous pédagogiques interdisant toute collecte superflue ou tout partage
-                non autorisé avec des tiers.
-              </p>
-            </section>
-
-            <section className="space-y-2 border-t border-slate-200 dark:border-slate-800 pt-6">
-              <h2 className="font-semibold text-base text-slate-900 dark:text-slate-100">
-                4. Vos droits (Accès, Export, Rectification, Suppression)
-              </h2>
-              <p>
-                Conformément aux réglementations internationales sur la protection des données (RGPD et cadres
-                équivalents), vous pouvez consulter, exporter vos documents ou demander la suppression complète de votre
-                compte et de vos archives à tout moment depuis votre espace ou via notre équipe confidentialité.
+                {siteSettings?.legalTexts.privacyDataRetention ||
+                  'Vous pouvez consulter, exporter vos documents ou demander la suppression complète de votre compte à tout moment.'}{' '}
+                Contact DPO : <span className="font-medium">{dpoEmail}</span>.
               </p>
             </section>
           </article>
@@ -215,8 +263,8 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
                 <h2>1. Objet et champ d’application</h2>
               </div>
               <p>
-                Les présentes Conditions Générales d’Utilisation régissent l’accès aux services de la plateforme
-                Universal AI Workforce par tout utilisateur particulier, établissement éducatif ou entreprise.
+                {siteSettings?.legalTexts.termsSummary ||
+                  `Les présentes Conditions Générales d’Utilisation régissent l’accès aux services de la plateforme ${brand}.`}
               </p>
             </section>
 
@@ -225,37 +273,36 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
                 2. Gouvernance humaine et limites d’autonomie
               </h2>
               <p>
-                L’utilisateur conserve la responsabilité et l’autorité finale sur ses agents et leurs actions. Les
-                opérations externes, publications, modifications critiques ou transactions financières sont soumises à un
-                mécanisme d’approbation explicite que l’utilisateur s’engage à vérifier avant validation.
-              </p>
-            </section>
-
-            <section className="space-y-2 border-t border-slate-200 dark:border-slate-800 pt-6">
-              <h2 className="font-semibold text-base text-slate-900 dark:text-slate-100">
-                3. Usages autorisés et sécurité
-              </h2>
-              <p>
-                Il est interdit d’utiliser la plateforme pour mener des activités illicites, contourner les mécanismes de
-                contrôle d’accès, diffuser des contenus malveillants ou porter atteinte aux droits d’autrui. Tout
-                manquement grave entraîne la suspension immédiate de l’espace concerné.
+                {siteSettings?.legalTexts.termsGovernance ||
+                  'L’utilisateur conserve la responsabilité et l’autorité finale sur ses agents et leurs actions.'}
               </p>
             </section>
 
             <section className="space-y-2 border-t border-slate-200 dark:border-slate-800 pt-6">
               <div className="flex items-center gap-2 text-slate-900 dark:text-slate-100 font-semibold text-base">
                 <ShieldCheck className="w-4 h-4 text-sky-700 dark:text-sky-400" />
-                <h2>4. Abonnements, crédits et résiliation</h2>
+                <h2>3. Abonnements, crédits et résiliation</h2>
               </div>
               <p>
-                Les forfaits mensuels et packs de crédits sont affichés dans la devise choisie par l’utilisateur. Les
-                crédits acquis hors dotation mensuelle restent disponibles sans expiration arbitraire tant que le compte
-                est actif. L’utilisateur peut modifier ou résilier son forfait à tout moment sans pénalité.
+                Les forfaits mensuels et packs de crédits sont affichés dans la devise choisie par l’utilisateur. L’utilisateur peut modifier ou résilier son forfait à tout moment sans pénalité.
               </p>
             </section>
           </article>
         )}
       </main>
+
+      <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+        <div className="max-w-[1040px] mx-auto px-6 py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+          <span>
+            {(() => {
+              const copy = siteSettings?.renderedCopyright || `© ${new Date().getFullYear()} ${brand}`;
+              return /genuis box/i.test(copy)
+                ? copy
+                : `${copy} · Propriété du groupe Genuis Box · Développé par ${siteSettings?.developerCreditName || 'Genuis Box'}`;
+            })()}
+          </span>
+        </div>
+      </footer>
     </div>
   );
 };

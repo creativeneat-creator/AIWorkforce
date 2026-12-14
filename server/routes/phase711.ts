@@ -11,7 +11,12 @@ import {
   type SupportedLanguage,
   type SupportTicket,
 } from '../../src/shared/types.ts';
-import { getSupabaseAdmin, verifySupabaseAuth, type AuthenticatedRequest } from '../services/supabase.ts';
+import {
+  getSupabaseAdmin,
+  isMissingSchemaTableError,
+  verifySupabaseAuth,
+  type AuthenticatedRequest,
+} from '../services/supabase.ts';
 import { repository } from '../services/repository.ts';
 import { phase46Repo } from '../services/repositoryPhase46.ts';
 import { computeRealPerformance, phase711Repo } from '../services/repositoryPhase711.ts';
@@ -387,13 +392,19 @@ router.post(
         order.id,
         `Réception vérifiée par administrateur (${userId})`,
       );
-      await repository.meterCredits(
-        order.organizationId,
-        'purchase',
-        order.creditsToGrant,
-        `Achat vérifié (${order.rail}) · ${order.referenceCode}`,
-        `order:${order.referenceCode}`,
-      );
+      if (order.creditsToGrant > 0) {
+        await repository.meterCredits(
+          order.organizationId,
+          'purchase',
+          order.creditsToGrant,
+          `Achat vérifié (${order.rail}) · ${order.referenceCode}`,
+          `order:${order.referenceCode}`,
+        );
+      }
+      if (order.planOrPack.startsWith('extra_slots:')) {
+        const slots = Math.max(1, Number(order.planOrPack.split(':')[1] || 1));
+        await repository.incrementExtraAgentSlots(userId, order.organizationId, slots);
+      }
       await repository.recordAudit(order.organizationId, {
         actorType: 'human',
         actorId: userId,
@@ -434,13 +445,19 @@ router.post('/phase711/payments/feexpay-webhook', async (req, res) => {
 
     if (status === 'SUCCESSFUL' && order.status !== 'confirmed') {
       await phase711Repo.markPaymentConfirmed(order.id, 'Confirmé par webhook FeexPay vérifié');
-      await repository.meterCredits(
-        order.organizationId,
-        'purchase',
-        order.creditsToGrant,
-        `FeexPay · ${order.referenceCode}`,
-        `order:${order.referenceCode}`,
-      );
+      if (order.creditsToGrant > 0) {
+        await repository.meterCredits(
+          order.organizationId,
+          'purchase',
+          order.creditsToGrant,
+          `FeexPay · ${order.referenceCode}`,
+          `order:${order.referenceCode}`,
+        );
+      }
+      if (order.planOrPack.startsWith('extra_slots:')) {
+        const slots = Math.max(1, Number(order.planOrPack.split(':')[1] || 1));
+        await repository.incrementExtraAgentSlots('feexpay-webhook', order.organizationId, slots);
+      }
     }
 
     res.json({ received: true });
@@ -672,12 +689,16 @@ router.get('/phase711/expansion', verifySupabaseAuth, async (req: AuthenticatedR
       res.json({ proposals: previewExpansion.filter((p) => p.organizationId === orgId) });
       return;
     }
-    const { data } = await admin
+    const { data, error } = await admin
       .from('agent_expansion_proposals')
       .select('*')
       .eq('organization_id', orgId)
       .order('created_at', { ascending: false })
       .limit(20);
+    if (error && isMissingSchemaTableError(error)) {
+      res.json({ proposals: previewExpansion.filter((p) => p.organizationId === orgId) });
+      return;
+    }
     res.json({
       proposals: (data || []).map((r) => ({
         id: r.id,
@@ -764,7 +785,7 @@ router.post('/phase711/expansion/propose', verifySupabaseAuth, async (req: Authe
         createdAt: new Date().toISOString(),
       };
       if (admin) {
-        await admin.from('agent_expansion_proposals').insert({
+        const { error } = await admin.from('agent_expansion_proposals').insert({
           id: record.id,
           organization_id: record.organizationId,
           proposal_type: record.proposalType,
@@ -773,6 +794,9 @@ router.post('/phase711/expansion/propose', verifySupabaseAuth, async (req: Authe
           proposed_payload: record.proposedPayload,
           status: record.status,
         });
+        if (error && isMissingSchemaTableError(error)) {
+          previewExpansion.unshift(record);
+        }
       } else {
         previewExpansion.unshift(record);
       }
@@ -801,14 +825,17 @@ router.post('/phase711/expansion/:id/resolve', verifySupabaseAuth, async (req: A
       proposal = previewExpansion.find((p) => p.id === req.params.id && p.organizationId === organizationId);
       if (proposal) proposal.status = decision;
     } else {
-      const { data } = await admin
+      const { data, error } = await admin
         .from('agent_expansion_proposals')
         .update({ status: decision })
         .eq('id', req.params.id)
         .eq('organization_id', String(organizationId))
         .select('*')
         .single();
-      if (data) {
+      if (error && isMissingSchemaTableError(error)) {
+        proposal = previewExpansion.find((p) => p.id === req.params.id && p.organizationId === organizationId);
+        if (proposal) proposal.status = decision;
+      } else if (data) {
         proposal = {
           id: data.id,
           organizationId: data.organization_id,
@@ -871,12 +898,16 @@ router.get('/phase711/support', verifySupabaseAuth, async (req: AuthenticatedReq
       res.json({ tickets: previewTickets.filter((t) => t.organizationId === orgId) });
       return;
     }
-    const { data } = await admin
+    const { data, error } = await admin
       .from('support_tickets')
       .select('*')
       .eq('organization_id', orgId)
       .order('created_at', { ascending: false })
       .limit(40);
+    if (error && isMissingSchemaTableError(error)) {
+      res.json({ tickets: previewTickets.filter((t) => t.organizationId === orgId) });
+      return;
+    }
     res.json({
       tickets: (data || []).map((r) => ({
         id: r.id,
@@ -922,7 +953,7 @@ router.post('/phase711/support', verifySupabaseAuth, async (req: AuthenticatedRe
     };
     const admin = getSupabaseAdmin();
     if (admin) {
-      await admin.from('support_tickets').insert({
+      const { error } = await admin.from('support_tickets').insert({
         id: ticket.id,
         organization_id: ticket.organizationId,
         created_by: userId === 'preview-user' ? null : userId,
@@ -932,6 +963,9 @@ router.post('/phase711/support', verifySupabaseAuth, async (req: AuthenticatedRe
         description: ticket.description,
         status: ticket.status,
       });
+      if (error && isMissingSchemaTableError(error)) {
+        previewTickets.unshift(ticket);
+      }
     } else {
       previewTickets.unshift(ticket);
     }
@@ -979,6 +1013,21 @@ router.post('/phase711/support/:id/respond', verifySupabaseAuth, async (req: Aut
       .eq('organization_id', String(organizationId))
       .select('*')
       .single();
+    if (error && isMissingSchemaTableError(error)) {
+      const idx = previewTickets.findIndex((t) => t.id === req.params.id && t.organizationId === organizationId);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Ticket introuvable.' });
+        return;
+      }
+      previewTickets[idx] = {
+        ...previewTickets[idx],
+        status: ['open', 'in_progress', 'resolved', 'closed'].includes(status) ? status : 'resolved',
+        adminResponse: String(adminResponse),
+        updatedAt: now,
+      };
+      res.json({ ticket: previewTickets[idx] });
+      return;
+    }
     if (error || !data) throw new Error(error?.message || 'Ticket introuvable.');
     res.json({
       ticket: {
@@ -1013,23 +1062,25 @@ router.get('/phase711/admin/overview', verifySupabaseAuth, async (req: Authentic
     const admin = getSupabaseAdmin();
     let tickets = previewTickets.filter((t) => t.organizationId === orgId);
     if (admin) {
-      const { data } = await admin
+      const { data, error } = await admin
         .from('support_tickets')
         .select('*')
         .eq('organization_id', orgId)
         .order('created_at', { ascending: false });
-      tickets = (data || []).map((r) => ({
-        id: r.id,
-        organizationId: r.organization_id,
-        subject: r.subject,
-        category: r.category,
-        priority: r.priority,
-        description: r.description,
-        status: r.status,
-        adminResponse: r.admin_response,
-        createdAt: r.created_at,
-        updatedAt: r.updated_at,
-      }));
+      if (!error && data) {
+        tickets = data.map((r) => ({
+          id: r.id,
+          organizationId: r.organization_id,
+          subject: r.subject,
+          category: r.category,
+          priority: r.priority,
+          description: r.description,
+          status: r.status,
+          adminResponse: r.admin_response,
+          createdAt: r.created_at,
+          updatedAt: r.updated_at,
+        }));
+      }
     }
     res.json({
       pendingResources: p711.sharedResources.filter((r) => r.moderationStatus === 'pending_review'),

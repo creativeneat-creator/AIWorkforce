@@ -8,7 +8,7 @@ import type {
   SharedWorkforceResource,
   SoftwareActionLog,
 } from '../../src/shared/types.ts';
-import { getSupabaseAdmin } from './supabase.ts';
+import { getSupabaseAdmin, isMissingSchemaTableError } from './supabase.ts';
 
 interface Phase711PreviewState {
   sharedResources: SharedWorkforceResource[];
@@ -113,61 +113,88 @@ export class Phase711Repository {
         .limit(20),
     ]);
 
+    const memResources = preview711.sharedResources.filter(
+      (r) => r.moderationStatus === 'approved' || r.sourceOrganizationId === organizationId,
+    );
+    const memPayments = preview711.paymentOrders.filter((o) => o.organizationId === organizationId);
+    const memTwin = preview711.twinScenarios.filter((s) => s.organizationId === organizationId);
+
+    const dbResources =
+      resRes.error && isMissingSchemaTableError(resRes.error)
+        ? []
+        : (resRes.data || []).map((r) => ({
+            id: r.id,
+            sourceOrganizationId: r.source_organization_id,
+            creatorAttribution: r.creator_attribution,
+            resourceType: r.resource_type,
+            title: r.title,
+            domain: r.domain,
+            description: r.description,
+            payload: r.payload || {},
+            version: r.version,
+            licenseType: r.license_type,
+            moderationStatus: r.moderation_status,
+            moderationNotes: r.moderation_notes,
+            installCount: r.install_count,
+            createdAt: r.created_at,
+          }));
+    const dbPayments =
+      payRes.error && isMissingSchemaTableError(payRes.error)
+        ? []
+        : (payRes.data || []).map((r) => ({
+            id: r.id,
+            organizationId: r.organization_id,
+            rail: r.rail,
+            planOrPack: r.plan_or_pack,
+            creditsToGrant: Number(r.credits_to_grant),
+            amount: Number(r.amount),
+            currency: r.currency,
+            referenceCode: r.reference_code,
+            gatewayTransactionId: r.gateway_transaction_id,
+            cryptoNetwork: r.crypto_network,
+            cryptoTxHash: r.crypto_tx_hash,
+            proofR2AssetId: r.proof_r2_asset_id,
+            status: r.status,
+            statusNotes: r.status_notes,
+            verifiedAt: r.verified_at,
+            createdAt: r.created_at,
+          }));
+    const dbTwin =
+      twinRes.error && isMissingSchemaTableError(twinRes.error)
+        ? []
+        : (twinRes.data || []).map((r) => ({
+            id: r.id,
+            organizationId: r.organization_id,
+            name: r.name,
+            targetMissionVolume: r.target_mission_volume,
+            simulatedHeadcountDelta: r.simulated_headcount_delta,
+            projectedWeeklyHours: Number(r.projected_weekly_hours),
+            projectedMonthlyCredits: Number(r.projected_monthly_credits),
+            advisorSummary: r.advisor_summary,
+            bottlenecks: r.bottlenecks || [],
+            createdAt: r.created_at,
+          }));
+
     return {
-      sharedResources: (resRes.data || []).map((r) => ({
-        id: r.id,
-        sourceOrganizationId: r.source_organization_id,
-        creatorAttribution: r.creator_attribution,
-        resourceType: r.resource_type,
-        title: r.title,
-        domain: r.domain,
-        description: r.description,
-        payload: r.payload || {},
-        version: r.version,
-        licenseType: r.license_type,
-        moderationStatus: r.moderation_status,
-        moderationNotes: r.moderation_notes,
-        installCount: r.install_count,
-        createdAt: r.created_at,
-      })),
-      paymentOrders: (payRes.data || []).map((r) => ({
-        id: r.id,
-        organizationId: r.organization_id,
-        rail: r.rail,
-        planOrPack: r.plan_or_pack,
-        creditsToGrant: Number(r.credits_to_grant),
-        amount: Number(r.amount),
-        currency: r.currency,
-        referenceCode: r.reference_code,
-        gatewayTransactionId: r.gateway_transaction_id,
-        cryptoNetwork: r.crypto_network,
-        cryptoTxHash: r.crypto_tx_hash,
-        proofR2AssetId: r.proof_r2_asset_id,
-        status: r.status,
-        statusNotes: r.status_notes,
-        verifiedAt: r.verified_at,
-        createdAt: r.created_at,
-      })),
-      twinScenarios: (twinRes.data || []).map((r) => ({
-        id: r.id,
-        organizationId: r.organization_id,
-        name: r.name,
-        targetMissionVolume: r.target_mission_volume,
-        simulatedHeadcountDelta: r.simulated_headcount_delta,
-        projectedWeeklyHours: Number(r.projected_weekly_hours),
-        projectedMonthlyCredits: Number(r.projected_monthly_credits),
-        advisorSummary: r.advisor_summary,
-        bottlenecks: r.bottlenecks || [],
-        createdAt: r.created_at,
-      })),
+      sharedResources: [
+        ...memResources.filter((m) => !dbResources.some((d) => d.id === m.id)),
+        ...dbResources,
+      ],
+      paymentOrders: [
+        ...memPayments.filter((m) => !dbPayments.some((d) => d.id === m.id)),
+        ...dbPayments,
+      ],
+      twinScenarios: [
+        ...memTwin.filter((m) => !dbTwin.some((d) => d.id === m.id)),
+        ...dbTwin,
+      ],
     };
   }
 
   async shareResource(
     input: Omit<SharedWorkforceResource, 'id' | 'installCount' | 'createdAt'>,
   ): Promise<SharedWorkforceResource> {
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const createMem = (): SharedWorkforceResource => {
       const record: SharedWorkforceResource = {
         ...input,
         id: crypto.randomUUID(),
@@ -176,7 +203,9 @@ export class Phase711Repository {
       };
       preview711.sharedResources.unshift(record);
       return record;
-    }
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return createMem();
 
     const { data, error } = await admin
       .from('shared_workforce_resources')
@@ -195,6 +224,7 @@ export class Phase711Repository {
       })
       .select('*')
       .single();
+    if (error && isMissingSchemaTableError(error)) return createMem();
     if (error || !data) throw new Error(error?.message || 'Erreur partage ressource.');
     return {
       id: data.id,
@@ -220,8 +250,7 @@ export class Phase711Repository {
     status: 'approved' | 'rejected',
     notes: string,
   ): Promise<SharedWorkforceResource> {
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const modMem = (): SharedWorkforceResource => {
       const idx = preview711.sharedResources.findIndex(
         (r) => r.id === resourceId && r.sourceOrganizationId === organizationId,
       );
@@ -229,7 +258,9 @@ export class Phase711Repository {
       preview711.sharedResources[idx].moderationStatus = status;
       preview711.sharedResources[idx].moderationNotes = notes;
       return preview711.sharedResources[idx];
-    }
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return modMem();
 
     const { data, error } = await admin
       .from('shared_workforce_resources')
@@ -238,6 +269,7 @@ export class Phase711Repository {
       .eq('source_organization_id', organizationId)
       .select('*')
       .single();
+    if (error && isMissingSchemaTableError(error)) return modMem();
     if (error || !data) throw new Error(error?.message || 'Erreur modération ressource.');
     return {
       id: data.id,
@@ -262,12 +294,14 @@ export class Phase711Repository {
     if (!admin) {
       return preview711.sharedResources.find((r) => r.id === resourceId) || null;
     }
-    const { data } = await admin
+    const { data, error } = await admin
       .from('shared_workforce_resources')
       .select('*')
       .eq('id', resourceId)
       .maybeSingle();
-    if (!data) return null;
+    if ((error && isMissingSchemaTableError(error)) || !data) {
+      return preview711.sharedResources.find((r) => r.id === resourceId) || null;
+    }
     return {
       id: data.id,
       sourceOrganizationId: data.source_organization_id,
@@ -287,12 +321,10 @@ export class Phase711Repository {
   }
 
   async incrementInstallCount(resourceId: string) {
+    const idx = preview711.sharedResources.findIndex((r) => r.id === resourceId);
+    if (idx !== -1) preview711.sharedResources[idx].installCount += 1;
     const admin = getSupabaseAdmin();
-    if (!admin) {
-      const idx = preview711.sharedResources.findIndex((r) => r.id === resourceId);
-      if (idx !== -1) preview711.sharedResources[idx].installCount += 1;
-      return;
-    }
+    if (!admin) return;
     const { data } = await admin
       .from('shared_workforce_resources')
       .select('install_count')
@@ -310,8 +342,7 @@ export class Phase711Repository {
     userId: string,
     input: Omit<PaymentOrder, 'id' | 'createdAt'>,
   ): Promise<PaymentOrder> {
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const createMem = (): PaymentOrder => {
       const order: PaymentOrder = {
         ...input,
         id: crypto.randomUUID(),
@@ -319,7 +350,9 @@ export class Phase711Repository {
       };
       preview711.paymentOrders.unshift(order);
       return order;
-    }
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return createMem();
 
     const { data, error } = await admin
       .from('payment_orders')
@@ -342,6 +375,7 @@ export class Phase711Repository {
       })
       .select('*')
       .single();
+    if (error && isMissingSchemaTableError(error)) return createMem();
     if (error || !data) throw new Error(error?.message || 'Erreur création commande paiement.');
     return {
       id: data.id,
@@ -370,13 +404,15 @@ export class Phase711Repository {
         preview711.paymentOrders.find((o) => o.organizationId === organizationId && o.id === orderId) || null
       );
     }
-    const { data } = await admin
+    const { data, error } = await admin
       .from('payment_orders')
       .select('*')
       .eq('organization_id', organizationId)
       .eq('id', orderId)
       .maybeSingle();
-    if (!data) return null;
+    if ((error && isMissingSchemaTableError(error)) || !data) {
+      return preview711.paymentOrders.find((o) => o.organizationId === organizationId && o.id === orderId) || null;
+    }
     return {
       id: data.id,
       organizationId: data.organization_id,
@@ -402,12 +438,14 @@ export class Phase711Repository {
     if (!admin) {
       return preview711.paymentOrders.find((o) => o.referenceCode === referenceCode) || null;
     }
-    const { data } = await admin
+    const { data, error } = await admin
       .from('payment_orders')
       .select('*')
       .eq('reference_code', referenceCode)
       .maybeSingle();
-    if (!data) return null;
+    if ((error && isMissingSchemaTableError(error)) || !data) {
+      return preview711.paymentOrders.find((o) => o.referenceCode === referenceCode) || null;
+    }
     return {
       id: data.id,
       organizationId: data.organization_id,
@@ -430,8 +468,7 @@ export class Phase711Repository {
 
   async markPaymentConfirmed(orderId: string, notes: string): Promise<PaymentOrder | null> {
     const now = new Date().toISOString();
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const confirmMem = (): PaymentOrder | null => {
       const idx = preview711.paymentOrders.findIndex((o) => o.id === orderId);
       if (idx === -1) return null;
       preview711.paymentOrders[idx] = {
@@ -441,15 +478,17 @@ export class Phase711Repository {
         verifiedAt: now,
       };
       return preview711.paymentOrders[idx];
-    }
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return confirmMem();
 
-    const { data } = await admin
+    const { data, error } = await admin
       .from('payment_orders')
       .update({ status: 'confirmed', status_notes: notes, verified_at: now })
       .eq('id', orderId)
       .select('*')
       .single();
-    if (!data) return null;
+    if ((error && isMissingSchemaTableError(error)) || !data) return confirmMem();
     return {
       id: data.id,
       organizationId: data.organization_id,
@@ -471,17 +510,15 @@ export class Phase711Repository {
   }
 
   async attachPaymentProof(organizationId: string, orderId: string, assetId: string) {
-    const admin = getSupabaseAdmin();
-    if (!admin) {
-      const idx = preview711.paymentOrders.findIndex(
-        (o) => o.organizationId === organizationId && o.id === orderId,
-      );
-      if (idx !== -1) {
-        preview711.paymentOrders[idx].proofR2AssetId = assetId;
-        preview711.paymentOrders[idx].status = 'pending_admin_verification';
-      }
-      return;
+    const idx = preview711.paymentOrders.findIndex(
+      (o) => o.organizationId === organizationId && o.id === orderId,
+    );
+    if (idx !== -1) {
+      preview711.paymentOrders[idx].proofR2AssetId = assetId;
+      preview711.paymentOrders[idx].status = 'pending_admin_verification';
     }
+    const admin = getSupabaseAdmin();
+    if (!admin) return;
     await admin
       .from('payment_orders')
       .update({ proof_r2_asset_id: assetId, status: 'pending_admin_verification' })
@@ -492,8 +529,7 @@ export class Phase711Repository {
   async createTwinScenario(
     input: Omit<DigitalTwinScenario, 'id' | 'createdAt'>,
   ): Promise<DigitalTwinScenario> {
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const createMem = (): DigitalTwinScenario => {
       const s: DigitalTwinScenario = {
         ...input,
         id: crypto.randomUUID(),
@@ -501,7 +537,9 @@ export class Phase711Repository {
       };
       preview711.twinScenarios.unshift(s);
       return s;
-    }
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return createMem();
 
     const { data, error } = await admin
       .from('digital_twin_scenarios')
@@ -517,6 +555,7 @@ export class Phase711Repository {
       })
       .select('*')
       .single();
+    if (error && isMissingSchemaTableError(error)) return createMem();
     if (error || !data) throw new Error(error?.message || 'Erreur sauvegarde Jumeau Numérique.');
     return {
       id: data.id,

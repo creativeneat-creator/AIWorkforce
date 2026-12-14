@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
-import { Home, Moon, Sun } from 'lucide-react';
+import { Home, LogOut, Moon, Sun } from 'lucide-react';
 import type {
   AgentRecord,
   AgentSchedule,
@@ -12,6 +12,9 @@ import type {
   Organization,
   PermissionPolicy,
   ProfessionDefinition,
+  SeoLocalPage,
+  SiteFaqItem,
+  SitePublicSettings,
   SkillDefinition,
   StorageAsset,
   SupportedLanguage,
@@ -27,7 +30,10 @@ import {
 import {
   apiFetch,
   fetchPublicConfig,
+  getPlatformSessionToken,
+  getSupabaseBrowserClient,
   initSupabaseBrowserClient,
+  setPlatformSessionToken,
 } from './lib/supabaseClient';
 import { DesktopSidebar, MobileBottomNav } from './components/Navigation';
 import { LandingPage } from './components/LandingPage';
@@ -50,6 +56,10 @@ import {
   BYOMView,
   HelpAndSupportView,
 } from './components/ByomAndAdminView';
+import { AdminSiteSettingsView, type SiteSettingsTab } from './components/AdminSiteSettingsView';
+import { GenuisSeoWarRoomView } from './components/GenuisSeoWarRoomView';
+import { AdminDatabaseView } from './components/AdminDatabaseView';
+import { LocalSeoPageView } from './components/LocalSeoPageView';
 
 interface BootstrapPayload {
   readiness: IntegrationReadiness;
@@ -69,21 +79,55 @@ interface BootstrapPayload {
   userOrgRole?: string;
 }
 
-type AppView = 'landing' | 'auth' | 'workspace' | 'legal';
+type AppView = 'landing' | 'auth' | 'workspace' | 'legal' | 'local_seo';
 
 const LANG_STORAGE_KEY = 'uaw_preferred_language_v4';
 const CURRENCY_STORAGE_KEY = 'uaw_preferred_currency_v4';
 const HAS_MANUAL_SELECTION_KEY = 'uaw_manual_locale_override_v4';
+const THEME_MANUAL_KEY = 'uaw_manual_theme_v1';
+
+function parseInitialPathState(): {
+  initialView: AppView;
+  initialLegalTab: LegalDocTab;
+  initialLocalRoute: { countryCode: string; slug: string } | null;
+} {
+  if (typeof window === 'undefined') {
+    return { initialView: 'landing', initialLegalTab: 'legal', initialLocalRoute: null };
+  }
+  const p = window.location.pathname || '/';
+  const sectorMatch = p.match(/^\/secteur\/([a-zA-Z]{2})\/([a-zA-Z0-9-]+)\/?$/);
+  if (sectorMatch) {
+    return {
+      initialView: 'local_seo',
+      initialLegalTab: 'legal',
+      initialLocalRoute: { countryCode: sectorMatch[1].toUpperCase(), slug: sectorMatch[2] },
+    };
+  }
+  if (p === '/a-propos') return { initialView: 'legal', initialLegalTab: 'about', initialLocalRoute: null };
+  if (p === '/mentions-legales') return { initialView: 'legal', initialLegalTab: 'legal', initialLocalRoute: null };
+  if (p === '/confidentialite') return { initialView: 'legal', initialLegalTab: 'privacy', initialLocalRoute: null };
+  if (p === '/cgu') return { initialView: 'legal', initialLegalTab: 'terms', initialLocalRoute: null };
+  return { initialView: 'landing', initialLegalTab: 'legal', initialLocalRoute: null };
+}
 
 export default function App() {
+  const pathInit = parseInitialPathState();
   const [geoContext, setGeoContext] = useState<DetectedGeoContext>(() => detectLocalGeoContext());
-  const [appView, setAppView] = useState<AppView>('landing');
+  const [appView, setAppView] = useState<AppView>(pathInit.initialView);
   const [returnViewFromLegal, setReturnViewFromLegal] = useState<Exclude<AppView, 'legal'>>('landing');
-  const [legalTab, setLegalTab] = useState<LegalDocTab>('legal');
+  const [legalTab, setLegalTab] = useState<LegalDocTab>(pathInit.initialLegalTab);
+  const [localRoute, setLocalRoute] = useState<{ countryCode: string; slug: string } | null>(
+    pathInit.initialLocalRoute,
+  );
   const [authMode, setAuthMode] = useState<'signup' | 'signin'>('signup');
   const [activeSection, setActiveSection] = useState<NavSectionId>('overview');
+  const [targetSiteSettingsTab, setTargetSiteSettingsTab] = useState<SiteSettingsTab>('identity');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [uiMode, setUiMode] = useState<UiMode>('simple');
+
+  const [siteSettings, setSiteSettings] = useState<SitePublicSettings | null>(null);
+  const [publicFaqs, setPublicFaqs] = useState<SiteFaqItem[]>([]);
+  const [publicLocalPages, setPublicLocalPages] = useState<SeoLocalPage[]>([]);
 
   const [language, setLanguage] = useState<SupportedLanguage>(() => {
     try {
@@ -109,9 +153,18 @@ export default function App() {
       return geoContext.currency;
     }
   });
-  const [theme, setTheme] = useState<ThemeMode>('light');
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    try {
+      const saved = localStorage.getItem(THEME_MANUAL_KEY);
+      if (saved === 'dark' || saved === 'light') return saved;
+    } catch {
+      // ignore
+    }
+    return 'light';
+  });
 
   const [authUser, setAuthUser] = useState<User | null>(null);
+  const [platformUser, setPlatformUser] = useState<{ userId: string; email: string; fullName?: string } | null>(null);
   const [publicReadiness, setPublicReadiness] = useState<IntegrationReadiness | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [previewBypassed, setPreviewBypassed] = useState(false);
@@ -158,10 +211,117 @@ export default function App() {
   }, []);
 
   const handleOpenLegal = useCallback((tab: LegalDocTab, from: Exclude<AppView, 'legal'>) => {
-    setReturnViewFromLegal(from);
+    setReturnViewFromLegal(from === 'local_seo' ? 'landing' : from);
     setLegalTab(tab);
     setAppView('legal');
   }, []);
+
+  const handleOpenLocalPage = useCallback((countryCode: string, slug: string) => {
+    setLocalRoute({ countryCode: countryCode.toUpperCase(), slug });
+    setAppView('local_seo');
+    try {
+      window.history.pushState({}, '', `/secteur/${countryCode.toLowerCase()}/${slug}`);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleToggleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const next = prev === 'light' ? 'dark' : 'light';
+      try {
+        localStorage.setItem(THEME_MANUAL_KEY, next);
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const handleSignOut = useCallback(async () => {
+    setPlatformSessionToken(null);
+    setPlatformUser(null);
+    setPreviewBypassed(false);
+    try {
+      const client = getSupabaseBrowserClient();
+      if (client) {
+        await client.auth.signOut().catch(() => null);
+      }
+    } catch {
+      // ignore
+    }
+    setData(null);
+    setAppView('auth');
+  }, []);
+
+  const refreshPublicSiteConfig = useCallback(async () => {
+    try {
+      const res = await fetch('/api/site/public-config');
+      if (!res.ok) return;
+      const json = (await res.json()) as {
+        settings: SitePublicSettings;
+        faqs: SiteFaqItem[];
+        localPages: SeoLocalPage[];
+      };
+      if (json.settings) {
+        setSiteSettings(json.settings);
+        if (json.settings.seoConfig?.metaTitle || json.settings.siteName) {
+          document.title = json.settings.seoConfig?.metaTitle || json.settings.siteName;
+        }
+        try {
+          if (!localStorage.getItem(THEME_MANUAL_KEY) && json.settings.defaultTheme) {
+            setTheme(json.settings.defaultTheme);
+          }
+        } catch {
+          // ignore
+        }
+      }
+      if (Array.isArray(json.faqs)) setPublicFaqs(json.faqs);
+      if (Array.isArray(json.localPages)) setPublicLocalPages(json.localPages);
+    } catch {
+      // keep fallback defaults
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshPublicSiteConfig();
+  }, [refreshPublicSiteConfig]);
+
+  useEffect(() => {
+    const path =
+      appView === 'local_seo' && localRoute
+        ? `/secteur/${localRoute.countryCode.toLowerCase()}/${localRoute.slug}`
+        : appView === 'legal'
+          ? `/${legalTab}`
+          : appView === 'workspace'
+            ? `/app/${activeSection}`
+            : '/';
+    const sid = (() => {
+      try {
+        let s = sessionStorage.getItem('uaw_sid');
+        if (!s) {
+          s = Math.random().toString(36).slice(2, 12);
+          sessionStorage.setItem('uaw_sid', s);
+        }
+        return s;
+      } catch {
+        return 'web-visitor';
+      }
+    })();
+    void fetch('/api/site/track', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId: sid,
+        path,
+        countryCode: geoContext.countryCode || 'FR',
+        city: geoContext.countryLabel || 'International',
+        serviceName: appView === 'workspace' ? activeSection : appView,
+        durationSec: 45,
+        scrollDepth: 85,
+      }),
+    }).catch(() => undefined);
+  }, [appView, activeSection, legalTab, localRoute, geoContext.countryCode, geoContext.countryLabel]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -212,13 +372,12 @@ export default function App() {
           if (currentUser) {
             setAppView('workspace');
           }
-          const { data: listener } = client.auth.onAuthStateChange((_evt, session) => {
+          const { data: listener } = client.auth.onAuthStateChange((evt, session) => {
             const nextUser = session?.user ?? null;
             setAuthUser(nextUser);
             if (nextUser) {
               setAppView('workspace');
-              loadWorkspace(selectedOrgId);
-            } else {
+            } else if (evt === 'SIGNED_OUT' && !getPlatformSessionToken()) {
               setData(null);
               setAppView('landing');
             }
@@ -238,17 +397,41 @@ export default function App() {
 
   useEffect(() => {
     if (authReady && appView === 'workspace') {
-      if (!publicReadiness?.supabaseAuthReady && previewBypassed) {
+      if (getPlatformSessionToken() || platformUser) {
+        loadWorkspace(selectedOrgId);
+      } else if (!publicReadiness?.supabaseAuthReady && previewBypassed) {
         loadWorkspace(selectedOrgId);
       } else if (authUser || !publicReadiness?.supabaseAuthReady) {
         loadWorkspace(selectedOrgId);
       }
     }
-  }, [authReady, appView, authUser, previewBypassed, publicReadiness?.supabaseAuthReady, selectedOrgId, loadWorkspace]);
+  }, [authReady, appView, authUser, platformUser, previewBypassed, publicReadiness?.supabaseAuthReady, selectedOrgId, loadWorkspace]);
 
   const texts = getUiTexts(language, uiMode);
   const pendingApprovalsCount =
     data?.missions.filter((m) => m.status === 'awaiting_approval').length || 0;
+
+  if (appView === 'local_seo' && localRoute) {
+    return (
+      <LocalSeoPageView
+        countryCode={localRoute.countryCode}
+        slug={localRoute.slug}
+        siteSettings={siteSettings}
+        onBack={() => {
+          setAppView('landing');
+          try {
+            window.history.pushState({}, '', '/');
+          } catch {
+            // ignore
+          }
+        }}
+        onOpenAuth={(mode) => {
+          setAuthMode(mode);
+          setAppView('auth');
+        }}
+      />
+    );
+  }
 
   if (appView === 'legal') {
     return (
@@ -257,6 +440,7 @@ export default function App() {
         language={language}
         onSelectTab={setLegalTab}
         onBack={() => setAppView(returnViewFromLegal)}
+        siteSettings={siteSettings}
       />
     );
   }
@@ -270,15 +454,20 @@ export default function App() {
         }}
         onOpenLegal={(tab) => handleOpenLegal(tab, 'landing')}
         onEnterWorkspaceIfAuthenticated={() => setAppView('workspace')}
-        isAuthenticated={Boolean(authUser)}
+        isAuthenticated={Boolean(authUser || platformUser || getPlatformSessionToken())}
         theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+        onToggleTheme={handleToggleTheme}
         language={language}
         currency={currency}
         detectedCountryLabel={geoContext.countryLabel}
         onChangeLanguage={handleChangeLanguage}
         onChangeCurrency={handleChangeCurrency}
         onResetAutoLocale={handleResetAutoLocale}
+        siteSettings={siteSettings}
+        faqs={publicFaqs}
+        localPages={publicLocalPages}
+        onOpenLocalPage={handleOpenLocalPage}
+        onSignOut={handleSignOut}
       />
     );
   }
@@ -295,13 +484,15 @@ export default function App() {
         onChangeLanguage={handleChangeLanguage}
         onChangeCurrency={handleChangeCurrency}
         onResetAuto={handleResetAutoLocale}
-        onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+        onToggleTheme={handleToggleTheme}
         onOpenLegal={(tab) => handleOpenLegal(tab, 'auth')}
         onBackToLanding={() => setAppView('landing')}
-        onSuccessOrPreview={(isPreview) => {
+        siteSettings={siteSettings}
+        onSuccessOrPreview={(isPreview, userInfo) => {
           if (isPreview) setPreviewBypassed(true);
+          if (userInfo) setPlatformUser(userInfo);
+          setActiveSection('overview');
           setAppView('workspace');
-          loadWorkspace(selectedOrgId);
         }}
       />
     );
@@ -318,6 +509,10 @@ export default function App() {
         uiMode={uiMode}
         pendingApprovalsCount={pendingApprovalsCount}
         isPlatformAdmin={Boolean(data?.isPlatformAdmin)}
+        siteName={siteSettings?.siteName}
+        logoUrl={siteSettings?.logoUrl}
+        userEmail={platformUser?.email || authUser?.email || null}
+        onSignOut={handleSignOut}
       />
 
       <div className="flex-1 min-w-0 flex flex-col pb-20 lg:pb-0">
@@ -325,7 +520,7 @@ export default function App() {
         <header className="h-16 px-4 lg:px-8 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <span className="lg:hidden font-display font-semibold text-base whitespace-nowrap truncate">
-              {texts.appTitle}
+              {siteSettings?.siteName || texts.appTitle}
             </span>
             <button
               type="button"
@@ -391,11 +586,22 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+              onClick={handleToggleTheme}
               aria-label="Basculer thème clair / sombre"
               className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors"
             >
               {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSignOut}
+              title={texts.signOut}
+              aria-label={texts.signOut}
+              className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 hover:bg-red-100 dark:hover:bg-red-900/40 text-red-700 dark:text-red-300 text-xs font-semibold transition-colors whitespace-nowrap"
+            >
+              <LogOut className="w-4 h-4 shrink-0" />
+              <span className="hidden xl:inline">{texts.signOut}</span>
             </button>
           </div>
         </header>
@@ -429,6 +635,9 @@ export default function App() {
                 <WorkforceStudioView
                   uiMode={uiMode}
                   language={language}
+                  currency={currency}
+                  organization={data.activeOrganization}
+                  wallet={data.wallet}
                   organizationId={data.activeOrganization.id}
                   country={data.activeOrganization.country}
                   agents={data.agents}
@@ -475,8 +684,15 @@ export default function App() {
                   organizations={data.organizations}
                   activeOrganization={data.activeOrganization}
                   authUser={authUser}
+                  platformUserEmail={platformUser?.email || null}
                   onSelectOrganization={(id) => setSelectedOrgId(id)}
                   onRefresh={() => loadWorkspace(data.activeOrganization.id)}
+                  onSignedOut={() => {
+                    setPlatformSessionToken(null);
+                    setPlatformUser(null);
+                    setData(null);
+                    setAppView('auth');
+                  }}
                 />
               )}
               {activeSection === 'tutor' && (
@@ -563,6 +779,31 @@ export default function App() {
                   onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
                 />
               )}
+              {activeSection === 'site_settings' && (
+                <AdminSiteSettingsView
+                  organizationId={data.activeOrganization.id}
+                  initialTab={targetSiteSettingsTab}
+                  onJumpToWarRoom={() => setActiveSection('genuis_seo')}
+                  onSiteSettingsSaved={refreshPublicSiteConfig}
+                />
+              )}
+              {activeSection === 'genuis_seo' && (
+                <GenuisSeoWarRoomView
+                  organizationId={data.activeOrganization.id}
+                  onOpenSettingsTab={(tab) => {
+                    setTargetSiteSettingsTab(tab);
+                    setActiveSection('site_settings');
+                  }}
+                  onOpenLocalPagePreview={(countryCode, slug) => handleOpenLocalPage(countryCode, slug)}
+                  onSiteContentChanged={refreshPublicSiteConfig}
+                />
+              )}
+              {activeSection === 'admin_database' && (
+                <AdminDatabaseView
+                  organizationId={data.activeOrganization.id}
+                  onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
+                />
+              )}
               {activeSection === 'help' && (
                 <HelpAndSupportView
                   uiMode={uiMode}
@@ -574,8 +815,22 @@ export default function App() {
         </main>
 
         <footer className="border-t border-slate-200 dark:border-slate-800 px-4 lg:px-8 py-4 text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-3">
-          <span>Universal AI Workforce · {geoContext.countryLabel}</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span>
+              {(() => {
+                const copy =
+                  siteSettings?.renderedCopyright ||
+                  `${siteSettings?.siteName || 'Universal AI Workforce'} · ${geoContext.countryLabel}`;
+                return /genuis box/i.test(copy)
+                  ? copy
+                  : `${copy} · Propriété du groupe Genuis Box · Développé par ${siteSettings?.developerCreditName || 'Genuis Box'}`;
+              })()}
+            </span>
+          </div>
           <div className="flex flex-wrap items-center gap-4">
+            <button type="button" onClick={() => handleOpenLegal('about', 'workspace')} className="hover:text-slate-900 dark:hover:text-slate-200">
+              À propos
+            </button>
             <button type="button" onClick={() => handleOpenLegal('legal', 'workspace')} className="hover:text-slate-900 dark:hover:text-slate-200">
               {texts.legalNotice}
             </button>

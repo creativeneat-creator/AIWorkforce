@@ -1,22 +1,28 @@
 import React from 'react';
 import {
   Activity,
+  BookOpen,
+  BriefcaseBusiness,
   ChevronLeft,
   ChevronRight,
   Code2,
   Cpu,
   CreditCard,
+  Database,
   FolderArchive,
   Globe2,
+  GraduationCap,
   HelpCircle,
   Laptop,
   LayoutDashboard,
+  LogOut,
   Palette,
   Play,
+  Radar,
   Settings,
   Share2,
   ShieldAlert,
-  Users,
+  SlidersHorizontal,
 } from 'lucide-react';
 import type { SupportedLanguage, UiMode } from '../shared/types';
 import { getUiTexts, type NavSectionId } from '../lib/i18n';
@@ -30,6 +36,10 @@ interface NavigationProps {
   uiMode: UiMode;
   pendingApprovalsCount: number;
   isPlatformAdmin?: boolean;
+  siteName?: string;
+  logoUrl?: string;
+  userEmail?: string | null;
+  onSignOut?: () => void;
 }
 
 interface NavGroup {
@@ -39,7 +49,7 @@ interface NavGroup {
 
 const NAV_GROUPS: NavGroup[] = [
   {
-    groupTitle: 'Pilotage',
+    groupTitle: 'Pilotage & Clarté',
     items: [
       { id: 'overview', icon: LayoutDashboard },
       { id: 'missions', icon: Play },
@@ -47,12 +57,14 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    groupTitle: 'Agents & Équipes IA',
-    items: [{ id: 'workforce', icon: Users }],
+    groupTitle: 'Capital Humain IA',
+    items: [{ id: 'workforce', icon: BriefcaseBusiness }],
   },
   {
-    groupTitle: 'Studios & Ingénierie',
+    groupTitle: 'Métiers & Studios Spécialisés',
     items: [
+      { id: 'tutor', icon: BookOpen },
+      { id: 'teacher', icon: GraduationCap },
       { id: 'creative', icon: Palette },
       { id: 'seo_studio', icon: Globe2 },
       { id: 'dev_studio', icon: Code2 },
@@ -60,17 +72,15 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    groupTitle: 'Réseau, Modèles & Crédits',
+    groupTitle: 'Écosystème & Gouvernance',
     items: [
       { id: 'network', icon: Share2 },
       { id: 'byom', icon: Cpu },
       { id: 'payments', icon: CreditCard },
       { id: 'storage', icon: FolderArchive },
-    ],
-  },
-  {
-    groupTitle: 'Gouvernance & Aide',
-    items: [
+      { id: 'site_settings', icon: SlidersHorizontal, adminOnly: true },
+      { id: 'genuis_seo', icon: Radar, adminOnly: true },
+      { id: 'admin_database', icon: Database, adminOnly: true },
       { id: 'admin_backoffice', icon: ShieldAlert, adminOnly: true },
       { id: 'help', icon: HelpCircle },
       { id: 'settings', icon: Settings },
@@ -87,20 +97,33 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
   uiMode,
   pendingApprovalsCount,
   isPlatformAdmin = false,
+  siteName,
+  logoUrl,
+  userEmail,
+  onSignOut,
 }) => {
   const texts = getUiTexts(language, uiMode);
 
   return (
     <aside
       className={`hidden lg:flex flex-col shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 transition-all duration-200 ${
-        collapsed ? 'w-[72px]' : 'w-[268px]'
+        collapsed ? 'w-[72px]' : 'w-[272px]'
       }`}
     >
       <div className="h-16 flex items-center justify-between px-4 border-b border-slate-200 dark:border-slate-800">
         {!collapsed && (
-          <span className="font-display font-semibold text-base tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap truncate">
-            {texts.appTitle}
-          </span>
+          <div className="flex items-center gap-2.5 min-w-0">
+            {logoUrl ? (
+              <img src={logoUrl} alt={siteName || texts.appTitle} className="w-6 h-6 rounded object-contain shrink-0" />
+            ) : (
+              <div className="w-6 h-6 rounded-md bg-sky-700 dark:bg-sky-500 text-white flex items-center justify-center text-xs font-display font-bold shrink-0">
+                U
+              </div>
+            )}
+            <span className="font-display font-semibold text-base tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap truncate">
+              {siteName || texts.appTitle}
+            </span>
+          </div>
         )}
         <button
           type="button"
@@ -112,18 +135,18 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
         </button>
       </div>
 
-      <nav className="flex-1 overflow-y-auto py-4 px-3 space-y-6" aria-label="Navigation principale">
+      <nav className="flex-1 overflow-y-auto py-4 px-3 space-y-5" aria-label="Navigation principale">
         {NAV_GROUPS.map((group) => {
           const visibleItems = group.items.filter((i) => !i.adminOnly || isPlatformAdmin);
           if (visibleItems.length === 0) return null;
           return (
             <div key={group.groupTitle}>
               {!collapsed && (
-                <div className="px-3 mb-2 text-xs font-medium text-slate-500 dark:text-slate-400">
+                <div className="px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
                   {group.groupTitle}
                 </div>
               )}
-              <div className="space-y-1">
+              <div className="space-y-0.5">
                 {visibleItems.map((item) => {
                   const Icon = item.icon;
                   const active = activeSection === item.id;
@@ -134,13 +157,13 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
                       type="button"
                       onClick={() => onSelect(item.id)}
                       title={collapsed ? label : undefined}
-                      className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-sky-600 ${
+                      className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-sky-600 ${
                         active
-                          ? 'bg-sky-50 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300'
-                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
+                          ? 'bg-sky-50/90 text-sky-900 dark:bg-sky-950/70 dark:text-sky-200 font-semibold shadow-xs ring-1 ring-sky-200/70 dark:ring-sky-800/60'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-slate-100'
                       }`}
                     >
-                      <Icon className="w-4 h-4 shrink-0" />
+                      <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-sky-600 dark:text-sky-400' : ''}`} />
                       {!collapsed && <span className="truncate flex-1 text-left">{label}</span>}
                       {!collapsed && item.id === 'missions' && pendingApprovalsCount > 0 && (
                         <span className="font-mono-tabular text-xs font-semibold text-amber-700 dark:text-amber-400">
@@ -155,6 +178,35 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
           );
         })}
       </nav>
+
+      <div className="border-t border-slate-200 dark:border-slate-800 p-3 space-y-2 shrink-0">
+        {!collapsed && (
+          <div className="px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 space-y-0.5">
+            {userEmail && (
+              <div className="text-[11px] font-semibold text-slate-800 dark:text-slate-200 truncate">
+                {userEmail}
+              </div>
+            )}
+            <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 truncate">
+              Groupe Genuis Box
+            </div>
+          </div>
+        )}
+        {onSignOut && (
+          <button
+            type="button"
+            onClick={onSignOut}
+            title={texts.signOut}
+            aria-label={texts.signOut}
+            className={`w-full flex items-center ${
+              collapsed ? 'justify-center px-2' : 'gap-3 px-3'
+            } py-2.5 rounded-lg text-sm font-semibold text-red-700 dark:text-red-300 bg-red-50/70 dark:bg-red-950/30 hover:bg-red-100 dark:hover:bg-red-900/40 border border-red-200/80 dark:border-red-900/60 transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-red-600`}
+          >
+            <LogOut className="w-4 h-4 shrink-0" />
+            {!collapsed && <span className="truncate">{texts.signOut}</span>}
+          </button>
+        )}
+      </div>
     </aside>
   );
 };
@@ -165,7 +217,7 @@ export const MobileBottomNav: React.FC<{
 }> = ({ activeSection, onSelect }) => {
   const quickItems: { id: NavSectionId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'overview', label: 'Accueil', icon: LayoutDashboard },
-    { id: 'workforce', label: 'Équipes IA', icon: Users },
+    { id: 'workforce', label: 'Équipes IA', icon: BriefcaseBusiness },
     { id: 'missions', label: 'Missions', icon: Play },
     { id: 'creative', label: 'Studios', icon: Palette },
     { id: 'settings', label: 'Réglages', icon: Settings },

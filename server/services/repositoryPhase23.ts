@@ -14,7 +14,7 @@ import type {
   WorkforceMovement,
   WorkforceMovementType,
 } from '../../src/shared/types.ts';
-import { getSupabaseAdmin } from './supabase.ts';
+import { getSupabaseAdmin, isMissingSchemaTableError } from './supabase.ts';
 import { repository } from './repository.ts';
 
 interface Phase23PreviewState {
@@ -160,67 +160,103 @@ export class Phase23Repository {
       admin.from('avatar_profiles').select('*').eq('organization_id', organizationId),
     ]);
 
+    const memPositions = preview23.positions.filter((p) => p.organizationId === organizationId);
+    const memAssignments = preview23.assignments.filter((a) => a.organizationId === organizationId);
+    const memMovements = preview23.movements.filter((m) => m.organizationId === organizationId);
+    const memAvatars = preview23.avatars.filter((av) => av.organizationId === organizationId);
+
+    const dbPositions =
+      posRes.error && isMissingSchemaTableError(posRes.error)
+        ? []
+        : (posRes.data || []).map((r) => ({
+            id: r.id,
+            organizationId: r.organization_id,
+            title: r.title,
+            department: r.department,
+            professionId: r.profession_id,
+            headcountTarget: r.headcount_target,
+            managerPositionId: r.manager_position_id,
+            hierarchyTier: r.hierarchy_tier,
+            requiresHumanEscalation: Boolean(r.requires_human_escalation),
+            requiredSoftware: r.required_software || [],
+            responsibilities: r.responsibilities || [],
+            status: r.status,
+            createdAt: r.created_at,
+          }));
+
+    const dbAssignments =
+      assignRes.error && isMissingSchemaTableError(assignRes.error)
+        ? []
+        : (assignRes.data || []).map((r) => ({
+            id: r.id,
+            organizationId: r.organization_id,
+            positionId: r.position_id,
+            agentId: r.agent_id,
+            teamName: r.team_name,
+            managerAgentId: r.manager_agent_id,
+            isPrimary: Boolean(r.is_primary),
+            status: r.status,
+            assignedAt: r.assigned_at,
+            endedAt: r.ended_at,
+          }));
+
+    const dbMovements =
+      movRes.error && isMissingSchemaTableError(movRes.error)
+        ? []
+        : (movRes.data || []).map((r) => ({
+            id: r.id,
+            organizationId: r.organization_id,
+            agentId: r.agent_id,
+            movementType: r.movement_type,
+            fromPositionId: r.from_position_id,
+            toPositionId: r.to_position_id,
+            replacementAgentId: r.replacement_agent_id,
+            reason: r.reason,
+            createdAt: r.created_at,
+          }));
+
+    const dbAvatars =
+      avRes.error && isMissingSchemaTableError(avRes.error)
+        ? []
+        : (avRes.data || []).map((r) => ({
+            id: r.id,
+            organizationId: r.organization_id,
+            agentId: r.agent_id,
+            displayName: r.display_name,
+            visualStyle: r.visual_style,
+            palettePrimary: r.palette_primary,
+            paletteAccent: r.palette_accent,
+            culturalAttire: r.cultural_attire,
+            voicePersona: r.voice_persona,
+            spokenLanguages: r.spoken_languages || [],
+            personalityTraits: r.personality_traits || [],
+            professionalIdentity: r.professional_identity,
+            imageUrl: r.image_url || null,
+            createdAt: r.created_at,
+          }));
+
     return {
-      positions: (posRes.data || []).map((r) => ({
-        id: r.id,
-        organizationId: r.organization_id,
-        title: r.title,
-        department: r.department,
-        professionId: r.profession_id,
-        headcountTarget: r.headcount_target,
-        managerPositionId: r.manager_position_id,
-        hierarchyTier: r.hierarchy_tier,
-        requiresHumanEscalation: Boolean(r.requires_human_escalation),
-        requiredSoftware: r.required_software || [],
-        responsibilities: r.responsibilities || [],
-        status: r.status,
-        createdAt: r.created_at,
-      })),
-      assignments: (assignRes.data || []).map((r) => ({
-        id: r.id,
-        organizationId: r.organization_id,
-        positionId: r.position_id,
-        agentId: r.agent_id,
-        teamName: r.team_name,
-        managerAgentId: r.manager_agent_id,
-        isPrimary: Boolean(r.is_primary),
-        status: r.status,
-        assignedAt: r.assigned_at,
-        endedAt: r.ended_at,
-      })),
-      movements: (movRes.data || []).map((r) => ({
-        id: r.id,
-        organizationId: r.organization_id,
-        agentId: r.agent_id,
-        movementType: r.movement_type,
-        fromPositionId: r.from_position_id,
-        toPositionId: r.to_position_id,
-        replacementAgentId: r.replacement_agent_id,
-        reason: r.reason,
-        createdAt: r.created_at,
-      })),
-      avatars: (avRes.data || []).map((r) => ({
-        id: r.id,
-        organizationId: r.organization_id,
-        agentId: r.agent_id,
-        displayName: r.display_name,
-        visualStyle: r.visual_style,
-        palettePrimary: r.palette_primary,
-        paletteAccent: r.palette_accent,
-        culturalAttire: r.cultural_attire,
-        voicePersona: r.voice_persona,
-        spokenLanguages: r.spoken_languages || [],
-        personalityTraits: r.personality_traits || [],
-        professionalIdentity: r.professional_identity,
-        imageUrl: r.image_url || null,
-        createdAt: r.created_at,
-      })),
+      positions: [
+        ...dbPositions,
+        ...memPositions.filter((m) => !dbPositions.some((d) => d.id === m.id)),
+      ],
+      assignments: [
+        ...dbAssignments,
+        ...memAssignments.filter((m) => !dbAssignments.some((d) => d.id === m.id)),
+      ],
+      movements: [
+        ...memMovements.filter((m) => !dbMovements.some((d) => d.id === m.id)),
+        ...dbMovements,
+      ],
+      avatars: [
+        ...memAvatars.filter((m) => !dbAvatars.some((d) => d.id === m.id)),
+        ...dbAvatars,
+      ],
     };
   }
 
   async createPosition(input: Omit<JobPosition, 'id' | 'createdAt'>): Promise<JobPosition> {
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const createMem = (): JobPosition => {
       const record: JobPosition = {
         ...input,
         id: crypto.randomUUID(),
@@ -228,7 +264,9 @@ export class Phase23Repository {
       };
       preview23.positions.push(record);
       return record;
-    }
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return createMem();
 
     const { data, error } = await admin
       .from('job_positions')
@@ -247,6 +285,7 @@ export class Phase23Repository {
       })
       .select('*')
       .single();
+    if (error && isMissingSchemaTableError(error)) return createMem();
     if (error || !data) throw new Error(error?.message || 'Erreur création poste');
     return {
       id: data.id,
@@ -260,9 +299,115 @@ export class Phase23Repository {
       requiresHumanEscalation: Boolean(data.requires_human_escalation),
       requiredSoftware: data.required_software || [],
       responsibilities: data.responsibilities || [],
+      performanceObjectives: input.performanceObjectives,
+      kpiTargets: input.kpiTargets,
       status: data.status,
       createdAt: data.created_at,
     };
+  }
+
+  async updatePosition(
+    organizationId: string,
+    positionId: string,
+    patch: Partial<
+      Pick<
+        JobPosition,
+        | 'title'
+        | 'department'
+        | 'hierarchyTier'
+        | 'requiresHumanEscalation'
+        | 'requiredSoftware'
+        | 'responsibilities'
+        | 'performanceObjectives'
+        | 'kpiTargets'
+        | 'status'
+      >
+    >,
+  ): Promise<JobPosition> {
+    const updateMem = (): JobPosition => {
+      const idx = preview23.positions.findIndex(
+        (p) => p.id === positionId && p.organizationId === organizationId,
+      );
+      if (idx === -1) throw new Error('Poste introuvable');
+      preview23.positions[idx] = { ...preview23.positions[idx], ...patch };
+      return preview23.positions[idx];
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return updateMem();
+
+    const updateFields: Record<string, unknown> = {};
+    if (patch.title !== undefined) updateFields.title = patch.title;
+    if (patch.department !== undefined) updateFields.department = patch.department;
+    if (patch.hierarchyTier !== undefined) updateFields.hierarchy_tier = patch.hierarchyTier;
+    if (patch.requiresHumanEscalation !== undefined) {
+      updateFields.requires_human_escalation = patch.requiresHumanEscalation;
+    }
+    if (patch.requiredSoftware !== undefined) updateFields.required_software = patch.requiredSoftware;
+    if (patch.responsibilities !== undefined) updateFields.responsibilities = patch.responsibilities;
+    if (patch.status !== undefined) updateFields.status = patch.status;
+
+    const { data, error } = await admin
+      .from('job_positions')
+      .update(updateFields)
+      .eq('id', positionId)
+      .eq('organization_id', organizationId)
+      .select('*')
+      .single();
+    if (error && isMissingSchemaTableError(error)) return updateMem();
+    if (error || !data) throw new Error(error?.message || 'Erreur mise à jour poste');
+    return {
+      id: data.id,
+      organizationId: data.organization_id,
+      title: data.title,
+      department: data.department,
+      professionId: data.profession_id,
+      headcountTarget: data.headcount_target,
+      managerPositionId: data.manager_position_id,
+      hierarchyTier: data.hierarchy_tier,
+      requiresHumanEscalation: Boolean(data.requires_human_escalation),
+      requiredSoftware: data.required_software || [],
+      responsibilities: data.responsibilities || [],
+      performanceObjectives: patch.performanceObjectives,
+      kpiTargets: patch.kpiTargets,
+      status: data.status,
+      createdAt: data.created_at,
+    };
+  }
+
+  async deletePosition(organizationId: string, positionId: string): Promise<void> {
+    const deleteMem = () => {
+      preview23.assignments = preview23.assignments.filter(
+        (a) => !(a.positionId === positionId && a.organizationId === organizationId),
+      );
+      preview23.positions = preview23.positions.filter(
+        (p) => !(p.id === positionId && p.organizationId === organizationId),
+      );
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      deleteMem();
+      return;
+    }
+
+    const { error: assignErr } = await admin
+      .from('agent_assignments')
+      .delete()
+      .eq('position_id', positionId)
+      .eq('organization_id', organizationId);
+    if (assignErr && isMissingSchemaTableError(assignErr)) {
+      deleteMem();
+      return;
+    }
+    const { error } = await admin
+      .from('job_positions')
+      .delete()
+      .eq('id', positionId)
+      .eq('organization_id', organizationId);
+    if (error && isMissingSchemaTableError(error)) {
+      deleteMem();
+      return;
+    }
+    if (error) throw new Error(error.message || 'Erreur suppression poste');
   }
 
   async createAssignmentAndMovement(
@@ -277,8 +422,7 @@ export class Phase23Repository {
       reason: string;
     },
   ) {
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const createMem = () => {
       const assignment: AgentAssignment = {
         id: crypto.randomUUID(),
         organizationId: input.organizationId,
@@ -302,7 +446,9 @@ export class Phase23Repository {
       };
       preview23.movements.unshift(movement);
       return { assignment, movement };
-    }
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return createMem();
 
     const { data: assignRow, error: aErr } = await admin
       .from('agent_assignments')
@@ -317,6 +463,7 @@ export class Phase23Repository {
       })
       .select('*')
       .single();
+    if (aErr && isMissingSchemaTableError(aErr)) return createMem();
     if (aErr || !assignRow) throw new Error(aErr?.message || 'Erreur affectation agent');
 
     const { data: movRow } = await admin
@@ -349,7 +496,7 @@ export class Phase23Repository {
     const admin = getSupabaseAdmin();
     const now = new Date().toISOString();
 
-    if (!admin) {
+    const performMem = async () => {
       const currentAssignments = preview23.assignments.filter(
         (a) => a.organizationId === input.organizationId && a.agentId === input.agentId && a.status === 'active',
       );
@@ -430,15 +577,18 @@ export class Phase23Repository {
         metadata: { reason: input.reason },
       });
       return mov;
-    }
+    };
 
-    const { data: activeAssigns } = await admin
+    if (!admin) return performMem();
+
+    const { data: activeAssigns, error: activeErr } = await admin
       .from('agent_assignments')
       .select('*')
       .eq('organization_id', input.organizationId)
       .eq('agent_id', input.agentId)
       .eq('status', 'active');
 
+    if (activeErr && isMissingSchemaTableError(activeErr)) return performMem();
     const fromPosId = activeAssigns?.[0]?.position_id || null;
 
     if (input.movementType === 'transferred' && input.toPositionId) {
@@ -528,8 +678,16 @@ export class Phase23Repository {
   }
 
   async saveAvatarProfile(input: Omit<AvatarProfile, 'id' | 'createdAt'>): Promise<AvatarProfile> {
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const saveMem = (): AvatarProfile => {
+      if (input.agentId) {
+        const idx = preview23.avatars.findIndex(
+          (av) => av.organizationId === input.organizationId && av.agentId === input.agentId,
+        );
+        if (idx >= 0) {
+          preview23.avatars[idx] = { ...preview23.avatars[idx], ...input };
+          return preview23.avatars[idx];
+        }
+      }
       const record: AvatarProfile = {
         ...input,
         id: crypto.randomUUID(),
@@ -537,26 +695,79 @@ export class Phase23Repository {
       };
       preview23.avatars.unshift(record);
       return record;
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return saveMem();
+
+    const basePayload = {
+      organization_id: input.organizationId,
+      agent_id: input.agentId || null,
+      display_name: input.displayName,
+      visual_style: input.visualStyle,
+      palette_primary: input.palettePrimary,
+      palette_accent: input.paletteAccent,
+      cultural_attire: input.culturalAttire,
+      voice_persona: input.voicePersona,
+      spoken_languages: input.spokenLanguages,
+      personality_traits: input.personalityTraits,
+      professional_identity: input.professionalIdentity,
+    };
+
+    if (input.agentId) {
+      const { data: existingAv } = await admin
+        .from('avatar_profiles')
+        .select('id')
+        .eq('organization_id', input.organizationId)
+        .eq('agent_id', input.agentId)
+        .maybeSingle();
+
+      if (existingAv?.id) {
+        let { data: upData, error: upErr } = await admin
+          .from('avatar_profiles')
+          .update({ ...basePayload, image_url: input.imageUrl || null })
+          .eq('id', existingAv.id)
+          .select('*')
+          .single();
+        if (upErr && isMissingSchemaTableError(upErr) && String(upErr.message || '').toLowerCase().includes('image_url')) {
+          const retryUp = await admin.from('avatar_profiles').update(basePayload).eq('id', existingAv.id).select('*').single();
+          upData = retryUp.data;
+          upErr = retryUp.error;
+        }
+        if (upErr && isMissingSchemaTableError(upErr)) return saveMem();
+        if (!upErr && upData) {
+          return {
+            id: upData.id,
+            organizationId: upData.organization_id,
+            agentId: upData.agent_id,
+            displayName: upData.display_name,
+            visualStyle: upData.visual_style,
+            palettePrimary: upData.palette_primary,
+            paletteAccent: upData.palette_accent,
+            culturalAttire: upData.cultural_attire,
+            voicePersona: upData.voice_persona,
+            spokenLanguages: upData.spoken_languages || [],
+            personalityTraits: upData.personality_traits || [],
+            professionalIdentity: upData.professional_identity,
+            imageUrl: upData.image_url || input.imageUrl || null,
+            createdAt: upData.created_at,
+          };
+        }
+      }
     }
 
-    const { data, error } = await admin
+    let { data, error } = await admin
       .from('avatar_profiles')
-      .insert({
-        organization_id: input.organizationId,
-        agent_id: input.agentId || null,
-        display_name: input.displayName,
-        visual_style: input.visualStyle,
-        palette_primary: input.palettePrimary,
-        palette_accent: input.paletteAccent,
-        cultural_attire: input.culturalAttire,
-        voice_persona: input.voicePersona,
-        spoken_languages: input.spokenLanguages,
-        personality_traits: input.personalityTraits,
-        professional_identity: input.professionalIdentity,
-        image_url: input.imageUrl || null,
-      })
+      .insert({ ...basePayload, image_url: input.imageUrl || null })
       .select('*')
       .single();
+
+    if (error && isMissingSchemaTableError(error) && String(error.message || '').toLowerCase().includes('image_url')) {
+      const retry = await admin.from('avatar_profiles').insert(basePayload).select('*').single();
+      data = retry.data;
+      error = retry.error;
+    }
+
+    if (error && isMissingSchemaTableError(error)) return saveMem();
     if (error || !data) throw new Error(error?.message || 'Erreur sauvegarde avatar');
     return {
       id: data.id,
@@ -571,7 +782,7 @@ export class Phase23Repository {
       spokenLanguages: data.spoken_languages || [],
       personalityTraits: data.personality_traits || [],
       professionalIdentity: data.professional_identity,
-      imageUrl: data.image_url || null,
+      imageUrl: data.image_url || input.imageUrl || null,
       createdAt: data.created_at,
     };
   }
@@ -602,98 +813,142 @@ export class Phase23Repository {
       admin.from('tutor_teacher_links').select('*').eq('organization_id', organizationId),
     ]);
 
+    const dbStudents = stRes.error && isMissingSchemaTableError(stRes.error)
+      ? []
+      : (stRes.data || []).map((r) => ({
+          id: r.id,
+          organizationId: r.organization_id,
+          fullName: r.full_name,
+          country: r.country,
+          curriculum: r.curriculum,
+          gradeLevel: r.grade_level,
+          isMinor: Boolean(r.is_minor),
+          parentSupervisionEnabled: Boolean(r.parent_supervision_enabled),
+          targetSubjects: r.target_subjects || [],
+          createdAt: r.created_at,
+        }));
+    const dbSessions = sessRes.error && isMissingSchemaTableError(sessRes.error)
+      ? []
+      : (sessRes.data || []).map((r) => ({
+          id: r.id,
+          organizationId: r.organization_id,
+          studentId: r.student_id,
+          subject: r.subject,
+          topic: r.topic,
+          mode: r.mode,
+          messages: r.messages || [],
+          masteryNotes: r.mastery_notes || [],
+          nextReviewAt: r.next_review_at,
+          createdAt: r.created_at,
+        }));
+    const dbNotes = notesRes.error && isMissingSchemaTableError(notesRes.error)
+      ? []
+      : (notesRes.data || []).map((r) => ({
+          id: r.id,
+          organizationId: r.organization_id,
+          studentId: r.student_id,
+          authorName: r.author_name,
+          note: r.note,
+          createdAt: r.created_at,
+        }));
+    const dbClasses = clsRes.error && isMissingSchemaTableError(clsRes.error)
+      ? []
+      : (clsRes.data || []).map((r) => ({
+          id: r.id,
+          organizationId: r.organization_id,
+          name: r.name,
+          country: r.country,
+          gradeLevel: r.grade_level,
+          subject: r.subject,
+          gradingScale: Number(r.grading_scale),
+          archived: Boolean(r.archived),
+          sharedTeacherEmails: r.shared_teacher_emails || [],
+          createdAt: r.created_at,
+        }));
+    const dbAssessments = assRes.error && isMissingSchemaTableError(assRes.error)
+      ? []
+      : (assRes.data || []).map((r) => ({
+          id: r.id,
+          organizationId: r.organization_id,
+          classId: r.class_id,
+          title: r.title,
+          maxScore: Number(r.max_score),
+          weight: Number(r.weight),
+          rubric: r.rubric || [],
+          lessonPlan: r.lesson_plan,
+          createdAt: r.created_at,
+        }));
+    const dbGradebook = gbRes.error && isMissingSchemaTableError(gbRes.error)
+      ? []
+      : (gbRes.data || []).map((r) => ({
+          id: r.id,
+          organizationId: r.organization_id,
+          classId: r.class_id,
+          assessmentId: r.assessment_id,
+          studentName: r.student_name,
+          aiSuggestedScore: r.ai_suggested_score !== null ? Number(r.ai_suggested_score) : null,
+          humanFinalScore: r.human_final_score !== null ? Number(r.human_final_score) : null,
+          isConfirmedByHuman: Boolean(r.is_confirmed_by_human),
+          uncertaintyFlags: r.uncertainty_flags || [],
+          extractedText: r.extracted_text,
+          factualFeedback: r.factual_feedback,
+          remediationPlan: r.remediation_plan,
+          r2AssetId: r.r2_asset_id,
+          createdAt: r.created_at,
+        }));
+    const dbLinks = lnkRes.error && isMissingSchemaTableError(lnkRes.error)
+      ? []
+      : (lnkRes.data || []).map((r) => ({
+          id: r.id,
+          organizationId: r.organization_id,
+          studentId: r.student_id,
+          classId: r.class_id,
+          consentGranted: Boolean(r.consent_granted),
+          shareProgressOnly: Boolean(r.share_progress_only),
+          consentedAt: r.consented_at,
+          revokedAt: r.revoked_at,
+        }));
+
     return {
-      students: (stRes.data || []).map((r) => ({
-        id: r.id,
-        organizationId: r.organization_id,
-        fullName: r.full_name,
-        country: r.country,
-        curriculum: r.curriculum,
-        gradeLevel: r.grade_level,
-        isMinor: Boolean(r.is_minor),
-        parentSupervisionEnabled: Boolean(r.parent_supervision_enabled),
-        targetSubjects: r.target_subjects || [],
-        createdAt: r.created_at,
-      })),
-      tutorSessions: (sessRes.data || []).map((r) => ({
-        id: r.id,
-        organizationId: r.organization_id,
-        studentId: r.student_id,
-        subject: r.subject,
-        topic: r.topic,
-        mode: r.mode,
-        messages: r.messages || [],
-        masteryNotes: r.mastery_notes || [],
-        nextReviewAt: r.next_review_at,
-        createdAt: r.created_at,
-      })),
-      parentNotes: (notesRes.data || []).map((r) => ({
-        id: r.id,
-        organizationId: r.organization_id,
-        studentId: r.student_id,
-        authorName: r.author_name,
-        note: r.note,
-        createdAt: r.created_at,
-      })),
-      classes: (clsRes.data || []).map((r) => ({
-        id: r.id,
-        organizationId: r.organization_id,
-        name: r.name,
-        country: r.country,
-        gradeLevel: r.grade_level,
-        subject: r.subject,
-        gradingScale: Number(r.grading_scale),
-        archived: Boolean(r.archived),
-        sharedTeacherEmails: r.shared_teacher_emails || [],
-        createdAt: r.created_at,
-      })),
-      assessments: (assRes.data || []).map((r) => ({
-        id: r.id,
-        organizationId: r.organization_id,
-        classId: r.class_id,
-        title: r.title,
-        maxScore: Number(r.max_score),
-        weight: Number(r.weight),
-        rubric: r.rubric || [],
-        lessonPlan: r.lesson_plan,
-        createdAt: r.created_at,
-      })),
-      gradebook: (gbRes.data || []).map((r) => ({
-        id: r.id,
-        organizationId: r.organization_id,
-        classId: r.class_id,
-        assessmentId: r.assessment_id,
-        studentName: r.student_name,
-        aiSuggestedScore: r.ai_suggested_score !== null ? Number(r.ai_suggested_score) : null,
-        humanFinalScore: r.human_final_score !== null ? Number(r.human_final_score) : null,
-        isConfirmedByHuman: Boolean(r.is_confirmed_by_human),
-        uncertaintyFlags: r.uncertainty_flags || [],
-        extractedText: r.extracted_text,
-        factualFeedback: r.factual_feedback,
-        remediationPlan: r.remediation_plan,
-        r2AssetId: r.r2_asset_id,
-        createdAt: r.created_at,
-      })),
-      links: (lnkRes.data || []).map((r) => ({
-        id: r.id,
-        organizationId: r.organization_id,
-        studentId: r.student_id,
-        classId: r.class_id,
-        consentGranted: Boolean(r.consent_granted),
-        shareProgressOnly: Boolean(r.share_progress_only),
-        consentedAt: r.consented_at,
-        revokedAt: r.revoked_at,
-      })),
+      students: [
+        ...dbStudents,
+        ...preview23.students.filter((m) => m.organizationId === organizationId && !dbStudents.some((d) => d.id === m.id)),
+      ],
+      tutorSessions: [
+        ...preview23.tutorSessions.filter((m) => m.organizationId === organizationId && !dbSessions.some((d) => d.id === m.id)),
+        ...dbSessions,
+      ],
+      parentNotes: [
+        ...preview23.parentNotes.filter((m) => m.organizationId === organizationId && !dbNotes.some((d) => d.id === m.id)),
+        ...dbNotes,
+      ],
+      classes: [
+        ...dbClasses,
+        ...preview23.classes.filter((m) => m.organizationId === organizationId && !dbClasses.some((d) => d.id === m.id)),
+      ],
+      assessments: [
+        ...preview23.assessments.filter((m) => m.organizationId === organizationId && !dbAssessments.some((d) => d.id === m.id)),
+        ...dbAssessments,
+      ],
+      gradebook: [
+        ...preview23.gradebook.filter((m) => m.organizationId === organizationId && !dbGradebook.some((d) => d.id === m.id)),
+        ...dbGradebook,
+      ],
+      links: [
+        ...dbLinks,
+        ...preview23.links.filter((m) => m.organizationId === organizationId && !dbLinks.some((d) => d.id === m.id)),
+      ],
     };
   }
 
   async createStudent(input: Omit<StudentProfile, 'id' | 'createdAt'>): Promise<StudentProfile> {
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const createMem = (): StudentProfile => {
       const s: StudentProfile = { ...input, id: crypto.randomUUID(), createdAt: new Date().toISOString() };
       preview23.students.push(s);
       return s;
-    }
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return createMem();
     const { data, error } = await admin
       .from('student_profiles')
       .insert({
@@ -708,6 +963,7 @@ export class Phase23Repository {
       })
       .select('*')
       .single();
+    if (error && isMissingSchemaTableError(error)) return createMem();
     if (error || !data) throw new Error(error?.message || 'Erreur création profil élève');
     return {
       id: data.id,
@@ -738,8 +994,7 @@ export class Phase23Repository {
       ? new Date(Date.now() + input.nextReviewDays * 86400 * 1000).toISOString()
       : null;
 
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const upsertMem = (): TutorSession => {
       const existing = input.sessionId
         ? preview23.tutorSessions.find((s) => s.id === input.sessionId && s.organizationId === input.organizationId)
         : undefined;
@@ -763,15 +1018,19 @@ export class Phase23Repository {
       };
       preview23.tutorSessions.unshift(created);
       return created;
-    }
+    };
+
+    const admin = getSupabaseAdmin();
+    if (!admin) return upsertMem();
 
     if (input.sessionId) {
-      const { data: curr } = await admin
+      const { data: curr, error: currErr } = await admin
         .from('tutor_sessions')
         .select('*')
         .eq('id', input.sessionId)
         .eq('organization_id', input.organizationId)
         .maybeSingle();
+      if (currErr && isMissingSchemaTableError(currErr)) return upsertMem();
       if (curr) {
         const mergedMessages = [...(curr.messages || []), ...input.newMessages];
         const mergedNotes = input.masteryNote
@@ -819,6 +1078,7 @@ export class Phase23Repository {
       })
       .select('*')
       .single();
+    if (error && isMissingSchemaTableError(error)) return upsertMem();
     if (error || !data) throw new Error(error?.message || 'Erreur sauvegarde séance répétiteur');
     return {
       id: data.id,
@@ -835,12 +1095,13 @@ export class Phase23Repository {
   }
 
   async createTeacherClass(input: Omit<TeacherClass, 'id' | 'createdAt'>): Promise<TeacherClass> {
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const createMem = (): TeacherClass => {
       const c: TeacherClass = { ...input, id: crypto.randomUUID(), createdAt: new Date().toISOString() };
       preview23.classes.push(c);
       return c;
-    }
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return createMem();
     const { data, error } = await admin
       .from('teacher_classes')
       .insert({
@@ -853,6 +1114,7 @@ export class Phase23Repository {
       })
       .select('*')
       .single();
+    if (error && isMissingSchemaTableError(error)) return createMem();
     if (error || !data) throw new Error(error?.message || 'Erreur création classe');
     return {
       id: data.id,
@@ -869,8 +1131,7 @@ export class Phase23Repository {
   }
 
   async createParentNote(input: Omit<StudentParentNote, 'id' | 'createdAt'>): Promise<StudentParentNote> {
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const createMem = (): StudentParentNote => {
       const note: StudentParentNote = {
         ...input,
         id: crypto.randomUUID(),
@@ -878,7 +1139,9 @@ export class Phase23Repository {
       };
       preview23.parentNotes.unshift(note);
       return note;
-    }
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return createMem();
     const { data, error } = await admin
       .from('student_parent_notes')
       .insert({
@@ -889,6 +1152,7 @@ export class Phase23Repository {
       })
       .select('*')
       .single();
+    if (error && isMissingSchemaTableError(error)) return createMem();
     if (error || !data) throw new Error(error?.message || 'Erreur ajout note parentale.');
     return {
       id: data.id,
@@ -901,13 +1165,14 @@ export class Phase23Repository {
   }
 
   async archiveTeacherClass(organizationId: string, classId: string, archived: boolean): Promise<TeacherClass> {
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const archiveMem = () => {
       const idx = preview23.classes.findIndex((c) => c.organizationId === organizationId && c.id === classId);
       if (idx === -1) throw new Error('Classe introuvable.');
       preview23.classes[idx] = { ...preview23.classes[idx], archived };
       return preview23.classes[idx];
-    }
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return archiveMem();
     const { data, error } = await admin
       .from('teacher_classes')
       .update({ archived })
@@ -915,6 +1180,7 @@ export class Phase23Repository {
       .eq('organization_id', organizationId)
       .select('*')
       .single();
+    if (error && isMissingSchemaTableError(error)) return archiveMem();
     if (error || !data) throw new Error(error?.message || 'Erreur archivage classe.');
     return {
       id: data.id,
@@ -932,21 +1198,23 @@ export class Phase23Repository {
 
   async shareTeacherClass(organizationId: string, classId: string, email: string): Promise<TeacherClass> {
     const cleanEmail = email.trim().toLowerCase();
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const shareMem = () => {
       const idx = preview23.classes.findIndex((c) => c.organizationId === organizationId && c.id === classId);
       if (idx === -1) throw new Error('Classe introuvable.');
       const existing = preview23.classes[idx].sharedTeacherEmails || [];
       if (!existing.includes(cleanEmail)) existing.push(cleanEmail);
       preview23.classes[idx] = { ...preview23.classes[idx], sharedTeacherEmails: existing };
       return preview23.classes[idx];
-    }
-    const { data: curr } = await admin
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return shareMem();
+    const { data: curr, error: currErr } = await admin
       .from('teacher_classes')
       .select('shared_teacher_emails')
       .eq('id', classId)
       .eq('organization_id', organizationId)
       .single();
+    if (currErr && isMissingSchemaTableError(currErr)) return shareMem();
     const next = Array.from(new Set([...(curr?.shared_teacher_emails || []), cleanEmail]));
     const { data, error } = await admin
       .from('teacher_classes')
@@ -955,6 +1223,7 @@ export class Phase23Repository {
       .eq('organization_id', organizationId)
       .select('*')
       .single();
+    if (error && isMissingSchemaTableError(error)) return shareMem();
     if (error || !data) throw new Error(error?.message || 'Erreur partage classe.');
     return {
       id: data.id,
@@ -971,12 +1240,13 @@ export class Phase23Repository {
   }
 
   async createAssessment(input: Omit<TeacherAssessment, 'id' | 'createdAt'>): Promise<TeacherAssessment> {
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const createMem = (): TeacherAssessment => {
       const a: TeacherAssessment = { ...input, id: crypto.randomUUID(), createdAt: new Date().toISOString() };
       preview23.assessments.unshift(a);
       return a;
-    }
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return createMem();
     const { data, error } = await admin
       .from('teacher_assessments')
       .insert({
@@ -990,6 +1260,7 @@ export class Phase23Repository {
       })
       .select('*')
       .single();
+    if (error && isMissingSchemaTableError(error)) return createMem();
     if (error || !data) throw new Error(error?.message || 'Erreur création évaluation');
     return {
       id: data.id,
@@ -1005,12 +1276,13 @@ export class Phase23Repository {
   }
 
   async createGradebookEntry(input: Omit<GradebookEntry, 'id' | 'createdAt'>): Promise<GradebookEntry> {
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const createMem = (): GradebookEntry => {
       const g: GradebookEntry = { ...input, id: crypto.randomUUID(), createdAt: new Date().toISOString() };
       preview23.gradebook.unshift(g);
       return g;
-    }
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return createMem();
     const { data, error } = await admin
       .from('gradebook_entries')
       .insert({
@@ -1029,6 +1301,7 @@ export class Phase23Repository {
       })
       .select('*')
       .single();
+    if (error && isMissingSchemaTableError(error)) return createMem();
     if (error || !data) throw new Error(error?.message || 'Erreur ajout note');
     return {
       id: data.id,
@@ -1049,8 +1322,7 @@ export class Phase23Repository {
   }
 
   async confirmGradebookEntry(organizationId: string, entryId: string, humanFinalScore: number): Promise<GradebookEntry> {
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const confirmMem = () => {
       const idx = preview23.gradebook.findIndex((g) => g.id === entryId && g.organizationId === organizationId);
       if (idx === -1) throw new Error('Copie introuvable');
       preview23.gradebook[idx] = {
@@ -1059,7 +1331,9 @@ export class Phase23Repository {
         isConfirmedByHuman: true,
       };
       return preview23.gradebook[idx];
-    }
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return confirmMem();
     const { data, error } = await admin
       .from('gradebook_entries')
       .update({ human_final_score: humanFinalScore, is_confirmed_by_human: true })
@@ -1067,6 +1341,7 @@ export class Phase23Repository {
       .eq('organization_id', organizationId)
       .select('*')
       .single();
+    if (error && isMissingSchemaTableError(error)) return confirmMem();
     if (error || !data) throw new Error(error?.message || 'Erreur confirmation note');
     return {
       id: data.id,
@@ -1093,8 +1368,7 @@ export class Phase23Repository {
     consentGranted: boolean;
   }): Promise<TutorTeacherLink> {
     const now = new Date().toISOString();
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const upsertMem = (): TutorTeacherLink => {
       const existing = preview23.links.find(
         (l) => l.organizationId === input.organizationId && l.studentId === input.studentId && l.classId === input.classId,
       );
@@ -1116,15 +1390,19 @@ export class Phase23Repository {
       };
       preview23.links.push(created);
       return created;
-    }
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return upsertMem();
 
-    const { data: existing } = await admin
+    const { data: existing, error: exErr } = await admin
       .from('tutor_teacher_links')
       .select('*')
       .eq('organization_id', input.organizationId)
       .eq('student_id', input.studentId)
       .eq('class_id', input.classId)
       .maybeSingle();
+
+    if (exErr && isMissingSchemaTableError(exErr)) return upsertMem();
 
     if (existing) {
       const { data } = await admin
@@ -1161,6 +1439,7 @@ export class Phase23Repository {
       })
       .select('*')
       .single();
+    if (error && isMissingSchemaTableError(error)) return upsertMem();
     if (error || !data) throw new Error(error?.message || 'Erreur lien consentement');
     return {
       id: data.id,

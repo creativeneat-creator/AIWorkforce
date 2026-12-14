@@ -1,12 +1,20 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  CheckCircle2,
-  CloudUpload,
-  Download,
-  Loader2,
-  Palette,
-  Sparkles,
   AlertTriangle,
+  CheckCircle2,
+  Clapperboard,
+  CloudUpload,
+  Code2,
+  Download,
+  FileText,
+  Globe2,
+  Image as ImageIcon,
+  Loader2,
+  Megaphone,
+  Mic,
+  Palette,
+  Presentation,
+  Sparkles,
 } from 'lucide-react';
 import type {
   AgentRecord,
@@ -27,16 +35,21 @@ interface CreativeStudioProps {
   onRefreshWorkspace: () => Promise<void>;
 }
 
-const MODALITIES: { id: CreativeModality; simple: string; expert: string }[] = [
-  { id: 'graphic_design', simple: 'Graphisme & visuel', expert: 'Graphisme vectoriel (SVG + Calques)' },
-  { id: 'image_svg', simple: 'Illustration & icône', expert: 'Illustration vectorielle SVG' },
-  { id: 'video_storyboard', simple: 'Vidéo & montage', expert: 'Storyboard, SRT & Montage' },
-  { id: 'audio_script', simple: 'Audio & voix-off', expert: 'Script Audio, Voix & LUFS' },
-  { id: 'presentation', simple: 'Présentation', expert: 'Deck HTML5 multi-diapositives' },
-  { id: 'document', simple: 'Document pro', expert: 'Document structuré Markdown/Word' },
-  { id: 'advertising', simple: 'Contenu publicitaire', expert: 'Kit Ads A/B & Social Media' },
-  { id: 'seo_audit', simple: 'SEO & référencement', expert: 'SEO Sémantique & JSON-LD' },
-  { id: 'dev_code', simple: 'Code & automatisation', expert: 'Architecture Dev & Tests' },
+const MODALITIES: {
+  id: CreativeModality;
+  simple: string;
+  expert: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  { id: 'video_storyboard', simple: 'Équipe de tournage & production', expert: 'Équipe de tournage et de production (Storyboard & SRT)', icon: Clapperboard },
+  { id: 'graphic_design', simple: 'Graphisme & visuel', expert: 'Graphisme vectoriel (SVG + Calques)', icon: Palette },
+  { id: 'image_svg', simple: 'Illustration & icône', expert: 'Illustration vectorielle SVG', icon: ImageIcon },
+  { id: 'audio_script', simple: 'Audio & voix-off', expert: 'Script Audio, Voix & LUFS', icon: Mic },
+  { id: 'presentation', simple: 'Présentation', expert: 'Deck HTML5 multi-diapositives', icon: Presentation },
+  { id: 'document', simple: 'Document pro', expert: 'Document structuré Markdown/Word', icon: FileText },
+  { id: 'advertising', simple: 'Contenu publicitaire', expert: 'Kit Ads A/B & Social Media', icon: Megaphone },
+  { id: 'seo_audit', simple: 'SEO & référencement', expert: 'SEO Sémantique & JSON-LD', icon: Globe2 },
+  { id: 'dev_code', simple: 'Code & automatisation', expert: 'Architecture Dev & Tests', icon: Code2 },
 ];
 
 export const CreativeStudioView: React.FC<CreativeStudioProps> = ({
@@ -48,7 +61,7 @@ export const CreativeStudioView: React.FC<CreativeStudioProps> = ({
   onRefreshWorkspace,
 }) => {
   const [artifacts, setArtifacts] = useState<CreativeArtifact[]>([]);
-  const [modality, setModality] = useState<CreativeModality>('graphic_design');
+  const [modality, setModality] = useState<CreativeModality>('video_storyboard');
   const [agentId, setAgentId] = useState(agents[0]?.id || '');
   const [title, setTitle] = useState('');
   const [brandTone, setBrandTone] = useState('Sobre, institutionnel, haute lisibilité');
@@ -78,7 +91,6 @@ export const CreativeStudioView: React.FC<CreativeStudioProps> = ({
   const activeArtifact =
     artifacts.find((a) => a.id === selectedId) || artifacts[0] || null;
 
-  // Render SVG safely via Blob URL inside <img> instead of injecting raw DOM HTML
   const svgPreviewUrl = useMemo(() => {
     if (!activeArtifact || activeArtifact.exportFormat !== 'svg') return null;
     const blob = new Blob([activeArtifact.exportContent], { type: 'image/svg+xml' });
@@ -175,16 +187,21 @@ export const CreativeStudioView: React.FC<CreativeStudioProps> = ({
   }
 
   return (
-    <div className="space-y-8">
-      <div className="border-b border-slate-200 dark:border-slate-800 pb-5">
-        <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">
-          {uiMode === 'simple'
-            ? 'Studio créatif, vidéo, SEO et développement'
-            : 'Studio Créatif, Visibilité Web & Ingénierie'}
-        </h1>
-        <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          Produisez des livrables vérifiables avec fichiers sources et exports finaux (SVG, HTML, présentations, storyboards vidéo, scripts audio, plans SEO sans métriques inventées et code).
-        </p>
+    <div className="space-y-8 studio-enter">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
+            {uiMode === 'simple'
+              ? 'Studio créatif, équipe de tournage & production'
+              : 'Atelier de Production · Équipe de Tournage, Médias & Exports'}
+          </h1>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+            Déployez votre équipe de tournage et de production et créez des livrables vérifiables avec fichiers sources et exports finaux (storyboards vidéo, audio WAV, SVG, présentations PPTX, Word/PDF).
+          </p>
+        </div>
+        <span className="text-xs font-mono-tabular text-slate-500 dark:text-slate-400 shrink-0">
+          {artifacts.length} livrable(s) produit(s)
+        </span>
       </div>
 
       {notice && <p className="text-sm text-emerald-700 dark:text-emerald-400">{notice}</p>}
@@ -195,28 +212,47 @@ export const CreativeStudioView: React.FC<CreativeStudioProps> = ({
         className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4"
       >
         <div className="flex items-center gap-2">
-          <Palette className="w-5 h-5 text-sky-700 dark:text-sky-400" />
-          <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-            Nouvelle production créative ou technique
+          <Clapperboard className="w-5 h-5 text-sky-700 dark:text-sky-400" />
+          <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+            Atelier de commande créative & tournage
           </h2>
         </div>
 
+        {/* Interactive Modality Selector */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+          {MODALITIES.map((m) => {
+            const Icon = m.icon;
+            const active = modality === m.id;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setModality(m.id)}
+                className={`p-2.5 rounded-lg border text-left text-xs transition-colors flex items-center gap-2 ${
+                  active
+                    ? 'border-sky-600 bg-sky-50/70 dark:bg-sky-950/30 text-sky-900 dark:text-sky-200 font-semibold'
+                    : 'border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0 text-sky-700 dark:text-sky-400" />
+                <span className="truncate">{uiMode === 'simple' ? m.simple : m.expert}</span>
+              </button>
+            );
+          })}
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <select
-            value={modality}
-            onChange={(e) => setModality(e.target.value as CreativeModality)}
-            className="px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-          >
-            {MODALITIES.map((m) => (
-              <option key={m.id} value={m.id}>
-                {uiMode === 'simple' ? m.simple : m.expert}
-              </option>
-            ))}
-          </select>
+          <input
+            type="text"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Titre (ex. : Tournage spot lancement ou Deck investisseur)"
+            className="sm:col-span-1 px-3.5 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+          />
           <select
             value={agentId}
             onChange={(e) => setAgentId(e.target.value)}
-            className="px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+            className="px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
           >
             <option value="">Agent producteur (optionnel)</option>
             {agents.map((a) => (
@@ -230,31 +266,23 @@ export const CreativeStudioView: React.FC<CreativeStudioProps> = ({
             value={brandTone}
             onChange={(e) => setBrandTone(e.target.value)}
             placeholder="Ton / Charte graphique"
-            className="px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+            className="px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
           />
         </div>
-
-        <input
-          type="text"
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          placeholder="Titre du livrable (ex. : Bannière lancement Q2 ou Plan SEO WordPress)"
-          className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-        />
 
         <textarea
           rows={3}
           value={brief}
           onChange={(e) => setBrief(e.target.value)}
-          placeholder="Décrivez précisément l’objectif, le public cible, les dimensions ou contraintes techniques..."
-          className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+          placeholder="Décrivez précisément le scénario, les plans de tournage, les dimensions ou contraintes techniques..."
+          className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
         />
 
         <div className="flex justify-end">
           <button
             type="submit"
             disabled={generating || !title.trim() || !brief.trim()}
-            className="px-4 py-2 text-sm font-medium rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white inline-flex items-center gap-2"
+            className="px-4 py-2 text-sm font-medium rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white inline-flex items-center gap-2 whitespace-nowrap"
           >
             {generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
             Générer source & export vérifiable
@@ -262,9 +290,9 @@ export const CreativeStudioView: React.FC<CreativeStudioProps> = ({
         </div>
       </form>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-4 p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+          <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
             Livrables générés ({artifacts.length})
           </h3>
           {artifacts.length === 0 ? (

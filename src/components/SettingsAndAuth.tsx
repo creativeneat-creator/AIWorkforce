@@ -1,8 +1,13 @@
-import React, { useState } from 'react';
-import { Building2, CheckCircle2, KeyRound, LogOut, ShieldAlert } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Building2, CheckCircle2, Copy, KeyRound, LogOut, Mail, ShieldAlert, ShieldCheck } from 'lucide-react';
 import type { User } from '@supabase/supabase-js';
-import type { IntegrationReadiness, Organization, UiMode } from '../shared/types';
-import { apiFetch, getSupabaseBrowserClient } from '../lib/supabaseClient';
+import type { IntegrationReadiness, Organization, UiMode, UserTwoFactorStatus } from '../shared/types';
+import {
+  apiFetch,
+  getPlatformSessionToken,
+  getSupabaseBrowserClient,
+  setPlatformSessionToken,
+} from '../lib/supabaseClient';
 
 interface SettingsViewProps {
   uiMode: UiMode;
@@ -10,16 +15,18 @@ interface SettingsViewProps {
   organizations: Organization[];
   activeOrganization: Organization;
   authUser: User | null;
+  platformUserEmail?: string | null;
   onSelectOrganization: (orgId: string) => void;
   onRefresh: () => Promise<void>;
+  onSignedOut?: () => void;
 }
 
 const CAPABILITIES_SUMMARY = [
-  { area: 'Socle & Confidentialité', title: 'Espaces cloisonnés, double sécurité et coffre documentaire chiffré', state: 'Actif' },
+  { area: 'Socle & Confidentialité', title: 'Espaces cloisonnés, double sécurité interne et coffre documentaire chiffré', state: 'Actif' },
+  { area: 'Authentification & Anti-Fraude', title: 'Google / Facebook / X, OTP 6 chiffres cryptographique et bouclier e-mails', state: 'Actif' },
   { area: 'Studio des Équipes', title: 'Création d’agents, organigramme complet, métiers du monde & avatars', state: 'Actif' },
-  { area: 'Pédagogie & Classe', title: 'Répétiteur scolaire multimodal & assistant enseignant avec barèmes', state: 'Actif' },
-  { area: 'Studios & Appareils', title: 'Exports PDF/Word/Excel/PPT/Audio, audit web, atelier code & procédures', state: 'Actif' },
-  { area: 'Réseau & Facturation', title: 'Bibliothèque partagée, modèles externes, abonnements multi-devises', state: 'Actif' },
+  { area: 'Pédagogie & Classe', title: 'Répétiteur scolaire multimodal, explication pédagogique des cours & assistant enseignant avec barèmes', state: 'Actif' },
+  { area: 'Studios & Appareils', title: 'Équipe de tournage et de production, exports PDF/Word/Excel/PPT/Audio, audit web, atelier code & procédures', state: 'Actif' },
 ];
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -28,8 +35,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   organizations,
   activeOrganization,
   authUser,
+  platformUserEmail,
   onSelectOrganization,
   onRefresh,
+  onSignedOut,
 }) => {
   const [orgName, setOrgName] = useState('');
   const [sector, setSector] = useState('Agence / Services');
@@ -38,14 +47,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [timezone, setTimezone] = useState('Europe/Paris');
   const [creatingOrg, setCreatingOrg] = useState(false);
 
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [authMsg, setAuthMsg] = useState<string | null>(null);
   const [authErr, setAuthErr] = useState<string | null>(null);
-  const [mfaQrSvg, setMfaQrSvg] = useState<string | null>(null);
-  const [mfaFactorId, setMfaFactorId] = useState<string | null>(null);
+  const [twoFaStatus, setTwoFaStatus] = useState<UserTwoFactorStatus | null>(null);
+  const [mfaQrDataUrl, setMfaQrDataUrl] = useState<string | null>(null);
+  const [mfaManualSecret, setMfaManualSecret] = useState<string | null>(null);
   const [mfaCode, setMfaCode] = useState('');
-  const [mfaStatus, setMfaStatus] = useState<string | null>(null);
+  const [mfaStatusMsg, setMfaStatusMsg] = useState<string | null>(null);
+  const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
+  const [disableCode, setDisableCode] = useState('');
+
+  const effectiveEmail = platformUserEmail || authUser?.email || 'Session active';
+
+  async function loadTwoFactorStatus() {
+    try {
+      const status = await apiFetch<UserTwoFactorStatus>('/api/auth/2fa/status');
+      setTwoFaStatus(status);
+    } catch {
+      // ignore
+    }
+  }
+
+  useEffect(() => {
+    loadTwoFactorStatus();
+  }, [activeOrganization.id]);
 
   async function handleCreateOrg(e: React.FormEvent) {
     e.preventDefault();
@@ -64,207 +88,250 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   }
 
-  async function handleEmailSignIn(mode: 'signin' | 'signup') {
-    const client = getSupabaseBrowserClient();
-    if (!client) return;
-    setAuthErr(null);
-    setAuthMsg(null);
-    if (mode === 'signin') {
-      const { error } = await client.auth.signInWithPassword({ email, password });
-      if (error) setAuthErr(error.message);
-      else setAuthMsg('Connexion vérifiée.');
-    } else {
-      const { error } = await client.auth.signUp({ email, password });
-      if (error) setAuthErr(error.message);
-      else setAuthMsg('Compte créé. Vérifiez votre boîte mail si la confirmation est activée.');
-    }
-  }
-
-  async function handleGoogleAuth() {
-    const client = getSupabaseBrowserClient();
-    if (!client) return;
-    setAuthErr(null);
-    const { error } = await client.auth.signInWithOAuth({
-      provider: 'google',
-      options: { redirectTo: window.location.origin },
-    });
-    if (error) setAuthErr(error.message);
-  }
-
   async function handleSignOut() {
+    setPlatformSessionToken(null);
     const client = getSupabaseBrowserClient();
-    if (!client) return;
-    await client.auth.signOut();
-    setAuthMsg('Session fermée.');
-  }
-
-  async function handleEnrollMfa() {
-    const client = getSupabaseBrowserClient();
-    if (!client) return;
-    setAuthErr(null);
-    setMfaStatus(null);
-    const { data, error } = await client.auth.mfa.enroll({ factorType: 'totp' });
-    if (error) {
-      setAuthErr(error.message);
-      return;
+    if (client) {
+      await client.auth.signOut().catch(() => null);
     }
-    setMfaFactorId(data.id);
-    setMfaQrSvg(data.totp.qr_code);
-    setMfaStatus('Scannez ce QR Code dans votre application d’authentification puis saisissez le code à 6 chiffres.');
+    if (onSignedOut) onSignedOut();
   }
 
-  async function handleVerifyMfa() {
-    const client = getSupabaseBrowserClient();
-    if (!client || !mfaFactorId || !mfaCode.trim()) return;
+  async function handleSetupTotp() {
     setAuthErr(null);
-    const { error } = await client.auth.mfa.challengeAndVerify({
-      factorId: mfaFactorId,
-      code: mfaCode.trim(),
-    });
-    if (error) {
-      setAuthErr(error.message);
-    } else {
-      setMfaQrSvg(null);
+    setMfaStatusMsg(null);
+    setRecoveryCodes(null);
+    try {
+      const data = await apiFetch<{ secretBase32: string; qrDataUrl: string }>('/api/auth/2fa/totp/setup', {
+        method: 'POST',
+      });
+      setMfaQrDataUrl(data.qrDataUrl);
+      setMfaManualSecret(data.secretBase32);
+      setMfaStatusMsg('Scannez ce QR Code dans Google Authenticator, Authy, 1Password ou Apple Passwords puis validez avec le code à 6 chiffres.');
+    } catch (err: any) {
+      setAuthErr(err?.message || 'Erreur initialisation 2FA.');
+    }
+  }
+
+  async function handleConfirmTotp() {
+    if (!mfaCode.trim()) return;
+    setAuthErr(null);
+    try {
+      const res = await apiFetch<{ enabled: boolean; recoveryCodes: string[] }>('/api/auth/2fa/totp/confirm', {
+        method: 'POST',
+        body: JSON.stringify({ code: mfaCode.trim() }),
+      });
+      setMfaQrDataUrl(null);
+      setMfaManualSecret(null);
       setMfaCode('');
-      setMfaStatus('Double sécurité activée et vérifiée.');
+      setRecoveryCodes(res.recoveryCodes);
+      setMfaStatusMsg('Authentification à double facteur (TOTP) activée avec succès.');
+      await loadTwoFactorStatus();
+    } catch (err: any) {
+      setAuthErr(err?.message || 'Code TOTP invalide.');
     }
   }
+
+  async function handleEnableEmail2fa() {
+    setAuthErr(null);
+    setMfaStatusMsg(null);
+    try {
+      const res = await apiFetch<{ enabled: boolean; recoveryCodes: string[] }>('/api/auth/2fa/email/enable', {
+        method: 'POST',
+      });
+      setMfaQrDataUrl(null);
+      setRecoveryCodes(res.recoveryCodes);
+      setMfaStatusMsg('Double facteur par OTP E-mail activé.');
+      await loadTwoFactorStatus();
+    } catch (err: any) {
+      setAuthErr(err?.message || 'Erreur activation 2FA e-mail.');
+    }
+  }
+
+  async function handleDisable2fa() {
+    setAuthErr(null);
+    setMfaStatusMsg(null);
+    try {
+      await apiFetch('/api/auth/2fa/disable', {
+        method: 'POST',
+        body: JSON.stringify({ code: disableCode.trim() || undefined }),
+      });
+      setDisableCode('');
+      setRecoveryCodes(null);
+      setMfaStatusMsg('Double facteur désactivé.');
+      await loadTwoFactorStatus();
+    } catch (err: any) {
+      setAuthErr(err?.message || 'Impossible de désactiver la 2FA.');
+    }
+  }
+
+  const isAuthenticated = Boolean(authUser || getPlatformSessionToken() || platformUserEmail);
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-8 studio-enter">
       <div className="border-b border-slate-200 dark:border-slate-800 pb-5">
-        <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">
+        <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
           {uiMode === 'simple'
-            ? 'Organisations, sécurité du compte et état des services'
-            : 'Gestion des espaces isolés, double sécurité et disponibilité'}
+            ? 'Organisations, double sécurité (2FA) et état des services'
+            : 'Gestion des espaces isolés, 2FA interne et disponibilité'}
         </h1>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          Gérez vos organisations ou foyers, activez la double protection et consultez l’état de vos services.
+          Gérez vos organisations, activez notre système 2FA interne (Application TOTP ou OTP E-mail) et consultez l’état de vos services.
         </p>
       </div>
 
-      {/* Account & 2FA Section */}
+      {/* Account & Internal 2FA Section */}
       <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <KeyRound className="w-5 h-5 text-sky-700 dark:text-sky-400" />
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Identité et double sécurité du compte
+              Identité et Double Facteur Interne (2FA)
             </h2>
           </div>
           <span
-            className={`text-xs font-medium ${
-              readiness.supabaseAuthReady
+            className={`text-xs font-medium inline-flex items-center gap-1 ${
+              twoFaStatus?.enabled
                 ? 'text-emerald-700 dark:text-emerald-400'
-                : 'text-amber-700 dark:text-amber-400'
+                : 'text-slate-600 dark:text-slate-400'
             }`}
           >
-            {readiness.supabaseAuthReady ? 'Portail actif' : 'En attente d’activation'}
+            <ShieldCheck className="w-4 h-4" />
+            {twoFaStatus?.enabled
+              ? `2FA Active (${twoFaStatus.method === 'totp' ? 'Application TOTP' : 'OTP E-mail'})`
+              : twoFaStatus?.isPlatformAdmin
+                ? '2FA Désactivée (Optionnelle pour Admin)'
+                : '2FA Désactivée (Optionnelle)'}
           </span>
         </div>
 
-        {!readiness.supabaseAuthReady ? (
-          <p className="text-sm text-slate-600 dark:text-slate-400">
-            Le service d’authentification permanente est en attente de finalisation par l’administrateur de la plateforme. Votre session locale reste utilisable entre-temps.
-          </p>
-        ) : authUser ? (
-          <div className="space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-lg bg-slate-50 dark:bg-slate-800/60">
-              <div>
-                <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                  Connecté : {authUser.email}
-                </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 font-mono-tabular">
-                  Référence compte : {authUser.id}
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-lg bg-slate-50 dark:bg-slate-800/60">
+          <div>
+            <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
+              Compte actif : {effectiveEmail}
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              {twoFaStatus?.enabled
+                ? `Codes de secours restants : ${twoFaStatus.recoveryCodesRemaining}`
+                : 'Activez la protection à 2 facteurs par application TOTP (RFC 6238) ou code e-mail 6 chiffres.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {!twoFaStatus?.enabled ? (
+              <>
                 <button
                   type="button"
-                  onClick={handleEnrollMfa}
-                  className="px-3.5 py-2 text-xs font-medium rounded-lg border border-sky-700 text-sky-800 dark:text-sky-300 dark:border-sky-600 hover:bg-sky-50 dark:hover:bg-sky-950/30"
+                  onClick={handleSetupTotp}
+                  className="px-3.5 py-2 text-xs font-medium rounded-lg bg-sky-700 hover:bg-sky-800 text-white"
                 >
-                  Activer la double sécurité (2FA)
+                  Configurer App 2FA (QR Code)
                 </button>
                 <button
                   type="button"
-                  onClick={handleSignOut}
-                  className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5"
+                  onClick={handleEnableEmail2fa}
+                  className="px-3.5 py-2 text-xs font-medium rounded-lg border border-sky-700 text-sky-800 dark:text-sky-300 dark:border-sky-600 hover:bg-sky-50 dark:hover:bg-sky-950/30 inline-flex items-center gap-1.5"
                 >
-                  <LogOut className="w-3.5 h-3.5" /> Se déconnecter
+                  <Mail className="w-3.5 h-3.5" /> Activer 2FA par E-mail
                 </button>
-              </div>
-            </div>
-            {mfaStatus && <p className="text-xs text-emerald-700 dark:text-emerald-400">{mfaStatus}</p>}
-            {authErr && <p className="text-xs text-red-600 dark:text-red-400">{authErr}</p>}
-            {mfaQrSvg && (
-              <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-center gap-4">
-                <img
-                  src={mfaQrSvg}
-                  alt="Code QR de double sécurité"
-                  className="w-32 h-32 rounded bg-white p-1 border border-slate-200"
-                />
-                <div className="space-y-2 flex-1">
+              </>
+            ) : (
+              <div className="flex items-center gap-2">
+                {twoFaStatus.method === 'totp' && (
                   <input
                     type="text"
-                    value={mfaCode}
-                    onChange={(e) => setMfaCode(e.target.value)}
-                    placeholder="Code à 6 chiffres"
-                    className="w-full px-3 py-2 text-sm font-mono-tabular rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    value={disableCode}
+                    onChange={(e) => setDisableCode(e.target.value)}
+                    placeholder="Code TOTP ou secours"
+                    className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-tabular"
                   />
-                  <button
-                    type="button"
-                    onClick={handleVerifyMfa}
-                    className="px-4 py-2 text-xs font-medium rounded-lg bg-sky-700 text-white"
-                  >
-                    Valider le code de sécurité
-                  </button>
-                </div>
+                )}
+                <button
+                  type="button"
+                  onClick={handleDisable2fa}
+                  className="px-3.5 py-2 text-xs font-medium rounded-lg border border-red-300 dark:border-red-800 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
+                >
+                  Désactiver la 2FA
+                </button>
               </div>
             )}
+
+            {isAuthenticated && (
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5"
+              >
+                <LogOut className="w-3.5 h-3.5" /> Se déconnecter
+              </button>
+            )}
           </div>
-        ) : (
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="Adresse email"
-                className="px-3.5 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-              />
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Mot de passe"
-                className="px-3.5 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-              />
+        </div>
+
+        {mfaStatusMsg && <p className="text-xs text-emerald-700 dark:text-emerald-400">{mfaStatusMsg}</p>}
+        {authErr && <p className="text-xs text-red-600 dark:text-red-400">{authErr}</p>}
+
+        {mfaQrDataUrl && (
+          <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-center gap-5 bg-slate-50 dark:bg-slate-950/40">
+            <img
+              src={mfaQrDataUrl}
+              alt="Code QR TOTP 2FA"
+              className="w-36 h-36 rounded-lg bg-white p-1.5 border border-slate-200 shrink-0"
+            />
+            <div className="space-y-2.5 flex-1 w-full">
+              {mfaManualSecret && (
+                <div className="text-xs">
+                  <span className="text-slate-500">Clé manuelle Base32 :</span>{' '}
+                  <code className="font-mono-tabular font-semibold bg-white dark:bg-slate-900 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-800">
+                    {mfaManualSecret}
+                  </code>
+                </div>
+              )}
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={mfaCode}
+                  onChange={(e) => setMfaCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="Code à 6 chiffres"
+                  className="flex-1 px-3 py-2 text-sm font-mono-tabular rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                />
+                <button
+                  type="button"
+                  onClick={handleConfirmTotp}
+                  disabled={mfaCode.length !== 6}
+                  className="px-4 py-2 text-xs font-semibold rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white"
+                >
+                  Activer et générer secours
+                </button>
+              </div>
             </div>
-            {authErr && <p className="text-xs text-red-600 dark:text-red-400">{authErr}</p>}
-            {authMsg && <p className="text-xs text-emerald-700 dark:text-emerald-400">{authMsg}</p>}
-            <div className="flex flex-wrap gap-2">
+          </div>
+        )}
+
+        {recoveryCodes && recoveryCodes.length > 0 && (
+          <div className="p-4 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-amber-900 dark:text-amber-200">
+                Codes de secours à usage unique (enregistrez-les maintenant, ils ne seront plus affichés)
+              </span>
               <button
                 type="button"
-                onClick={() => handleEmailSignIn('signin')}
-                className="px-4 py-2 text-xs font-medium rounded-lg bg-sky-700 hover:bg-sky-800 text-white"
+                onClick={() => navigator.clipboard?.writeText(recoveryCodes.join('\n'))}
+                className="text-xs font-semibold inline-flex items-center gap-1 text-amber-900 dark:text-amber-200 hover:underline"
               >
-                Connexion email
+                <Copy className="w-3.5 h-3.5" /> Copier
               </button>
-              <button
-                type="button"
-                onClick={() => handleEmailSignIn('signup')}
-                className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
-              >
-                Créer un compte
-              </button>
-              <button
-                type="button"
-                onClick={handleGoogleAuth}
-                className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
-              >
-                Continuer avec Google
-              </button>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {recoveryCodes.map((c) => (
+                <code
+                  key={c}
+                  className="px-2.5 py-1.5 rounded bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800 text-xs font-mono-tabular text-center font-semibold"
+                >
+                  {c}
+                </code>
+              ))}
             </div>
           </div>
         )}

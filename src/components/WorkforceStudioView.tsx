@@ -10,7 +10,9 @@ import {
 import type {
   AgentRecord,
   AgentSchedule,
+  CreditWallet,
   MissionRecord,
+  Organization,
   PermissionPolicy,
   ProfessionDefinition,
   SkillDefinition,
@@ -18,6 +20,7 @@ import type {
   UiMode,
 } from '../shared/types';
 import type { NavSectionId } from '../lib/i18n';
+import type { SupportedCurrency } from '../lib/localeCurrency';
 import { AgentsView, ProfessionsView } from './AgentAndProfessionViews';
 import { CompanyAndRecruitmentView } from './CompanyAndRecruitmentView';
 import { AvatarStudioView } from './AvatarStudioView';
@@ -26,6 +29,9 @@ import { PermissionsView, SchedulesView } from './PermissionsAndSchedules';
 interface WorkforceStudioProps {
   uiMode: UiMode;
   language: SupportedLanguage;
+  currency?: SupportedCurrency;
+  organization?: Organization;
+  wallet?: CreditWallet;
   organizationId: string;
   country: string;
   agents: AgentRecord[];
@@ -38,11 +44,14 @@ interface WorkforceStudioProps {
   onNavigate: (section: NavSectionId) => void;
 }
 
-type WorkforceTab = 'agents' | 'company' | 'professions' | 'avatars' | 'governance';
+type WorkforceTab = 'company' | 'agents' | 'professions' | 'avatars' | 'governance';
 
 export const WorkforceStudioView: React.FC<WorkforceStudioProps> = ({
   uiMode,
   language,
+  currency = 'EUR',
+  organization,
+  wallet,
   organizationId,
   country,
   agents,
@@ -54,7 +63,7 @@ export const WorkforceStudioView: React.FC<WorkforceStudioProps> = ({
   onRefreshWorkspace,
   onNavigate,
 }) => {
-  const [tab, setTab] = useState<WorkforceTab>('agents');
+  const [tab, setTab] = useState<WorkforceTab>('company');
 
   function handleLaunchProfessionWorkspace(professionId: string) {
     if (professionId === 'sys-prof-home-tutor') {
@@ -65,24 +74,24 @@ export const WorkforceStudioView: React.FC<WorkforceStudioProps> = ({
   }
 
   const tabs: { id: WorkforceTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-    { id: 'agents', label: 'Agents & Agent OS', icon: Bot },
-    { id: 'company', label: 'Entreprise IA & Recrutement', icon: Building2 },
+    { id: 'company', label: 'Entreprises, Postes & Recrutement', icon: Building2 },
+    { id: 'agents', label: 'Agents, Avatars & Missions', icon: Bot },
     { id: 'professions', label: 'Métiers & Qualifications', icon: Briefcase },
-    { id: 'avatars', label: 'Avatars & Voix', icon: UserCircle2 },
+    { id: 'avatars', label: 'Bibliothèque 540 Avatars', icon: UserCircle2 },
     { id: 'governance', label: 'Horaires & Permissions', icon: ShieldCheck },
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 studio-enter">
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
         <div>
-          <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">
+          <h1 className="text-2xl font-display font-semibold text-slate-900 dark:text-slate-100">
             {uiMode === 'simple'
-              ? 'Studio des Agents, Métiers et Équipes IA'
-              : 'Workforce Hub · Agents, Métiers, Recrutement, Avatars & Droits'}
+              ? 'Studio Entreprises, Postes & Agents IA'
+              : 'Workforce Hub · Entreprises, Postes 1:1, Métiers, Avatars & Droits'}
           </h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Créez vos agents, attribuez-leur un métier et ses qualifications (y compris Répétiteur scolaire, Assistant enseignant, Santé ou Droit encadré), configurez leurs horaires et leurs accès.
+            Recrutez par catégorie d’entreprise ou créez un poste directement : chaque poste déploie 1 agent, son avatar, ses horaires et ses missions automatiques (Répétiteur avec explication pédagogique des cours, Assistant enseignant, Équipe de tournage et de production, BTP, Santé, Droit…).
           </p>
         </div>
       </div>
@@ -110,6 +119,24 @@ export const WorkforceStudioView: React.FC<WorkforceStudioProps> = ({
         })}
       </div>
 
+      {tab === 'company' && (
+        <CompanyAndRecruitmentView
+          uiMode={uiMode}
+          language={language}
+          currency={currency}
+          organization={organization}
+          wallet={wallet}
+          organizationId={organizationId}
+          country={country}
+          agents={agents}
+          missions={missions}
+          schedules={schedules}
+          onRefreshWorkspace={onRefreshWorkspace}
+          onNavigateToMissions={() => onNavigate('missions')}
+          onNavigateToPayments={() => onNavigate('payments')}
+        />
+      )}
+
       {tab === 'agents' && (
         <AgentsView
           uiMode={uiMode}
@@ -117,19 +144,8 @@ export const WorkforceStudioView: React.FC<WorkforceStudioProps> = ({
           organizationId={organizationId}
           agents={agents}
           professions={professions}
-          onRefresh={onRefreshWorkspace}
-        />
-      )}
-
-      {tab === 'company' && (
-        <CompanyAndRecruitmentView
-          uiMode={uiMode}
-          language={language}
-          organizationId={organizationId}
-          country={country}
-          agents={agents}
           missions={missions}
-          onRefreshWorkspace={onRefreshWorkspace}
+          onRefresh={onRefreshWorkspace}
         />
       )}
 

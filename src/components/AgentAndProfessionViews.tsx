@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { Bot, Briefcase, Loader2, Plus, ShieldAlert, Sparkles } from 'lucide-react';
+import { Bot, Briefcase, Loader2, Plus, ShieldAlert, Sparkles, Target } from 'lucide-react';
 import type {
   AgentRecord,
   AgentStatus,
   AutonomyLevel,
+  MissionRecord,
   ProfessionDefinition,
   RiskClass,
   SkillDefinition,
@@ -19,6 +20,7 @@ interface AgentsViewProps {
   organizationId: string;
   agents: AgentRecord[];
   professions: ProfessionDefinition[];
+  missions?: MissionRecord[];
   onRefresh: () => Promise<void>;
 }
 
@@ -28,6 +30,7 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
   organizationId,
   agents,
   professions,
+  missions = [],
   onRefresh,
 }) => {
   const [prompt, setPrompt] = useState('');
@@ -205,11 +208,19 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
             <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-6">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
                 <div className="flex items-center gap-3">
-                  <div className="w-11 h-11 rounded-lg bg-sky-700 text-white flex items-center justify-center font-display font-semibold">
-                    {selectedAgent.name.slice(0, 2).toUpperCase()}
-                  </div>
+                  {selectedAgent.avatarConfig?.imageUrl ? (
+                    <img
+                      src={selectedAgent.avatarConfig.imageUrl}
+                      alt={selectedAgent.name}
+                      className="w-12 h-12 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-12 h-12 rounded-full bg-sky-700 text-white flex items-center justify-center font-display font-semibold shrink-0">
+                      {selectedAgent.name.slice(0, 2).toUpperCase()}
+                    </div>
+                  )}
                   <div>
-                    <h3 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
+                    <h3 className="text-lg font-display font-semibold text-slate-900 dark:text-slate-100">
                       {selectedAgent.name}
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -309,6 +320,42 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
                   </button>
                 </div>
               </div>
+
+              {/* Linked Auto-Missions */}
+              {(() => {
+                const agentMissions = missions.filter((m) => m.agentId === selectedAgent.id);
+                return (
+                  <div className="space-y-3 pt-4 border-t border-slate-200 dark:border-slate-800">
+                    <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                      <Target className="w-4 h-4 text-sky-700 dark:text-sky-400" />
+                      Missions actives & automatiques ({agentMissions.length})
+                    </h4>
+                    {agentMissions.length === 0 ? (
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Aucune mission rattachée pour le moment.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                        {agentMissions.slice(0, 5).map((m) => (
+                          <div key={m.id} className="py-2.5 flex items-start justify-between gap-3 text-xs">
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-900 dark:text-slate-100">
+                                {m.title}
+                              </div>
+                              <div className="text-slate-600 dark:text-slate-400 line-clamp-2">
+                                {m.objective}
+                              </div>
+                            </div>
+                            <span className="font-mono-tabular text-[11px] text-slate-600 dark:text-slate-400 shrink-0">
+                              {m.status}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           ) : (
             <div className="p-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-center text-sm text-slate-500 dark:text-slate-400">

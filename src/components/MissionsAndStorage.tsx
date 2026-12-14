@@ -1,9 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  BriefcaseBusiness,
   CheckCircle2,
+  Clock,
   ExternalLink,
   FileText,
   FolderArchive,
+  LayoutGrid,
+  ListChecks,
   Loader2,
   Play,
   ShieldAlert,
@@ -33,6 +37,16 @@ interface MissionsViewProps {
   onRefresh: () => Promise<void>;
 }
 
+const STATUS_LABELS: Record<MissionRecord['status'], string> = {
+  awaiting_approval: 'À valider',
+  completed: 'Terminée',
+  running: 'En cours',
+  queued: 'Planifiée',
+  paused: 'En pause',
+  failed: 'Échouée',
+  cancelled: 'Annulée',
+};
+
 export const MissionsView: React.FC<MissionsViewProps> = ({
   uiMode,
   language,
@@ -45,6 +59,8 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
   const [title, setTitle] = useState('');
   const [objective, setObjective] = useState('');
   const [triggerType, setTriggerType] = useState<TriggerType>('one_off');
+  const [viewMode, setViewMode] = useState<'by_agent' | 'timeline'>('by_agent');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'awaiting_approval' | 'completed' | 'active'>('all');
   const [running, setRunning] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -52,6 +68,44 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
   useEffect(() => {
     if (!agentId && agents[0]) setAgentId(agents[0].id);
   }, [agents, agentId]);
+
+  const filteredMissions = useMemo(() => {
+    return missions.filter((m) => {
+      if (statusFilter === 'awaiting_approval') return m.status === 'awaiting_approval';
+      if (statusFilter === 'completed') return m.status === 'completed';
+      if (statusFilter === 'active') return m.status === 'running' || m.status === 'queued';
+      return true;
+    });
+  }, [missions, statusFilter]);
+
+  const missionsByAgent = useMemo(() => {
+    const groups = new Map<string, { agent: AgentRecord | null; items: MissionRecord[] }>();
+    for (const ag of agents) {
+      groups.set(ag.id, { agent: ag, items: [] });
+    }
+    for (const m of filteredMissions) {
+      const existing = groups.get(m.agentId);
+      if (existing) {
+        existing.items.push(m);
+      } else {
+        const orphanKey = m.agentId || 'unassigned';
+        const orphan = groups.get(orphanKey) || { agent: null, items: [] };
+        orphan.items.push(m);
+        groups.set(orphanKey, orphan);
+      }
+    }
+    return Array.from(groups.values()).filter((g) => g.items.length > 0 || g.agent !== null);
+  }, [agents, filteredMissions]);
+
+  const counts = useMemo(
+    () => ({
+      all: missions.length,
+      awaiting: missions.filter((m) => m.status === 'awaiting_approval').length,
+      completed: missions.filter((m) => m.status === 'completed').length,
+      active: missions.filter((m) => m.status === 'running' || m.status === 'queued').length,
+    }),
+    [missions],
+  );
 
   async function handleRunMission(e: React.FormEvent) {
     e.preventDefault();
@@ -108,37 +162,197 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
     }
   }
 
+  function renderMissionCard(mission: MissionRecord, showAgentHeader: boolean) {
+    const agent = agents.find((a) => a.id === mission.agentId);
+    const awaiting = mission.status === 'awaiting_approval';
+    const imgUrl = (agent?.avatarConfig as { imageUrl?: string } | undefined)?.imageUrl;
+
+    return (
+      <div
+        key={mission.id}
+        className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3.5">
+          <div className="flex items-start gap-3 min-w-0">
+            {showAgentHeader && (
+              imgUrl ? (
+                <img
+                  src={imgUrl}
+                  alt={agent?.name || 'Agent'}
+                  referrerPolicy="no-referrer"
+                  className="w-10 h-10 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                />
+              ) : (
+                <div className="w-10 h-10 rounded-lg border border-slate-200 dark:border-slate-700 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 flex items-center justify-center font-display font-bold text-xs shrink-0">
+                  {(agent?.name || 'AG').slice(0, 2).toUpperCase()}
+                </div>
+              )
+            )}
+            <div className="min-w-0">
+              <h3 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-slate-100">
+                {mission.title}
+              </h3>
+              <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-1.5">
+                <span className="font-medium text-slate-700 dark:text-slate-300">
+                  {agent ? `${agent.name} (${agent.roleTitle})` : 'Agent assigné'}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>{mission.triggerType}</span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {uiMode === 'simple'
+                    ? RISK_LABELS[mission.riskClass]?.simple
+                    : RISK_LABELS[mission.riskClass]?.expert}
+                </span>
+                {uiMode === 'expert' && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono-tabular">{mission.deduplicationKey.slice(0, 10)}</span>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {awaiting ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleResolve(mission.id, 'approve')}
+                  className="px-3 py-1.5 text-xs font-medium rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" /> Approuver
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleResolve(mission.id, 'cancel')}
+                  className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <XCircle className="w-3.5 h-3.5" /> Bloquer
+                </button>
+              </>
+            ) : (
+              <span
+                className={`text-xs font-medium inline-flex items-center gap-1 ${
+                  mission.status === 'completed'
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : mission.status === 'failed' || mission.status === 'cancelled'
+                      ? 'text-red-600 dark:text-red-400'
+                      : 'text-sky-700 dark:text-sky-400'
+                }`}
+              >
+                {mission.status === 'completed' ? (
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                ) : (
+                  <Clock className="w-3.5 h-3.5" />
+                )}
+                {STATUS_LABELS[mission.status] || mission.status}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {mission.resultSummary && (
+          <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 whitespace-pre-line">
+            {mission.resultSummary}
+          </p>
+        )}
+
+        {/* Horizontal/Vertical 4-Stage Step Pipeline */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-1">
+          {mission.steps.map((step) => (
+            <div
+              key={step.index}
+              className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950/70 border border-slate-200/70 dark:border-slate-800 space-y-1 text-xs"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono-tabular font-semibold text-sky-700 dark:text-sky-400">
+                  Étape {step.index}
+                </span>
+                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  {step.status === 'awaiting_approval'
+                    ? 'Attente accord'
+                    : step.status === 'completed'
+                      ? 'Exécutée'
+                      : step.status}
+                </span>
+              </div>
+              <div className="font-medium text-slate-900 dark:text-slate-100">{step.title}</div>
+              {step.output && (
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 line-clamp-2">
+                  {step.output}
+                </p>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-8">
-      <div className="border-b border-slate-200 dark:border-slate-800 pb-5">
-        <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">
-          {uiMode === 'simple'
-            ? 'Confier une mission à un agent'
-            : 'Mission Autopilot · Exécution, Déduplication & Validations'}
-        </h1>
-        <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          Chaque mission est découpée en étapes vérifiables, dédupliquée contre les doublons et bloquée avant toute action externe sensible sans votre accord.
-        </p>
+    <div className="space-y-8 studio-enter">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
+            {uiMode === 'simple'
+              ? 'Missions automatiques, suivi par poste & validations'
+              : 'Mission Autopilot · Groupement par Poste, Déduplication & Validations'}
+          </h1>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+            Chaque poste créé génère automatiquement ses missions de départ. Contrôlez leur progression par agent ou chronologie et validez les étapes sensibles.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 shrink-0">
+          <button
+            type="button"
+            onClick={() => setViewMode('by_agent')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
+              viewMode === 'by_agent'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            <LayoutGrid className="w-3.5 h-3.5" /> Par Poste & Agent
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('timeline')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
+              viewMode === 'timeline'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            <ListChecks className="w-3.5 h-3.5" /> File Chronologique
+          </button>
+        </div>
       </div>
 
       <form
         onSubmit={handleRunMission}
         className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4"
       >
+        <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+          <Play className="w-4 h-4 text-sky-700 dark:text-sky-400" />
+          Confier une nouvelle mission à un poste / agent
+        </div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
             <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
-              Agent assigné
+              Poste & Agent assigné
             </label>
             <select
               value={agentId}
               onChange={(e) => setAgentId(e.target.value)}
               className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
             >
-              {agents.length === 0 && <option value="">Créez d’abord un agent</option>}
+              {agents.length === 0 && <option value="">Créez d’abord un poste ou un agent</option>}
               {agents.map((a) => (
                 <option key={a.id} value={a.id}>
-                  {a.name} ({a.roleTitle})
+                  {a.name} · {a.roleTitle}
                 </option>
               ))}
             </select>
@@ -151,7 +365,7 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Ex. : Préparer la campagne lancement juin"
+              placeholder="Ex. : Préparer le planning chantier T2"
               className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
             />
           </div>
@@ -177,16 +391,14 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
             Objectif détaillé et livrable attendu
           </label>
           <textarea
-            rows={3}
+            rows={2}
             value={objective}
             onChange={(e) => setObjective(e.target.value)}
-            placeholder="Ex. : Analyser notre positionnement, rédiger 3 propositions d’articles et préparer le planning de publication WordPress à valider."
+            placeholder="Ex. : Analyser le cahier des charges, produire le livrable structuré et soumettre à validation humaine."
             className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
           />
         </div>
-        {notice && (
-          <p className="text-sm text-sky-700 dark:text-sky-400">{notice}</p>
-        )}
+        {notice && <p className="text-sm text-sky-700 dark:text-sky-400">{notice}</p>}
         {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
         <div className="flex justify-end">
           <button
@@ -200,95 +412,83 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
         </div>
       </form>
 
-      {/* Missions history & approval actions */}
-      <div className="space-y-4">
-        {missions.length === 0 ? (
-          <div className="p-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-center text-sm text-slate-500 dark:text-slate-400">
-            Aucune mission lancée pour l’instant.
-          </div>
-        ) : (
-          missions.map((mission) => {
-            const agent = agents.find((a) => a.id === mission.agentId);
-            const awaiting = mission.status === 'awaiting_approval';
-            return (
-              <div
-                key={mission.id}
-                className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4"
-              >
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
-                  <div>
-                    <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                      {mission.title}
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      {agent?.name || 'Agent'} · {mission.triggerType} ·{' '}
-                      {uiMode === 'simple'
-                        ? RISK_LABELS[mission.riskClass]?.simple
-                        : RISK_LABELS[mission.riskClass]?.expert}
-                      {uiMode === 'expert' && ` · Clé dedup : ${mission.deduplicationKey.slice(0, 10)}`}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {awaiting ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => handleResolve(mission.id, 'approve')}
-                          className="px-3 py-1.5 text-xs font-medium rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white inline-flex items-center gap-1.5"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" /> Approuver
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleResolve(mission.id, 'cancel')}
-                          className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
-                        >
-                          <XCircle className="w-3.5 h-3.5" /> Bloquer
-                        </button>
-                      </>
-                    ) : (
-                      <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                        {mission.status === 'completed' ? 'Terminée' : mission.status}
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {mission.resultSummary && (
-                  <p className="text-sm text-slate-700 dark:text-slate-300 whitespace-pre-line">
-                    {mission.resultSummary}
-                  </p>
-                )}
-
-                <div className="space-y-2">
-                  {mission.steps.map((step) => (
-                    <div
-                      key={step.index}
-                      className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 flex flex-col sm:flex-row sm:items-start justify-between gap-2 text-xs"
-                    >
-                      <div className="space-y-1">
-                        <div className="font-medium text-slate-900 dark:text-slate-100">
-                          {step.index}. {step.title}
-                        </div>
-                        {step.output && (
-                          <p className="text-slate-600 dark:text-slate-400">{step.output}</p>
-                        )}
-                      </div>
-                      <span className="font-medium text-slate-600 dark:text-slate-300 shrink-0">
-                        {step.status === 'awaiting_approval'
-                          ? 'Attente validation'
-                          : step.status === 'completed'
-                            ? 'Exécutée'
-                            : step.status}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            );
-          })
-        )}
+      {/* Filter Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
+          {(
+            [
+              { id: 'all', label: `Toutes (${counts.all})` },
+              { id: 'awaiting_approval', label: `À approuver (${counts.awaiting})` },
+              { id: 'active', label: `Planifiées / Actives (${counts.active})` },
+              { id: 'completed', label: `Terminées (${counts.completed})` },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setStatusFilter(tab.id)}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap font-mono-tabular ${
+                statusFilter === tab.id
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
       </div>
+
+      {/* Missions Display */}
+      {filteredMissions.length === 0 ? (
+        <div className="p-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-center text-sm text-slate-500 dark:text-slate-400">
+          Aucune mission correspondante pour ce filtre. Créez un poste ou lancez une nouvelle mission ci-dessus.
+        </div>
+      ) : viewMode === 'by_agent' ? (
+        <div className="space-y-6">
+          {missionsByAgent.map(({ agent, items }) => {
+            if (items.length === 0) return null;
+            const imgUrl = (agent?.avatarConfig as { imageUrl?: string } | undefined)?.imageUrl;
+            return (
+              <section key={agent?.id || 'unassigned'} className="space-y-3">
+                <div className="flex items-center justify-between gap-3 px-1">
+                  <div className="flex items-center gap-3">
+                    {imgUrl ? (
+                      <img
+                        src={imgUrl}
+                        alt={agent?.name || 'Agent'}
+                        referrerPolicy="no-referrer"
+                        className="w-9 h-9 rounded-lg object-cover border border-slate-200 dark:border-slate-700"
+                      />
+                    ) : (
+                      <div className="w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 flex items-center justify-center">
+                        <BriefcaseBusiness className="w-4 h-4" />
+                      </div>
+                    )}
+                    <div>
+                      <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {agent ? `${agent.name} — ${agent.roleTitle}` : 'Missions générales'}
+                      </div>
+                      {agent && (
+                        <div className="text-xs text-slate-500 dark:text-slate-400">
+                          {agent.department} · {items.length} mission(s) affichée(s)
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <div className="space-y-3">
+                  {items.map((m) => renderMissionCard(m, false))}
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {filteredMissions.map((mission) => renderMissionCard(mission, true))}
+        </div>
+      )}
     </div>
   );
 };
@@ -309,8 +509,14 @@ export const StorageView: React.FC<StorageViewProps> = ({
   onRefresh,
 }) => {
   const [category, setCategory] = useState<AssetCategory>('pdf');
+  const [filterCat, setFilterCat] = useState<'all' | AssetCategory>('all');
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const visibleAssets = useMemo(() => {
+    if (filterCat === 'all') return assets;
+    return assets.filter((a) => a.category === filterCat);
+  }, [assets, filterCat]);
 
   async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -376,9 +582,9 @@ export const StorageView: React.FC<StorageViewProps> = ({
   }
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-8 studio-enter">
       <div className="border-b border-slate-200 dark:border-slate-800 pb-5">
-        <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">
+        <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
           {uiMode === 'simple'
             ? 'Coffre fichiers, médias et documents PDF'
             : 'Coffre-fort Documentaire Chiffré · Médias, PDF & Livrables'}
@@ -401,9 +607,9 @@ export const StorageView: React.FC<StorageViewProps> = ({
       )}
 
       <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div className="sm:w-64">
+        <div className="sm:w-72">
           <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
-            Catégorie du fichier
+            Catégorie du fichier à déposer
           </label>
           <select
             value={category}
@@ -433,20 +639,46 @@ export const StorageView: React.FC<StorageViewProps> = ({
 
       {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
 
+      <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 w-fit">
+        {(
+          [
+            { id: 'all', label: `Tous (${assets.length})` },
+            { id: 'pdf', label: 'PDF' },
+            { id: 'media', label: 'Médias' },
+            { id: 'document', label: 'Documents' },
+            { id: 'deliverable', label: 'Livrables' },
+            { id: 'copy', label: 'Copies' },
+          ] as const
+        ).map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => setFilterCat(item.id)}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+              filterCat === item.id
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-        {assets.length === 0 ? (
+        {visibleAssets.length === 0 ? (
           <div className="p-10 text-center space-y-2">
             <FolderArchive className="w-8 h-8 text-slate-400 mx-auto" />
             <p className="text-sm text-slate-600 dark:text-slate-400">
-              Aucun fichier enregistré dans le coffre de cette organisation.
+              Aucun fichier enregistré dans cette catégorie pour votre organisation.
             </p>
           </div>
         ) : (
           <div className="divide-y divide-slate-200 dark:divide-slate-800">
-            {assets.map((asset) => (
+            {visibleAssets.map((asset) => (
               <div
                 key={asset.id}
-                className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors"
               >
                 <div className="flex items-start gap-3">
                   <FileText className="w-5 h-5 text-sky-700 dark:text-sky-400 shrink-0 mt-0.5" />

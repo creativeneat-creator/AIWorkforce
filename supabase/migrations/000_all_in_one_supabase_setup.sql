@@ -1,0 +1,1138 @@
+-- ============================================================================
+-- Universal AI Workforce Platform (Groupe Genuis Box)
+-- SCRIPT SQL COMPLET & IDEMPOTENT POUR SUPABASE (Phases 0 à 14)
+-- Copiez-collez l'intégralité de ce script dans Supabase -> SQL Editor -> Run
+-- Ou lancez-le automatiquement depuis Admin -> Base de données & Synchro
+-- ============================================================================
+
+CREATE EXTENSION IF NOT EXISTS "pgcrypto";
+
+-- ==================== 1. PHASE 0 & 1 : CORE MULTI-TENANT ====================
+
+CREATE TABLE IF NOT EXISTS public.user_profiles (
+  id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  full_name TEXT,
+  preferred_language TEXT NOT NULL DEFAULT 'fr',
+  ui_mode TEXT NOT NULL DEFAULT 'simple' CHECK (ui_mode IN ('simple', 'expert')),
+  theme TEXT NOT NULL DEFAULT 'light' CHECK (theme IN ('light', 'dark')),
+  timezone TEXT NOT NULL DEFAULT 'Europe/Paris',
+  currency TEXT NOT NULL DEFAULT 'EUR',
+  mfa_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  is_platform_admin BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.user_profiles
+  ADD COLUMN IF NOT EXISTS is_platform_admin BOOLEAN NOT NULL DEFAULT FALSE;
+
+CREATE TABLE IF NOT EXISTS public.organizations (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE RESTRICT,
+  name TEXT NOT NULL,
+  slug TEXT NOT NULL UNIQUE,
+  sector TEXT NOT NULL DEFAULT 'general',
+  country TEXT NOT NULL DEFAULT 'FR',
+  default_language TEXT NOT NULL DEFAULT 'fr',
+  timezone TEXT NOT NULL DEFAULT 'Europe/Paris',
+  currency TEXT NOT NULL DEFAULT 'EUR',
+  plan_tier TEXT NOT NULL DEFAULT 'free' CHECK (plan_tier IN ('free', 'starter', 'pro', 'business', 'business_plus', 'enterprise')),
+  digital_twin_summary JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.organization_members (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('owner', 'admin', 'manager', 'member', 'tutor', 'teacher', 'student', 'viewer')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (organization_id, user_id)
+);
+
+CREATE OR REPLACE FUNCTION public.is_org_member(org_id UUID)
+RETURNS BOOLEAN
+LANGUAGE SQL
+STABLE
+SECURITY DEFINER
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.organizations o
+    WHERE o.id = org_id AND o.owner_user_id = auth.uid()
+  )
+  OR EXISTS (
+    SELECT 1 FROM public.organization_members m
+    WHERE m.organization_id = org_id AND m.user_id = auth.uid()
+  );
+$$;
+
+CREATE TABLE IF NOT EXISTS public.professions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID REFERENCES public.organizations(id) ON DELETE CASCADE,
+  created_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  slug TEXT NOT NULL,
+  domain TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'business',
+  description TEXT NOT NULL,
+  is_regulated BOOLEAN NOT NULL DEFAULT FALSE,
+  guardrail_policy TEXT,
+  responsibilities JSONB NOT NULL DEFAULT '[]'::jsonb,
+  tasks JSONB NOT NULL DEFAULT '[]'::jsonb,
+  skills_required JSONB NOT NULL DEFAULT '[]'::jsonb,
+  tools_required JSONB NOT NULL DEFAULT '[]'::jsonb,
+  software_required JSONB NOT NULL DEFAULT '[]'::jsonb,
+  default_permissions JSONB NOT NULL DEFAULT '[]'::jsonb,
+  expected_deliverables JSONB NOT NULL DEFAULT '[]'::jsonb,
+  work_methods JSONB NOT NULL DEFAULT '[]'::jsonb,
+  version INTEGER NOT NULL DEFAULT 1,
+  visibility TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('system', 'private', 'shared_pending', 'shared_approved')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.skills (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID REFERENCES public.organizations(id) ON DELETE CASCADE,
+  created_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  name TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'general',
+  description TEXT NOT NULL,
+  risk_class TEXT NOT NULL DEFAULT 'A' CHECK (risk_class IN ('A', 'B', 'C', 'D', 'E')),
+  trigger_conditions JSONB NOT NULL DEFAULT '[]'::jsonb,
+  inputs_schema JSONB NOT NULL DEFAULT '[]'::jsonb,
+  outputs_schema JSONB NOT NULL DEFAULT '[]'::jsonb,
+  execution_steps JSONB NOT NULL DEFAULT '[]'::jsonb,
+  failure_modes JSONB NOT NULL DEFAULT '[]'::jsonb,
+  version INTEGER NOT NULL DEFAULT 1,
+  is_shared BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.agents (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  created_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  profession_id UUID REFERENCES public.professions(id) ON DELETE SET NULL,
+  name TEXT NOT NULL,
+  role_title TEXT NOT NULL,
+  department TEXT NOT NULL DEFAULT 'Opérations',
+  mission_summary TEXT NOT NULL,
+  autonomy_level INTEGER NOT NULL DEFAULT 2 CHECK (autonomy_level BETWEEN 1 AND 5),
+  risk_ceiling TEXT NOT NULL DEFAULT 'B' CHECK (risk_ceiling IN ('A', 'B', 'C', 'D', 'E')),
+  preferred_model_tier TEXT NOT NULL DEFAULT 'balanced' CHECK (preferred_model_tier IN ('fast', 'balanced', 'reasoning', 'multimodal')),
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('draft', 'active', 'paused', 'suspended', 'archived')),
+  avatar_config JSONB NOT NULL DEFAULT '{}'::jsonb,
+  agent_os_memory JSONB NOT NULL DEFAULT '{"facts":[],"procedures":[],"preferences":[]}'::jsonb,
+  version INTEGER NOT NULL DEFAULT 1,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.agent_schedules (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  agent_id UUID NOT NULL UNIQUE REFERENCES public.agents(id) ON DELETE CASCADE,
+  timezone TEXT NOT NULL DEFAULT 'Europe/Paris',
+  work_days TEXT[] NOT NULL DEFAULT ARRAY['mon','tue','wed','thu','fri'],
+  start_time TEXT NOT NULL DEFAULT '09:00',
+  end_time TEXT NOT NULL DEFAULT '18:00',
+  break_windows JSONB NOT NULL DEFAULT '[{"start":"12:30","end":"13:30"}]'::jsonb,
+  availability_mode TEXT NOT NULL DEFAULT 'business_hours' CHECK (availability_mode IN ('business_hours', 'continuous', 'on_demand', 'scheduled_only')),
+  machine_exec_budget_min INTEGER NOT NULL DEFAULT 120,
+  exceptions JSONB NOT NULL DEFAULT '[]'::jsonb,
+  priority INTEGER NOT NULL DEFAULT 5 CHECK (priority BETWEEN 1 AND 10),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.permission_policies (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  agent_id UUID NOT NULL REFERENCES public.agents(id) ON DELETE CASCADE,
+  created_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  natural_language_rule TEXT NOT NULL,
+  compiled_summary TEXT NOT NULL,
+  access_levels TEXT[] NOT NULL DEFAULT ARRAY['read'],
+  scope_type TEXT NOT NULL DEFAULT 'project' CHECK (scope_type IN ('organization', 'team', 'project', 'application', 'software', 'folder', 'api', 'operation')),
+  scope_target TEXT NOT NULL,
+  risk_class TEXT NOT NULL DEFAULT 'B' CHECK (risk_class IN ('A', 'B', 'C', 'D', 'E')),
+  requires_explicit_approval BOOLEAN NOT NULL DEFAULT TRUE,
+  expires_at TIMESTAMPTZ,
+  revoked_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.missions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  agent_id UUID NOT NULL REFERENCES public.agents(id) ON DELETE CASCADE,
+  created_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  objective TEXT NOT NULL,
+  trigger_type TEXT NOT NULL DEFAULT 'one_off' CHECK (trigger_type IN ('one_off', 'recurring', 'conditional', 'continuous', 'multi_agent')),
+  status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'awaiting_approval', 'running', 'paused', 'completed', 'failed', 'cancelled')),
+  risk_class TEXT NOT NULL DEFAULT 'B' CHECK (risk_class IN ('A', 'B', 'C', 'D', 'E')),
+  deduplication_key TEXT UNIQUE,
+  steps JSONB NOT NULL DEFAULT '[]'::jsonb,
+  result_summary TEXT,
+  deliverable_asset_ids UUID[] NOT NULL DEFAULT ARRAY[]::UUID[],
+  model_used TEXT,
+  credits_spent NUMERIC(12, 4) NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.storage_assets (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  owner_user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  agent_id UUID REFERENCES public.agents(id) ON DELETE SET NULL,
+  mission_id UUID REFERENCES public.missions(id) ON DELETE SET NULL,
+  category TEXT NOT NULL CHECK (category IN ('media', 'pdf', 'avatar', 'document', 'deliverable', 'copy')),
+  filename TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  size_bytes BIGINT NOT NULL,
+  r2_bucket TEXT NOT NULL,
+  r2_object_key TEXT NOT NULL UNIQUE,
+  sha256_checksum TEXT NOT NULL,
+  visibility TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('private', 'organization', 'public')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.credit_wallets (
+  organization_id UUID PRIMARY KEY REFERENCES public.organizations(id) ON DELETE CASCADE,
+  purchased_credits NUMERIC(14, 4) NOT NULL DEFAULT 100.0000,
+  monthly_included_credits NUMERIC(14, 4) NOT NULL DEFAULT 50.0000,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.credit_ledger (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  resource_type TEXT NOT NULL CHECK (resource_type IN ('ai_reasoning', 'multimedia', 'execution', 'browsing', 'storage_r2', 'purchase', 'plan_grant')),
+  delta_credits NUMERIC(14, 4) NOT NULL,
+  byom_external BOOLEAN NOT NULL DEFAULT FALSE,
+  description TEXT NOT NULL,
+  idempotency_key TEXT UNIQUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.audit_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  actor_type TEXT NOT NULL CHECK (actor_type IN ('human', 'agent', 'system')),
+  actor_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  target_type TEXT NOT NULL,
+  target_id TEXT,
+  risk_class TEXT NOT NULL DEFAULT 'A' CHECK (risk_class IN ('A', 'B', 'C', 'D', 'E')),
+  decision TEXT NOT NULL CHECK (decision IN ('allowed', 'approved', 'blocked', 'pending_approval', 'failed')),
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- ==================== 2. PHASE 2 & 3 : RECRUTEMENT, AVATARS & EDTECH ====================
+
+CREATE TABLE IF NOT EXISTS public.job_positions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  department TEXT NOT NULL,
+  profession_id UUID REFERENCES public.professions(id) ON DELETE SET NULL,
+  headcount_target INTEGER NOT NULL DEFAULT 1 CHECK (headcount_target >= 1),
+  manager_position_id UUID REFERENCES public.job_positions(id) ON DELETE SET NULL,
+  hierarchy_tier INTEGER NOT NULL DEFAULT 2 CHECK (hierarchy_tier BETWEEN 1 AND 5),
+  requires_human_escalation BOOLEAN NOT NULL DEFAULT FALSE,
+  required_software TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+  responsibilities TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'filled', 'paused', 'archived')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.agent_assignments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  position_id UUID NOT NULL REFERENCES public.job_positions(id) ON DELETE CASCADE,
+  agent_id UUID NOT NULL REFERENCES public.agents(id) ON DELETE CASCADE,
+  team_name TEXT NOT NULL DEFAULT 'Général',
+  manager_agent_id UUID REFERENCES public.agents(id) ON DELETE SET NULL,
+  is_primary BOOLEAN NOT NULL DEFAULT TRUE,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'substituted', 'suspended', 'archived')),
+  assigned_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  ended_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS public.workforce_movements (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  agent_id UUID NOT NULL REFERENCES public.agents(id) ON DELETE CASCADE,
+  movement_type TEXT NOT NULL CHECK (movement_type IN ('recruited', 'assigned', 'transferred', 'substituted', 'suspended', 'reactivated', 'archived')),
+  from_position_id UUID REFERENCES public.job_positions(id) ON DELETE SET NULL,
+  to_position_id UUID REFERENCES public.job_positions(id) ON DELETE SET NULL,
+  replacement_agent_id UUID REFERENCES public.agents(id) ON DELETE SET NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  performed_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.avatar_profiles (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  agent_id UUID REFERENCES public.agents(id) ON DELETE SET NULL,
+  display_name TEXT NOT NULL,
+  visual_style TEXT NOT NULL DEFAULT '2D' CHECK (visual_style IN ('2D', '3D', 'stylized', 'professional', 'monogram')),
+  palette_primary TEXT NOT NULL DEFAULT '#0F4C81',
+  palette_accent TEXT NOT NULL DEFAULT '#38BDF8',
+  cultural_attire TEXT NOT NULL DEFAULT 'standard',
+  voice_persona TEXT NOT NULL DEFAULT 'neutre-clair',
+  spoken_languages TEXT[] NOT NULL DEFAULT ARRAY['fr'],
+  personality_traits TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+  professional_identity TEXT NOT NULL DEFAULT '',
+  image_url TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.avatar_profiles
+  ADD COLUMN IF NOT EXISTS image_url TEXT;
+
+CREATE TABLE IF NOT EXISTS public.student_profiles (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  full_name TEXT NOT NULL,
+  country TEXT NOT NULL DEFAULT 'FR',
+  curriculum TEXT NOT NULL DEFAULT 'Programme National',
+  grade_level TEXT NOT NULL DEFAULT 'Lycée',
+  is_minor BOOLEAN NOT NULL DEFAULT TRUE,
+  parent_supervision_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  target_subjects TEXT[] NOT NULL DEFAULT ARRAY['Mathématiques', 'Français'],
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.tutor_sessions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  student_id UUID NOT NULL REFERENCES public.student_profiles(id) ON DELETE CASCADE,
+  subject TEXT NOT NULL,
+  topic TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'socratic' CHECK (mode IN ('socratic', 'quiz', 'research_outline')),
+  messages JSONB NOT NULL DEFAULT '[]'::jsonb,
+  mastery_notes JSONB NOT NULL DEFAULT '[]'::jsonb,
+  next_review_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.teacher_classes (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  country TEXT NOT NULL DEFAULT 'FR',
+  grade_level TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  grading_scale NUMERIC(6, 2) NOT NULL DEFAULT 20.00,
+  archived BOOLEAN NOT NULL DEFAULT FALSE,
+  shared_teacher_emails TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.teacher_classes
+  ADD COLUMN IF NOT EXISTS archived BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS shared_teacher_emails TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[];
+
+CREATE TABLE IF NOT EXISTS public.teacher_assessments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  class_id UUID NOT NULL REFERENCES public.teacher_classes(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  max_score NUMERIC(6, 2) NOT NULL DEFAULT 20.00,
+  weight NUMERIC(6, 2) NOT NULL DEFAULT 1.00,
+  rubric JSONB NOT NULL DEFAULT '[]'::jsonb,
+  lesson_plan TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.gradebook_entries (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  class_id UUID NOT NULL REFERENCES public.teacher_classes(id) ON DELETE CASCADE,
+  assessment_id UUID NOT NULL REFERENCES public.teacher_assessments(id) ON DELETE CASCADE,
+  student_name TEXT NOT NULL,
+  ai_suggested_score NUMERIC(6, 2),
+  human_final_score NUMERIC(6, 2),
+  is_confirmed_by_human BOOLEAN NOT NULL DEFAULT FALSE,
+  uncertainty_flags TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+  extracted_text TEXT,
+  factual_feedback TEXT,
+  remediation_plan TEXT,
+  r2_asset_id UUID REFERENCES public.storage_assets(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.tutor_teacher_links (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  student_id UUID NOT NULL REFERENCES public.student_profiles(id) ON DELETE CASCADE,
+  class_id UUID NOT NULL REFERENCES public.teacher_classes(id) ON DELETE CASCADE,
+  consent_granted BOOLEAN NOT NULL DEFAULT FALSE,
+  share_progress_only BOOLEAN NOT NULL DEFAULT TRUE,
+  consented_at TIMESTAMPTZ,
+  revoked_at TIMESTAMPTZ
+);
+
+-- ==================== 3. PHASES 4 À 11 : STUDIOS, RUNTIME, RÉSEAU, PAIEMENTS & VAULT ====================
+
+CREATE TABLE IF NOT EXISTS public.creative_artifacts (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  agent_id UUID REFERENCES public.agents(id) ON DELETE SET NULL,
+  modality TEXT NOT NULL,
+  title TEXT NOT NULL,
+  brief TEXT NOT NULL,
+  source_spec TEXT NOT NULL DEFAULT '',
+  export_format TEXT NOT NULL DEFAULT 'html',
+  export_content TEXT NOT NULL DEFAULT '',
+  verification_status TEXT NOT NULL DEFAULT 'verified',
+  r2_asset_id UUID REFERENCES public.storage_assets(id) ON DELETE SET NULL,
+  model_used TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.cms_connections (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  provider TEXT NOT NULL DEFAULT 'wordpress',
+  label TEXT NOT NULL,
+  site_url TEXT NOT NULL,
+  username TEXT,
+  auth_secret_masked TEXT,
+  status TEXT NOT NULL DEFAULT 'configured',
+  last_verified_at TIMESTAMPTZ,
+  last_error TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.companion_devices (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  device_name TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  os_version TEXT NOT NULL DEFAULT '',
+  companion_version TEXT NOT NULL DEFAULT '1.0.0',
+  bridge_mode TEXT NOT NULL DEFAULT 'cloud_relay',
+  detected_software JSONB NOT NULL DEFAULT '[]'::jsonb,
+  capabilities JSONB NOT NULL DEFAULT '[]'::jsonb,
+  restriction_policy TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'online',
+  last_heartbeat_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.software_action_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  device_id UUID REFERENCES public.companion_devices(id) ON DELETE SET NULL,
+  agent_id UUID REFERENCES public.agents(id) ON DELETE SET NULL,
+  software_name TEXT NOT NULL,
+  integration_layer TEXT NOT NULL DEFAULT 'native_api',
+  action_summary TEXT NOT NULL,
+  proposed_command TEXT,
+  risk_class TEXT NOT NULL DEFAULT 'B',
+  status TEXT NOT NULL DEFAULT 'awaiting_approval',
+  verification_notes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.mission_handoffs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  mission_id UUID REFERENCES public.missions(id) ON DELETE CASCADE,
+  from_device_id UUID REFERENCES public.companion_devices(id) ON DELETE SET NULL,
+  to_device_id UUID REFERENCES public.companion_devices(id) ON DELETE SET NULL,
+  checkpoint_summary TEXT NOT NULL,
+  state_snapshot JSONB NOT NULL DEFAULT '{}'::jsonb,
+  status TEXT NOT NULL DEFAULT 'ready',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.shared_workforce_resources (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  source_organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  creator_attribution TEXT NOT NULL,
+  resource_type TEXT NOT NULL,
+  title TEXT NOT NULL,
+  domain TEXT NOT NULL,
+  description TEXT NOT NULL,
+  payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  version INTEGER NOT NULL DEFAULT 1,
+  license_type TEXT NOT NULL DEFAULT 'organization_share',
+  moderation_status TEXT NOT NULL DEFAULT 'pending_review',
+  moderation_notes TEXT,
+  install_count INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.payment_orders (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  created_by UUID,
+  rail TEXT NOT NULL,
+  plan_or_pack TEXT NOT NULL,
+  credits_to_grant NUMERIC(12,2) NOT NULL DEFAULT 0,
+  amount NUMERIC(12,2) NOT NULL,
+  currency TEXT NOT NULL DEFAULT 'XOF',
+  reference_code TEXT NOT NULL UNIQUE,
+  gateway_transaction_id TEXT,
+  crypto_network TEXT,
+  crypto_tx_hash TEXT,
+  proof_r2_asset_id UUID REFERENCES public.storage_assets(id) ON DELETE SET NULL,
+  status TEXT NOT NULL DEFAULT 'awaiting_verification',
+  status_notes TEXT,
+  verified_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.digital_twin_scenarios (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  target_mission_volume INTEGER NOT NULL DEFAULT 20,
+  simulated_headcount_delta INTEGER NOT NULL DEFAULT 0,
+  projected_weekly_hours NUMERIC(10,2) NOT NULL DEFAULT 0,
+  projected_monthly_credits NUMERIC(10,2) NOT NULL DEFAULT 0,
+  advisor_summary TEXT NOT NULL DEFAULT '',
+  bottlenecks JSONB NOT NULL DEFAULT '[]'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.organization_secrets_vault (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  secret_kind TEXT NOT NULL CHECK (secret_kind IN ('cms_token', 'byom_api_key')),
+  target_id TEXT NOT NULL,
+  encrypted_payload TEXT NOT NULL,
+  iv_hex TEXT NOT NULL,
+  auth_tag_hex TEXT NOT NULL,
+  key_masked TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (organization_id, secret_kind, target_id)
+);
+
+CREATE TABLE IF NOT EXISTS public.byom_provider_configs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  provider TEXT NOT NULL CHECK (provider IN ('openai', 'anthropic', 'mistral', 'ollama_compatible')),
+  label TEXT NOT NULL,
+  model_name TEXT NOT NULL,
+  endpoint_url TEXT,
+  key_masked TEXT,
+  is_default BOOLEAN NOT NULL DEFAULT FALSE,
+  status TEXT NOT NULL DEFAULT 'configured' CHECK (status IN ('configured', 'verified', 'error')),
+  last_tested_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.seo_audits (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  target_url TEXT NOT NULL,
+  http_status INTEGER NOT NULL DEFAULT 0,
+  score_percent INTEGER NOT NULL DEFAULT 0,
+  checks JSONB NOT NULL DEFAULT '[]'::jsonb,
+  summary TEXT NOT NULL DEFAULT '',
+  json_ld_suggested TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.dev_patches (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  agent_id UUID REFERENCES public.agents(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  file_path TEXT NOT NULL,
+  original_content TEXT NOT NULL DEFAULT '',
+  proposed_content TEXT NOT NULL DEFAULT '',
+  unified_diff TEXT NOT NULL DEFAULT '',
+  test_command TEXT,
+  test_result TEXT,
+  status TEXT NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed', 'applied', 'reverted')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.workstyle_workflows (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  agent_id UUID REFERENCES public.agents(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  source_observation TEXT NOT NULL,
+  steps JSONB NOT NULL DEFAULT '[]'::jsonb,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'validated', 'active')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.agent_expansion_proposals (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  proposal_type TEXT NOT NULL CHECK (proposal_type IN ('new_role', 'new_skill', 'workflow_optimization')),
+  title TEXT NOT NULL,
+  rationale TEXT NOT NULL,
+  proposed_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  status TEXT NOT NULL DEFAULT 'pending_approval' CHECK (status IN ('pending_approval', 'approved', 'rejected')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.support_tickets (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  created_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  subject TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'general' CHECK (category IN ('general', 'billing', 'security', 'technical', 'education')),
+  priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('low', 'normal', 'high', 'urgent')),
+  description TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_progress', 'resolved', 'closed')),
+  admin_response TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.student_parent_notes (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  student_id UUID NOT NULL REFERENCES public.student_profiles(id) ON DELETE CASCADE,
+  author_name TEXT NOT NULL DEFAULT 'Parent / Tuteur',
+  note TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- ==================== 4. PHASE 13 : AUTH OAUTH, OTP, 2FA & DÉMOS ====================
+
+CREATE TABLE IF NOT EXISTS public.platform_oauth_configs (
+  provider TEXT PRIMARY KEY CHECK (provider IN ('google', 'facebook', 'x')),
+  enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  client_id TEXT NOT NULL DEFAULT '',
+  encrypted_client_secret TEXT NOT NULL DEFAULT '',
+  iv_hex TEXT NOT NULL DEFAULT '',
+  auth_tag_hex TEXT NOT NULL DEFAULT '',
+  secret_masked TEXT NOT NULL DEFAULT '',
+  scopes TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.platform_email_provider_configs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  provider_type TEXT NOT NULL CHECK (provider_type IN ('smtp', 'resend', 'brevo', 'sendgrid', 'custom_http')),
+  label TEXT NOT NULL,
+  from_email TEXT NOT NULL,
+  from_name TEXT NOT NULL DEFAULT 'Universal AI Workforce',
+  smtp_host TEXT,
+  smtp_port INTEGER DEFAULT 587,
+  smtp_secure BOOLEAN DEFAULT FALSE,
+  smtp_user TEXT,
+  endpoint_url TEXT,
+  encrypted_secret TEXT NOT NULL DEFAULT '',
+  iv_hex TEXT NOT NULL DEFAULT '',
+  auth_tag_hex TEXT NOT NULL DEFAULT '',
+  secret_masked TEXT NOT NULL DEFAULT '',
+  is_active BOOLEAN NOT NULL DEFAULT FALSE,
+  last_tested_at TIMESTAMPTZ,
+  last_test_status TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.platform_auth_security_settings (
+  id TEXT PRIMARY KEY DEFAULT 'global',
+  otp_required_on_signup BOOLEAN NOT NULL DEFAULT TRUE,
+  otp_required_on_login BOOLEAN NOT NULL DEFAULT FALSE,
+  otp_expiry_minutes INTEGER NOT NULL DEFAULT 10 CHECK (otp_expiry_minutes BETWEEN 2 AND 30),
+  otp_max_attempts INTEGER NOT NULL DEFAULT 5 CHECK (otp_max_attempts BETWEEN 3 AND 10),
+  otp_resend_cooldown_seconds INTEGER NOT NULL DEFAULT 60 CHECK (otp_resend_cooldown_seconds BETWEEN 30 AND 300),
+  otp_lockout_minutes INTEGER NOT NULL DEFAULT 15 CHECK (otp_lockout_minutes BETWEEN 5 AND 120),
+  block_disposable_emails BOOLEAN NOT NULL DEFAULT TRUE,
+  block_fake_and_test_emails BOOLEAN NOT NULL DEFAULT TRUE,
+  block_duplicate_canonical_emails BOOLEAN NOT NULL DEFAULT TRUE,
+  verify_mx_records BOOLEAN NOT NULL DEFAULT TRUE,
+  two_factor_policy TEXT NOT NULL DEFAULT 'optional' CHECK (two_factor_policy IN ('optional', 'recommended', 'required_non_admin')),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO public.platform_auth_security_settings (id) VALUES ('global')
+ON CONFLICT (id) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS public.email_otp_challenges (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  email TEXT NOT NULL,
+  canonical_email_hash TEXT NOT NULL,
+  purpose TEXT NOT NULL CHECK (purpose IN ('signup_verify', 'login_2fa', 'email_change', 'password_reset')),
+  code_hmac_hash TEXT NOT NULL,
+  salt TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  max_attempts INTEGER NOT NULL DEFAULT 5,
+  requester_ip TEXT,
+  expires_at TIMESTAMPTZ NOT NULL,
+  consumed_at TIMESTAMPTZ,
+  revoked_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.user_canonical_emails (
+  canonical_hash TEXT PRIMARY KEY,
+  user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE,
+  raw_email TEXT NOT NULL,
+  domain TEXT NOT NULL,
+  email_verified BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.user_2fa_configs (
+  user_id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  method TEXT NOT NULL DEFAULT 'none' CHECK (method IN ('none', 'totp', 'email_otp')),
+  enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  encrypted_totp_secret TEXT NOT NULL DEFAULT '',
+  iv_hex TEXT NOT NULL DEFAULT '',
+  auth_tag_hex TEXT NOT NULL DEFAULT '',
+  recovery_codes_hashes JSONB NOT NULL DEFAULT '[]'::jsonb,
+  last_used_totp_step BIGINT,
+  failed_attempts INTEGER NOT NULL DEFAULT 0,
+  locked_until TIMESTAMPTZ,
+  verified_at TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.demo_accounts_registry (
+  demo_key TEXT PRIMARY KEY CHECK (demo_key IN ('admin', 'enterprise', 'individual')),
+  display_name TEXT NOT NULL,
+  role_label TEXT NOT NULL,
+  demo_email TEXT NOT NULL,
+  user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  organization_id UUID REFERENCES public.organizations(id) ON DELETE SET NULL,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived', 'deleted')),
+  archived_at TIMESTAMPTZ,
+  deleted_at TIMESTAMPTZ,
+  reset_count INTEGER NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.disposable_email_domains_custom (
+  domain TEXT PRIMARY KEY,
+  action TEXT NOT NULL DEFAULT 'block' CHECK (action IN ('block', 'allow')),
+  reason TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.auth_security_events (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  event_type TEXT NOT NULL,
+  email_masked TEXT,
+  provider TEXT,
+  ip_address TEXT,
+  risk_reason TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- ==================== 5. PHASE 14 : IDENTITÉ SITE & GENUIS SEO WAR ROOM ====================
+
+CREATE TABLE IF NOT EXISTS public.site_global_settings (
+  id TEXT PRIMARY KEY DEFAULT 'default',
+  site_name TEXT NOT NULL DEFAULT 'Universal AI Workforce',
+  slogan TEXT NOT NULL DEFAULT 'Équipes et assistants IA spécialisés dans tous les métiers du monde',
+  logo_url TEXT NOT NULL DEFAULT '',
+  favicon_url TEXT NOT NULL DEFAULT '',
+  company_legal_name TEXT NOT NULL DEFAULT 'Universal AI Workforce · Groupe Genuis Box',
+  developer_credit_name TEXT NOT NULL DEFAULT 'Genuis Box',
+  copyright_template TEXT NOT NULL DEFAULT '© {year} {siteName} · Propriété du groupe Genuis Box · Développé par {developerCreditName}',
+  site_description TEXT NOT NULL DEFAULT 'Plateforme mondiale d’équipes intelligentes appartenant au groupe Genuis Box pour entreprises et particuliers : tous les métiers par secteur, apprentissage adaptatif et coffre documentaire sécurisé.',
+  default_theme TEXT NOT NULL DEFAULT 'light' CHECK (default_theme IN ('light', 'dark')),
+  contact_phone_1 TEXT NOT NULL DEFAULT '+229 01 00 00 00',
+  contact_phone_2 TEXT NOT NULL DEFAULT '+33 1 86 95 00 00',
+  support_email TEXT NOT NULL DEFAULT 'support@universalworkforce.app',
+  whatsapp_number TEXT NOT NULL DEFAULT '+229 01 00 00 00',
+  physical_address TEXT NOT NULL DEFAULT 'Cotonou · Paris · Montréal · Bureaux internationaux',
+  support_hours TEXT NOT NULL DEFAULT 'Lun – Sam · 08h00 – 20h00 UTC',
+  dpo_email TEXT NOT NULL DEFAULT 'dpo@universalworkforce.app',
+  legal_email TEXT NOT NULL DEFAULT 'legal@universalworkforce.app',
+  support_sla TEXT NOT NULL DEFAULT 'Réponse garantie sous 2h ouvrées',
+  hotline_availability TEXT NOT NULL DEFAULT 'Assistance continue 7j/7',
+  withdrawal_sla TEXT NOT NULL DEFAULT 'Traitement sous 24h à 48h ouvrées',
+  withdrawal_fee TEXT NOT NULL DEFAULT '0% frais plateforme (hors réseau)',
+  bank_beneficiary TEXT NOT NULL DEFAULT 'Universal AI Workforce Treasury',
+  bank_name TEXT NOT NULL DEFAULT 'Banque Atlantique / SEPA Partner',
+  bank_iban TEXT NOT NULL DEFAULT 'FR76 3000 6000 0112 3456 7890 189',
+  bank_bic TEXT NOT NULL DEFAULT 'BNPAFRPPXXX',
+  social_links JSONB NOT NULL DEFAULT '{}'::jsonb,
+  about_hero_url TEXT NOT NULL DEFAULT '/src/assets/images/ai_world_professions_1797196758031.jpg',
+  about_gallery JSONB NOT NULL DEFAULT '[]'::jsonb,
+  legal_texts JSONB NOT NULL DEFAULT '{}'::jsonb,
+  seo_config JSONB NOT NULL DEFAULT '{}'::jsonb,
+  serpapi_key_enc TEXT NOT NULL DEFAULT '',
+  serpapi_key_iv TEXT NOT NULL DEFAULT '',
+  serpapi_key_tag TEXT NOT NULL DEFAULT '',
+  serpapi_key_masked TEXT NOT NULL DEFAULT '',
+  gsc_token_enc TEXT NOT NULL DEFAULT '',
+  gsc_token_iv TEXT NOT NULL DEFAULT '',
+  gsc_token_tag TEXT NOT NULL DEFAULT '',
+  gsc_token_masked TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO public.site_global_settings (id) VALUES ('default')
+ON CONFLICT (id) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS public.site_faqs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  question TEXT NOT NULL,
+  answer TEXT NOT NULL,
+  country_code TEXT NOT NULL DEFAULT 'ALL',
+  category TEXT NOT NULL DEFAULT 'Général',
+  source_keyword TEXT,
+  published BOOLEAN NOT NULL DEFAULT TRUE,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.seo_local_pages (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  country_code TEXT NOT NULL,
+  slug TEXT NOT NULL,
+  service_focus TEXT NOT NULL DEFAULT 'Équipes IA',
+  title TEXT NOT NULL,
+  h1 TEXT NOT NULL,
+  meta_description TEXT NOT NULL,
+  hero_summary TEXT NOT NULL,
+  highlights JSONB NOT NULL DEFAULT '[]'::jsonb,
+  primary_keyword TEXT NOT NULL,
+  faq_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  published BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (country_code, slug)
+);
+
+CREATE TABLE IF NOT EXISTS public.seo_keyword_opportunities (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  keyword TEXT NOT NULL,
+  country_code TEXT NOT NULL,
+  service_category TEXT NOT NULL,
+  period_window TEXT NOT NULL DEFAULT '30d' CHECK (period_window IN ('7d', '30d', '90d_seasonal', 'forecast_30d')),
+  source TEXT NOT NULL DEFAULT 'google_suggest',
+  volume_score INTEGER NOT NULL DEFAULT 50,
+  difficulty_score INTEGER NOT NULL DEFAULT 30,
+  opportunity_score INTEGER NOT NULL DEFAULT 70,
+  trend_label TEXT NOT NULL DEFAULT '+12% · Demande soutenue',
+  intent TEXT NOT NULL DEFAULT 'commercial',
+  recommended_action TEXT NOT NULL DEFAULT 'Créer une page locale ou FAQ SEO',
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'local_page', 'meta_injected', 'faq_created', 'ignored')),
+  notes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.seo_competitors (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  url TEXT NOT NULL,
+  name TEXT NOT NULL,
+  country_code TEXT NOT NULL DEFAULT 'FR',
+  last_title TEXT NOT NULL DEFAULT '',
+  last_h1 TEXT NOT NULL DEFAULT '',
+  last_meta_desc TEXT NOT NULL DEFAULT '',
+  ttfb_ms INTEGER NOT NULL DEFAULT 0,
+  has_schema BOOLEAN NOT NULL DEFAULT FALSE,
+  extracted_keywords JSONB NOT NULL DEFAULT '[]'::jsonb,
+  strengths JSONB NOT NULL DEFAULT '[]'::jsonb,
+  weaknesses JSONB NOT NULL DEFAULT '[]'::jsonb,
+  overlap_keywords JSONB NOT NULL DEFAULT '[]'::jsonb,
+  anticipated_moves JSONB NOT NULL DEFAULT '[]'::jsonb,
+  counter_keywords JSONB NOT NULL DEFAULT '[]'::jsonb,
+  last_audited_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.seo_ga4_snapshots (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  period_days INTEGER NOT NULL DEFAULT 7,
+  sessions INTEGER NOT NULL DEFAULT 0,
+  users INTEGER NOT NULL DEFAULT 0,
+  pageviews INTEGER NOT NULL DEFAULT 0,
+  conversions INTEGER NOT NULL DEFAULT 0,
+  bounce_rate NUMERIC(5,2) NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.site_analytics_events (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  session_id TEXT NOT NULL,
+  path TEXT NOT NULL,
+  country_code TEXT NOT NULL DEFAULT 'FR',
+  city TEXT NOT NULL DEFAULT 'Paris',
+  service_name TEXT NOT NULL DEFAULT 'landing',
+  prev_path TEXT,
+  duration_sec INTEGER NOT NULL DEFAULT 0,
+  scroll_depth INTEGER NOT NULL DEFAULT 0,
+  is_bot BOOLEAN NOT NULL DEFAULT FALSE,
+  bot_name TEXT,
+  http_status INTEGER NOT NULL DEFAULT 200,
+  response_ms INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.seo_audit_snapshots (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  global_score INTEGER NOT NULL DEFAULT 92,
+  tech_score INTEGER NOT NULL DEFAULT 96,
+  speed_score INTEGER NOT NULL DEFAULT 90,
+  indexability_score INTEGER NOT NULL DEFAULT 94,
+  lcp_ms INTEGER,
+  inp_ms INTEGER,
+  cls_score NUMERIC(4,3) DEFAULT 0,
+  ttfb_ms INTEGER,
+  heavy_media_count INTEGER NOT NULL DEFAULT 0,
+  decisions JSONB NOT NULL DEFAULT '[]'::jsonb,
+  checks JSONB NOT NULL DEFAULT '[]'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.site_contact_messages (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  sender_name TEXT NOT NULL,
+  sender_email TEXT NOT NULL,
+  source_channel TEXT NOT NULL DEFAULT 'contact_form',
+  subject TEXT NOT NULL DEFAULT 'Demande d’information',
+  message TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'in_progress', 'resolved')),
+  admin_notes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- ==================== 6. INDEXES DE PERFORMANCE ====================
+
+CREATE INDEX IF NOT EXISTS idx_org_members_user ON public.organization_members(user_id);
+CREATE INDEX IF NOT EXISTS idx_agents_org ON public.agents(organization_id);
+CREATE INDEX IF NOT EXISTS idx_permissions_agent ON public.permission_policies(agent_id);
+CREATE INDEX IF NOT EXISTS idx_missions_org_status ON public.missions(organization_id, status);
+CREATE INDEX IF NOT EXISTS idx_assets_org_cat ON public.storage_assets(organization_id, category);
+CREATE INDEX IF NOT EXISTS idx_audit_org_time ON public.audit_logs(organization_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_positions_org ON public.job_positions(organization_id);
+CREATE INDEX IF NOT EXISTS idx_assignments_org ON public.agent_assignments(organization_id);
+CREATE INDEX IF NOT EXISTS idx_movements_org ON public.workforce_movements(organization_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_gradebook_class ON public.gradebook_entries(class_id);
+CREATE INDEX IF NOT EXISTS idx_otp_canonical_purpose ON public.email_otp_challenges(canonical_email_hash, purpose, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_auth_sec_events_time ON public.auth_security_events(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_seo_kw_status_country ON public.seo_keyword_opportunities(status, country_code, opportunity_score DESC);
+CREATE INDEX IF NOT EXISTS idx_site_analytics_created ON public.site_analytics_events(created_at DESC, is_bot);
+
+-- ==================== 7. ROW LEVEL SECURITY (RLS) IDEMPOTENT ====================
+
+ALTER TABLE public.user_profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.organizations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.organization_members ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.professions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.skills ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.agents ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.agent_schedules ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.permission_policies ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.missions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.storage_assets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.credit_wallets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.credit_ledger ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.job_positions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.agent_assignments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.workforce_movements ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.avatar_profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.student_profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tutor_sessions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.teacher_classes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.teacher_assessments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.gradebook_entries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tutor_teacher_links ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.creative_artifacts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.cms_connections ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.companion_devices ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.software_action_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.mission_handoffs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.shared_workforce_resources ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.payment_orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.digital_twin_scenarios ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.organization_secrets_vault ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.byom_provider_configs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.seo_audits ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.dev_patches ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.workstyle_workflows ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.agent_expansion_proposals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.support_tickets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.student_parent_notes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.platform_oauth_configs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.platform_email_provider_configs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.platform_auth_security_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.email_otp_challenges ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.user_canonical_emails ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.user_2fa_configs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.demo_accounts_registry ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.disposable_email_domains_custom ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.auth_security_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.site_global_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.site_faqs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.seo_local_pages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.seo_keyword_opportunities ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.seo_competitors ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.seo_ga4_snapshots ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.site_analytics_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.seo_audit_snapshots ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.site_contact_messages ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Users manage own profile" ON public.user_profiles;
+CREATE POLICY "Users manage own profile" ON public.user_profiles FOR ALL USING (auth.uid() = id);
+
+DROP POLICY IF EXISTS "Members read organizations" ON public.organizations;
+CREATE POLICY "Members read organizations" ON public.organizations FOR SELECT USING (
+  owner_user_id = auth.uid() OR public.is_org_member(organizations.id)
+);
+
+DROP POLICY IF EXISTS "Owners write organizations" ON public.organizations;
+CREATE POLICY "Owners write organizations" ON public.organizations FOR ALL USING (owner_user_id = auth.uid());
+
+DROP POLICY IF EXISTS "Members access org agents" ON public.agents;
+CREATE POLICY "Members access org agents" ON public.agents FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "Members access org permissions" ON public.permission_policies;
+CREATE POLICY "Members access org permissions" ON public.permission_policies FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "Members access org missions" ON public.missions;
+CREATE POLICY "Members access org missions" ON public.missions FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "Members access org assets" ON public.storage_assets;
+CREATE POLICY "Members access org assets" ON public.storage_assets FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "Members access job_positions" ON public.job_positions;
+CREATE POLICY "Members access job_positions" ON public.job_positions FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "Members access agent_assignments" ON public.agent_assignments;
+CREATE POLICY "Members access agent_assignments" ON public.agent_assignments FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "Members access workforce_movements" ON public.workforce_movements;
+CREATE POLICY "Members access workforce_movements" ON public.workforce_movements FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "Members access avatar_profiles" ON public.avatar_profiles;
+CREATE POLICY "Members access avatar_profiles" ON public.avatar_profiles FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "Members access student_profiles" ON public.student_profiles;
+CREATE POLICY "Members access student_profiles" ON public.student_profiles FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "Members access tutor_sessions" ON public.tutor_sessions;
+CREATE POLICY "Members access tutor_sessions" ON public.tutor_sessions FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "Members access teacher_classes" ON public.teacher_classes;
+CREATE POLICY "Members access teacher_classes" ON public.teacher_classes FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "Members access teacher_assessments" ON public.teacher_assessments;
+CREATE POLICY "Members access teacher_assessments" ON public.teacher_assessments FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "Members access gradebook_entries" ON public.gradebook_entries;
+CREATE POLICY "Members access gradebook_entries" ON public.gradebook_entries FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "Members access tutor_teacher_links" ON public.tutor_teacher_links;
+CREATE POLICY "Members access tutor_teacher_links" ON public.tutor_teacher_links FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "creative_artifacts_org_member" ON public.creative_artifacts;
+CREATE POLICY "creative_artifacts_org_member" ON public.creative_artifacts FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "cms_connections_org_member" ON public.cms_connections;
+CREATE POLICY "cms_connections_org_member" ON public.cms_connections FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "companion_devices_org_member" ON public.companion_devices;
+CREATE POLICY "companion_devices_org_member" ON public.companion_devices FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "software_action_logs_org_member" ON public.software_action_logs;
+CREATE POLICY "software_action_logs_org_member" ON public.software_action_logs FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "mission_handoffs_org_member" ON public.mission_handoffs;
+CREATE POLICY "mission_handoffs_org_member" ON public.mission_handoffs FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "shared_resources_read_approved_or_owner" ON public.shared_workforce_resources;
+CREATE POLICY "shared_resources_read_approved_or_owner" ON public.shared_workforce_resources FOR SELECT USING (
+  moderation_status = 'approved' OR public.is_org_member(source_organization_id)
+);
+
+DROP POLICY IF EXISTS "shared_resources_owner_write" ON public.shared_workforce_resources;
+CREATE POLICY "shared_resources_owner_write" ON public.shared_workforce_resources FOR INSERT WITH CHECK (public.is_org_member(source_organization_id));
+
+DROP POLICY IF EXISTS "shared_resources_owner_update" ON public.shared_workforce_resources;
+CREATE POLICY "shared_resources_owner_update" ON public.shared_workforce_resources FOR UPDATE USING (public.is_org_member(source_organization_id));
+
+DROP POLICY IF EXISTS "payment_orders_org_member" ON public.payment_orders;
+CREATE POLICY "payment_orders_org_member" ON public.payment_orders FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "digital_twin_org_member" ON public.digital_twin_scenarios;
+CREATE POLICY "digital_twin_org_member" ON public.digital_twin_scenarios FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "vault_org_member" ON public.organization_secrets_vault;
+CREATE POLICY "vault_org_member" ON public.organization_secrets_vault FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "byom_org_member" ON public.byom_provider_configs;
+CREATE POLICY "byom_org_member" ON public.byom_provider_configs FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "seo_audits_org_member" ON public.seo_audits;
+CREATE POLICY "seo_audits_org_member" ON public.seo_audits FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "dev_patches_org_member" ON public.dev_patches;
+CREATE POLICY "dev_patches_org_member" ON public.dev_patches FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "workstyle_org_member" ON public.workstyle_workflows;
+CREATE POLICY "workstyle_org_member" ON public.workstyle_workflows FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "expansion_org_member" ON public.agent_expansion_proposals;
+CREATE POLICY "expansion_org_member" ON public.agent_expansion_proposals FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "tickets_org_member" ON public.support_tickets;
+CREATE POLICY "tickets_org_member" ON public.support_tickets FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "parent_notes_org_member" ON public.student_parent_notes;
+CREATE POLICY "parent_notes_org_member" ON public.student_parent_notes FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "Users manage own 2fa config" ON public.user_2fa_configs;
+CREATE POLICY "Users manage own 2fa config" ON public.user_2fa_configs FOR ALL USING (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "Public read published FAQs" ON public.site_faqs;
+CREATE POLICY "Public read published FAQs" ON public.site_faqs FOR SELECT USING (published = TRUE);
+
+DROP POLICY IF EXISTS "Public read published local SEO pages" ON public.seo_local_pages;
+CREATE POLICY "Public read published local SEO pages" ON public.seo_local_pages FOR SELECT USING (published = TRUE);
+
+-- ==================== 8. TRIGGER UTILISATEUR & DONNÉES INITIALES ====================
+
+CREATE OR REPLACE FUNCTION public.handle_new_user()
+RETURNS TRIGGER AS $$
+BEGIN
+  INSERT INTO public.user_profiles (id, email, full_name)
+  VALUES (NEW.id, COALESCE(NEW.email, ''), COALESCE(NEW.raw_user_meta_data->>'full_name', ''))
+  ON CONFLICT (id) DO NOTHING;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
+CREATE TRIGGER on_auth_user_created
+  AFTER INSERT ON auth.users
+  FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
+
+INSERT INTO public.demo_accounts_registry (demo_key, display_name, role_label, demo_email, status)
+VALUES
+  ('admin', 'Démo Administrateur', 'Administrateur Plateforme', 'demo.admin@workforce.demo', 'active'),
+  ('enterprise', 'Démo Entreprise', 'Directeur Organisation', 'demo.entreprise@workforce.demo', 'active'),
+  ('individual', 'Démo Particulier', 'Compte Personnel', 'demo.particulier@workforce.demo', 'active')
+ON CONFLICT (demo_key) DO NOTHING;
+
+-- Droits d'accès PostgREST / Supabase (protégés par RLS)
+GRANT USAGE ON SCHEMA public TO postgres, anon, authenticated, service_role;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO postgres, service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated;
+GRANT SELECT ON public.site_global_settings, public.site_faqs, public.seo_local_pages TO anon;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO postgres, service_role, authenticated;
+GRANT ALL ON ALL FUNCTIONS IN SCHEMA public TO postgres, service_role, authenticated;
+
+-- Rafraîchissement immédiat du cache PostgREST (évite l'erreur PGRST205 schema cache)
+NOTIFY pgrst, 'reload schema';
+

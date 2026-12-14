@@ -1,0 +1,1487 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Activity,
+  BarChart3,
+  Building2,
+  CheckCircle2,
+  ExternalLink,
+  FileText,
+  Globe2,
+  HelpCircle,
+  ImagePlus,
+  Inbox,
+  KeyRound,
+  MessageSquare,
+  Phone,
+  Plus,
+  Radar,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Share2,
+  Trash2,
+} from 'lucide-react';
+import type {
+  SeoLocalPage,
+  SiteAdminSettings,
+  SiteContactMessage,
+  SiteFaqItem,
+} from '../shared/types';
+import { apiFetch } from '../lib/supabaseClient';
+
+export type SiteSettingsTab = 'identity' | 'seo' | 'warroom_jump' | 'analytics' | 'faq' | 'legal';
+
+interface AdminSiteSettingsViewProps {
+  organizationId: string;
+  initialTab?: SiteSettingsTab;
+  onJumpToWarRoom: () => void;
+  onSiteSettingsSaved?: () => void;
+}
+
+interface AdminSiteSettingsResponse {
+  settings: SiteAdminSettings;
+  faqs: SiteFaqItem[];
+  localPages: SeoLocalPage[];
+  contactMessages: SiteContactMessage[];
+  sitemapPreviewXml: string;
+  migrationStatus: { ready: boolean; missingTables: string[] };
+}
+
+export const AdminSiteSettingsView: React.FC<AdminSiteSettingsViewProps> = ({
+  organizationId,
+  initialTab = 'identity',
+  onJumpToWarRoom,
+  onSiteSettingsSaved,
+}) => {
+  const [activeTab, setActiveTab] = useState<Exclude<SiteSettingsTab, 'warroom_jump'>>(
+    initialTab === 'warroom_jump' ? 'identity' : initialTab,
+  );
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const [settings, setSettings] = useState<SiteAdminSettings | null>(null);
+  const [faqs, setFaqs] = useState<SiteFaqItem[]>([]);
+  const [localPages, setLocalPages] = useState<SeoLocalPage[]>([]);
+  const [contactMessages, setContactMessages] = useState<SiteContactMessage[]>([]);
+  const [sitemapPreviewXml, setSitemapPreviewXml] = useState('');
+  const [migrationReady, setMigrationReady] = useState(true);
+
+  const [serpapiKeyInput, setSerpapiKeyInput] = useState('');
+  const [gscTokenInput, setGscTokenInput] = useState('');
+  const [newKeywordInput, setNewKeywordInput] = useState('');
+  const [extraPathInput, setExtraPathInput] = useState('');
+  const [customAboutUrl, setCustomAboutUrl] = useState('');
+
+  // New FAQ state
+  const [newFaqQuestion, setNewFaqQuestion] = useState('');
+  const [newFaqAnswer, setNewFaqAnswer] = useState('');
+  const [newFaqCountry, setNewFaqCountry] = useState('ALL');
+  const [newFaqCategory, setNewFaqCategory] = useState('Général');
+
+  useEffect(() => {
+    if (initialTab && initialTab !== 'warroom_jump') {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab]);
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await apiFetch<AdminSiteSettingsResponse>(
+        `/api/admin/site-settings?organizationId=${encodeURIComponent(organizationId)}`,
+      );
+      setSettings(res.settings);
+      setFaqs(res.faqs);
+      setLocalPages(res.localPages);
+      setContactMessages(res.contactMessages);
+      setSitemapPreviewXml(res.sitemapPreviewXml);
+      setMigrationReady(res.migrationStatus?.ready !== false);
+    } catch (err: any) {
+      setError(err?.message || 'Impossible de charger les réglages du site.');
+    } finally {
+      setLoading(false);
+    }
+  }, [organizationId]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const handleSaveAll = async () => {
+    if (!settings) return;
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiFetch<{ settings: SiteAdminSettings; sitemapPreviewXml: string }>(
+        '/api/admin/site-settings',
+        {
+          method: 'PUT',
+          body: JSON.stringify({
+            organizationId,
+            ...settings,
+            ...(serpapiKeyInput.trim() ? { serpapiKeyInput: serpapiKeyInput.trim() } : {}),
+            ...(gscTokenInput.trim() ? { gscTokenInput: gscTokenInput.trim() } : {}),
+          }),
+        },
+      );
+      setSettings(res.settings);
+      setSitemapPreviewXml(res.sitemapPreviewXml);
+      setSerpapiKeyInput('');
+      setGscTokenInput('');
+      setNotice('Réglages du site enregistrés et synchronisés avec le moteur SEO.');
+      onSiteSettingsSaved?.();
+    } catch (err: any) {
+      setError(err?.message || 'Erreur lors de la sauvegarde.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleFileUploadDataUrl = (
+    file: File | undefined,
+    onLoaded: (dataUrl: string) => void,
+  ) => {
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      setError('Image trop volumineuse (max 2 Mo).');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onLoaded(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleAddFaq = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newFaqQuestion.trim() || !newFaqAnswer.trim()) return;
+    setError(null);
+    try {
+      const res = await apiFetch<{ faq: SiteFaqItem }>('/api/admin/faqs', {
+        method: 'POST',
+        body: JSON.stringify({
+          organizationId,
+          question: newFaqQuestion.trim(),
+          answer: newFaqAnswer.trim(),
+          countryCode: newFaqCountry,
+          category: newFaqCategory,
+          published: true,
+        }),
+      });
+      setFaqs((prev) => [res.faq, ...prev]);
+      setNewFaqQuestion('');
+      setNewFaqAnswer('');
+      setNotice('Question FAQ publiée et injectée dans le JSON-LD.');
+      onSiteSettingsSaved?.();
+    } catch (err: any) {
+      setError(err?.message || 'Erreur ajout FAQ.');
+    }
+  };
+
+  const handleToggleFaqPublish = async (faq: SiteFaqItem) => {
+    try {
+      const res = await apiFetch<{ faq: SiteFaqItem }>(`/api/admin/faqs/${faq.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ organizationId, published: !faq.published }),
+      });
+      setFaqs((prev) => prev.map((f) => (f.id === faq.id ? res.faq : f)));
+      onSiteSettingsSaved?.();
+    } catch (err: any) {
+      setError(err?.message || 'Erreur mise à jour FAQ.');
+    }
+  };
+
+  const handleDeleteFaq = async (id: string) => {
+    try {
+      await apiFetch(`/api/admin/faqs/${id}?organizationId=${encodeURIComponent(organizationId)}`, {
+        method: 'DELETE',
+      });
+      setFaqs((prev) => prev.filter((f) => f.id !== id));
+      onSiteSettingsSaved?.();
+    } catch (err: any) {
+      setError(err?.message || 'Erreur suppression FAQ.');
+    }
+  };
+
+  const handleUpdateContactStatus = async (
+    id: string,
+    status: 'new' | 'in_progress' | 'resolved',
+  ) => {
+    try {
+      const res = await apiFetch<{ message: SiteContactMessage }>(`/api/admin/contact-messages/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ organizationId, status }),
+      });
+      setContactMessages((prev) => prev.map((m) => (m.id === id ? res.message : m)));
+    } catch (err: any) {
+      setError(err?.message || 'Erreur mise à jour statut message.');
+    }
+  };
+
+  if (loading || !settings) {
+    return (
+      <div className="py-16 text-center text-sm text-slate-500 dark:text-slate-400">
+        Chargement des réglages complets du site & SEO...
+      </div>
+    );
+  }
+
+  const titleLen = settings.seoConfig.metaTitle.trim().length;
+  const descLen = settings.seoConfig.metaDescription.trim().length;
+
+  return (
+    <div className="space-y-6 pb-20">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+            Réglages Site & Identité Complète
+          </h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400">
+            Configurez la marque, le logo, les coordonnées, GA4, Google Search Console, robots.txt, Sitemap XML, FAQ et mentions légales.
+          </p>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={loadData}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Actualiser
+          </button>
+          <button
+            type="button"
+            onClick={handleSaveAll}
+            disabled={saving}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors disabled:opacity-60 whitespace-nowrap"
+          >
+            <Save className="w-3.5 h-3.5" />
+            {saving ? 'Enregistrement...' : 'Enregistrer les réglages'}
+          </button>
+        </div>
+      </div>
+
+      {!migrationReady && (
+        <div className="p-4 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200">
+          Mode mémoire actif : exécutez <span className="font-mono font-semibold">supabase/migrations/007_site_settings_and_genuis_seo.sql</span> dans votre éditeur SQL Supabase pour persister ces réglages et l’historique SEO dans Postgres.
+        </div>
+      )}
+
+      {error && (
+        <div className="p-3.5 rounded-xl border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30 text-xs font-medium text-red-700 dark:text-red-300">
+          {error}
+        </div>
+      )}
+      {notice && (
+        <div className="p-3.5 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 text-xs font-medium text-emerald-800 dark:text-emerald-300 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{notice}</span>
+        </div>
+      )}
+
+      {/* Sub-Tabs */}
+      <div className="flex flex-wrap gap-1.5 p-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+        {[
+          { id: 'identity' as const, label: 'Identité, Logo & Contact', icon: Building2 },
+          { id: 'seo' as const, label: 'SEO Complet, Réseaux, robots & Sitemap', icon: Globe2 },
+          { id: 'warroom_jump' as const, label: 'Genuis SEO War Room & Lab', icon: Radar },
+          { id: 'analytics' as const, label: 'GA4, Search Console & Clés', icon: BarChart3 },
+          { id: 'faq' as const, label: `FAQ Dynamique (${faqs.length})`, icon: HelpCircle },
+          { id: 'legal' as const, label: 'Pages Légales & À propos', icon: FileText },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => {
+                if (tab.id === 'warroom_jump') {
+                  onJumpToWarRoom();
+                } else {
+                  setActiveTab(tab.id);
+                }
+              }}
+              className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                active
+                  ? 'bg-slate-900 dark:bg-sky-700 text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* ==================== TAB 1: IDENTITY, LOGO, CONTACTS & INBOX ==================== */}
+      {activeTab === 'identity' && (
+        <div className="space-y-6">
+          {/* Logo Block */}
+          <section className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-5">
+            <div className="flex items-center justify-between gap-4 flex-wrap">
+              <div>
+                <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Logo & Emblème du site
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Utilisé dans l’en-tête public, l’espace de travail, les exports PDF et la balise OpenGraph.
+                </p>
+              </div>
+              {settings.logoUrl && (
+                <button
+                  type="button"
+                  onClick={() => setSettings({ ...settings, logoUrl: '' })}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Réinitialiser l’emblème par défaut
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-center">
+              <div className="md:col-span-3 flex items-center justify-center p-4 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 h-28">
+                {settings.logoUrl ? (
+                  <img
+                    src={settings.logoUrl}
+                    alt={settings.siteName}
+                    className="max-h-20 max-w-full object-contain"
+                  />
+                ) : (
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-lg bg-gradient-to-tr from-sky-600 to-indigo-600 flex items-center justify-center text-white text-sm font-black">
+                      AI
+                    </div>
+                    <span className="font-display font-bold text-sm text-slate-900 dark:text-slate-100">
+                      {settings.siteName}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="md:col-span-9 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="block">
+                    <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                      Téléverser un logo (PNG, SVG, JPG, WebP · max 2 Mo)
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) =>
+                        handleFileUploadDataUrl(e.target.files?.[0], (url) =>
+                          setSettings({ ...settings, logoUrl: url }),
+                        )
+                      }
+                      className="mt-1.5 block w-full text-xs text-slate-600 dark:text-slate-400 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sky-50 file:text-sky-700 dark:file:bg-sky-950 dark:file:text-sky-300"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                      Ou URL directe du logo
+                    </span>
+                    <input
+                      type="url"
+                      value={settings.logoUrl}
+                      onChange={(e) => setSettings({ ...settings, logoUrl: e.target.value })}
+                      placeholder="https://votre-domaine.com/logo.png"
+                      className="mt-1.5 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                    />
+                  </label>
+                </div>
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Favicon URL (optionnel)
+                  </span>
+                  <input
+                    type="text"
+                    value={settings.faviconUrl}
+                    onChange={(e) => setSettings({ ...settings, faviconUrl: e.target.value })}
+                    placeholder="https://.../favicon.ico (utilise le logo si vide)"
+                    className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                  />
+                </label>
+              </div>
+            </div>
+          </section>
+
+          {/* Brand & Legal Identity */}
+          <section className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+              Identité du site, crédits & thème par défaut
+            </h2>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Nom du site</span>
+                <input
+                  type="text"
+                  value={settings.siteName}
+                  onChange={(e) => setSettings({ ...settings, siteName: e.target.value })}
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Raison sociale légale</span>
+                <input
+                  type="text"
+                  value={settings.companyLegalName}
+                  onChange={(e) => setSettings({ ...settings, companyLegalName: e.target.value })}
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                />
+              </label>
+              <label className="block md:col-span-2">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Slogan principal</span>
+                <input
+                  type="text"
+                  value={settings.slogan}
+                  onChange={(e) => setSettings({ ...settings, slogan: e.target.value })}
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Développé par (Crédit)</span>
+                <input
+                  type="text"
+                  value={settings.developerCreditName}
+                  onChange={(e) => setSettings({ ...settings, developerCreditName: e.target.value })}
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Thème d’affichage par défaut (visiteurs)
+                </span>
+                <select
+                  value={settings.defaultTheme}
+                  onChange={(e) =>
+                    setSettings({ ...settings, defaultTheme: e.target.value === 'dark' ? 'dark' : 'light' })
+                  }
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                >
+                  <option value="light">Clair (recommandé)</option>
+                  <option value="dark">Sombre</option>
+                </select>
+              </label>
+              <label className="block md:col-span-2">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Modèle Copyright dynamique (variables : {'{year}'}, {'{siteName}'}, {'{companyLegalName}'}, {'{developerCreditName}'})
+                </span>
+                <input
+                  type="text"
+                  value={settings.copyrightTemplate}
+                  onChange={(e) => setSettings({ ...settings, copyrightTemplate: e.target.value })}
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
+                />
+                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-700 dark:text-emerald-400">
+                  <span>
+                    Rendu en direct :{' '}
+                    {(settings.copyrightTemplate || '')
+                      .replace(/\{year\}/gi, String(new Date().getFullYear()))
+                      .replace(/\{siteName\}/gi, settings.siteName)
+                      .replace(/\{companyLegalName\}/gi, settings.companyLegalName)
+                      .replace(/\{developerCreditName\}/gi, settings.developerCreditName)}
+                  </span>
+                  <span className="font-semibold text-slate-600 dark:text-slate-300">
+                    Appartenance officielle : Groupe Genuis Box
+                  </span>
+                </div>
+              </label>
+              <label className="block md:col-span-2">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Description complète du site (pied de page & À propos)
+                </span>
+                <textarea
+                  rows={2}
+                  value={settings.siteDescription}
+                  onChange={(e) => setSettings({ ...settings, siteDescription: e.target.value })}
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                />
+              </label>
+            </div>
+          </section>
+
+          {/* Public Contact & Bank Details */}
+          <section className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+            <div className="flex items-center gap-2">
+              <Phone className="w-4 h-4 text-sky-700 dark:text-sky-400" />
+              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                Coordonnées publiques, SLA support & coordonnées bancaires
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Téléphone principal</span>
+                <input
+                  type="text"
+                  value={settings.contactPhone1}
+                  onChange={(e) => setSettings({ ...settings, contactPhone1: e.target.value })}
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Téléphone secondaire</span>
+                <input
+                  type="text"
+                  value={settings.contactPhone2}
+                  onChange={(e) => setSettings({ ...settings, contactPhone2: e.target.value })}
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Numéro WhatsApp support</span>
+                <input
+                  type="text"
+                  value={settings.whatsappNumber}
+                  onChange={(e) => setSettings({ ...settings, whatsappNumber: e.target.value })}
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Email Support</span>
+                <input
+                  type="email"
+                  value={settings.supportEmail}
+                  onChange={(e) => setSettings({ ...settings, supportEmail: e.target.value })}
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Email DPO (RGPD)</span>
+                <input
+                  type="email"
+                  value={settings.dpoEmail}
+                  onChange={(e) => setSettings({ ...settings, dpoEmail: e.target.value })}
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Email Juridique</span>
+                <input
+                  type="email"
+                  value={settings.legalEmail}
+                  onChange={(e) => setSettings({ ...settings, legalEmail: e.target.value })}
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                />
+              </label>
+              <label className="block md:col-span-2">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Adresse physique / Siège</span>
+                <input
+                  type="text"
+                  value={settings.physicalAddress}
+                  onChange={(e) => setSettings({ ...settings, physicalAddress: e.target.value })}
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Horaires support</span>
+                <input
+                  type="text"
+                  value={settings.supportHours}
+                  onChange={(e) => setSettings({ ...settings, supportHours: e.target.value })}
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">SLA Réponse support</span>
+                <input
+                  type="text"
+                  value={settings.supportSla}
+                  onChange={(e) => setSettings({ ...settings, supportSla: e.target.value })}
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Disponibilité Hotline</span>
+                <input
+                  type="text"
+                  value={settings.hotlineAvailability}
+                  onChange={(e) => setSettings({ ...settings, hotlineAvailability: e.target.value })}
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Délai / Frais paiements</span>
+                <input
+                  type="text"
+                  value={`${settings.withdrawalSla} · ${settings.withdrawalFee}`}
+                  onChange={(e) => setSettings({ ...settings, withdrawalSla: e.target.value })}
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                />
+              </label>
+            </div>
+
+            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-4 gap-3">
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Bénéficiaire bancaire</span>
+                <input
+                  type="text"
+                  value={settings.bankBeneficiary}
+                  onChange={(e) => setSettings({ ...settings, bankBeneficiary: e.target.value })}
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Banque partenaire</span>
+                <input
+                  type="text"
+                  value={settings.bankName}
+                  onChange={(e) => setSettings({ ...settings, bankName: e.target.value })}
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">IBAN</span>
+                <input
+                  type="text"
+                  value={settings.bankIban}
+                  onChange={(e) => setSettings({ ...settings, bankIban: e.target.value })}
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">BIC / SWIFT</span>
+                <input
+                  type="text"
+                  value={settings.bankBic}
+                  onChange={(e) => setSettings({ ...settings, bankBic: e.target.value })}
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
+                />
+              </label>
+            </div>
+
+            {/* Live Emerald Contact Preview Card */}
+            <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/70 text-xs text-emerald-900 dark:text-emerald-200 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="font-semibold">Aperçu public Contact & Pied de page</div>
+                <div className="mt-0.5 text-emerald-800/90 dark:text-emerald-300/90">
+                  {settings.physicalAddress} · {settings.contactPhone1} · {settings.supportEmail} · {settings.supportHours}
+                </div>
+              </div>
+              <span className="font-mono-tabular font-semibold">{settings.supportSla}</span>
+            </div>
+          </section>
+
+          {/* About Page Hero Selector */}
+          <section className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+            <div className="flex items-center gap-2">
+              <ImagePlus className="w-4 h-4 text-sky-700 dark:text-sky-400" />
+              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                Image principale · Page À propos & Présentation
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
+              {settings.aboutGallery.map((imgUrl) => {
+                const selected = settings.aboutHeroUrl === imgUrl;
+                return (
+                  <button
+                    key={imgUrl}
+                    type="button"
+                    onClick={() => setSettings({ ...settings, aboutHeroUrl: imgUrl })}
+                    className={`relative rounded-xl overflow-hidden aspect-video border-2 transition-all ${
+                      selected ? 'border-emerald-600 ring-2 ring-emerald-500/30' : 'border-slate-200 dark:border-slate-800 opacity-80 hover:opacity-100'
+                    }`}
+                  >
+                    <img src={imgUrl} alt="Sélection À propos" className="w-full h-full object-cover" />
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Téléverser une image personnalisée
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) =>
+                    handleFileUploadDataUrl(e.target.files?.[0], (url) =>
+                      setSettings({
+                        ...settings,
+                        aboutHeroUrl: url,
+                        aboutGallery: [url, ...settings.aboutGallery].slice(0, 8),
+                      }),
+                    )
+                  }
+                  className="mt-1 block w-full text-xs text-slate-600 dark:text-slate-400"
+                />
+              </label>
+              <div className="flex items-end gap-2">
+                <label className="flex-1 block">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Ou URL d’image externe
+                  </span>
+                  <input
+                    type="url"
+                    value={customAboutUrl}
+                    onChange={(e) => setCustomAboutUrl(e.target.value)}
+                    placeholder="https://..."
+                    className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!customAboutUrl.trim()) return;
+                    setSettings({
+                      ...settings,
+                      aboutHeroUrl: customAboutUrl.trim(),
+                      aboutGallery: [customAboutUrl.trim(), ...settings.aboutGallery].slice(0, 8),
+                    });
+                    setCustomAboutUrl('');
+                  }}
+                  className="px-3 py-2 rounded-lg bg-slate-900 dark:bg-sky-700 text-white text-xs font-semibold"
+                >
+                  Appliquer
+                </button>
+              </div>
+            </div>
+          </section>
+
+          {/* Contact Messages Inbox */}
+          <section className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Inbox className="w-4 h-4 text-sky-700 dark:text-sky-400" />
+                <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Messages reçus depuis la page Contact ({contactMessages.length})
+                </h2>
+              </div>
+            </div>
+
+            {contactMessages.length === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
+                Aucun message reçu depuis le formulaire public pour le moment.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl">
+                {contactMessages.map((msg) => (
+                  <div key={msg.id} className="p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-semibold text-slate-900 dark:text-slate-100">{msg.senderName}</span>
+                        <span className="text-slate-500">{msg.senderEmail}</span>
+                        <span className="text-slate-400">· {new Date(msg.createdAt).toLocaleString('fr-FR')}</span>
+                      </div>
+                      <div className="text-sm font-medium text-slate-800 dark:text-slate-200">{msg.subject}</div>
+                      <p className="text-xs text-slate-600 dark:text-slate-400 whitespace-pre-wrap">{msg.message}</p>
+                    </div>
+                    <select
+                      value={msg.status}
+                      onChange={(e) =>
+                        handleUpdateContactStatus(
+                          msg.id,
+                          e.target.value as 'new' | 'in_progress' | 'resolved',
+                        )
+                      }
+                      className="shrink-0 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-medium"
+                    >
+                      <option value="new">Nouveau</option>
+                      <option value="in_progress">En cours</option>
+                      <option value="resolved">Traité</option>
+                    </select>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* ==================== TAB 2: SEO COMPLET, SOCIAL, ROBOTS & SITEMAP ==================== */}
+      {activeTab === 'seo' && (
+        <div className="space-y-6">
+          <section className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+              Métadonnées SEO, OpenGraph & Données structurées JSON-LD
+            </h2>
+
+            <div className="space-y-4">
+              <label className="block">
+                <div className="flex items-center justify-between text-xs font-medium">
+                  <span className="text-slate-700 dark:text-slate-300">Meta Title principal (optimal : 30–75 car.)</span>
+                  <span
+                    className={`font-mono-tabular ${
+                      titleLen >= 30 && titleLen <= 75 ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600'
+                    }`}
+                  >
+                    {titleLen} car.
+                  </span>
+                </div>
+                <input
+                  type="text"
+                  value={settings.seoConfig.metaTitle}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      seoConfig: { ...settings.seoConfig, metaTitle: e.target.value },
+                    })
+                  }
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                />
+              </label>
+
+              <label className="block">
+                <div className="flex items-center justify-between text-xs font-medium">
+                  <span className="text-slate-700 dark:text-slate-300">
+                    Meta Description principale (optimal : 110–160 car.)
+                  </span>
+                  <span
+                    className={`font-mono-tabular ${
+                      descLen >= 110 && descLen <= 165 ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600'
+                    }`}
+                  >
+                    {descLen} car.
+                  </span>
+                </div>
+                <textarea
+                  rows={2}
+                  value={settings.seoConfig.metaDescription}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      seoConfig: { ...settings.seoConfig, metaDescription: e.target.value },
+                    })
+                  }
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                />
+              </label>
+
+              <div>
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Mots-clés cibles injectés dans les balises & JSON-LD ({settings.seoConfig.targetKeywords.length})
+                </span>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {settings.seoConfig.targetKeywords.map((kw) => (
+                    <span
+                      key={kw}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-200"
+                    >
+                      {kw}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSettings({
+                            ...settings,
+                            seoConfig: {
+                              ...settings.seoConfig,
+                              targetKeywords: settings.seoConfig.targetKeywords.filter((k) => k !== kw),
+                            },
+                          })
+                        }
+                        className="text-slate-400 hover:text-red-600"
+                        aria-label={`Supprimer ${kw}`}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+                <div className="mt-2 flex gap-2">
+                  <input
+                    type="text"
+                    value={newKeywordInput}
+                    onChange={(e) => setNewKeywordInput(e.target.value)}
+                    placeholder="Ajouter un mot-clé cible (ex: agent ia comptabilite pme)"
+                    className="flex-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const clean = newKeywordInput.trim();
+                      if (!clean) return;
+                      if (!settings.seoConfig.targetKeywords.includes(clean)) {
+                        setSettings({
+                          ...settings,
+                          seoConfig: {
+                            ...settings.seoConfig,
+                            targetKeywords: [...settings.seoConfig.targetKeywords, clean],
+                          },
+                        });
+                      }
+                      setNewKeywordInput('');
+                    }}
+                    className="px-3 py-2 rounded-lg bg-slate-900 dark:bg-sky-700 text-white text-xs font-semibold"
+                  >
+                    + Ajouter
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">OpenGraph Title</span>
+                  <input
+                    type="text"
+                    value={settings.seoConfig.ogTitle}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        seoConfig: { ...settings.seoConfig, ogTitle: e.target.value },
+                      })
+                    }
+                    className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Twitter / X Handle</span>
+                  <input
+                    type="text"
+                    value={settings.seoConfig.twitterHandle}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        seoConfig: { ...settings.seoConfig, twitterHandle: e.target.value },
+                      })
+                    }
+                    className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                  />
+                </label>
+                <label className="block md:col-span-2">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">OpenGraph Image URL</span>
+                  <input
+                    type="text"
+                    value={settings.seoConfig.ogImageUrl}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        seoConfig: { ...settings.seoConfig, ogImageUrl: e.target.value },
+                      })
+                    }
+                    className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                  />
+                </label>
+              </div>
+
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 dark:text-slate-200 cursor-pointer pt-1">
+                <input
+                  type="checkbox"
+                  checked={settings.seoConfig.schemaJsonLdEnabled}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      seoConfig: { ...settings.seoConfig, schemaJsonLdEnabled: e.target.checked },
+                    })
+                  }
+                  className="rounded border-slate-300"
+                />
+                Activer l’injection automatique Schema.org JSON-LD (Organization + SoftwareApplication + FAQPage)
+              </label>
+            </div>
+          </section>
+
+          {/* Social Networks (injected in footer + JSON-LD sameAs) */}
+          <section className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+            <div className="flex items-center gap-2">
+              <Share2 className="w-4 h-4 text-sky-700 dark:text-sky-400" />
+              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                Réseaux sociaux officiels (pied de page & Schema.org sameAs)
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {[
+                { key: 'facebookUrl', label: 'Facebook' },
+                { key: 'xUrl', label: 'X (Twitter)' },
+                { key: 'linkedinUrl', label: 'LinkedIn' },
+                { key: 'instagramUrl', label: 'Instagram' },
+                { key: 'youtubeUrl', label: 'YouTube' },
+                { key: 'tiktokUrl', label: 'TikTok' },
+                { key: 'telegramUrl', label: 'Telegram' },
+                { key: 'whatsappChannelUrl', label: 'Chaîne WhatsApp' },
+              ].map((s) => (
+                <label key={s.key} className="block">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">{s.label}</span>
+                  <input
+                    type="url"
+                    value={(settings.socialLinks as unknown as Record<string, string>)[s.key] || ''}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        socialLinks: { ...settings.socialLinks, [s.key]: e.target.value },
+                      })
+                    }
+                    className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                  />
+                </label>
+              ))}
+            </div>
+          </section>
+
+          {/* robots.txt & sitemap.xml */}
+          <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Éditeur robots.txt en direct
+                </h2>
+                <a
+                  href="/robots.txt"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-sky-700 dark:text-sky-400 hover:underline"
+                >
+                  Ouvrir /robots.txt <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+              <textarea
+                rows={11}
+                value={settings.seoConfig.robotsTxt}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    seoConfig: { ...settings.seoConfig, robotsTxt: e.target.value },
+                  })
+                }
+                className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-950 text-emerald-300 font-mono text-xs leading-relaxed"
+              />
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Servi dynamiquement sur <span className="font-mono">/robots.txt</span> avec journalisation des passages robots.
+              </p>
+            </div>
+
+            <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Plan du site dynamique (/sitemap.xml) · {localPages.length} pages locales
+                </h2>
+                <a
+                  href="/sitemap.xml"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-sky-700 dark:text-sky-400 hover:underline"
+                >
+                  Ouvrir /sitemap.xml <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={extraPathInput}
+                  onChange={(e) => setExtraPathInput(e.target.value)}
+                  placeholder="/tarifs-entreprises"
+                  className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const p = extraPathInput.trim();
+                    if (!p) return;
+                    const normalized = p.startsWith('/') ? p : `/${p}`;
+                    setSettings({
+                      ...settings,
+                      seoConfig: {
+                        ...settings.seoConfig,
+                        sitemapExtraPaths: [...new Set([...settings.seoConfig.sitemapExtraPaths, normalized])],
+                      },
+                    });
+                    setExtraPathInput('');
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-sky-700 text-white text-xs font-semibold"
+                >
+                  + Route
+                </button>
+              </div>
+
+              <pre className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-950 text-sky-200 font-mono text-[11px] overflow-auto max-h-56">
+                {sitemapPreviewXml}
+              </pre>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* ==================== TAB 4: GA4, SEARCH CONSOLE & ENCRYPTED KEYS ==================== */}
+      {activeTab === 'analytics' && (
+        <div className="space-y-6">
+          <section className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-5">
+            <div className="flex items-center gap-2">
+              <Activity className="w-4 h-4 text-sky-700 dark:text-sky-400" />
+              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                Google Analytics 4 (GA4), Search Console & Genuis Analytics
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  ID de mesure Google Analytics 4 (GA4)
+                </span>
+                <input
+                  type="text"
+                  value={settings.seoConfig.ga4MeasurementId}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      seoConfig: { ...settings.seoConfig, ga4MeasurementId: e.target.value },
+                    })
+                  }
+                  placeholder="G-XXXXXXXXXX"
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
+                />
+                <span className="text-[11px] text-slate-500">
+                  Injecté automatiquement dans &lt;head&gt; sur toutes les pages publiques.
+                </span>
+              </label>
+
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Balise Google Search Console (token ou balise meta complète)
+                </span>
+                <input
+                  type="text"
+                  value={settings.seoConfig.gscVerificationTag}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      seoConfig: { ...settings.seoConfig, gscVerificationTag: e.target.value },
+                    })
+                  }
+                  placeholder="google-site-verification token"
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
+                />
+              </label>
+
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Propriété Search Console URL
+                </span>
+                <input
+                  type="url"
+                  value={settings.seoConfig.gscPropertyUrl}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      seoConfig: { ...settings.seoConfig, gscPropertyUrl: e.target.value },
+                    })
+                  }
+                  placeholder="https://votre-domaine.com"
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                />
+              </label>
+
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Clé IndexNow (Bing / Yandex)</span>
+                <input
+                  type="text"
+                  value={settings.seoConfig.indexNowKey}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      seoConfig: { ...settings.seoConfig, indexNowKey: e.target.value },
+                    })
+                  }
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
+                />
+              </label>
+            </div>
+
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.seoConfig.genuisAnalyticsEnabled}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    seoConfig: { ...settings.seoConfig, genuisAnalyticsEnabled: e.target.checked },
+                  })
+                }
+                className="rounded border-slate-300"
+              />
+              Activer Genuis Analytics First-Party (villes, services, durée réelle & comparaison GA4 sans bloqueur)
+            </label>
+          </section>
+
+          <section className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+            <div className="flex items-center gap-2">
+              <KeyRound className="w-4 h-4 text-sky-700 dark:text-sky-400" />
+              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                Clés externes chiffrées (Coffre AES-256-GCM · Genuis SEO Lab)
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <label className="block">
+                <div className="flex items-center justify-between text-xs font-medium">
+                  <span className="text-slate-700 dark:text-slate-300">Clé API SerpAPI (optionnelle)</span>
+                  {settings.hasSerpapiKey && (
+                    <span className="font-mono text-emerald-600 dark:text-emerald-400">
+                      Configurée ({settings.serpapiKeyMasked})
+                    </span>
+                  )}
+                </div>
+                <input
+                  type="password"
+                  value={serpapiKeyInput}
+                  onChange={(e) => setSerpapiKeyInput(e.target.value)}
+                  placeholder="Laisser vide pour conserver · Saisir pour remplacer"
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
+                />
+              </label>
+
+              <label className="block">
+                <div className="flex items-center justify-between text-xs font-medium">
+                  <span className="text-slate-700 dark:text-slate-300">Jeton API Google Search Console (optionnel)</span>
+                  {settings.hasGscToken && (
+                    <span className="font-mono text-emerald-600 dark:text-emerald-400">
+                      Configuré ({settings.gscTokenMasked})
+                    </span>
+                  )}
+                </div>
+                <input
+                  type="password"
+                  value={gscTokenInput}
+                  onChange={(e) => setGscTokenInput(e.target.value)}
+                  placeholder="Laisser vide pour conserver · Saisir pour remplacer"
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
+                />
+              </label>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* ==================== TAB 5: DYNAMIC FAQ ==================== */}
+      {activeTab === 'faq' && (
+        <div className="space-y-6">
+          <form
+            onSubmit={handleAddFaq}
+            className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4"
+          >
+            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+              Ajouter une question FAQ publique (synchronisée JSON-LD FAQPage)
+            </h2>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <label className="block md:col-span-2">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Question</span>
+                <input
+                  type="text"
+                  required
+                  value={newFaqQuestion}
+                  onChange={(e) => setNewFaqQuestion(e.target.value)}
+                  placeholder="Ex: Comment créer une équipe d'agents IA pour mon entreprise au Bénin ?"
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                />
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Pays</span>
+                  <input
+                    type="text"
+                    value={newFaqCountry}
+                    onChange={(e) => setNewFaqCountry(e.target.value.toUpperCase())}
+                    className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Catégorie</span>
+                  <input
+                    type="text"
+                    value={newFaqCategory}
+                    onChange={(e) => setNewFaqCategory(e.target.value)}
+                    className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                  />
+                </label>
+              </div>
+            </div>
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Réponse détaillée</span>
+              <textarea
+                required
+                rows={2}
+                value={newFaqAnswer}
+                onChange={(e) => setNewFaqAnswer(e.target.value)}
+                placeholder="Réponse claire visible sur le site et indexée par les moteurs..."
+                className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+              />
+            </label>
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 dark:bg-sky-700 text-white text-xs font-semibold"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Publier la question FAQ
+            </button>
+          </form>
+
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-200 dark:divide-slate-800">
+            {faqs.map((f) => (
+              <div key={f.id} className="p-4 flex items-start justify-between gap-4">
+                <div className="space-y-1 min-w-0">
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                    {f.countryCode} · {f.category} {f.sourceKeyword ? `· Mot-clé : ${f.sourceKeyword}` : ''}
+                  </div>
+                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">{f.question}</div>
+                  <p className="text-xs text-slate-600 dark:text-slate-400">{f.answer}</p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleFaqPublish(f)}
+                    className={`px-2.5 py-1 rounded-md text-xs font-medium ${
+                      f.published
+                        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                        : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                    }`}
+                  >
+                    {f.published ? 'Publiée' : 'Masquée'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteFaq(f.id)}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                    aria-label="Supprimer FAQ"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* ==================== TAB 6: LEGAL PAGES & ABOUT ==================== */}
+      {activeTab === 'legal' && (
+        <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-5">
+          <div className="flex items-center gap-2">
+            <MessageSquare className="w-4 h-4 text-sky-700 dark:text-sky-400" />
+            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+              Textes éditables · Mentions légales, Confidentialité, CGU & À propos
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <label className="block md:col-span-2">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Titre Page À propos</span>
+              <input
+                type="text"
+                value={settings.legalTexts.aboutHeadline}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    legalTexts: { ...settings.legalTexts, aboutHeadline: e.target.value },
+                  })
+                }
+                className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Notre Mission (À propos)</span>
+              <textarea
+                rows={3}
+                value={settings.legalTexts.aboutMission}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    legalTexts: { ...settings.legalTexts, aboutMission: e.target.value },
+                  })
+                }
+                className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Notre Vision (À propos)</span>
+              <textarea
+                rows={3}
+                value={settings.legalTexts.aboutVision}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    legalTexts: { ...settings.legalTexts, aboutVision: e.target.value },
+                  })
+                }
+                className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+              />
+            </label>
+
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Mentions légales · Éditeur</span>
+              <textarea
+                rows={3}
+                value={settings.legalTexts.legalNoticeIntro}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    legalTexts: { ...settings.legalTexts, legalNoticeIntro: e.target.value },
+                  })
+                }
+                className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Mentions légales · Hébergement</span>
+              <textarea
+                rows={3}
+                value={settings.legalTexts.legalHostingDetails}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    legalTexts: { ...settings.legalTexts, legalHostingDetails: e.target.value },
+                  })
+                }
+                className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Politique de confidentialité</span>
+              <textarea
+                rows={3}
+                value={settings.legalTexts.privacySummary}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    legalTexts: { ...settings.legalTexts, privacySummary: e.target.value },
+                  })
+                }
+                className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Conditions d’utilisation (CGU)</span>
+              <textarea
+                rows={3}
+                value={settings.legalTexts.termsSummary}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    legalTexts: { ...settings.legalTexts, termsSummary: e.target.value },
+                  })
+                }
+                className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+              />
+            </label>
+          </div>
+        </div>
+      )}
+
+      {/* Persistent Footer Save Bar */}
+      <div className="flex items-center justify-end gap-3 pt-2">
+        <button
+          type="button"
+          onClick={handleSaveAll}
+          disabled={saving}
+          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors disabled:opacity-60"
+        >
+          <Save className="w-4 h-4" />
+          {saving ? 'Enregistrement en cours...' : 'Enregistrer tous les réglages du site'}
+        </button>
+      </div>
+    </div>
+  );
+};

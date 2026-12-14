@@ -2,6 +2,15 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { IntegrationReadiness } from '../shared/types';
 
 let supabaseInstance: SupabaseClient | null = null;
+let platformSessionTokenMemory: string | null = null;
+
+export function setPlatformSessionToken(token: string | null) {
+  platformSessionTokenMemory = token;
+}
+
+export function getPlatformSessionToken(): string | null {
+  return platformSessionTokenMemory;
+}
 
 export interface PublicSystemConfig {
   readiness: IntegrationReadiness;
@@ -33,40 +42,62 @@ export function getSupabaseBrowserClient(): SupabaseClient | null {
   return supabaseInstance;
 }
 
+async function resolveAuthToken(): Promise<string | null> {
+  if (platformSessionTokenMemory) return platformSessionTokenMemory;
+  if (supabaseInstance) {
+    const { data } = await supabaseInstance.auth.getSession();
+    if (data.session?.access_token) return data.session.access_token;
+  }
+  return null;
+}
+
 export async function apiFetch<T = any>(
   url: string,
   options: RequestInit = {},
 ): Promise<T> {
   const headers = new Headers(options.headers);
-  if (supabaseInstance) {
-    const { data } = await supabaseInstance.auth.getSession();
-    const token = data.session?.access_token;
-    if (token) {
-      headers.set('Authorization', `Bearer ${token}`);
-    }
+  const token = await resolveAuthToken();
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
   }
   if (typeof options.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
 
-  const response = await fetch(url, { ...options, headers });
-  const json = await response.json().catch(() => ({}));
+  const response = await fetch(url, { ...options, headers, credentials: 'include' });
+  const rawText = await response.text().catch(() => '');
+  let json: any = {};
+  if (rawText.trim()) {
+    try {
+      json = JSON.parse(rawText);
+    } catch {
+      if (!response.ok) {
+        throw new Error(`Erreur serveur (${response.status})`);
+      }
+      throw new Error('Réponse serveur inattendue (format non JSON).');
+    }
+  }
   if (!response.ok) {
-    throw new Error(json?.error || `Erreur serveur (${response.status})`);
+    const err = new Error(json?.error || `Erreur serveur (${response.status})`) as Error & {
+      status?: number;
+      code?: string;
+      data?: any;
+    };
+    err.status = response.status;
+    err.code = json?.code;
+    err.data = json;
+    throw err;
   }
   return json as T;
 }
 
 export async function downloadAuthenticatedBinary(url: string, fallbackFilename: string): Promise<void> {
   const headers = new Headers();
-  if (supabaseInstance) {
-    const { data } = await supabaseInstance.auth.getSession();
-    const token = data.session?.access_token;
-    if (token) {
-      headers.set('Authorization', `Bearer ${token}`);
-    }
+  const token = await resolveAuthToken();
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
   }
-  const response = await fetch(url, { headers });
+  const response = await fetch(url, { headers, credentials: 'include' });
   if (!response.ok) {
     const errJson = await response.json().catch(() => ({}));
     throw new Error(errJson?.error || `Téléchargement impossible (${response.status})`);

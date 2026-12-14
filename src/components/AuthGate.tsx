@@ -1,16 +1,33 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Building2,
   CheckCircle2,
   KeyRound,
   Lock,
   Mail,
   Moon,
+  RefreshCw,
+  Shield,
   ShieldCheck,
+  Sparkles,
   Sun,
+  User as UserIcon,
 } from 'lucide-react';
-import type { IntegrationReadiness, SupportedLanguage, ThemeMode } from '../shared/types';
-import { getSupabaseBrowserClient } from '../lib/supabaseClient';
+import type {
+  DemoAccountRecord,
+  DemoKey,
+  IntegrationReadiness,
+  OAuthProviderId,
+  SitePublicSettings,
+  SupportedLanguage,
+  ThemeMode,
+} from '../shared/types';
+import {
+  apiFetch,
+  getSupabaseBrowserClient,
+  setPlatformSessionToken,
+} from '../lib/supabaseClient';
 import { getUiTexts } from '../lib/i18n';
 import type { SupportedCurrency } from '../lib/localeCurrency';
 import { LocaleCurrencySelector } from './LocaleCurrencySelector';
@@ -29,8 +46,54 @@ interface AuthGateProps {
   onToggleTheme: () => void;
   onOpenLegal: (tab: LegalDocTab) => void;
   onBackToLanding: () => void;
-  onSuccessOrPreview: (previewMode?: boolean) => void;
+  siteSettings?: SitePublicSettings | null;
+  onSuccessOrPreview: (previewMode?: boolean, userInfo?: { userId: string; email: string; fullName?: string }) => void;
 }
+
+interface PublicProvidersState {
+  oauthProviders: { provider: OAuthProviderId; enabled: boolean }[];
+  demos: DemoAccountRecord[];
+  otpRequiredOnSignup: boolean;
+  otpRequiredOnLogin: boolean;
+}
+
+type AuthStep = 'form' | 'signup_otp' | 'two_factor';
+
+const DEFAULT_PUBLIC_DEMOS: DemoAccountRecord[] = [
+  {
+    demoKey: 'admin',
+    displayName: 'Démo Administrateur',
+    roleLabel: 'Administrateur Plateforme',
+    description:
+      'Accès complet au Back-Office, gestion des clés OAuth, moteur OTP, bouclier e-mail et comptes démo.',
+    demoEmail: 'demo.admin@workforce.demo',
+    status: 'active',
+    resetCount: 0,
+    updatedAt: '',
+  },
+  {
+    demoKey: 'enterprise',
+    displayName: 'Démo Entreprise',
+    roleLabel: 'Directeur Organisation',
+    description:
+      'Organisation multi-équipes pré-remplie avec départements IA, approbations et studio complet.',
+    demoEmail: 'demo.entreprise@workforce.demo',
+    status: 'active',
+    resetCount: 0,
+    updatedAt: '',
+  },
+  {
+    demoKey: 'individual',
+    displayName: 'Démo Particulier',
+    roleLabel: 'Compte Personnel',
+    description:
+      'Espace individuel simplifié avec répétiteur adaptatif, studio créatif et coffre documentaire.',
+    demoEmail: 'demo.particulier@workforce.demo',
+    status: 'active',
+    resetCount: 0,
+    updatedAt: '',
+  },
+];
 
 export const AuthGate: React.FC<AuthGateProps> = ({
   initialMode = 'signup',
@@ -45,82 +108,392 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   onToggleTheme,
   onOpenLegal,
   onBackToLanding,
+  siteSettings,
   onSuccessOrPreview,
 }) => {
   const [mode, setMode] = useState<'signin' | 'signup'>(initialMode);
+  const [step, setStep] = useState<AuthStep>('form');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
+
+  // OTP state
+  const [otpChallengeId, setOtpChallengeId] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [otpEmailMasked, setOtpEmailMasked] = useState('');
+  const [otpCooldown, setOtpCooldown] = useState(0);
+  const [otpPreviewCode, setOtpPreviewCode] = useState<string | null>(null);
+
+  // 2FA state
+  const [twoFaChallengeToken, setTwoFaChallengeToken] = useState('');
+  const [twoFaMethod, setTwoFaMethod] = useState<'totp' | 'email_otp'>('totp');
+  const [twoFaCode, setTwoFaCode] = useState('');
+
+  // Public discovery (OAuth + Demos)
+  const [providersState, setProvidersState] = useState<PublicProvidersState>({
+    oauthProviders: [
+      { provider: 'google', enabled: false },
+      { provider: 'facebook', enabled: false },
+      { provider: 'x', enabled: false },
+    ],
+    demos: DEFAULT_PUBLIC_DEMOS,
+    otpRequiredOnSignup: true,
+    otpRequiredOnLogin: false,
+  });
+
   const [busy, setBusy] = useState(false);
+  const [oauthBusy, setOauthBusy] = useState<OAuthProviderId | null>(null);
+  const [demoBusy, setDemoBusy] = useState<DemoKey | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [emailSuggestion, setEmailSuggestion] = useState<string | null>(null);
 
-  const authServiceReady = Boolean(readiness?.supabaseAuthReady);
+  const popupRef = useRef<Window | null>(null);
+  const onSuccessRef = useRef(onSuccessOrPreview);
+  onSuccessRef.current = onSuccessOrPreview;
   const texts = getUiTexts(language, 'simple');
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  async function loadPublicProviders(retried = false) {
+    try {
+      const data = await apiFetch<Partial<PublicProvidersState>>('/api/auth/providers/public');
+      if (data && Array.isArray(data.oauthProviders)) {
+        setProvidersState((prev) => ({
+          oauthProviders: data.oauthProviders || prev.oauthProviders,
+          demos: Array.isArray(data.demos) ? data.demos : prev.demos,
+          otpRequiredOnSignup:
+            typeof data.otpRequiredOnSignup === 'boolean'
+              ? data.otpRequiredOnSignup
+              : prev.otpRequiredOnSignup,
+          otpRequiredOnLogin:
+            typeof data.otpRequiredOnLogin === 'boolean'
+              ? data.otpRequiredOnLogin
+              : prev.otpRequiredOnLogin,
+        }));
+      }
+    } catch {
+      if (!retried) {
+        setTimeout(() => {
+          void loadPublicProviders(true);
+        }, 1500);
+      }
+    }
+  }
+
+  useEffect(() => {
+    void loadPublicProviders();
+  }, []);
+
+  useEffect(() => {
+    if (otpCooldown <= 0) return;
+    const timer = setInterval(() => {
+      setOtpCooldown((c) => (c > 0 ? c - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [otpCooldown]);
+
+  // Strict same-origin listener for OAuth popup callback
+  useEffect(() => {
+    function handleMessage(event: MessageEvent) {
+      if (event.origin !== window.location.origin) return;
+      if (popupRef.current && event.source && event.source !== popupRef.current) return;
+      const payload = event.data;
+      if (!payload || typeof payload !== 'object') return;
+
+      if (payload.type === 'OAUTH_AUTH_SUCCESS') {
+        popupRef.current = null;
+        completeOAuthPopupSession();
+      } else if (payload.type === 'OAUTH_AUTH_ERROR') {
+        popupRef.current = null;
+        setOauthBusy(null);
+        setError(payload.error || 'Connexion sociale annulée ou échouée.');
+      }
+    }
+
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, []);
+
+  async function completeOAuthPopupSession() {
+    try {
+      const res = await apiFetch<{
+        authenticated: boolean;
+        sessionToken?: string;
+        requires2fa?: boolean;
+        challengeToken?: string;
+        method?: 'totp' | 'email_otp';
+        user?: { userId: string; email: string; fullName?: string };
+      }>('/api/auth/oauth/popup-result', { method: 'POST' });
+
+      if (res.requires2fa && res.challengeToken) {
+        setTwoFaChallengeToken(res.challengeToken);
+        setTwoFaMethod(res.method || 'totp');
+        setStep('two_factor');
+        setOauthBusy(null);
+        return;
+      }
+
+      if (res.authenticated && res.sessionToken) {
+        setPlatformSessionToken(res.sessionToken);
+        setOauthBusy(null);
+        onSuccessRef.current(false, res.user);
+        return;
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Impossible de finaliser la session OAuth.');
+    } finally {
+      setOauthBusy(null);
+    }
+  }
+
+  async function handleSocialOAuth(provider: OAuthProviderId) {
     setError(null);
     setMessage(null);
-    const client = getSupabaseBrowserClient();
-    if (!client) {
-      setError('Le service d’authentification est momentanément indisponible. Réessayez ou utilisez l’accès temporaire.');
+    const oauthList = Array.isArray(providersState?.oauthProviders)
+      ? providersState.oauthProviders
+      : [];
+    const isEnabled = oauthList.find((p) => p.provider === provider)?.enabled;
+
+    if (!isEnabled) {
+      // Fallback to Supabase Google OAuth only if Google is configured via Supabase Auth
+      if (provider === 'google' && readiness?.supabaseAuthReady) {
+        const client = getSupabaseBrowserClient();
+        if (client) {
+          await client.auth.signInWithOAuth({
+            provider: 'google',
+            options: { redirectTo: window.location.origin },
+          });
+          return;
+        }
+      }
+      setError(
+        `La connexion via ${provider === 'x' ? 'X (Twitter)' : provider.charAt(0).toUpperCase() + provider.slice(1)} attend sa configuration par l’administrateur dans le tableau de bord.`,
+      );
       return;
     }
 
+    setOauthBusy(provider);
+    try {
+      const { url } = await apiFetch<{ url: string }>(`/api/auth/oauth/${provider}/url`);
+      const popup = window.open(url, 'uaw_oauth_popup', 'width=600,height=720');
+      if (!popup) {
+        setOauthBusy(null);
+        setError('Votre navigateur a bloqué la fenêtre de connexion. Autorisez les popups pour continuer.');
+        return;
+      }
+      popupRef.current = popup;
+      const poll = setInterval(() => {
+        if (popup.closed) {
+          clearInterval(poll);
+          setTimeout(() => {
+            if (popupRef.current === popup) {
+              popupRef.current = null;
+              completeOAuthPopupSession();
+            }
+          }, 350);
+        }
+      }, 450);
+    } catch (err: any) {
+      setOauthBusy(null);
+      setError(err?.message || 'Erreur lors de la connexion sociale.');
+    }
+  }
+
+  async function handleDemoLogin(demoKey: DemoKey) {
+    setError(null);
+    setMessage(null);
+    setDemoBusy(demoKey);
+    try {
+      const res = await apiFetch<{
+        sessionToken: string;
+        user: { userId: string; email: string; fullName?: string };
+      }>('/api/auth/demo/login', {
+        method: 'POST',
+        body: JSON.stringify({ demoKey }),
+      });
+      setPlatformSessionToken(res.sessionToken);
+      onSuccessOrPreview(false, res.user);
+    } catch (err: any) {
+      setError(err?.message || 'Ce compte démo n’est plus disponible.');
+      await loadPublicProviders();
+    } finally {
+      setDemoBusy(null);
+    }
+  }
+
+  async function handleFormSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setMessage(null);
+    setEmailSuggestion(null);
     setBusy(true);
+
     try {
       if (mode === 'signup') {
-        const { data, error: err } = await client.auth.signUp({
-          email: email.trim(),
-          password,
-          options: {
-            data: { full_name: fullName.trim() || undefined },
-          },
+        const resp = await fetch('/api/auth/signup/request-otp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({
+            email: email.trim(),
+            password,
+            fullName: fullName.trim(),
+          }),
         });
-        if (err) throw err;
-        if (data.session) {
-          onSuccessOrPreview(false);
-        } else {
-          setMessage('Compte créé. Vérifiez votre boîte e-mail pour confirmer votre adresse puis connectez-vous.');
-          setMode('signin');
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          if (data?.suggestion) setEmailSuggestion(data.suggestion);
+          throw new Error(data?.error || 'Impossible de valider cette adresse e-mail.');
         }
+
+        if (!data.otpRequired && data.sessionToken) {
+          setPlatformSessionToken(data.sessionToken);
+          onSuccessOrPreview(false, data.user);
+          return;
+        }
+
+        setOtpChallengeId(data.challengeId);
+        setOtpEmailMasked(data.emailMasked || email.trim());
+        setOtpCooldown(Number(data.cooldownSeconds || 60));
+        setOtpPreviewCode(data.previewCode || null);
+        setOtpCode('');
+        setStep('signup_otp');
+        setMessage(
+          data.realEmailDispatched
+            ? `Un code de vérification à 6 chiffres vient d’être envoyé à ${data.emailMasked}.`
+            : 'Code de vérification généré (configurez un fournisseur SMTP/e-mail dans Admin pour l’envoi réel).',
+        );
       } else {
-        const { error: err } = await client.auth.signInWithPassword({
-          email: email.trim(),
-          password,
+        const res = await apiFetch<{
+          requires2fa: boolean;
+          method?: 'totp' | 'email_otp';
+          challengeToken?: string;
+          sessionToken?: string;
+          user?: { userId: string; email: string; fullName?: string };
+          previewCode?: string;
+          emailMasked?: string;
+        }>('/api/auth/login', {
+          method: 'POST',
+          body: JSON.stringify({ email: email.trim(), password }),
         });
-        if (err) throw err;
-        onSuccessOrPreview(false);
+
+        if (res.requires2fa && res.challengeToken) {
+          setTwoFaChallengeToken(res.challengeToken);
+          setTwoFaMethod(res.method || 'totp');
+          setOtpPreviewCode(res.previewCode || null);
+          setTwoFaCode('');
+          setStep('two_factor');
+          return;
+        }
+
+        if (res.sessionToken) {
+          setPlatformSessionToken(res.sessionToken);
+          onSuccessOrPreview(false, res.user);
+        }
       }
     } catch (err: any) {
-      setError(err?.message || 'Impossible de valider vos identifiants.');
+      setError(err?.message || 'Vérifiez vos informations et réessayez.');
     } finally {
       setBusy(false);
     }
   }
 
-  async function handleGoogleLogin() {
+  async function handleVerifySignupOtp(e: React.FormEvent) {
+    e.preventDefault();
     setError(null);
-    const client = getSupabaseBrowserClient();
-    if (!client) return;
-    await client.auth.signInWithOAuth({
-      provider: 'google',
-      options: { redirectTo: window.location.origin },
-    });
+    setBusy(true);
+    try {
+      const res = await apiFetch<{
+        sessionToken: string;
+        user: { userId: string; email: string; fullName?: string };
+      }>('/api/auth/signup/verify-otp', {
+        method: 'POST',
+        body: JSON.stringify({
+          challengeId: otpChallengeId,
+          code: otpCode.trim(),
+          password,
+          fullName: fullName.trim(),
+        }),
+      });
+      setPlatformSessionToken(res.sessionToken);
+      onSuccessOrPreview(false, res.user);
+    } catch (err: any) {
+      setError(err?.message || 'Code à 6 chiffres incorrect.');
+    } finally {
+      setBusy(false);
+    }
   }
+
+  async function handleResendSignupOtp() {
+    if (otpCooldown > 0) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const data = await apiFetch<{
+        challengeId: string;
+        cooldownSeconds: number;
+        emailMasked: string;
+        realEmailDispatched: boolean;
+        previewCode?: string;
+      }>('/api/auth/signup/request-otp', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: email.trim(),
+          password,
+          fullName: fullName.trim(),
+        }),
+      });
+      setOtpChallengeId(data.challengeId);
+      setOtpCooldown(Number(data.cooldownSeconds || 60));
+      setOtpPreviewCode(data.previewCode || null);
+      setMessage(`Nouveau code à 6 chiffres généré pour ${data.emailMasked}.`);
+    } catch (err: any) {
+      setError(err?.message || 'Impossible de renvoyer le code.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleVerify2faLogin(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await apiFetch<{
+        sessionToken: string;
+        user: { userId: string; email: string; fullName?: string };
+      }>('/api/auth/2fa/verify-login', {
+        method: 'POST',
+        body: JSON.stringify({
+          challengeToken: twoFaChallengeToken,
+          code: twoFaCode.trim(),
+        }),
+      });
+      setPlatformSessionToken(res.sessionToken);
+      onSuccessOrPreview(false, res.user);
+    } catch (err: any) {
+      setError(err?.message || 'Code double facteur invalide.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const demoIcon = (k: DemoKey) => {
+    if (k === 'admin') return <Shield className="w-4 h-4 text-sky-600 dark:text-sky-400" />;
+    if (k === 'enterprise') return <Building2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />;
+    return <UserIcon className="w-4 h-4 text-violet-600 dark:text-violet-400" />;
+  };
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 grid grid-cols-1 lg:grid-cols-12">
       {/* Left Creative Architectural Showcase */}
-      <div className="lg:col-span-6 relative min-h-[300px] lg:min-h-screen bg-slate-900 overflow-hidden flex flex-col justify-between">
+      <div className="lg:col-span-6 relative min-h-[280px] lg:min-h-screen bg-slate-900 overflow-hidden flex flex-col justify-between">
         <img
           src="/src/assets/images/ai_auth_command_1797196759487.jpg"
           alt="Poste de commandement souverain privé supervisant les départements IA et la gouvernance globale de l'entreprise"
           referrerPolicy="no-referrer"
           className="absolute inset-0 w-full h-full object-cover"
         />
-        <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/60 to-slate-950/30" />
+        <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/65 to-slate-950/35" />
 
         <div className="relative z-10 p-8 lg:p-12 flex items-center justify-between">
           <button
@@ -132,7 +505,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             {texts.homeSite}
           </button>
           <span className="font-display font-semibold text-sm text-white/90">
-            Universal AI Workforce
+            {siteSettings?.siteName || 'Universal AI Workforce'} · Groupe Genuis Box
           </span>
         </div>
 
@@ -145,22 +518,22 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               className="font-display text-2xl lg:text-4xl font-bold leading-tight"
               style={{ textWrap: 'balance' }}
             >
-              Un bureau privé pour diriger tous les métiers du monde.
+              Un bureau privé protégé pour diriger tous les métiers du monde.
             </h2>
             <p className="text-sm text-slate-200 leading-relaxed">
-              Dès votre connexion, accédez à votre tableau de bord vierge prêt à accueillir vos équipes,
-              vos documents chiffrés et vos missions sous validation humaine.
+              Vérification e-mail anti-fraude à 6 chiffres, connexion Google / Facebook / X et double facteur
+              TOTP intégré sans dépendance externe.
             </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-4 border-t border-white/15 text-xs text-slate-100">
             <div className="flex items-start gap-2.5">
               <ShieldCheck className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
-              <span>Isolation hermétique et coffre documentaire chiffré</span>
+              <span>Bouclier anti-adresses jetables, factices & doublons</span>
             </div>
             <div className="flex items-start gap-2.5">
               <Lock className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
-              <span>Zéro revente de données · Double protection disponible</span>
+              <span>Code OTP 6 chiffres cryptographique + 2FA TOTP interne</span>
             </div>
           </div>
 
@@ -189,7 +562,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       </div>
 
       {/* Right Authentication Form Panel */}
-      <div className="lg:col-span-6 flex flex-col justify-between px-6 py-8 lg:px-14 lg:py-12">
+      <div className="lg:col-span-6 flex flex-col justify-between px-6 py-8 lg:px-14 lg:py-10 overflow-y-auto">
         <div className="flex items-center justify-end gap-2">
           <LocaleCurrencySelector
             language={language}
@@ -210,157 +583,407 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           </button>
         </div>
 
-        <div className="max-w-md w-full mx-auto my-auto py-8 space-y-6">
-          <div>
-            <h1 className="font-display text-2xl lg:text-3xl font-bold tracking-tight">
-              {mode === 'signup' ? 'Ouvrir votre espace privé' : 'Accéder à votre espace'}
-            </h1>
-            <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-              Retrouvez vos équipes, vos métiers personnalisés et vos fichiers protégés.
-            </p>
-          </div>
-
-          <div className="flex p-1 rounded-xl bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-            <button
-              type="button"
-              onClick={() => {
-                setMode('signup');
-                setError(null);
-              }}
-              className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-colors ${
-                mode === 'signup'
-                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              Inscription
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMode('signin');
-                setError(null);
-              }}
-              className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-colors ${
-                mode === 'signin'
-                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              Connexion
-            </button>
-          </div>
-
-          {!authServiceReady && (
-            <div className="p-4 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200 space-y-2.5">
-              <div className="font-semibold flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                Activation du service de connexion en cours
+        <div className="max-w-md w-full mx-auto my-auto py-6 space-y-5">
+          {step === 'signup_otp' ? (
+            <div className="space-y-5">
+              <div>
+                <h1 className="font-display text-2xl font-bold tracking-tight">
+                  Vérification de votre e-mail
+                </h1>
+                <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400">
+                  Saisissez le code de sécurité à 6 chiffres envoyé à{' '}
+                  <span className="font-semibold text-slate-900 dark:text-slate-100">
+                    {otpEmailMasked}
+                  </span>.
+                </p>
               </div>
-              <p className="leading-relaxed">
-                L’administrateur de la plateforme finalise la liaison du portail d’identification. Vous pouvez ouvrir
-                dès maintenant un espace de travail local vierge.
-              </p>
+
+              {otpPreviewCode && (
+                <div className="p-3.5 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200 space-y-1">
+                  <div className="font-semibold">Code OTP (mode aperçu sans serveur SMTP configuré)</div>
+                  <div className="font-mono-tabular text-lg font-bold tracking-widest">
+                    {otpPreviewCode}
+                  </div>
+                </div>
+              )}
+
+              <form onSubmit={handleVerifySignupOtp} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-medium mb-1.5">Code de vérification à 6 chiffres</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]{6}"
+                    maxLength={6}
+                    required
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="000000"
+                    className="w-full px-4 py-3 text-center text-2xl tracking-[0.45em] font-mono-tabular font-bold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  />
+                </div>
+
+                {error && (
+                  <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300">
+                    {error}
+                  </div>
+                )}
+                {message && (
+                  <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-700 dark:text-emerald-300">
+                    {message}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={busy || otpCode.length !== 6}
+                  className="w-full py-2.5 px-4 rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white text-sm font-semibold transition-colors"
+                >
+                  {busy ? 'Validation en cours...' : 'Confirmer et ouvrir mon espace'}
+                </button>
+              </form>
+
+              <div className="flex items-center justify-between text-xs pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStep('form');
+                    setError(null);
+                    setMessage(null);
+                  }}
+                  className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
+                >
+                  ← Modifier l’adresse e-mail
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || otpCooldown > 0}
+                  onClick={handleResendSignupOtp}
+                  className="inline-flex items-center gap-1.5 text-sky-700 dark:text-sky-400 disabled:opacity-50 font-medium"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  {otpCooldown > 0 ? `Renvoyer (${otpCooldown}s)` : 'Renvoyer un code'}
+                </button>
+              </div>
+            </div>
+          ) : step === 'two_factor' ? (
+            <div className="space-y-5">
+              <div>
+                <h1 className="font-display text-2xl font-bold tracking-tight">
+                  Double authentification (2FA)
+                </h1>
+                <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400">
+                  {twoFaMethod === 'totp'
+                    ? 'Saisissez le code à 6 chiffres de votre application d’authentification (ou un code de secours).'
+                    : 'Saisissez le code à 6 chiffres envoyé sur votre boîte e-mail.'}
+                </p>
+              </div>
+
+              {otpPreviewCode && (
+                <div className="p-3.5 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200">
+                  Code OTP 2FA (aperçu sans SMTP) :{' '}
+                  <span className="font-mono-tabular font-bold">{otpPreviewCode}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleVerify2faLogin} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-medium mb-1.5">
+                    Code à 6 chiffres ou code de secours
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={twoFaCode}
+                    onChange={(e) => setTwoFaCode(e.target.value)}
+                    placeholder="123456 ou XXXX-XXXX-XX"
+                    className="w-full px-4 py-3 text-center text-lg tracking-widest font-mono-tabular font-semibold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  />
+                </div>
+
+                {error && (
+                  <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300">
+                    {error}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={busy || !twoFaCode.trim()}
+                  className="w-full py-2.5 px-4 rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white text-sm font-semibold"
+                >
+                  {busy ? 'Vérification...' : 'Valider et accéder au tableau de bord'}
+                </button>
+              </form>
+
               <button
                 type="button"
-                onClick={() => onSuccessOrPreview(true)}
-                className="w-full py-2.5 px-3 rounded-lg bg-slate-900 dark:bg-sky-700 text-white font-semibold hover:bg-slate-800 dark:hover:bg-sky-600 transition-colors"
+                onClick={() => {
+                  setStep('form');
+                  setError(null);
+                }}
+                className="text-xs text-slate-600 dark:text-slate-400 hover:underline"
               >
-                Ouvrir mon espace de travail
+                ← Retour à la connexion
               </button>
             </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {mode === 'signup' && (
+          ) : (
+            <>
               <div>
-                <label className="block text-xs font-medium mb-1.5">Nom complet ou raison sociale</label>
-                <input
-                  type="text"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  placeholder="Ex. Aminata Diallo ou Groupe Horizon"
-                  className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
-                />
+                <h1 className="font-display text-2xl lg:text-3xl font-bold tracking-tight">
+                  {mode === 'signup' ? 'Ouvrir votre espace privé' : 'Accéder à votre espace'}
+                </h1>
+                <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400">
+                  Connexion protégée par vérification OTP à 6 chiffres et bouclier anti-fraude.
+                </p>
               </div>
-            )}
 
-            <div>
-              <label className="block text-xs font-medium mb-1.5">Adresse e-mail</label>
-              <div className="relative">
-                <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="vous@entreprise.com"
-                  className="w-full pl-9 pr-3 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
-                />
+              <div className="flex p-1 rounded-xl bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('signup');
+                    setError(null);
+                    setMessage(null);
+                  }}
+                  className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-colors ${
+                    mode === 'signup'
+                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Inscription vérifiée
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('signin');
+                    setError(null);
+                    setMessage(null);
+                  }}
+                  className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-colors ${
+                    mode === 'signin'
+                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Connexion
+                </button>
               </div>
-            </div>
 
-            <div>
-              <label className="block text-xs font-medium mb-1.5">Mot de passe</label>
-              <div className="relative">
-                <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="6 caractères minimum"
-                  className="w-full pl-9 pr-3 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
-                />
+              <form onSubmit={handleFormSubmit} className="space-y-3.5">
+                {mode === 'signup' && (
+                  <div>
+                    <label className="block text-xs font-medium mb-1">Nom complet ou raison sociale</label>
+                    <input
+                      type="text"
+                      required
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      placeholder="Ex. Aminata Diallo ou Groupe Horizon"
+                      className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-medium mb-1">Adresse e-mail permanente</label>
+                  <div className="relative">
+                    <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                    <input
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => {
+                        setEmail(e.target.value);
+                        setEmailSuggestion(null);
+                      }}
+                      placeholder="vous@entreprise.com"
+                      className="w-full pl-9 pr-3 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium mb-1">Mot de passe</label>
+                  <div className="relative">
+                    <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                    <input
+                      type="password"
+                      required
+                      minLength={6}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="6 caractères minimum"
+                      className="w-full pl-9 pr-3 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                    />
+                  </div>
+                </div>
+
+                {error && (
+                  <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300 space-y-2">
+                    <p>{error}</p>
+                    {emailSuggestion && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEmail(emailSuggestion);
+                          setEmailSuggestion(null);
+                          setError(null);
+                        }}
+                        className="px-2.5 py-1 rounded bg-red-100 dark:bg-red-900/50 text-red-900 dark:text-red-100 font-semibold"
+                      >
+                        Utiliser « {emailSuggestion} »
+                      </button>
+                    )}
+                  </div>
+                )}
+                {message && (
+                  <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-700 dark:text-emerald-300">
+                    {message}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="w-full py-2.5 px-4 rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white text-sm font-semibold transition-colors"
+                >
+                  {busy
+                    ? 'Vérification en cours...'
+                    : mode === 'signup'
+                      ? providersState.otpRequiredOnSignup
+                        ? 'Recevoir mon code à 6 chiffres'
+                        : 'Créer mon compte sécurisé'
+                      : 'Accéder au tableau de bord'}
+                </button>
+              </form>
+
+              {/* Social OAuth Providers: Google, Facebook, X */}
+              <div className="space-y-2.5 pt-1">
+                <div className="relative flex items-center py-1">
+                  <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+                  <span className="shrink mx-3 text-[11px] text-slate-500 dark:text-slate-400">
+                    ou continuer avec
+                  </span>
+                  <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: 'google' as const, label: 'Google' },
+                      { id: 'facebook' as const, label: 'Facebook' },
+                      { id: 'x' as const, label: 'X' },
+                    ]
+                  ).map((item) => {
+                    const oauthList = Array.isArray(providersState?.oauthProviders)
+                      ? providersState.oauthProviders
+                      : [];
+                    const enabled =
+                      oauthList.find((p) => p.provider === item.id)?.enabled ||
+                      (item.id === 'google' && Boolean(readiness?.supabaseAuthReady));
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        disabled={oauthBusy !== null}
+                        onClick={() => handleSocialOAuth(item.id)}
+                        className={`py-2.5 px-3 rounded-lg border text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 ${
+                          enabled
+                            ? 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-900 dark:text-slate-100'
+                            : 'border-slate-200 dark:border-slate-800 bg-slate-100/70 dark:bg-slate-900/50 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <span>{oauthBusy === item.id ? '...' : item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
 
-            {error && (
-              <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300">
-                {error}
-              </div>
-            )}
-            {message && (
-              <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-700 dark:text-emerald-300">
-                {message}
-              </div>
-            )}
+              {/* Active Demo Accounts (Admin, Entreprise, Particulier) */}
+              {Array.isArray(providersState?.demos) && providersState.demos.length > 0 && (
+                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                      Accès Démo instantané (3 profils)
+                    </span>
+                    <span className="text-[11px] text-slate-500">Gérable par l’Admin</span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2">
+                    {providersState.demos.map((demo) => (
+                      <button
+                        key={demo.demoKey}
+                        type="button"
+                        disabled={demoBusy !== null}
+                        onClick={() => handleDemoLogin(demo.demoKey)}
+                        className="w-full p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-sky-500 dark:hover:border-sky-500 bg-slate-50 dark:bg-slate-950/60 hover:bg-sky-50/50 dark:hover:bg-sky-950/20 text-left transition-colors flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="p-1.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shrink-0">
+                            {demoIcon(demo.demoKey)}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                              {demo.displayName}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                              {demo.roleLabel}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="text-[11px] font-semibold text-sky-700 dark:text-sky-400 shrink-0">
+                          {demoBusy === demo.demoKey ? 'Ouverture...' : 'Entrer →'}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
-            <button
-              type="submit"
-              disabled={busy || !authServiceReady}
-              className="w-full py-2.5 px-4 rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white text-sm font-semibold transition-colors"
-            >
-              {busy
-                ? 'Vérification en cours...'
-                : mode === 'signup'
-                  ? 'Créer mon compte sécurisé'
-                  : 'Accéder au tableau de bord'}
-            </button>
-          </form>
-
-          {authServiceReady && (
-            <button
-              type="button"
-              onClick={handleGoogleLogin}
-              className="w-full py-2.5 px-4 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold transition-colors"
-            >
-              Continuer avec Google
-            </button>
+              {!readiness?.supabaseAuthReady && (
+                <div className="p-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-[11px] text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    Mode aperçu local actif
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onSuccessOrPreview(true)}
+                    className="font-semibold underline shrink-0"
+                  >
+                    Accès rapide
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </div>
 
-        <div className="max-w-md w-full mx-auto pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-[11px] text-slate-500 dark:text-slate-400">
-          <button type="button" onClick={() => onOpenLegal('legal')} className="hover:text-slate-900 dark:hover:text-slate-200">
-            {texts.legalNotice}
-          </button>
-          <button type="button" onClick={() => onOpenLegal('privacy')} className="hover:text-slate-900 dark:hover:text-slate-200">
-            {texts.privacyPolicy}
-          </button>
-          <button type="button" onClick={() => onOpenLegal('terms')} className="hover:text-slate-900 dark:hover:text-slate-200">
-            {texts.termsOfUse}
-          </button>
+        <div className="max-w-md w-full mx-auto pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2 text-[11px] text-slate-500 dark:text-slate-400">
+          <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
+            <button type="button" onClick={() => onOpenLegal('legal')} className="hover:text-slate-900 dark:hover:text-slate-200">
+              {texts.legalNotice}
+            </button>
+            <button type="button" onClick={() => onOpenLegal('privacy')} className="hover:text-slate-900 dark:hover:text-slate-200">
+              {texts.privacyPolicy}
+            </button>
+            <button type="button" onClick={() => onOpenLegal('terms')} className="hover:text-slate-900 dark:hover:text-slate-200">
+              {texts.termsOfUse}
+            </button>
+          </div>
+          <div className="text-center font-medium text-slate-600 dark:text-slate-300">
+            {(() => {
+              const copy =
+                siteSettings?.renderedCopyright ||
+                `© ${new Date().getFullYear()} ${siteSettings?.siteName || 'Universal AI Workforce'}`;
+              return /genuis box/i.test(copy)
+                ? copy
+                : `${copy} · Propriété du groupe Genuis Box · Développé par ${siteSettings?.developerCreditName || 'Genuis Box'}`;
+            })()}
+          </div>
         </div>
       </div>
     </div>

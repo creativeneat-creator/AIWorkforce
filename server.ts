@@ -1,6 +1,8 @@
 import 'dotenv/config';
 import express from 'express';
+import cookieParser from 'cookie-parser';
 import multer from 'multer';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -32,13 +34,20 @@ import { repository } from './server/services/repository.ts';
 import phase23Router from './server/routes/phase23.ts';
 import phase46Router from './server/routes/phase46.ts';
 import phase711Router from './server/routes/phase711.ts';
+import { authOAuthCallbackRouter, authSecurityApiRouter } from './server/routes/authSecurity.ts';
+import { siteAndSeoApiRouter, sitePublicRouter } from './server/routes/siteAndSeo.ts';
+import adminDatabaseRouter from './server/routes/adminDatabase.ts';
+import { detectBotName, injectSeoIntoHtml } from './server/services/htmlSeoInjector.ts';
+import { getAppBaseUrl } from './server/services/authSecurityStore.ts';
+import { siteSeoStore } from './server/services/siteSeoStore.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '4mb' }));
+app.use(express.json({ limit: '6mb' }));
+app.use(cookieParser());
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -569,9 +578,42 @@ app.delete('/api/assets/:id', verifySupabaseAuth, async (req: AuthenticatedReque
   }
 });
 
+app.use('/assets/avatars3d', express.static(path.resolve(__dirname, 'public', 'assets', 'avatars3d')));
+app.use('/', sitePublicRouter);
+app.use('/', authOAuthCallbackRouter);
+app.use('/api', authSecurityApiRouter);
+app.use('/api', siteAndSeoApiRouter);
 app.use('/api', phase23Router);
 app.use('/api', phase46Router);
 app.use('/api', phase711Router);
+app.use('/api', adminDatabaseRouter);
+
+function isHtmlPageRequest(req: express.Request): boolean {
+  if (req.method !== 'GET') return false;
+  const p = req.path || '/';
+  if (
+    p.startsWith('/api') ||
+    p.startsWith('/auth') ||
+    p.startsWith('/src') ||
+    p.startsWith('/@') ||
+    p.startsWith('/node_modules') ||
+    p.startsWith('/assets') ||
+    p === '/robots.txt' ||
+    p === '/sitemap.xml' ||
+    /\.[a-z0-9]{1,8}$/i.test(p)
+  ) {
+    return false;
+  }
+  const accept = req.headers.accept || '';
+  return accept.includes('text/html') || accept.includes('*/*') || accept === '';
+}
+
+function resolveReqBaseUrl(req: express.Request): string {
+  if (process.env.APP_URL?.trim()) return getAppBaseUrl();
+  const host = req.get('x-forwarded-host') || req.get('host');
+  const proto = (req.get('x-forwarded-proto') || req.protocol || 'http').split(',')[0].trim();
+  return host ? `${proto}://${host}` : getAppBaseUrl();
+}
 
 async function startServer() {
   const PORT = 3000;
@@ -580,12 +622,61 @@ async function startServer() {
       server: { middlewareMode: true },
       appType: 'spa',
     });
+
+    app.use(async (req, res, next) => {
+      if (!isHtmlPageRequest(req)) {
+        next();
+        return;
+      }
+      const startMs = Date.now();
+      try {
+        const rawHtml = await fs.readFile(path.resolve(__dirname, 'index.html'), 'utf-8');
+        const viteHtml = await vite.transformIndexHtml(req.originalUrl, rawHtml);
+        const baseUrl = resolveReqBaseUrl(req);
+        const { html } = await injectSeoIntoHtml(viteHtml, req.path, baseUrl);
+        const bot = detectBotName(req.headers['user-agent']);
+        if (bot) {
+          void siteSeoStore.recordAnalyticsEvent({
+            sessionId: `bot-${bot}`,
+            path: req.path,
+            isBot: true,
+            botName: bot,
+            httpStatus: 200,
+            responseMs: Date.now() - startMs,
+          });
+        }
+        res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(html);
+      } catch (err) {
+        vite.ssrFixStacktrace(err as Error);
+        next(err);
+      }
+    });
+
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+    app.use(express.static(distPath, { index: false }));
+    app.get('*', async (req, res) => {
+      const startMs = Date.now();
+      try {
+        const rawHtml = await fs.readFile(path.join(distPath, 'index.html'), 'utf-8');
+        const baseUrl = resolveReqBaseUrl(req);
+        const { html } = await injectSeoIntoHtml(rawHtml, req.path, baseUrl);
+        const bot = detectBotName(req.headers['user-agent']);
+        if (bot) {
+          void siteSeoStore.recordAnalyticsEvent({
+            sessionId: `bot-${bot}`,
+            path: req.path,
+            isBot: true,
+            botName: bot,
+            httpStatus: 200,
+            responseMs: Date.now() - startMs,
+          });
+        }
+        res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(html);
+      } catch {
+        res.sendFile(path.join(distPath, 'index.html'));
+      }
     });
   }
 

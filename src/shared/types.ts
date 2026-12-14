@@ -84,6 +84,9 @@ export type NavSectionId =
   | 'byom'
   | 'storage'
   | 'admin_backoffice'
+  | 'admin_database'
+  | 'site_settings'
+  | 'genuis_seo'
   | 'help'
   | 'settings';
 
@@ -96,6 +99,8 @@ export interface IntegrationReadiness {
   missingEnvVars: string[];
 }
 
+export type AvatarRenderMode = 'realistic_3d' | 'cartoon';
+
 export interface Organization {
   id: string;
   ownerUserId: string;
@@ -107,7 +112,29 @@ export interface Organization {
   timezone: string;
   currency: string;
   planTier: PlanTier;
+  extraAgentSlots?: number;
   createdAt: string;
+}
+
+export interface OrganizationQuotaStatus {
+  organizationId: string;
+  planTier: PlanTier;
+  planName: string;
+  baseMaxAgents: number;
+  extraAgentSlots: number;
+  totalMaxAgents: number;
+  activeAgentsCount: number;
+  remainingSlots: number;
+  unitExtraAgentPriceEur: number;
+  unitExtraAgentPriceXof: number;
+  unitExtraAgentCredits: number;
+  nextPlan: {
+    id: PlanTier;
+    name: string;
+    maxAgents: number;
+    monthlyPriceEur: number;
+    monthlyPriceXof: number;
+  } | null;
 }
 
 export interface PlanTierSpec {
@@ -310,6 +337,54 @@ export interface CreditLedgerEntry {
 
 // --- Phase 2: AI Company Builder, Universal Recruitment Engine & Avatar Studio ---
 
+export interface KpiTarget {
+  label: string;
+  target: string;
+}
+
+export interface WorkSchedulePreset {
+  timezone: string;
+  workDays: string[];
+  startTime: string;
+  endTime: string;
+  breakStart: string;
+  breakEnd: string;
+  availabilityMode: 'business_hours' | 'continuous' | 'on_demand' | 'scheduled_only';
+}
+
+export interface AutoMissionSeed {
+  title: string;
+  objective: string;
+  triggerType: TriggerType;
+  riskClass: RiskClass;
+}
+
+export interface CompanyPositionTemplate {
+  id: string;
+  title: string;
+  department: string;
+  hierarchyTier: 1 | 2 | 3 | 4 | 5;
+  requiresHumanEscalation: boolean;
+  requiredSoftware: string[];
+  responsibilities: string[];
+  performanceObjectives: string[];
+  kpiTargets: KpiTarget[];
+  defaultSchedule: WorkSchedulePreset;
+  suggestedAvatarId?: string;
+  initialMissions: AutoMissionSeed[];
+}
+
+export interface CompanyCategoryTemplate {
+  id: string;
+  name: string;
+  sectorBadge: string;
+  iconName: string;
+  description: string;
+  defaultTimezone: string;
+  accentColor: string;
+  positions: CompanyPositionTemplate[];
+}
+
 export interface JobPosition {
   id: string;
   organizationId: string;
@@ -322,6 +397,8 @@ export interface JobPosition {
   requiresHumanEscalation: boolean;
   requiredSoftware: string[];
   responsibilities: string[];
+  performanceObjectives?: string[];
+  kpiTargets?: KpiTarget[];
   status: 'open' | 'filled' | 'paused' | 'archived';
   createdAt: string;
 }
@@ -390,6 +467,8 @@ export interface CompanyBlueprintProposal {
     requiresHumanEscalation: boolean;
     requiredSoftware: string[];
     responsibilities: string[];
+    performanceObjectives?: string[];
+    kpiTargets?: KpiTarget[];
     recommendedAutonomy: AutonomyLevel;
     recommendedRiskCeiling: RiskClass;
   }[];
@@ -670,7 +749,7 @@ export interface SharedWorkforceResource {
   id: string;
   sourceOrganizationId: string;
   creatorAttribution: string;
-  resourceType: 'profession' | 'skill' | 'procedure';
+  resourceType: 'profession' | 'skill' | 'procedure' | 'platform_avatar_3d';
   title: string;
   domain: string;
   description: string;
@@ -784,3 +863,367 @@ export interface SupportTicket {
   createdAt: string;
   updatedAt: string;
 }
+
+// --- Phase 13: Hardened Auth, Social OAuth (Google/Facebook/X), 6-Digit Email OTP, Anti-Abuse Shield, 2FA & Demos ---
+
+export type OAuthProviderId = 'google' | 'facebook' | 'x';
+
+export interface OAuthProviderConfigPublic {
+  provider: OAuthProviderId;
+  enabled: boolean;
+  clientId: string;
+  secretMasked: string;
+  hasSecret: boolean;
+  scopes: string;
+  callbackUrl: string;
+  source: 'admin_vault' | 'env' | 'unconfigured';
+  updatedAt?: string;
+}
+
+export type EmailProviderType = 'smtp' | 'resend' | 'brevo' | 'sendgrid' | 'custom_http';
+
+export interface EmailProviderConfigPublic {
+  id: string;
+  providerType: EmailProviderType;
+  label: string;
+  fromEmail: string;
+  fromName: string;
+  smtpHost?: string | null;
+  smtpPort?: number | null;
+  smtpSecure?: boolean;
+  smtpUser?: string | null;
+  endpointUrl?: string | null;
+  secretMasked: string;
+  isActive: boolean;
+  lastTestedAt?: string | null;
+  lastTestStatus?: string | null;
+  createdAt: string;
+}
+
+export interface AuthSecuritySettings {
+  otpRequiredOnSignup: boolean;
+  otpRequiredOnLogin: boolean;
+  otpExpiryMinutes: number;
+  otpMaxAttempts: number;
+  otpResendCooldownSeconds: number;
+  otpLockoutMinutes: number;
+  blockDisposableEmails: boolean;
+  blockFakeAndTestEmails: boolean;
+  blockDuplicateCanonicalEmails: boolean;
+  verifyMxRecords: boolean;
+  twoFactorPolicy: 'optional' | 'recommended' | 'required_non_admin';
+  updatedAt: string;
+}
+
+export type DemoKey = 'admin' | 'enterprise' | 'individual';
+export type DemoAccountStatus = 'active' | 'archived' | 'deleted';
+
+export interface DemoAccountRecord {
+  demoKey: DemoKey;
+  displayName: string;
+  roleLabel: string;
+  description: string;
+  demoEmail: string;
+  userId?: string | null;
+  organizationId?: string | null;
+  status: DemoAccountStatus;
+  archivedAt?: string | null;
+  deletedAt?: string | null;
+  resetCount: number;
+  updatedAt: string;
+}
+
+export type TwoFactorMethod = 'none' | 'totp' | 'email_otp';
+
+export interface UserTwoFactorStatus {
+  enabled: boolean;
+  method: TwoFactorMethod;
+  verifiedAt?: string | null;
+  recoveryCodesRemaining: number;
+  policy: AuthSecuritySettings['twoFactorPolicy'];
+  isPlatformAdmin: boolean;
+}
+
+export interface EmailValidationResult {
+  valid: boolean;
+  normalizedEmail: string;
+  canonicalEmail: string;
+  canonicalHash: string;
+  domain: string;
+  reasonCode?:
+    | 'invalid_syntax'
+    | 'disposable_domain'
+    | 'fake_or_test_email'
+    | 'duplicate_canonical'
+    | 'no_mx_record'
+    | 'typo_suggestion';
+  message: string;
+  suggestion?: string;
+}
+
+export interface CustomEmailDomainRule {
+  domain: string;
+  action: 'block' | 'allow';
+  reason?: string | null;
+  createdAt: string;
+}
+
+export interface AuthSecurityEventRecord {
+  id: string;
+  eventType: string;
+  emailMasked?: string | null;
+  provider?: string | null;
+  ipAddress?: string | null;
+  riskReason?: string | null;
+  createdAt: string;
+}
+
+// --- Phase 14: Complete Site Identity, SEO Settings, Contact Inbox & Genuis SEO War Room ---
+
+export interface SocialLinksConfig {
+  facebookUrl: string;
+  xUrl: string;
+  linkedinUrl: string;
+  instagramUrl: string;
+  youtubeUrl: string;
+  tiktokUrl: string;
+  telegramUrl: string;
+  whatsappChannelUrl: string;
+}
+
+export interface SiteLegalTextsConfig {
+  legalNoticeIntro: string;
+  legalPublisherDetails: string;
+  legalHostingDetails: string;
+  privacySummary: string;
+  privacyDataRetention: string;
+  termsSummary: string;
+  termsGovernance: string;
+  aboutHeadline: string;
+  aboutMission: string;
+  aboutVision: string;
+}
+
+export interface SiteSeoConfig {
+  metaTitle: string;
+  metaDescription: string;
+  targetKeywords: string[];
+  ogTitle: string;
+  ogDescription: string;
+  ogImageUrl: string;
+  twitterHandle: string;
+  schemaJsonLdEnabled: boolean;
+  autoPilotMinorGaps: boolean;
+  autoPilotMinScore: number;
+  robotsTxt: string;
+  sitemapExtraPaths: string[];
+  ga4MeasurementId: string;
+  gscVerificationTag: string;
+  gscPropertyUrl: string;
+  genuisAnalyticsEnabled: boolean;
+  indexNowKey: string;
+}
+
+export interface SitePublicSettings {
+  id: string;
+  siteName: string;
+  slogan: string;
+  logoUrl: string;
+  faviconUrl: string;
+  companyLegalName: string;
+  developerCreditName: string;
+  copyrightTemplate: string;
+  renderedCopyright: string;
+  siteDescription: string;
+  defaultTheme: ThemeMode;
+  contactPhone1: string;
+  contactPhone2: string;
+  supportEmail: string;
+  whatsappNumber: string;
+  physicalAddress: string;
+  supportHours: string;
+  dpoEmail: string;
+  legalEmail: string;
+  supportSla: string;
+  hotlineAvailability: string;
+  withdrawalSla: string;
+  withdrawalFee: string;
+  bankBeneficiary: string;
+  bankName: string;
+  bankIban: string;
+  bankBic: string;
+  socialLinks: SocialLinksConfig;
+  aboutHeroUrl: string;
+  aboutGallery: string[];
+  legalTexts: SiteLegalTextsConfig;
+  seoConfig: SiteSeoConfig;
+  updatedAt: string;
+}
+
+export interface SiteAdminSettings extends SitePublicSettings {
+  serpapiKeyMasked: string;
+  hasSerpapiKey: boolean;
+  gscTokenMasked: string;
+  hasGscToken: boolean;
+}
+
+export interface SiteFaqItem {
+  id: string;
+  question: string;
+  answer: string;
+  countryCode: string;
+  category: string;
+  sourceKeyword?: string | null;
+  published: boolean;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SeoLocalPage {
+  id: string;
+  countryCode: string;
+  slug: string;
+  serviceFocus: string;
+  title: string;
+  h1: string;
+  metaDescription: string;
+  heroSummary: string;
+  highlights: string[];
+  primaryKeyword: string;
+  faqIds: string[];
+  published: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type SeoPeriodWindow = '7d' | '30d' | '90d_seasonal' | 'forecast_30d';
+
+export type SeoKeywordStatus = 'pending' | 'local_page' | 'meta_injected' | 'faq_created' | 'ignored';
+
+export interface SeoKeywordOpportunity {
+  id: string;
+  keyword: string;
+  countryCode: string;
+  serviceCategory: string;
+  periodWindow: SeoPeriodWindow;
+  source: string;
+  volumeScore: number;
+  difficultyScore: number;
+  opportunityScore: number;
+  trendLabel: string;
+  intent: string;
+  recommendedAction: string;
+  status: SeoKeywordStatus;
+  notes?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SeoCompetitorRecord {
+  id: string;
+  url: string;
+  name: string;
+  countryCode: string;
+  lastTitle: string;
+  lastH1: string;
+  lastMetaDesc: string;
+  ttfbMs: number;
+  hasSchema: boolean;
+  extractedKeywords: string[];
+  strengths: string[];
+  weaknesses: string[];
+  overlapKeywords: string[];
+  anticipatedMoves: string[];
+  counterKeywords: string[];
+  lastAuditedAt?: string | null;
+  createdAt: string;
+}
+
+export interface SeoGa4Snapshot {
+  id: string;
+  periodDays: number;
+  sessions: number;
+  users: number;
+  pageviews: number;
+  conversions: number;
+  bounceRate: number;
+  createdAt: string;
+}
+
+export interface SeoStrategicDecision {
+  id: string;
+  severity: 'HIGH' | 'MEDIUM';
+  title: string;
+  description: string;
+  actionHint: string;
+  actionType:
+    | 'verify_analytics'
+    | 'open_ga4_detail'
+    | 'create_faq_from_keyword'
+    | 'compress_media'
+    | 'ping_indexnow'
+    | 'configure_gsc'
+    | 'inject_local_page';
+  actionLabel: string;
+  keywordId?: string;
+}
+
+export interface SeoWarRoomCheckStatus {
+  id: string;
+  label: string;
+  detail: string;
+  ok: boolean;
+  settingsTab: 'identity' | 'seo' | 'analytics' | 'faq' | 'legal';
+}
+
+export interface SeoAuditSnapshot {
+  id: string;
+  globalScore: number;
+  techScore: number;
+  speedScore: number;
+  indexabilityScore: number;
+  lcpMs: number | null;
+  inpMs: number | null;
+  clsScore: number | null;
+  ttfbMs: number | null;
+  heavyMediaCount: number;
+  decisions: SeoStrategicDecision[];
+  checks: SeoWarRoomCheckStatus[];
+  createdAt: string;
+}
+
+export interface BotCrawlLogItem {
+  id: string;
+  botName: string;
+  path: string;
+  httpStatus: number;
+  responseMs: number;
+  createdAt: string;
+}
+
+export interface SiteBehaviorSummary {
+  sessions7d: number;
+  pageviews7d: number;
+  avgDurationSec: number;
+  cities: { label: string; count: number }[];
+  services: { label: string; count: number; sharePercent: number }[];
+  paths: { flow: string; count: number }[];
+  botsSummary: { botName: string; hits: number }[];
+  recentBotLogs: BotCrawlLogItem[];
+}
+
+export interface SiteContactMessage {
+  id: string;
+  senderName: string;
+  senderEmail: string;
+  sourceChannel: string;
+  subject: string;
+  message: string;
+  status: 'new' | 'in_progress' | 'resolved';
+  adminNotes?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+

@@ -13,6 +13,39 @@ import {
   exportToPptxBuffer,
   exportToXlsxBuffer,
 } from '../server/services/documentExporter.ts';
+import {
+  canonicalizeEmail,
+  validateEmailWithShield,
+} from '../server/services/emailShield.ts';
+import {
+  computeOtpHmac,
+  generateCryptographicSixDigitOtp,
+  verifyOtpHmacConstantTime,
+} from '../server/services/otpEngine.ts';
+import {
+  computeHotp,
+  consumeRecoveryCode,
+  generateRecoveryCodes,
+  generateTotpSecret,
+  verifyTotpWithReplayProtection,
+} from '../server/services/totpEngine.ts';
+import {
+  consumeOAuthStateEntry,
+  createOAuthStateEntry,
+  createPending2faTicket,
+  createPlatformSessionToken,
+  verifyPending2faTicket,
+  verifyPlatformSessionToken,
+} from '../server/services/oauthAndSession.ts';
+import {
+  generateSitemapXml,
+  renderCopyright,
+  siteSeoStore,
+} from '../server/services/siteSeoStore.ts';
+import {
+  detectBotName,
+  injectSeoIntoHtml,
+} from '../server/services/htmlSeoInjector.ts';
 import type { GradebookEntry, TeacherAssessment } from '../src/shared/types.ts';
 
 test('computeDeterministicGradebook excludes unconfirmed grades and handles weights + ex-aequo ties', () => {
@@ -203,3 +236,384 @@ test('documentExporter generates real PDF, DOCX, XLSX, and PPTX binary signature
   });
   assert.equal(pptx.subarray(0, 2).toString('utf8'), 'PK');
 });
+
+test('emailShield canonicalizes Gmail dots/+aliases and blocks disposable, fake/test, and duplicate emails', async () => {
+  const c1 = canonicalizeEmail('Jean.Dupont+promo@googlemail.com');
+  const c2 = canonicalizeEmail('jeandupont@gmail.com');
+  assert.equal(c1.canonicalEmail, 'jeandupont@gmail.com');
+  assert.equal(c1.canonicalHash, c2.canonicalHash);
+
+  const disposableRes = await validateEmailWithShield('user@mailinator.com', {
+    blockDisposableEmails: true,
+    blockFakeAndTestEmails: true,
+    blockDuplicateCanonicalEmails: true,
+    verifyMxRecords: false,
+    skipMxCheck: true,
+  });
+  assert.equal(disposableRes.valid, false);
+  assert.equal(disposableRes.reasonCode, 'disposable_domain');
+
+  const fakeRes = await validateEmailWithShield('test123@gmail.com', {
+    blockDisposableEmails: true,
+    blockFakeAndTestEmails: true,
+    blockDuplicateCanonicalEmails: true,
+    verifyMxRecords: false,
+    skipMxCheck: true,
+  });
+  assert.equal(fakeRes.valid, false);
+  assert.equal(fakeRes.reasonCode, 'fake_or_test_email');
+
+  const typoRes = await validateEmailWithShield('aminata@gmial.com', {
+    blockDisposableEmails: true,
+    blockFakeAndTestEmails: true,
+    blockDuplicateCanonicalEmails: true,
+    verifyMxRecords: false,
+    skipMxCheck: true,
+  });
+  assert.equal(typoRes.valid, false);
+  assert.equal(typoRes.reasonCode, 'typo_suggestion');
+  assert.equal(typoRes.suggestion, 'aminata@gmail.com');
+
+  const dupRes = await validateEmailWithShield('aminata.diallo+alias@gmail.com', {
+    blockDisposableEmails: true,
+    blockFakeAndTestEmails: true,
+    blockDuplicateCanonicalEmails: true,
+    verifyMxRecords: false,
+    skipMxCheck: true,
+    isDuplicateCanonical: async (hash) => hash === canonicalizeEmail('aminatadiallo@gmail.com').canonicalHash,
+  });
+  assert.equal(dupRes.valid, false);
+  assert.equal(dupRes.reasonCode, 'duplicate_canonical');
+
+  const demoAllowed = await validateEmailWithShield('demo.admin@workforce.demo', {
+    blockDisposableEmails: true,
+    blockFakeAndTestEmails: true,
+    blockDuplicateCanonicalEmails: true,
+    verifyMxRecords: false,
+    skipMxCheck: true,
+    officialDemoEmails: new Set(['demo.admin@workforce.demo']),
+  });
+  assert.equal(demoAllowed.valid, true);
+});
+
+test('otpEngine generates 6-digit codes and verifies HMAC in constant time', () => {
+  const otp = generateCryptographicSixDigitOtp();
+  assert.match(otp, /^\d{6}$/);
+
+  const mac = computeOtpHmac({
+    challengeId: 'chal-1',
+    salt: 'salt-1',
+    canonicalHash: 'hash-1',
+    purpose: 'signup_verify',
+    code: otp,
+  });
+  assert.equal(verifyOtpHmacConstantTime(mac, mac), true);
+
+  const wrongMac = computeOtpHmac({
+    challengeId: 'chal-1',
+    salt: 'salt-1',
+    canonicalHash: 'hash-1',
+    purpose: 'signup_verify',
+    code: otp === '000000' ? '000001' : '000000',
+  });
+  assert.equal(verifyOtpHmacConstantTime(mac, wrongMac), false);
+});
+
+test('totpEngine validates TOTP with anti-replay protection and single-use recovery codes', () => {
+  const secret = generateTotpSecret();
+  const nowMs = 1_760_000_000_000;
+  const step = Math.floor(nowMs / 1000 / 30);
+  const code = computeHotp(secret, step);
+
+  const first = verifyTotpWithReplayProtection({
+    secretBase32: secret,
+    code,
+    lastUsedStep: null,
+    nowMs,
+  });
+  assert.equal(first.valid, true);
+  assert.equal(first.matchedStep, step);
+
+  const replay = verifyTotpWithReplayProtection({
+    secretBase32: secret,
+    code,
+    lastUsedStep: first.matchedStep,
+    nowMs,
+  });
+  assert.equal(replay.valid, false);
+  assert.equal(replay.replayBlocked, true);
+
+  const rec = generateRecoveryCodes(4);
+  assert.equal(rec.plaintextCodes.length, 4);
+  const consumed = consumeRecoveryCode(rec.hashedCodes, rec.plaintextCodes[0]);
+  assert.equal(consumed.matched, true);
+  assert.equal(consumed.remainingHashes.length, 3);
+  const reused = consumeRecoveryCode(consumed.remainingHashes, rec.plaintextCodes[0]);
+  assert.equal(reused.matched, false);
+});
+
+test('oauthAndSession signs tokens, validates CSRF state nonce, and rotates single-use OAuth states', () => {
+  const token = createPlatformSessionToken({
+    sub: 'u-123',
+    email: 'admin@workforce.demo',
+    authProvider: 'demo',
+    demoKey: 'admin',
+    isPlatformAdmin: true,
+  });
+  const decoded = verifyPlatformSessionToken(token);
+  assert.ok(decoded);
+  assert.equal(decoded!.sub, 'u-123');
+  assert.equal(decoded!.isPlatformAdmin, true);
+
+  // Tamper resistance
+  assert.equal(verifyPlatformSessionToken(`${token}tamper`), null);
+
+  const ticket = createPending2faTicket({
+    sub: 'u-123',
+    email: 'user@example.com',
+    authProvider: 'google',
+    method: 'totp',
+  });
+  assert.equal(verifyPending2faTicket(ticket)?.method, 'totp');
+
+  const { state, nonce } = createOAuthStateEntry('google', 'verifier-1');
+  const badNonce = consumeOAuthStateEntry('google', state, 'wrong-nonce');
+  assert.equal(badNonce.valid, false);
+
+  // State was consumed on first check -> replay fails
+  const secondTry = consumeOAuthStateEntry('google', state, nonce);
+  assert.equal(secondTry.valid, false);
+
+  const fresh = createOAuthStateEntry('x', 'pkce-verifier');
+  const validUse = consumeOAuthStateEntry('x', fresh.state, fresh.nonce);
+  assert.equal(validUse.valid, true);
+  assert.equal(validUse.codeVerifier, 'pkce-verifier');
+});
+
+test('siteSeoStore renders dynamic copyright tokens and builds valid multi-country sitemap.xml', async () => {
+  const year = String(new Date().getFullYear());
+  const copy = renderCopyright({
+    copyrightTemplate: '© {year} {siteName} · {companyLegalName} · Développé par {developerCreditName}',
+    siteName: 'Universal AI Workforce',
+    companyLegalName: 'Groupe Genuis Box',
+    developerCreditName: 'Genuis Box',
+  });
+  assert.equal(copy, `© ${year} Universal AI Workforce · Groupe Genuis Box · Développé par Genuis Box`);
+
+  const settings = await siteSeoStore.getPublicSettings();
+  const localPages = await siteSeoStore.listLocalPages(true);
+  const xml = generateSitemapXml('https://example.com', settings, localPages);
+  assert.ok(xml.includes('<?xml version="1.0" encoding="UTF-8"?>'));
+  assert.ok(xml.includes('<loc>https://example.com/</loc>'));
+  assert.ok(xml.includes('/secteur/bj/equipes-ia-entreprises'));
+});
+
+test('htmlSeoInjector injects GA4, GSC, JSON-LD safely and switches meta for local sector pages', async () => {
+  await siteSeoStore.saveAdminSettings({
+    seoConfig: {
+      ...(await siteSeoStore.getAdminSettings()).seoConfig,
+      ga4MeasurementId: 'G-TEST123456',
+      gscVerificationTag: 'token-abc-999',
+      schemaJsonLdEnabled: true,
+    },
+  });
+
+  const template = `<!doctype html><html><head><title>Old</title><meta name="description" content="Old" /><meta property="og:title" content="Old" /><meta property="og:description" content="Old" /></head><body></body></html>`;
+  const home = await injectSeoIntoHtml(template, '/', 'https://example.com');
+  assert.equal(home.metaSummary.hasGa4, true);
+  assert.equal(home.metaSummary.hasGsc, true);
+  assert.equal(home.metaSummary.hasJsonLd, true);
+  assert.ok(home.html.includes('https://www.googletagmanager.com/gtag/js?id=G-TEST123456'));
+  assert.ok(home.html.includes('<meta name="google-site-verification" content="token-abc-999" />'));
+  assert.ok(home.html.includes('application/ld+json'));
+
+  // Local route overrides title & canonical cleanly
+  const local = await injectSeoIntoHtml(template, '/secteur/bj/equipes-ia-entreprises', 'https://example.com');
+  assert.ok(local.metaSummary.title.includes('Bénin'));
+  assert.equal(local.metaSummary.canonical, 'https://example.com/secteur/bj/equipes-ia-entreprises');
+
+  // Invalid GA4 injection payload is safely rejected
+  await siteSeoStore.saveAdminSettings({
+    seoConfig: {
+      ...(await siteSeoStore.getAdminSettings()).seoConfig,
+      ga4MeasurementId: 'G-BAD"<script>',
+    },
+  });
+  const xssCheck = await injectSeoIntoHtml(template, '/', 'https://example.com');
+  assert.equal(xssCheck.metaSummary.hasGa4, false);
+  assert.ok(!xssCheck.html.includes('G-BAD"<script>'));
+
+  // Reset GA4 back to empty default
+  await siteSeoStore.saveAdminSettings({
+    seoConfig: {
+      ...(await siteSeoStore.getAdminSettings()).seoConfig,
+      ga4MeasurementId: '',
+      gscVerificationTag: '',
+    },
+  });
+
+  assert.equal(detectBotName('Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)'), 'Googlebot');
+  assert.equal(detectBotName('GPTBot/1.2'), 'GPTBot');
+  assert.equal(detectBotName('Mozilla/5.0 Chrome/120.0'), null);
+});
+
+test('World Workforce Catalog contains 24 departments and 180+ global job positions', async () => {
+  const { WORLD_DEPARTMENTS, WORLD_JOB_POSITIONS, findJobPositionsByQuery } = await import(
+    '../src/shared/worldWorkforceCatalog.ts'
+  );
+
+  assert.ok(WORLD_DEPARTMENTS.length >= 24, 'Should contain at least 24 world departments');
+  assert.ok(WORLD_JOB_POSITIONS.length >= 180, 'Should contain at least 180 world job positions');
+
+  // Verify critical requested positions
+  const repetiteur = WORLD_JOB_POSITIONS.find((p) => p.title.includes('Répétiteur avec explication pédagogique des cours'));
+  assert.ok(repetiteur, 'Must contain Répétiteur avec explication pédagogique des cours');
+  assert.equal(repetiteur?.department, 'Éducation, Répétiteurs & Pédagogie des Cours');
+
+  const teacher = WORLD_JOB_POSITIONS.find((p) => p.title.includes('Assistant Enseignant avec explication pédagogique des cours'));
+  assert.ok(teacher, 'Must contain Assistant Enseignant avec explication pédagogique des cours');
+
+  const tournage = WORLD_JOB_POSITIONS.find((p) => p.title.includes('Équipe de tournage et de production'));
+  assert.ok(tournage, 'Must contain Équipe de tournage et de production');
+  assert.equal(tournage?.department, 'Studios Créatifs, Tournage & Production Audiovisuelle');
+
+  const comptable = WORLD_JOB_POSITIONS.find((p) => p.title.includes('Comptable'));
+  assert.ok(comptable, 'Must contain Comptable');
+
+  const found = findJobPositionsByQuery('pédagogique');
+  assert.ok(found.length >= 2, 'Search should find pedagogical positions');
+});
+
+test('World Avatars Catalog contains over 500 avatars across all continents with SVG rendering', async () => {
+  const { WORLD_AVATARS_CATALOG, getWorldAvatarDataUrl, searchWorldAvatars } = await import(
+    '../src/shared/worldAvatarsCatalog.ts'
+  );
+
+  assert.ok(WORLD_AVATARS_CATALOG.length >= 500, `Expected >= 500 avatars, got ${WORLD_AVATARS_CATALOG.length}`);
+
+  const continents = new Set(WORLD_AVATARS_CATALOG.map((a) => a.continent));
+  assert.ok(continents.has('Afrique'), 'Must include Afrique');
+  assert.ok(continents.has('Europe'), 'Must include Europe');
+  assert.ok(continents.has('Amériques'), 'Must include Amériques');
+  assert.ok(continents.has('Asie'), 'Must include Asie');
+  assert.ok(continents.has('Océanie'), 'Must include Océanie');
+
+  const svgDataUrl = getWorldAvatarDataUrl(WORLD_AVATARS_CATALOG[0]);
+  assert.ok(svgDataUrl.startsWith('data:image/svg+xml'), 'Should generate valid SVG data url');
+  assert.ok(decodeURIComponent(svgDataUrl).includes('<svg'), 'Should contain SVG markup when decoded');
+
+  const searchResults = searchWorldAvatars('Afrique');
+  assert.ok(searchResults.length > 50, 'Search should return African avatars');
+});
+
+test('Supabase All-in-One SQL setup file covers all 57 platform tables and schema notification', async () => {
+  const { ALL_PLATFORM_TABLES, getAllInOneSqlScript } = await import(
+    '../server/services/databaseSyncService.ts'
+  );
+
+  assert.equal(ALL_PLATFORM_TABLES.length, 57, 'Platform tables list must define 57 tables');
+  assert.ok(ALL_PLATFORM_TABLES.includes('job_positions'), 'Must include job_positions');
+  assert.ok(ALL_PLATFORM_TABLES.includes('organizations'), 'Must include organizations');
+  assert.ok(ALL_PLATFORM_TABLES.includes('site_global_settings'), 'Must include site_global_settings');
+
+  const sql = await getAllInOneSqlScript();
+  assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.job_positions'), 'SQL script must define job_positions');
+  assert.ok(sql.includes("NOTIFY pgrst, 'reload schema'"), 'SQL script must reload PostgREST schema cache');
+  assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.organizations'), 'SQL script must define organizations');
+});
+
+test('World Company Categories cover BTP, Agency, Studio, Education & Health with 1:1 roles, KPIs, schedules, avatars and auto-missions', async () => {
+  const { WORLD_COMPANY_CATEGORIES, buildDefaultEnrichmentForJob, matchWorldAvatarForRole } = await import(
+    '../src/shared/worldCompanyTemplates.ts'
+  );
+  const { WORLD_AVATARS_CATALOG } = await import('../src/shared/worldAvatarsCatalog.ts');
+
+  assert.ok(WORLD_COMPANY_CATEGORIES.length >= 28, `Expected >= 28 company templates, got ${WORLD_COMPANY_CATEGORIES.length}`);
+
+  const avatarIds = new Set(WORLD_AVATARS_CATALOG.map((a) => a.id));
+  const ids = WORLD_COMPANY_CATEGORIES.map((c) => c.id);
+  assert.ok(ids.includes('btp-architecture'), 'Must include BTP company category');
+  assert.ok(ids.includes('agence-comm'), 'Must include Agence de communication');
+  assert.ok(ids.includes('studio-tournage'), 'Must include Studio Créatif & Équipe de tournage');
+  assert.ok(ids.includes('ecole-pedagogie'), 'Must include École & Répétiteur');
+  assert.ok(ids.includes('clinique-sante'), 'Must include Clinique / Santé');
+  assert.ok(ids.includes('agence-presse-medias'), 'Must include Agence de Presse / Médias');
+  assert.ok(ids.includes('restaurant-patisserie'), 'Must include Restaurant & Pâtisserie');
+  assert.ok(ids.includes('administration-etat-territoires'), 'Must include Administration Publique / État');
+  assert.ok(ids.includes('parti-politique-campagne'), 'Must include Parti Politique & Campagnes');
+  assert.ok(ids.includes('eglise-paroisse-mission'), 'Must include Église, Paroisse & Action Communautaire');
+  assert.ok(ids.includes('ong-association-humanitaire'), 'Must include ONG & Fondation Humanitaire');
+  assert.ok(ids.includes('pharmacie-officine'), 'Must include Pharmacie d’Officine');
+  assert.ok(ids.includes('quincaillerie-negoce-outillage'), 'Must include Quincaillerie & Négoce Outillage');
+  assert.ok(ids.includes('complexe-hotellerie-restauration'), 'Must include Complexe Hôtelier & Restauration');
+  assert.ok(ids.includes('gestion-immobiliere-syndic'), 'Must include Gestion Immobilière & Syndic');
+
+  for (const cat of WORLD_COMPANY_CATEGORIES) {
+    assert.ok(cat.positions.length >= 3, `Category ${cat.id} must have at least 3 positions`);
+    for (const pos of cat.positions) {
+      assert.ok(pos.responsibilities.length >= 2, `${cat.id}/${pos.title} must have responsibilities`);
+      assert.ok(pos.performanceObjectives.length >= 2, `${cat.id}/${pos.title} must have objectives`);
+      assert.ok(pos.kpiTargets.length >= 2, `${cat.id}/${pos.title} must have KPI targets`);
+      assert.ok(pos.defaultSchedule.workDays.length >= 3, `${cat.id}/${pos.title} must have workDays`);
+      assert.ok(pos.initialMissions.length >= 2, `${cat.id}/${pos.title} must have starter auto-missions`);
+      if (pos.suggestedAvatarId) {
+        assert.ok(avatarIds.has(pos.suggestedAvatarId), `${cat.id}/${pos.title} must reference a valid World Avatar ID`);
+      }
+    }
+  }
+
+  const enriched = buildDefaultEnrichmentForJob({
+    title: 'Conducteur de travaux BTP',
+    department: 'BTP, Architecture & Génie Civil',
+  });
+  assert.ok(enriched.responsibilities.length >= 2);
+  assert.ok(enriched.kpiTargets.length >= 2);
+  assert.ok(enriched.initialMissions.length >= 2);
+
+  const matched = matchWorldAvatarForRole(
+    'Réalisateur / Équipe de tournage et de production',
+    'Studios Créatifs & Production',
+  );
+  assert.ok(avatarIds.has(matched.id));
+});
+
+test('Dual 3D Realistic + Cartoon avatar library preserves all 540 cartoons and maps 3D portraits with custom overrides', async () => {
+  const { WORLD_AVATARS_CATALOG, getWorldAvatarDataUrl } = await import(
+    '../src/shared/worldAvatarsCatalog.ts'
+  );
+  assert.ok(WORLD_AVATARS_CATALOG.length >= 500);
+
+  for (const av of WORLD_AVATARS_CATALOG) {
+    assert.ok(
+      av.realistic3dUrl.startsWith('/src/assets/images/'),
+      `Avatar ${av.id} must have a pre-embedded 3D realistic portrait URL`,
+    );
+    const cartoonUrl = getWorldAvatarDataUrl(av, 'cartoon');
+    assert.ok(cartoonUrl.startsWith('data:image/svg+xml'), `Avatar ${av.id} cartoon preserved`);
+
+    const realisticUrl = getWorldAvatarDataUrl(av, 'realistic_3d');
+    assert.equal(realisticUrl, av.realistic3dUrl);
+  }
+
+  const overridden = getWorldAvatarDataUrl(WORLD_AVATARS_CATALOG[0], 'realistic_3d', {
+    [WORLD_AVATARS_CATALOG[0].id]: '/assets/avatars3d/custom-001.png',
+  });
+  assert.equal(overridden, '/assets/avatars3d/custom-001.png');
+});
+
+test('Organization extra-agent slot purchase increments available agent quota in preview store', async () => {
+  const { repository } = await import('../server/services/repository.ts');
+  const { getPlanSpec } = await import('../server/services/byomRouter.ts');
+  const before = await repository.getOrganizationQuotaSnapshot('preview-org-default');
+  const planSpec = getPlanSpec(before.organization.planTier);
+  assert.ok(planSpec.maxAgents >= 2);
+
+  const updatedOrg = await repository.incrementExtraAgentSlots('preview-user-owner', 'preview-org-default', 2);
+  assert.equal(updatedOrg.extraAgentSlots, before.extraAgentSlots + 2);
+
+  const after = await repository.getOrganizationQuotaSnapshot('preview-org-default');
+  assert.equal(after.extraAgentSlots, before.extraAgentSlots + 2);
+});
+
+
+

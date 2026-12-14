@@ -74,7 +74,6 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
     gradebooksByClass: {},
   });
 
-  // Create class form
   const [className, setClassName] = useState('');
   const [classSubject, setClassSubject] = useState('Mathématiques');
   const [classLevel, setClassLevel] = useState('3e');
@@ -82,25 +81,21 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
   const [selectedClassId, setSelectedClassId] = useState('');
   const [showArchived, setShowArchived] = useState(false);
 
-  // Co-teacher sharing & CSV roster import
   const [coTeacherEmail, setCoTeacherEmail] = useState('');
   const [csvRosterText, setCsvRosterText] = useState('');
 
-  // Create assessment & lesson plan
   const [assessTitle, setAssessTitle] = useState('');
   const [assessMax, setAssessMax] = useState(20);
   const [assessWeight, setAssessWeight] = useState(1);
   const [selectedAssessId, setSelectedAssessId] = useState('');
   const [creatingAssess, setCreatingAssess] = useState(false);
 
-  // Single copy & Batch multi-copy upload
   const [copyStudentName, setCopyStudentName] = useState('');
   const [copyText, setCopyText] = useState('');
   const [copyFile, setCopyFile] = useState<File | null>(null);
   const [batchFiles, setBatchFiles] = useState<FileList | null>(null);
   const [evaluatingCopy, setEvaluatingCopy] = useState(false);
 
-  // Human confirmation scores
   const [overrideScores, setOverrideScores] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -388,23 +383,35 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
     }
   }
 
+  const pendingConfirmations = classEntries.filter((e) => !e.isConfirmedByHuman).length;
+
   return (
-    <div className="space-y-8">
-      <div className="border-b border-slate-200 dark:border-slate-800 pb-5">
-        <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">
-          {uiMode === 'simple'
-            ? 'Préparer les cours, corriger les copies et calculer les moyennes'
-            : 'AI Teacher Assistant · OCR par Lot, Co-Enseignement & Carnet Déterministe'}
-        </h1>
-        <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          Import CSV d’élèves, correction individuelle ou par lot avec incertitudes OCR signalées, confirmation humaine obligatoire, archivage, partage co-enseignant et exports PDF/Excel/Word.
-        </p>
+    <div className="space-y-8 studio-enter">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
+            {uiMode === 'simple'
+              ? 'Assistant enseignant : explication pédagogique des cours, copies & bulletins'
+              : 'Espace Enseignant · Explication des Cours, OCR par Lot & Carnet Déterministe'}
+          </h1>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+            Explication pédagogique des cours et fiches de séance, import CSV d’élèves, correction individuelle ou par lot avec incertitudes OCR signalées, confirmation humaine obligatoire et exports PDF/Excel/Word.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 font-mono-tabular shrink-0">
+          <span>{visibleClasses.length} classe(s)</span>
+          <span aria-hidden="true">·</span>
+          <span>{classAssessments.length} devoir(s)</span>
+          <span aria-hidden="true">·</span>
+          <span>{pendingConfirmations} note(s) à confirmer</span>
+        </div>
       </div>
 
       {notice && <p className="text-sm text-emerald-700 dark:text-emerald-400">{notice}</p>}
       {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-4 space-y-6">
           <form
             onSubmit={handleCreateClass}
@@ -413,7 +420,9 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <School className="w-5 h-5 text-sky-700 dark:text-sky-400" />
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Classes</h2>
+                <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Classes
+                </h2>
               </div>
               <label className="text-xs text-slate-500 inline-flex items-center gap-1.5">
                 <input
@@ -428,7 +437,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
               <select
                 value={activeClass?.id || ''}
                 onChange={(e) => setSelectedClassId(e.target.value)}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
               >
                 {visibleClasses.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -442,7 +451,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                 <button
                   type="button"
                   onClick={() => handleArchiveClass(activeClass)}
-                  className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 inline-flex items-center gap-1"
+                  className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 inline-flex items-center gap-1 text-slate-700 dark:text-slate-300"
                 >
                   <Archive className="w-3.5 h-3.5" />
                   {activeClass.archived ? 'Restaurer' : 'Archiver la classe'}
@@ -460,7 +469,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                 value={className}
                 onChange={(e) => setClassName(e.target.value)}
                 placeholder="Nom de la classe (ex. 3e B)"
-                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
               />
               <div className="grid grid-cols-3 gap-2">
                 <input
@@ -468,21 +477,21 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                   value={classSubject}
                   onChange={(e) => setClassSubject(e.target.value)}
                   placeholder="Matière"
-                  className="px-2.5 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  className="px-2.5 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                 />
                 <input
                   type="text"
                   value={classLevel}
                   onChange={(e) => setClassLevel(e.target.value)}
                   placeholder="Niveau"
-                  className="px-2.5 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  className="px-2.5 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                 />
                 <input
                   type="number"
                   value={classScale}
                   onChange={(e) => setClassScale(Number(e.target.value))}
                   placeholder="/20"
-                  className="px-2.5 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono-tabular"
+                  className="px-2.5 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-mono-tabular"
                 />
               </div>
               <button
@@ -500,7 +509,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
               onSubmit={handleShareClass}
               className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2.5"
             >
-              <div className="flex items-center gap-2 text-xs font-semibold">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-slate-100">
                 <Share2 className="w-4 h-4 text-sky-700 dark:text-sky-400" />
                 Partager avec un co-enseignant
               </div>
@@ -510,7 +519,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                   value={coTeacherEmail}
                   onChange={(e) => setCoTeacherEmail(e.target.value)}
                   placeholder="collegue@etablissement.org"
-                  className="flex-1 px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  className="flex-1 px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                 />
                 <button
                   type="submit"
@@ -527,7 +536,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
             onSubmit={handleImportRosterCsv}
             className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2.5"
           >
-            <div className="flex items-center gap-2 text-xs font-semibold">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-slate-100">
               <Users className="w-4 h-4 text-sky-700 dark:text-sky-400" />
               Import liste d’élèves (CSV)
             </div>
@@ -536,7 +545,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
               value={csvRosterText}
               onChange={(e) => setCsvRosterText(e.target.value)}
               placeholder={'Nom;Pays;Niveau;Matière\nAwa Mensah;BJ;3e;Mathématiques'}
-              className="w-full px-3 py-2 text-xs font-mono-tabular rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              className="w-full px-3 py-2 text-xs font-mono-tabular rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
             />
             <div className="flex items-center justify-between gap-2">
               <label className="text-xs text-sky-700 dark:text-sky-400 cursor-pointer underline">
@@ -562,11 +571,10 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
           </form>
         </div>
 
-        {/* Lesson & Assessment Builder + Copy & Batch Evaluator */}
         <div className="lg:col-span-8 space-y-6">
           {!activeClass ? (
             <div className="p-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-center text-sm text-slate-500 dark:text-slate-400">
-              Créez votre première classe pour générer des séquences de cours et corriger des copies.
+              Créez votre première classe à gauche pour générer l’explication pédagogique des cours, les séquences et corriger des copies.
             </div>
           ) : (
             <>
@@ -574,8 +582,8 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                 onSubmit={handleCreateAssessment}
                 className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3"
               >
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  Préparer une séance & un barème ({activeClass.name})
+                <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Préparer une séance & explication pédagogique ({activeClass.name})
                 </h2>
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                   <input
@@ -583,7 +591,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                     value={assessTitle}
                     onChange={(e) => setAssessTitle(e.target.value)}
                     placeholder="Titre devoir / chapitre"
-                    className="sm:col-span-2 px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    className="sm:col-span-2 px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                   />
                   <input
                     type="number"
@@ -591,7 +599,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                     value={assessMax}
                     onChange={(e) => setAssessMax(Number(e.target.value))}
                     placeholder="Barème"
-                    className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono-tabular"
+                    className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-mono-tabular"
                   />
                   <input
                     type="number"
@@ -600,15 +608,15 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                     value={assessWeight}
                     onChange={(e) => setAssessWeight(Number(e.target.value))}
                     placeholder="Coeff"
-                    className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono-tabular"
+                    className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-mono-tabular"
                   />
                 </div>
-                <div className="flex items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   {classAssessments.length > 0 && (
                     <select
                       value={activeAssess?.id || ''}
                       onChange={(e) => setSelectedAssessId(e.target.value)}
-                      className="px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      className="px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                     >
                       {classAssessments.map((a) => (
                         <option key={a.id} value={a.id}>
@@ -620,7 +628,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                   <button
                     type="submit"
                     disabled={creatingAssess || !assessTitle.trim()}
-                    className="ml-auto px-3.5 py-2 text-xs font-medium rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white inline-flex items-center gap-1.5"
+                    className="ml-auto px-3.5 py-2 text-xs font-medium rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white inline-flex items-center gap-1.5 whitespace-nowrap"
                   >
                     {creatingAssess && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                     Générer cours & barème
@@ -630,7 +638,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                 {activeAssess?.lessonPlan && (
                   <details className="pt-2 text-xs text-slate-600 dark:text-slate-300">
                     <summary className="cursor-pointer font-medium text-sky-700 dark:text-sky-400">
-                      Voir la fiche de séance et le barème générés
+                      Voir la fiche de séance et l’explication pédagogique générées
                     </summary>
                     <p className="mt-2 whitespace-pre-line">{activeAssess.lessonPlan}</p>
                   </details>
@@ -655,7 +663,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                         value={copyStudentName}
                         onChange={(e) => setCopyStudentName(e.target.value)}
                         placeholder="Nom complet de l’élève"
-                        className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                        className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                       />
                       <label className="px-3 py-2 text-xs rounded-lg border border-dashed border-slate-300 dark:border-slate-700 flex items-center gap-2 cursor-pointer text-slate-600 dark:text-slate-300">
                         <Upload className="w-3.5 h-3.5 shrink-0" />
@@ -675,7 +683,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                       value={copyText}
                       onChange={(e) => setCopyText(e.target.value)}
                       placeholder="Ou collez directement la réponse / rédaction de l’élève..."
-                      className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                     />
                     <div className="flex justify-end">
                       <button
@@ -689,7 +697,6 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                     </div>
                   </form>
 
-                  {/* Batch multi-copy upload */}
                   <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="text-xs">
                       <div className="font-semibold text-slate-900 dark:text-slate-100">
@@ -700,7 +707,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                       </p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      <label className="px-3 py-1.5 text-xs rounded-lg border border-dashed border-slate-300 dark:border-slate-700 cursor-pointer">
+                      <label className="px-3 py-1.5 text-xs rounded-lg border border-dashed border-slate-300 dark:border-slate-700 cursor-pointer text-slate-700 dark:text-slate-300">
                         {batchFiles && batchFiles.length > 0
                           ? `${batchFiles.length} fichier(s)`
                           : 'Choisir copies'}
@@ -729,11 +736,10 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
         </div>
       </div>
 
-      {/* Pending / Confirmed Copy Evaluations */}
       {classEntries.length > 0 && (
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-200 dark:divide-slate-800">
           <div className="px-5 py-4">
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
               Copies corrigées & validation enseignant obligatoire
             </h2>
           </div>
@@ -759,7 +765,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                     onChange={(e) =>
                       setOverrideScores((prev) => ({ ...prev, [entry.id]: e.target.value }))
                     }
-                    className="w-20 px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono-tabular"
+                    className="w-20 px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-mono-tabular"
                   />
                   <button
                     type="button"
@@ -773,7 +779,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
               </div>
 
               {entry.uncertaintyFlags.length > 0 && (
-                <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2">
+                <div className="p-2.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2">
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                   <div>
                     <strong>Incertitudes OCR / lecture signalées : </strong>
@@ -797,12 +803,11 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
         </div>
       )}
 
-      {/* Deterministic Gradebook & Rankings */}
       {activeClass && summary && summary.rankings.length > 0 && (
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
                 Classement & Moyennes déterministes · {activeClass.name}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 font-mono-tabular">

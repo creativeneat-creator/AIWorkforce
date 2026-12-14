@@ -6,7 +6,7 @@ import type {
   MissionHandoff,
   SoftwareActionLog,
 } from '../../src/shared/types.ts';
-import { getSupabaseAdmin } from './supabase.ts';
+import { getSupabaseAdmin, isMissingSchemaTableError } from './supabase.ts';
 import { readVaultSecret, storeVaultSecret } from './vault.ts';
 
 interface Phase46PreviewState {
@@ -65,81 +65,122 @@ export class Phase46Repository {
       admin.from('mission_handoffs').select('*').eq('organization_id', organizationId).order('created_at', { ascending: false }).limit(30),
     ]);
 
+    const memArtifacts = preview46.artifacts.filter((a) => a.organizationId === organizationId);
+    const memCms = preview46.cmsConnections.filter((c) => c.organizationId === organizationId);
+    const memDevices = preview46.devices.filter((d) => d.organizationId === organizationId);
+    const memActions = preview46.softwareActions.filter((s) => s.organizationId === organizationId);
+    const memHandoffs = preview46.handoffs.filter((h) => h.organizationId === organizationId);
+
+    const dbArtifacts =
+      artRes.error && isMissingSchemaTableError(artRes.error)
+        ? []
+        : (artRes.data || []).map((r) => ({
+            id: r.id,
+            organizationId: r.organization_id,
+            agentId: r.agent_id,
+            modality: r.modality,
+            title: r.title,
+            brief: r.brief,
+            sourceSpec: r.source_spec,
+            exportFormat: r.export_format,
+            exportContent: r.export_content,
+            verificationStatus: r.verification_status,
+            r2AssetId: r.r2_asset_id,
+            modelUsed: r.model_used,
+            createdAt: r.created_at,
+          }));
+    const dbCms =
+      cmsRes.error && isMissingSchemaTableError(cmsRes.error)
+        ? []
+        : (cmsRes.data || []).map((r) => ({
+            id: r.id,
+            organizationId: r.organization_id,
+            provider: r.provider,
+            label: r.label,
+            siteUrl: r.site_url,
+            username: r.username,
+            authSecretMasked: r.auth_secret_masked,
+            status: r.status,
+            lastVerifiedAt: r.last_verified_at,
+            lastError: r.last_error,
+            createdAt: r.created_at,
+          }));
+    const dbDevices =
+      devRes.error && isMissingSchemaTableError(devRes.error)
+        ? []
+        : (devRes.data || []).map((r) => ({
+            id: r.id,
+            organizationId: r.organization_id,
+            deviceName: r.device_name,
+            platform: r.platform,
+            osVersion: r.os_version,
+            companionVersion: r.companion_version,
+            bridgeMode: r.bridge_mode,
+            detectedSoftware: r.detected_software || [],
+            capabilities: r.capabilities || [],
+            restrictionPolicy: r.restriction_policy,
+            status: r.status,
+            lastHeartbeatAt: r.last_heartbeat_at,
+            createdAt: r.created_at,
+          }));
+    const dbActions =
+      actRes.error && isMissingSchemaTableError(actRes.error)
+        ? []
+        : (actRes.data || []).map((r) => ({
+            id: r.id,
+            organizationId: r.organization_id,
+            deviceId: r.device_id,
+            agentId: r.agent_id,
+            softwareName: r.software_name,
+            integrationLayer: r.integration_layer,
+            actionSummary: r.action_summary,
+            proposedCommand: r.proposed_command,
+            riskClass: r.risk_class,
+            status: r.status,
+            verificationNotes: r.verification_notes,
+            createdAt: r.created_at,
+          }));
+    const dbHandoffs =
+      handRes.error && isMissingSchemaTableError(handRes.error)
+        ? []
+        : (handRes.data || []).map((r) => ({
+            id: r.id,
+            organizationId: r.organization_id,
+            missionId: r.mission_id,
+            fromDeviceId: r.from_device_id,
+            toDeviceId: r.to_device_id,
+            checkpointSummary: r.checkpoint_summary,
+            stateSnapshot: r.state_snapshot || {},
+            status: r.status,
+            createdAt: r.created_at,
+          }));
+
     return {
-      artifacts: (artRes.data || []).map((r) => ({
-        id: r.id,
-        organizationId: r.organization_id,
-        agentId: r.agent_id,
-        modality: r.modality,
-        title: r.title,
-        brief: r.brief,
-        sourceSpec: r.source_spec,
-        exportFormat: r.export_format,
-        exportContent: r.export_content,
-        verificationStatus: r.verification_status,
-        r2AssetId: r.r2_asset_id,
-        modelUsed: r.model_used,
-        createdAt: r.created_at,
-      })),
-      cmsConnections: (cmsRes.data || []).map((r) => ({
-        id: r.id,
-        organizationId: r.organization_id,
-        provider: r.provider,
-        label: r.label,
-        siteUrl: r.site_url,
-        username: r.username,
-        authSecretMasked: r.auth_secret_masked,
-        status: r.status,
-        lastVerifiedAt: r.last_verified_at,
-        lastError: r.last_error,
-        createdAt: r.created_at,
-      })),
-      devices: (devRes.data || []).map((r) => ({
-        id: r.id,
-        organizationId: r.organization_id,
-        deviceName: r.device_name,
-        platform: r.platform,
-        osVersion: r.os_version,
-        companionVersion: r.companion_version,
-        bridgeMode: r.bridge_mode,
-        detectedSoftware: r.detected_software || [],
-        capabilities: r.capabilities || [],
-        restrictionPolicy: r.restriction_policy,
-        status: r.status,
-        lastHeartbeatAt: r.last_heartbeat_at,
-        createdAt: r.created_at,
-      })),
-      softwareActions: (actRes.data || []).map((r) => ({
-        id: r.id,
-        organizationId: r.organization_id,
-        deviceId: r.device_id,
-        agentId: r.agent_id,
-        softwareName: r.software_name,
-        integrationLayer: r.integration_layer,
-        actionSummary: r.action_summary,
-        proposedCommand: r.proposed_command,
-        riskClass: r.risk_class,
-        status: r.status,
-        verificationNotes: r.verification_notes,
-        createdAt: r.created_at,
-      })),
-      handoffs: (handRes.data || []).map((r) => ({
-        id: r.id,
-        organizationId: r.organization_id,
-        missionId: r.mission_id,
-        fromDeviceId: r.from_device_id,
-        toDeviceId: r.to_device_id,
-        checkpointSummary: r.checkpoint_summary,
-        stateSnapshot: r.state_snapshot || {},
-        status: r.status,
-        createdAt: r.created_at,
-      })),
+      artifacts: [
+        ...memArtifacts.filter((m) => !dbArtifacts.some((d) => d.id === m.id)),
+        ...dbArtifacts,
+      ],
+      cmsConnections: [
+        ...memCms.filter((m) => !dbCms.some((d) => d.id === m.id)),
+        ...dbCms,
+      ],
+      devices: [
+        ...memDevices.filter((m) => !dbDevices.some((d) => d.id === m.id)),
+        ...dbDevices,
+      ],
+      softwareActions: [
+        ...memActions.filter((m) => !dbActions.some((d) => d.id === m.id)),
+        ...dbActions,
+      ],
+      handoffs: [
+        ...memHandoffs.filter((m) => !dbHandoffs.some((d) => d.id === m.id)),
+        ...dbHandoffs,
+      ],
     };
   }
 
   async createArtifact(input: Omit<CreativeArtifact, 'id' | 'createdAt'>): Promise<CreativeArtifact> {
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const createMem = (): CreativeArtifact => {
       const record: CreativeArtifact = {
         ...input,
         id: crypto.randomUUID(),
@@ -147,7 +188,9 @@ export class Phase46Repository {
       };
       preview46.artifacts.unshift(record);
       return record;
-    }
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return createMem();
 
     const { data, error } = await admin
       .from('creative_artifacts')
@@ -166,6 +209,7 @@ export class Phase46Repository {
       })
       .select('*')
       .single();
+    if (error && isMissingSchemaTableError(error)) return createMem();
     if (error || !data) throw new Error(error?.message || 'Erreur sauvegarde création.');
     return {
       id: data.id,
@@ -191,13 +235,15 @@ export class Phase46Repository {
         preview46.artifacts.find((a) => a.organizationId === organizationId && a.id === artifactId) || null
       );
     }
-    const { data } = await admin
+    const { data, error } = await admin
       .from('creative_artifacts')
       .select('*')
       .eq('organization_id', organizationId)
       .eq('id', artifactId)
       .maybeSingle();
-    if (!data) return null;
+    if ((error && isMissingSchemaTableError(error)) || !data) {
+      return preview46.artifacts.find((a) => a.organizationId === organizationId && a.id === artifactId) || null;
+    }
     return {
       id: data.id,
       organizationId: data.organization_id,
@@ -216,14 +262,12 @@ export class Phase46Repository {
   }
 
   async linkArtifactR2(organizationId: string, artifactId: string, r2AssetId: string) {
+    const idx = preview46.artifacts.findIndex(
+      (a) => a.organizationId === organizationId && a.id === artifactId,
+    );
+    if (idx !== -1) preview46.artifacts[idx].r2AssetId = r2AssetId;
     const admin = getSupabaseAdmin();
-    if (!admin) {
-      const idx = preview46.artifacts.findIndex(
-        (a) => a.organizationId === organizationId && a.id === artifactId,
-      );
-      if (idx !== -1) preview46.artifacts[idx].r2AssetId = r2AssetId;
-      return;
-    }
+    if (!admin) return;
     await admin
       .from('creative_artifacts')
       .update({ r2_asset_id: r2AssetId })
@@ -235,8 +279,7 @@ export class Phase46Repository {
     input: Omit<CmsConnection, 'id' | 'createdAt'>,
     rawSecret?: string,
   ): Promise<CmsConnection> {
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const createMem = async (): Promise<CmsConnection> => {
       const record: CmsConnection = {
         ...input,
         id: crypto.randomUUID(),
@@ -245,7 +288,9 @@ export class Phase46Repository {
       preview46.cmsConnections.unshift(record);
       if (rawSecret) await this.setCmsSecretToken(input.organizationId, record.id, rawSecret);
       return record;
-    }
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return createMem();
 
     const { data, error } = await admin
       .from('cms_connections')
@@ -260,6 +305,7 @@ export class Phase46Repository {
       })
       .select('*')
       .single();
+    if (error && isMissingSchemaTableError(error)) return createMem();
     if (error || !data) throw new Error(error?.message || 'Erreur enregistrement CMS.');
     if (rawSecret) await this.setCmsSecretToken(input.organizationId, data.id, rawSecret);
     return {
@@ -282,13 +328,15 @@ export class Phase46Repository {
     if (!admin) {
       return preview46.cmsConnections.find((c) => c.organizationId === organizationId && c.id === id) || null;
     }
-    const { data } = await admin
+    const { data, error } = await admin
       .from('cms_connections')
       .select('*')
       .eq('organization_id', organizationId)
       .eq('id', id)
       .maybeSingle();
-    if (!data) return null;
+    if ((error && isMissingSchemaTableError(error)) || !data) {
+      return preview46.cmsConnections.find((c) => c.organizationId === organizationId && c.id === id) || null;
+    }
     return {
       id: data.id,
       organizationId: data.organization_id,
@@ -311,19 +359,17 @@ export class Phase46Repository {
     details: string | null,
   ) {
     const now = new Date().toISOString();
-    const admin = getSupabaseAdmin();
-    if (!admin) {
-      const idx = preview46.cmsConnections.findIndex((c) => c.organizationId === organizationId && c.id === id);
-      if (idx !== -1) {
-        preview46.cmsConnections[idx] = {
-          ...preview46.cmsConnections[idx],
-          status,
-          lastVerifiedAt: status === 'connected' ? now : preview46.cmsConnections[idx].lastVerifiedAt,
-          lastError: status === 'error' ? details : null,
-        };
-      }
-      return;
+    const idx = preview46.cmsConnections.findIndex((c) => c.organizationId === organizationId && c.id === id);
+    if (idx !== -1) {
+      preview46.cmsConnections[idx] = {
+        ...preview46.cmsConnections[idx],
+        status,
+        lastVerifiedAt: status === 'connected' ? now : preview46.cmsConnections[idx].lastVerifiedAt,
+        lastError: status === 'error' ? details : null,
+      };
     }
+    const admin = getSupabaseAdmin();
+    if (!admin) return;
     await admin
       .from('cms_connections')
       .update({
@@ -339,8 +385,7 @@ export class Phase46Repository {
     input: Omit<CompanionDevice, 'id' | 'createdAt' | 'lastHeartbeatAt'>,
   ): Promise<CompanionDevice> {
     const now = new Date().toISOString();
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const createMem = (): CompanionDevice => {
       const dev: CompanionDevice = {
         ...input,
         id: crypto.randomUUID(),
@@ -349,7 +394,9 @@ export class Phase46Repository {
       };
       preview46.devices.unshift(dev);
       return dev;
-    }
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return createMem();
 
     const { data, error } = await admin
       .from('companion_devices')
@@ -368,6 +415,7 @@ export class Phase46Repository {
       })
       .select('*')
       .single();
+    if (error && isMissingSchemaTableError(error)) return createMem();
     if (error || !data) throw new Error(error?.message || 'Erreur enregistrement appareil.');
     return {
       id: data.id,
@@ -389,8 +437,7 @@ export class Phase46Repository {
   async createSoftwareAction(
     input: Omit<SoftwareActionLog, 'id' | 'createdAt'>,
   ): Promise<SoftwareActionLog> {
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const createMem = (): SoftwareActionLog => {
       const log: SoftwareActionLog = {
         ...input,
         id: crypto.randomUUID(),
@@ -398,7 +445,9 @@ export class Phase46Repository {
       };
       preview46.softwareActions.unshift(log);
       return log;
-    }
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return createMem();
 
     const { data, error } = await admin
       .from('software_action_logs')
@@ -416,6 +465,7 @@ export class Phase46Repository {
       })
       .select('*')
       .single();
+    if (error && isMissingSchemaTableError(error)) return createMem();
     if (error || !data) throw new Error(error?.message || 'Erreur journal action logicielle.');
     return {
       id: data.id,
@@ -439,8 +489,7 @@ export class Phase46Repository {
     decision: 'approve' | 'cancel',
   ): Promise<SoftwareActionLog> {
     const nextStatus = decision === 'approve' ? 'verified_executed' : 'cancelled';
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const resolveMem = (): SoftwareActionLog => {
       const idx = preview46.softwareActions.findIndex(
         (s) => s.organizationId === organizationId && s.id === actionId,
       );
@@ -450,15 +499,23 @@ export class Phase46Repository {
       }
       preview46.softwareActions[idx].status = nextStatus;
       return preview46.softwareActions[idx];
-    }
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return resolveMem();
 
-    const { data: existing } = await admin
+    const { data: existing, error: exErr } = await admin
       .from('software_action_logs')
       .select('*')
       .eq('id', actionId)
       .eq('organization_id', organizationId)
       .single();
-    if (!existing) throw new Error('Action logicielle introuvable.');
+    if (exErr && isMissingSchemaTableError(exErr)) return resolveMem();
+    if (!existing) {
+      if (preview46.softwareActions.some((s) => s.organizationId === organizationId && s.id === actionId)) {
+        return resolveMem();
+      }
+      throw new Error('Action logicielle introuvable.');
+    }
     if (existing.status === 'blocked') {
       throw new Error('Une action bloquée par sécurité ne peut pas être forcée.');
     }
@@ -470,6 +527,7 @@ export class Phase46Repository {
       .eq('organization_id', organizationId)
       .select('*')
       .single();
+    if (error && isMissingSchemaTableError(error)) return resolveMem();
     if (error || !data) throw new Error(error?.message || 'Erreur validation action.');
     return {
       id: data.id,
@@ -488,8 +546,7 @@ export class Phase46Repository {
   }
 
   async createHandoff(input: Omit<MissionHandoff, 'id' | 'createdAt'>): Promise<MissionHandoff> {
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const createMem = (): MissionHandoff => {
       const h: MissionHandoff = {
         ...input,
         id: crypto.randomUUID(),
@@ -497,7 +554,9 @@ export class Phase46Repository {
       };
       preview46.handoffs.unshift(h);
       return h;
-    }
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return createMem();
 
     const { data, error } = await admin
       .from('mission_handoffs')
@@ -512,6 +571,7 @@ export class Phase46Repository {
       })
       .select('*')
       .single();
+    if (error && isMissingSchemaTableError(error)) return createMem();
     if (error || !data) throw new Error(error?.message || 'Erreur création transfert inter-appareils.');
     return {
       id: data.id,

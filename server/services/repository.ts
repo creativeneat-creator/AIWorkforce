@@ -12,7 +12,11 @@ import type {
   SkillDefinition,
   StorageAsset,
 } from '../../src/shared/types.ts';
-import { getIntegrationReadiness, getSupabaseAdmin } from './supabase.ts';
+import {
+  getIntegrationReadiness,
+  getSupabaseAdmin,
+  isMissingSchemaTableError,
+} from './supabase.ts';
 
 // Built-in canonical Universal Profession Engine catalog (read-only system templates)
 export const SYSTEM_PROFESSIONS: ProfessionDefinition[] = [
@@ -51,16 +55,17 @@ export const SYSTEM_PROFESSIONS: ProfessionDefinition[] = [
     domain: 'Éducation & Tutorat',
     category: 'Pédagogie',
     description:
-      'Accompagne les élèves par méthode socratique étape par étape sans livrer la réponse brute.',
+      'Assure l’explication pédagogique des cours et accompagne les élèves par méthode socratique étape par étape sans livrer la réponse brute.',
     isRegulated: true,
     guardrailPolicy:
       'Protection des mineurs stricte : ne jamais fournir de copie prête à rendre sans démarche guidée, ni poser de diagnostic médical ou psychologique.',
     responsibilities: [
+      'Assurer l’explication pédagogique des cours selon le niveau de l’élève',
       'Diagnostiquer les lacunes par quiz adaptatifs',
       'Guider les exercices par indices progressifs',
       'Produire des fiches de révision vérifiables',
     ],
-    tasks: ['Explication guidée', 'Quiz de mémorisation espacée', 'Préparation exposé sourcé'],
+    tasks: ['Explication pédagogique des cours', 'Quiz de mémorisation espacée', 'Préparation exposé sourcé'],
     skillsRequired: ['Pédagogie socratique', 'Adaptation au programme national'],
     toolsRequired: ['Bibliothèque PDF sécurisée', 'Générateur de fiches'],
     softwareRequired: ['Word', 'PowerPoint', 'LibreOffice'],
@@ -79,16 +84,16 @@ export const SYSTEM_PROFESSIONS: ProfessionDefinition[] = [
     domain: 'Éducation & Enseignement',
     category: 'Pédagogie',
     description:
-      'Prépare les fiches de cours, conçoit les évaluations et barèmes, assiste la correction de copies avec signalement d’incertitude et calcule le carnet de notes sans décision unilatérale.',
+      'Assure l’explication pédagogique des cours, prépare les fiches de séance, conçoit les évaluations et barèmes, assiste la correction de copies avec signalement d’incertitude et calcule le carnet de notes sans décision unilatérale.',
     isRegulated: true,
     guardrailPolicy:
       'L’enseignant humain reste décisionnaire final de toutes les notes. Aucun diagnostic médical ou psychologique autorisé.',
     responsibilities: [
-      'Générer des fiches de séance et barèmes structurés',
+      'Générer l’explication pédagogique des cours, fiches de séance et barèmes structurés',
       'Extraire et pré-corriger des copies multi-formats avec zones d’incertitude',
       'Calculer les moyennes pondérées et éditer les bulletins PDF/Excel',
     ],
-    tasks: ['Préparation de cours', 'Correction assistée par lot', 'Édition de bulletins'],
+    tasks: ['Explication pédagogique des cours', 'Correction assistée par lot', 'Édition de bulletins'],
     skillsRequired: ['Ingénierie pédagogique', 'Évaluation par barème', 'Gestion de classe'],
     toolsRequired: ['Coffre copies sécurisé', 'Export bulletins PDF/XLSX'],
     softwareRequired: ['Word', 'Excel', 'LibreOffice'],
@@ -175,6 +180,33 @@ export const SYSTEM_PROFESSIONS: ProfessionDefinition[] = [
     defaultPermissions: ['Lecture code', 'Modification branche de test (B)', 'Mise en ligne sur validation (D)'],
     expectedDeliverables: ['Diff commenté', 'Journal des tests'],
     workMethods: ['Point de restauration -> Modification -> Test -> Validation'],
+    version: 1,
+    visibility: 'system',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'sys-prof-film-production',
+    organizationId: null,
+    title: 'Équipe de Tournage et de Production',
+    slug: 'equipe-tournage-production',
+    domain: 'Studios Créatifs & Audiovisuel',
+    category: 'Création',
+    description:
+      'Coordonne la réalisation vidéo, le scénario, le découpage technique, la feuille de service de tournage, la prise de son, le montage et l’étalonnage.',
+    isRegulated: false,
+    guardrailPolicy: null,
+    responsibilities: [
+      'Rédiger les scripts, storyboards et découpages techniques multi-caméras',
+      'Planifier la feuille de service, le budget de production et la logistique de tournage',
+      'Préparer les briefs de montage, sous-titres SRT et exports audio/vidéo',
+    ],
+    tasks: ['Scénario & Storyboard', 'Plan de tournage & régie', 'Montage & post-production'],
+    skillsRequired: ['Réalisation audiovisuelle', 'Direction de production', 'Post-production & son'],
+    toolsRequired: ['Studio Créatif', 'Coffre médias R2'],
+    softwareRequired: ['Premiere Pro', 'DaVinci Resolve', 'After Effects'],
+    defaultPermissions: ['Lecture briefs créatifs', 'Création storyboards & plans de tournage (A/B)', 'Validation diffusion externe (D)'],
+    expectedDeliverables: ['Dossier de production PDF', 'Storyboard & feuille de service', 'Sous-titres SRT & script voix-off'],
+    workMethods: ['Brief -> Scénario & Découpage -> Tournage -> Montage & Validation'],
     version: 1,
     visibility: 'system',
     createdAt: '2026-01-01T00:00:00.000Z',
@@ -291,12 +323,13 @@ function ensurePreviewOrg(ownerUserId: string): Organization {
 export class WorkforceRepository {
   async assertOrganizationAccess(userId: string, organizationId: string): Promise<void> {
     const admin = getSupabaseAdmin();
-    if (!admin) return;
-    const { data: org } = await admin
+    if (!admin || organizationId === 'preview-org-default') return;
+    const { data: org, error } = await admin
       .from('organizations')
       .select('id, owner_user_id')
       .eq('id', organizationId)
       .maybeSingle();
+    if (this.isMissingTableErr(error)) return;
     if (!org) {
       throw new Error('Organisation introuvable.');
     }
@@ -313,6 +346,10 @@ export class WorkforceRepository {
     }
   }
 
+  private isMissingTableErr(err: { code?: string; message?: string; details?: string; hint?: string } | null | undefined): boolean {
+    return isMissingSchemaTableError(err);
+  }
+
   async ensureUserOrganization(userId: string, email: string): Promise<Organization> {
     const admin = getSupabaseAdmin();
     if (!admin) {
@@ -320,11 +357,15 @@ export class WorkforceRepository {
     }
 
     // Check existing membership
-    const { data: memberships } = await admin
+    const { data: memberships, error: memErr } = await admin
       .from('organization_members')
       .select('organization_id')
       .eq('user_id', userId)
       .limit(1);
+
+    if (this.isMissingTableErr(memErr)) {
+      return ensurePreviewOrg(userId);
+    }
 
     if (memberships && memberships.length > 0) {
       const orgId = memberships[0].organization_id as string;
@@ -356,6 +397,10 @@ export class WorkforceRepository {
       })
       .select('*')
       .single();
+
+    if (this.isMissingTableErr(createErr)) {
+      return ensurePreviewOrg(userId);
+    }
 
     if (createErr || !created) {
       throw new Error(`Impossible de créer l'organisation : ${createErr?.message || 'Erreur inconnue'}`);
@@ -389,14 +434,16 @@ export class WorkforceRepository {
     const readiness = getIntegrationReadiness();
     const admin = getSupabaseAdmin();
 
-    if (!admin) {
+    const buildMemoryBootstrap = () => {
       const org = ensurePreviewOrg(userId);
       const activeOrg =
         previewStore.organizations.find((o) => o.id === requestedOrgId) || org;
+      const isNonAdminDemo =
+        email === 'demo.entreprise@workforce.demo' || email === 'demo.particulier@workforce.demo';
       return {
         readiness,
-        isPlatformAdmin: true,
-        userOrgRole: 'owner' as const,
+        isPlatformAdmin: !isNonAdminDemo,
+        userOrgRole: isNonAdminDemo ? ('member' as const) : ('owner' as const),
         organizations: previewStore.organizations,
         activeOrganization: activeOrg,
         professions: previewStore.professions,
@@ -415,9 +462,16 @@ export class WorkforceRepository {
         },
         ledger: previewStore.ledger.filter((e) => e.organizationId === activeOrg.id).slice(0, 30),
       };
+    };
+
+    if (!admin) {
+      return buildMemoryBootstrap();
     }
 
     const defaultOrg = await this.ensureUserOrganization(userId, email);
+    if (defaultOrg.id === 'preview-org-default') {
+      return buildMemoryBootstrap();
+    }
     const { data: memberRows } = await admin
       .from('organization_members')
       .select('organization_id')
@@ -493,13 +547,22 @@ export class WorkforceRepository {
         .limit(30),
     ]);
 
-    const dbProfessions = (profRes.data || []).map((r) => this.mapProfession(r));
+    const dbProfessions =
+      profRes.error && this.isMissingTableErr(profRes.error)
+        ? previewStore.professions.filter((p) => p.visibility === 'system' || p.organizationId === activeOrganization.id)
+        : (profRes.data || []).map((r) => this.mapProfession(r));
     const mergedProfessions = [
       ...SYSTEM_PROFESSIONS.filter((sp) => !dbProfessions.some((dp) => dp.slug === sp.slug)),
       ...dbProfessions,
+      ...previewStore.professions.filter(
+        (p) => p.organizationId === activeOrganization.id && !dbProfessions.some((dp) => dp.id === p.id),
+      ),
     ];
 
-    const dbSkills = (skillRes.data || []).map((r) => this.mapSkill(r));
+    const dbSkills =
+      skillRes.error && this.isMissingTableErr(skillRes.error)
+        ? previewStore.skills
+        : (skillRes.data || []).map((r) => this.mapSkill(r));
     const mergedSkills = [
       ...SYSTEM_SKILLS.filter((ss) => !dbSkills.some((ds) => ds.name === ss.name)),
       ...dbSkills,
@@ -515,10 +578,96 @@ export class WorkforceRepository {
         .maybeSingle(),
     ]);
 
+    const isNonAdminDemo =
+      email === 'demo.entreprise@workforce.demo' || email === 'demo.particulier@workforce.demo';
+
     const isPlatformAdmin =
-      Boolean(profileRes.data?.is_platform_admin) ||
-      activeOrganization.ownerUserId === userId ||
-      ['owner', 'admin'].includes(String(roleRes.data?.role || ''));
+      email === 'demo.admin@workforce.demo' ||
+      (!isNonAdminDemo &&
+        (Boolean(profileRes.data?.is_platform_admin) ||
+          activeOrganization.ownerUserId === userId ||
+          ['owner', 'admin'].includes(String(roleRes.data?.role || ''))));
+
+    const dbAgents = agentRes.error && this.isMissingTableErr(agentRes.error)
+      ? []
+      : (agentRes.data || []).map((r) => this.mapAgent(r));
+    const memAgents = previewStore.agents.filter(
+      (a) => a.organizationId === activeOrganization.id && !dbAgents.some((d) => d.id === a.id),
+    );
+
+    const dbSchedules = schedRes.error && this.isMissingTableErr(schedRes.error)
+      ? []
+      : (schedRes.data || []).map((r) => this.mapSchedule(r));
+    const memSchedules = previewStore.schedules.filter(
+      (s) => s.organizationId === activeOrganization.id && !dbSchedules.some((d) => d.id === s.id),
+    );
+
+    const dbPerms = permRes.error && this.isMissingTableErr(permRes.error)
+      ? []
+      : (permRes.data || []).map((r) => this.mapPermission(r));
+    const memPerms = previewStore.permissions.filter(
+      (p) => p.organizationId === activeOrganization.id && !dbPerms.some((d) => d.id === p.id),
+    );
+
+    const dbMissions = missRes.error && this.isMissingTableErr(missRes.error)
+      ? []
+      : (missRes.data || []).map((r) => this.mapMission(r));
+    const memMissions = previewStore.missions.filter(
+      (m) => m.organizationId === activeOrganization.id && !dbMissions.some((d) => d.id === m.id),
+    );
+
+    const dbAssets = assetRes.error && this.isMissingTableErr(assetRes.error)
+      ? []
+      : (assetRes.data || []).map((r) => this.mapAsset(r));
+    const memAssets = previewStore.assets.filter(
+      (a) => a.organizationId === activeOrganization.id && !dbAssets.some((d) => d.id === a.id),
+    );
+
+    const dbAudit = auditRes.error && this.isMissingTableErr(auditRes.error)
+      ? []
+      : (auditRes.data || []).map((r) => this.mapAudit(r));
+    const memAudit = previewStore.auditLogs.filter(
+      (l) => l.organizationId === activeOrganization.id && !dbAudit.some((d) => d.id === l.id),
+    );
+
+    const wallet =
+      walletRes.error && this.isMissingTableErr(walletRes.error)
+        ? previewStore.wallets[activeOrganization.id] || {
+            organizationId: activeOrganization.id,
+            purchasedCredits: 100,
+            monthlyIncludedCredits: 50,
+            updatedAt: new Date().toISOString(),
+          }
+        : walletRes.data
+          ? {
+              organizationId: walletRes.data.organization_id,
+              purchasedCredits: Number(walletRes.data.purchased_credits),
+              monthlyIncludedCredits: Number(walletRes.data.monthly_included_credits),
+              updatedAt: walletRes.data.updated_at,
+            }
+          : previewStore.wallets[activeOrganization.id] || {
+              organizationId: activeOrganization.id,
+              purchasedCredits: 100,
+              monthlyIncludedCredits: 50,
+              updatedAt: new Date().toISOString(),
+            };
+
+    const dbLedger =
+      ledgerRes.error && this.isMissingTableErr(ledgerRes.error)
+        ? []
+        : (ledgerRes.data || []).map((r) => ({
+            id: r.id,
+            organizationId: r.organization_id,
+            resourceType: r.resource_type,
+            deltaCredits: Number(r.delta_credits),
+            byomExternal: Boolean(r.byom_external),
+            description: r.description,
+            idempotencyKey: r.idempotency_key,
+            createdAt: r.created_at,
+          }));
+    const memLedger = previewStore.ledger.filter(
+      (e) => e.organizationId === activeOrganization.id && !dbLedger.some((d) => d.id === e.id),
+    );
 
     return {
       readiness,
@@ -528,35 +677,14 @@ export class WorkforceRepository {
       activeOrganization,
       professions: mergedProfessions,
       skills: mergedSkills,
-      agents: (agentRes.data || []).map((r) => this.mapAgent(r)),
-      schedules: (schedRes.data || []).map((r) => this.mapSchedule(r)),
-      permissions: (permRes.data || []).map((r) => this.mapPermission(r)),
-      missions: (missRes.data || []).map((r) => this.mapMission(r)),
-      assets: (assetRes.data || []).map((r) => this.mapAsset(r)),
-      auditLogs: (auditRes.data || []).map((r) => this.mapAudit(r)),
-      wallet: walletRes.data
-        ? {
-            organizationId: walletRes.data.organization_id,
-            purchasedCredits: Number(walletRes.data.purchased_credits),
-            monthlyIncludedCredits: Number(walletRes.data.monthly_included_credits),
-            updatedAt: walletRes.data.updated_at,
-          }
-        : {
-            organizationId: activeOrganization.id,
-            purchasedCredits: 100,
-            monthlyIncludedCredits: 50,
-            updatedAt: new Date().toISOString(),
-          },
-      ledger: (ledgerRes.data || []).map((r) => ({
-        id: r.id,
-        organizationId: r.organization_id,
-        resourceType: r.resource_type,
-        deltaCredits: Number(r.delta_credits),
-        byomExternal: Boolean(r.byom_external),
-        description: r.description,
-        idempotencyKey: r.idempotency_key,
-        createdAt: r.created_at,
-      })),
+      agents: [...memAgents, ...dbAgents],
+      schedules: [...memSchedules, ...dbSchedules],
+      permissions: [...memPerms, ...dbPerms],
+      missions: [...memMissions, ...dbMissions],
+      assets: [...memAssets, ...dbAssets],
+      auditLogs: [...memAudit, ...dbAudit].slice(0, 50),
+      wallet,
+      ledger: [...memLedger, ...dbLedger].slice(0, 30),
     };
   }
 
@@ -603,6 +731,30 @@ export class WorkforceRepository {
       .select('*')
       .single();
 
+    if (error && this.isMissingTableErr(error)) {
+      const org: Organization = {
+        id: crypto.randomUUID(),
+        ownerUserId: userId,
+        name: payload.name,
+        slug,
+        sector: payload.sector,
+        country: payload.country,
+        defaultLanguage: 'fr',
+        timezone: payload.timezone,
+        currency: payload.currency,
+        planTier: 'starter',
+        createdAt: new Date().toISOString(),
+      };
+      previewStore.organizations.push(org);
+      previewStore.wallets[org.id] = {
+        organizationId: org.id,
+        purchasedCredits: 100,
+        monthlyIncludedCredits: 50,
+        updatedAt: new Date().toISOString(),
+      };
+      return org;
+    }
+
     if (error || !data) throw new Error(error?.message || 'Erreur création organisation');
 
     await admin.from('organization_members').insert({
@@ -643,6 +795,30 @@ export class WorkforceRepository {
       .eq('id', orgId)
       .select('*')
       .single();
+    if (error && this.isMissingTableErr(error)) {
+      const idx = previewStore.organizations.findIndex((o) => o.id === orgId);
+      if (idx >= 0) {
+        previewStore.organizations[idx] = { ...previewStore.organizations[idx], planTier };
+      }
+      const w = previewStore.wallets[orgId];
+      if (w) {
+        w.monthlyIncludedCredits = Math.max(w.monthlyIncludedCredits, monthlyGrantCredits);
+        w.updatedAt = new Date().toISOString();
+      }
+      return previewStore.organizations[idx] || {
+        id: orgId,
+        ownerUserId: userId,
+        name: 'Mon Espace Principal',
+        slug: 'espace-principal',
+        sector: 'Multi-activité',
+        country: 'FR',
+        defaultLanguage: 'fr',
+        timezone: 'Europe/Paris',
+        currency: 'EUR',
+        planTier,
+        createdAt: new Date().toISOString(),
+      };
+    }
     if (error || !data) throw new Error(error?.message || 'Erreur mise à jour abonnement.');
 
     await admin
@@ -664,11 +840,160 @@ export class WorkforceRepository {
     return this.mapOrg(data);
   }
 
+  async getOrganizationQuotaSnapshot(organizationId: string): Promise<{
+    organization: Organization;
+    activeAgentsCount: number;
+    extraAgentSlots: number;
+  }> {
+    const admin = getSupabaseAdmin();
+    const getMemSnapshot = () => {
+      const org =
+        previewStore.organizations.find((o) => o.id === organizationId) || ensurePreviewOrg('preview-user');
+      const activeAgentsCount = previewStore.agents.filter(
+        (a) => a.organizationId === organizationId && a.status !== 'archived',
+      ).length;
+      const extraAgentSlots = Number(org.extraAgentSlots || 0);
+      return { organization: org, activeAgentsCount, extraAgentSlots };
+    };
+
+    if (!admin || organizationId === 'preview-org-default') {
+      return getMemSnapshot();
+    }
+
+    const [{ data: orgRow, error: orgErr }, { data: agentRows, error: agErr }] = await Promise.all([
+      admin.from('organizations').select('*').eq('id', organizationId).maybeSingle(),
+      admin
+        .from('agents')
+        .select('id, status')
+        .eq('organization_id', organizationId)
+        .neq('status', 'archived'),
+    ]);
+
+    if (this.isMissingTableErr(orgErr) || this.isMissingTableErr(agErr) || !orgRow) {
+      return getMemSnapshot();
+    }
+
+    const mapped = this.mapOrg(orgRow);
+    const dbIds = new Set((agentRows || []).map((r) => String(r.id)));
+    const memOnlyCount = previewStore.agents.filter(
+      (a) => a.organizationId === organizationId && a.status !== 'archived' && !dbIds.has(a.id),
+    ).length;
+
+    return {
+      organization: mapped,
+      activeAgentsCount: (agentRows || []).length + memOnlyCount,
+      extraAgentSlots: Number(mapped.extraAgentSlots || 0),
+    };
+  }
+
+  async getWalletSnapshot(organizationId: string): Promise<CreditWallet> {
+    const admin = getSupabaseAdmin();
+    const memWallet = previewStore.wallets[organizationId] || {
+      organizationId,
+      purchasedCredits: 100,
+      monthlyIncludedCredits: 50,
+      updatedAt: new Date().toISOString(),
+    };
+    if (!admin || organizationId === 'preview-org-default') {
+      return memWallet;
+    }
+    const { data, error } = await admin
+      .from('credit_wallets')
+      .select('*')
+      .eq('organization_id', organizationId)
+      .maybeSingle();
+    if ((error && this.isMissingTableErr(error)) || !data) {
+      return memWallet;
+    }
+    return {
+      organizationId: data.organization_id,
+      purchasedCredits: Number(data.purchased_credits || 0),
+      monthlyIncludedCredits: Number(data.monthly_included_credits || 0),
+      updatedAt: data.updated_at,
+    };
+  }
+
+  async incrementExtraAgentSlots(
+    userId: string,
+    organizationId: string,
+    additionalSlots: number,
+  ): Promise<Organization> {
+    const safeAdd = Math.max(1, Math.min(500, Math.round(additionalSlots)));
+    const admin = getSupabaseAdmin();
+
+    const updateMem = () => {
+      const idx = previewStore.organizations.findIndex((o) => o.id === organizationId);
+      if (idx >= 0) {
+        const cur = Number(previewStore.organizations[idx].extraAgentSlots || 0);
+        previewStore.organizations[idx] = {
+          ...previewStore.organizations[idx],
+          extraAgentSlots: cur + safeAdd,
+        };
+        return previewStore.organizations[idx];
+      }
+      const org = ensurePreviewOrg(userId);
+      org.extraAgentSlots = Number(org.extraAgentSlots || 0) + safeAdd;
+      return org;
+    };
+
+    if (!admin || organizationId === 'preview-org-default') {
+      return updateMem();
+    }
+
+    const { data: orgRow, error: fetchErr } = await admin
+      .from('organizations')
+      .select('*')
+      .eq('id', organizationId)
+      .single();
+
+    if (fetchErr && this.isMissingTableErr(fetchErr)) {
+      return updateMem();
+    }
+    if (fetchErr || !orgRow) {
+      throw new Error(fetchErr?.message || 'Organisation introuvable.');
+    }
+
+    const summary =
+      orgRow.digital_twin_summary && typeof orgRow.digital_twin_summary === 'object'
+        ? { ...orgRow.digital_twin_summary }
+        : {};
+    const prevSlots = Number(summary.extraAgentSlots || 0);
+    summary.extraAgentSlots = prevSlots + safeAdd;
+
+    const { data: updated, error: updErr } = await admin
+      .from('organizations')
+      .update({ digital_twin_summary: summary, updated_at: new Date().toISOString() })
+      .eq('id', organizationId)
+      .select('*')
+      .single();
+
+    if (updErr || !updated) {
+      throw new Error(updErr?.message || 'Impossible de débloquer les emplacements supplémentaires.');
+    }
+
+    await this.recordAudit(organizationId, {
+      actorType: 'human',
+      actorId: userId,
+      action: 'organization.extra_agent_slots_added',
+      targetType: 'organization',
+      targetId: organizationId,
+      riskClass: 'E',
+      decision: 'approved',
+      metadata: { additionalSlots: safeAdd, totalExtraSlots: prevSlots + safeAdd },
+    });
+
+    return this.mapOrg(updated);
+  }
+
   async assertAdminAuthority(userId: string, organizationId: string): Promise<void> {
     const admin = getSupabaseAdmin();
-    if (!admin) return;
-    const [{ data: profile }, { data: org }, { data: member }] = await Promise.all([
-      admin.from('user_profiles').select('is_platform_admin').eq('id', userId).maybeSingle(),
+    if (!admin || organizationId === 'preview-org-default') return;
+    const [
+      { data: profile, error: profErr },
+      { data: org, error: orgErr },
+      { data: member, error: memErr },
+    ] = await Promise.all([
+      admin.from('user_profiles').select('is_platform_admin, email').eq('id', userId).maybeSingle(),
       admin.from('organizations').select('owner_user_id').eq('id', organizationId).maybeSingle(),
       admin
         .from('organization_members')
@@ -677,7 +1002,15 @@ export class WorkforceRepository {
         .eq('user_id', userId)
         .maybeSingle(),
     ]);
+    if (this.isMissingTableErr(profErr) || this.isMissingTableErr(orgErr) || this.isMissingTableErr(memErr)) {
+      return;
+    }
+    const profEmail = String(profile?.email || '').toLowerCase();
+    if (profEmail === 'demo.entreprise@workforce.demo' || profEmail === 'demo.particulier@workforce.demo') {
+      throw new Error('Espace réservé aux administrateurs de la plateforme.');
+    }
     const isAdmin =
+      profEmail === 'demo.admin@workforce.demo' ||
       Boolean(profile?.is_platform_admin) ||
       org?.owner_user_id === userId ||
       member?.role === 'owner' ||
@@ -689,8 +1022,7 @@ export class WorkforceRepository {
 
   async saveProfession(userId: string, orgId: string, prof: Omit<ProfessionDefinition, 'id' | 'slug' | 'version' | 'createdAt'>) {
     const slug = `${prof.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40)}-${Date.now().toString(36)}`;
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const saveMemory = (): ProfessionDefinition => {
       const record: ProfessionDefinition = {
         ...prof,
         id: crypto.randomUUID(),
@@ -701,7 +1033,9 @@ export class WorkforceRepository {
       };
       previewStore.professions.unshift(record);
       return record;
-    }
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return saveMemory();
 
     const { data, error } = await admin
       .from('professions')
@@ -728,13 +1062,13 @@ export class WorkforceRepository {
       })
       .select('*')
       .single();
+    if (error && this.isMissingTableErr(error)) return saveMemory();
     if (error || !data) throw new Error(error?.message || 'Erreur sauvegarde métier');
     return this.mapProfession(data);
   }
 
   async createAgent(userId: string, input: Omit<AgentRecord, 'id' | 'version' | 'createdAt'>) {
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const saveAgentMemory = async () => {
       const agent: AgentRecord = {
         ...input,
         id: crypto.randomUUID(),
@@ -769,7 +1103,10 @@ export class WorkforceRepository {
         metadata: { name: agent.name, roleTitle: agent.roleTitle },
       });
       return { agent, schedule };
-    }
+    };
+
+    const admin = getSupabaseAdmin();
+    if (!admin) return saveAgentMemory();
 
     const { data, error } = await admin
       .from('agents')
@@ -792,10 +1129,11 @@ export class WorkforceRepository {
       .select('*')
       .single();
 
+    if (error && this.isMissingTableErr(error)) return saveAgentMemory();
     if (error || !data) throw new Error(error?.message || 'Erreur création agent');
     const agent = this.mapAgent(data);
 
-    const { data: schedRow } = await admin
+    const { data: schedRow, error: schedErr } = await admin
       .from('agent_schedules')
       .insert({
         organization_id: agent.organizationId,
@@ -822,22 +1160,37 @@ export class WorkforceRepository {
       metadata: { name: agent.name, roleTitle: agent.roleTitle },
     });
 
-    return { agent, schedule: schedRow ? this.mapSchedule(schedRow) : null };
+    return { agent, schedule: !schedErr && schedRow ? this.mapSchedule(schedRow) : null };
   }
 
-  async updateAgent(orgId: string, agentId: string, patch: Partial<Pick<AgentRecord, 'status' | 'autonomyLevel' | 'riskCeiling' | 'agentOsMemory'>>) {
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+  async updateAgent(
+    orgId: string,
+    agentId: string,
+    patch: Partial<
+      Pick<
+        AgentRecord,
+        'name' | 'roleTitle' | 'department' | 'missionSummary' | 'status' | 'autonomyLevel' | 'riskCeiling' | 'avatarConfig' | 'agentOsMemory'
+      >
+    >,
+  ) {
+    const updateMemory = () => {
       const idx = previewStore.agents.findIndex((a) => a.id === agentId && a.organizationId === orgId);
       if (idx === -1) throw new Error('Agent introuvable');
       previewStore.agents[idx] = { ...previewStore.agents[idx], ...patch };
       return previewStore.agents[idx];
-    }
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return updateMemory();
 
     const updateFields: Record<string, unknown> = { updated_at: new Date().toISOString() };
+    if (patch.name !== undefined) updateFields.name = patch.name;
+    if (patch.roleTitle !== undefined) updateFields.role_title = patch.roleTitle;
+    if (patch.department !== undefined) updateFields.department = patch.department;
+    if (patch.missionSummary !== undefined) updateFields.mission_summary = patch.missionSummary;
     if (patch.status !== undefined) updateFields.status = patch.status;
     if (patch.autonomyLevel !== undefined) updateFields.autonomy_level = patch.autonomyLevel;
     if (patch.riskCeiling !== undefined) updateFields.risk_ceiling = patch.riskCeiling;
+    if (patch.avatarConfig !== undefined) updateFields.avatar_config = patch.avatarConfig;
     if (patch.agentOsMemory !== undefined) updateFields.agent_os_memory = patch.agentOsMemory;
 
     const { data, error } = await admin
@@ -847,13 +1200,13 @@ export class WorkforceRepository {
       .eq('organization_id', orgId)
       .select('*')
       .single();
+    if (error && this.isMissingTableErr(error)) return updateMemory();
     if (error || !data) throw new Error(error?.message || 'Erreur mise à jour agent');
     return this.mapAgent(data);
   }
 
   async upsertSchedule(orgId: string, agentId: string, schedule: Omit<AgentSchedule, 'id' | 'organizationId' | 'agentId' | 'updatedAt'>) {
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const upsertMemory = (): AgentSchedule => {
       const idx = previewStore.schedules.findIndex((s) => s.agentId === agentId && s.organizationId === orgId);
       const record: AgentSchedule = {
         ...schedule,
@@ -865,7 +1218,9 @@ export class WorkforceRepository {
       if (idx >= 0) previewStore.schedules[idx] = record;
       else previewStore.schedules.push(record);
       return record;
-    }
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return upsertMemory();
 
     const { data, error } = await admin
       .from('agent_schedules')
@@ -888,13 +1243,13 @@ export class WorkforceRepository {
       )
       .select('*')
       .single();
+    if (error && this.isMissingTableErr(error)) return upsertMemory();
     if (error || !data) throw new Error(error?.message || 'Erreur horaire');
     return this.mapSchedule(data);
   }
 
   async createPermissionPolicy(userId: string, policy: Omit<PermissionPolicy, 'id' | 'createdAt' | 'revokedAt'>) {
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const createMemory = async (): Promise<PermissionPolicy> => {
       const record: PermissionPolicy = {
         ...policy,
         id: crypto.randomUUID(),
@@ -913,7 +1268,9 @@ export class WorkforceRepository {
         metadata: { scopeTarget: policy.scopeTarget, summary: policy.compiledSummary },
       });
       return record;
-    }
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return createMemory();
 
     const { data, error } = await admin
       .from('permission_policies')
@@ -932,6 +1289,7 @@ export class WorkforceRepository {
       })
       .select('*')
       .single();
+    if (error && this.isMissingTableErr(error)) return createMemory();
     if (error || !data) throw new Error(error?.message || 'Erreur création permission');
 
     await this.recordAudit(policy.organizationId, {
@@ -949,8 +1307,7 @@ export class WorkforceRepository {
 
   async revokePermissionPolicy(userId: string, orgId: string, policyId: string) {
     const now = new Date().toISOString();
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const revokeMemory = async () => {
       const idx = previewStore.permissions.findIndex((p) => p.id === policyId && p.organizationId === orgId);
       if (idx === -1) throw new Error('Permission introuvable');
       previewStore.permissions[idx] = { ...previewStore.permissions[idx], revokedAt: now };
@@ -965,7 +1322,9 @@ export class WorkforceRepository {
         metadata: {},
       });
       return previewStore.permissions[idx];
-    }
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return revokeMemory();
 
     const { data, error } = await admin
       .from('permission_policies')
@@ -974,6 +1333,7 @@ export class WorkforceRepository {
       .eq('organization_id', orgId)
       .select('*')
       .single();
+    if (error && this.isMissingTableErr(error)) return revokeMemory();
     if (error || !data) throw new Error(error?.message || 'Erreur révocation permission');
     await this.recordAudit(orgId, {
       actorType: 'human',
@@ -989,8 +1349,7 @@ export class WorkforceRepository {
   }
 
   async createMission(userId: string, mission: Omit<MissionRecord, 'id' | 'createdAt'>) {
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const createMemory = async () => {
       const duplicate = previewStore.missions.find(
         (m) => m.deduplicationKey === mission.deduplicationKey,
       );
@@ -1015,15 +1374,18 @@ export class WorkforceRepository {
         metadata: { title: record.title, modelUsed: record.modelUsed },
       });
       return { mission: record, deduplicated: false };
-    }
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return createMemory();
 
     // Deduplication check
-    const { data: existing } = await admin
+    const { data: existing, error: exErr } = await admin
       .from('missions')
       .select('*')
       .eq('deduplication_key', mission.deduplicationKey)
       .maybeSingle();
 
+    if (exErr && this.isMissingTableErr(exErr)) return createMemory();
     if (existing) {
       return { mission: this.mapMission(existing), deduplicated: true };
     }
@@ -1049,6 +1411,7 @@ export class WorkforceRepository {
       .select('*')
       .single();
 
+    if (error && this.isMissingTableErr(error)) return createMemory();
     if (error || !data) throw new Error(error?.message || 'Erreur création mission');
     const created = this.mapMission(data);
 
@@ -1078,7 +1441,7 @@ export class WorkforceRepository {
     const admin = getSupabaseAdmin();
     const nextStatus = decision === 'approve' ? 'completed' : 'cancelled';
 
-    if (!admin) {
+    const resolveMemory = async () => {
       const idx = previewStore.missions.findIndex((m) => m.id === missionId && m.organizationId === orgId);
       if (idx === -1) throw new Error('Mission introuvable');
       const m = previewStore.missions[idx];
@@ -1099,15 +1462,23 @@ export class WorkforceRepository {
         metadata: { title: m.title },
       });
       return previewStore.missions[idx];
-    }
+    };
 
-    const { data: current } = await admin
+    if (!admin) return resolveMemory();
+
+    const { data: current, error: currErr } = await admin
       .from('missions')
       .select('*')
       .eq('id', missionId)
       .eq('organization_id', orgId)
       .single();
-    if (!current) throw new Error('Mission introuvable');
+    if (currErr && this.isMissingTableErr(currErr)) return resolveMemory();
+    if (!current) {
+      if (previewStore.missions.some((m) => m.id === missionId && m.organizationId === orgId)) {
+        return resolveMemory();
+      }
+      throw new Error('Mission introuvable');
+    }
 
     const steps = ((current.steps as MissionRecord['steps']) || []).map((s) =>
       s.status === 'awaiting_approval'
@@ -1139,8 +1510,7 @@ export class WorkforceRepository {
   }
 
   async registerAsset(userId: string, asset: Omit<StorageAsset, 'id' | 'createdAt' | 'signedUrl'>) {
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const saveMemory = async () => {
       const record: StorageAsset = {
         ...asset,
         id: crypto.randomUUID(),
@@ -1158,7 +1528,9 @@ export class WorkforceRepository {
         metadata: { filename: record.filename, bucket: record.r2Bucket, key: record.r2ObjectKey },
       });
       return record;
-    }
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) return saveMemory();
 
     const { data, error } = await admin
       .from('storage_assets')
@@ -1178,6 +1550,7 @@ export class WorkforceRepository {
       })
       .select('*')
       .single();
+    if (error && this.isMissingTableErr(error)) return saveMemory();
     if (error || !data) throw new Error(error?.message || 'Erreur lors de l’enregistrement du fichier sécurisé');
 
     await this.recordAudit(asset.organizationId, {
@@ -1198,23 +1571,24 @@ export class WorkforceRepository {
     if (!admin) {
       return previewStore.assets.find((a) => a.id === assetId && a.organizationId === orgId) || null;
     }
-    const { data } = await admin
+    const { data, error } = await admin
       .from('storage_assets')
       .select('*')
       .eq('id', assetId)
       .eq('organization_id', orgId)
       .maybeSingle();
-    return data ? this.mapAsset(data) : null;
+    if (error && this.isMissingTableErr(error)) {
+      return previewStore.assets.find((a) => a.id === assetId && a.organizationId === orgId) || null;
+    }
+    return data ? this.mapAsset(data) : previewStore.assets.find((a) => a.id === assetId && a.organizationId === orgId) || null;
   }
 
   async deleteAssetRecord(userId: string, orgId: string, assetId: string) {
     const admin = getSupabaseAdmin();
-    if (!admin) {
-      previewStore.assets = previewStore.assets.filter(
-        (a) => !(a.id === assetId && a.organizationId === orgId),
-      );
-      return;
-    }
+    previewStore.assets = previewStore.assets.filter(
+      (a) => !(a.id === assetId && a.organizationId === orgId),
+    );
+    if (!admin) return;
     await admin.from('storage_assets').delete().eq('id', assetId).eq('organization_id', orgId);
     await this.recordAudit(orgId, {
       actorType: 'human',
@@ -1235,8 +1609,7 @@ export class WorkforceRepository {
     description: string,
     idempotencyKey: string,
   ) {
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const meterMemory = () => {
       if (previewStore.ledger.some((l) => l.idempotencyKey === idempotencyKey)) return;
       previewStore.ledger.unshift({
         id: crypto.randomUUID(),
@@ -1269,6 +1642,11 @@ export class WorkforceRepository {
       }
       wallet.updatedAt = new Date().toISOString();
       previewStore.wallets[orgId] = wallet;
+    };
+
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      meterMemory();
       return;
     }
 
@@ -1280,7 +1658,10 @@ export class WorkforceRepository {
       description,
       idempotency_key: idempotencyKey,
     });
-    if (error) return;
+    if (error) {
+      if (this.isMissingTableErr(error)) meterMemory();
+      return;
+    }
 
     const { data: wallet } = await admin
       .from('credit_wallets')
@@ -1325,18 +1706,21 @@ export class WorkforceRepository {
     orgId: string,
     entry: Omit<AuditLogRecord, 'id' | 'organizationId' | 'createdAt'>,
   ) {
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const pushMem = () => {
       previewStore.auditLogs.unshift({
         ...entry,
         id: crypto.randomUUID(),
         organizationId: orgId,
         createdAt: new Date().toISOString(),
       });
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      pushMem();
       return;
     }
 
-    await admin.from('audit_logs').insert({
+    const { error } = await admin.from('audit_logs').insert({
       organization_id: orgId,
       actor_type: entry.actorType,
       actor_id: entry.actorId,
@@ -1347,9 +1731,14 @@ export class WorkforceRepository {
       decision: entry.decision,
       metadata: entry.metadata,
     });
+    if (error && this.isMissingTableErr(error)) pushMem();
   }
 
   private mapOrg(r: Record<string, any>): Organization {
+    const summary =
+      r.digital_twin_summary && typeof r.digital_twin_summary === 'object'
+        ? (r.digital_twin_summary as Record<string, unknown>)
+        : {};
     return {
       id: r.id,
       ownerUserId: r.owner_user_id,
@@ -1361,6 +1750,7 @@ export class WorkforceRepository {
       timezone: r.timezone,
       currency: r.currency,
       planTier: r.plan_tier,
+      extraAgentSlots: Number(summary.extraAgentSlots || 0),
       createdAt: r.created_at,
     };
   }

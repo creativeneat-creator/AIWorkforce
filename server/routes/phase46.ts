@@ -36,7 +36,7 @@ import {
   previewSeoAudits,
   runRealSeoAudit,
 } from '../services/seoAndDevEngine.ts';
-import { getSupabaseAdmin } from '../services/supabase.ts';
+import { getSupabaseAdmin, isMissingSchemaTableError } from '../services/supabase.ts';
 import { GoogleGenAI, Type } from '@google/genai';
 import crypto from 'node:crypto';
 import type { WorkstyleWorkflow } from '../../src/shared/types.ts';
@@ -612,12 +612,16 @@ router.get('/phase46/seo/audits', verifySupabaseAuth, async (req: AuthenticatedR
       res.json({ audits: previewSeoAudits.filter((a) => a.organizationId === orgId) });
       return;
     }
-    const { data } = await admin
+    const { data, error } = await admin
       .from('seo_audits')
       .select('*')
       .eq('organization_id', orgId)
       .order('created_at', { ascending: false })
       .limit(20);
+    if (error && isMissingSchemaTableError(error)) {
+      res.json({ audits: previewSeoAudits.filter((a) => a.organizationId === orgId) });
+      return;
+    }
     res.json({
       audits: (data || []).map((r) => ({
         id: r.id,
@@ -670,12 +674,16 @@ router.get('/phase46/dev/patches', verifySupabaseAuth, async (req: Authenticated
       res.json({ patches: previewDevPatches.filter((p) => p.organizationId === orgId) });
       return;
     }
-    const { data } = await admin
+    const { data, error } = await admin
       .from('dev_patches')
       .select('*')
       .eq('organization_id', orgId)
       .order('created_at', { ascending: false })
       .limit(20);
+    if (error && isMissingSchemaTableError(error)) {
+      res.json({ patches: previewDevPatches.filter((p) => p.organizationId === orgId) });
+      return;
+    }
     res.json({
       patches: (data || []).map((r) => ({
         id: r.id,
@@ -745,6 +753,16 @@ router.post('/phase46/dev/patches/:id/apply', verifySupabaseAuth, async (req: Au
       .eq('organization_id', String(organizationId))
       .select('*')
       .single();
+    if (error && isMissingSchemaTableError(error)) {
+      const idx = previewDevPatches.findIndex((p) => p.id === req.params.id && p.organizationId === organizationId);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Patch introuvable.' });
+        return;
+      }
+      previewDevPatches[idx].status = 'applied';
+      res.json({ patch: previewDevPatches[idx] });
+      return;
+    }
     if (error || !data) throw new Error(error?.message || 'Patch introuvable.');
     res.json({
       patch: {
@@ -793,6 +811,16 @@ router.post('/phase46/dev/patches/:id/revert', verifySupabaseAuth, async (req: A
       .eq('organization_id', String(organizationId))
       .select('*')
       .single();
+    if (error && isMissingSchemaTableError(error)) {
+      const idx = previewDevPatches.findIndex((p) => p.id === req.params.id && p.organizationId === organizationId);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Patch introuvable.' });
+        return;
+      }
+      previewDevPatches[idx].status = 'reverted';
+      res.json({ patch: previewDevPatches[idx] });
+      return;
+    }
     if (error || !data) throw new Error(error?.message || 'Patch introuvable.');
     res.json({
       patch: {
@@ -845,12 +873,16 @@ router.get('/phase46/workstyle', verifySupabaseAuth, async (req: AuthenticatedRe
       res.json({ workflows: previewWorkstyles.filter((w) => w.organizationId === orgId) });
       return;
     }
-    const { data } = await admin
+    const { data, error } = await admin
       .from('workstyle_workflows')
       .select('*')
       .eq('organization_id', orgId)
       .order('created_at', { ascending: false })
       .limit(20);
+    if (error && isMissingSchemaTableError(error)) {
+      res.json({ workflows: previewWorkstyles.filter((w) => w.organizationId === orgId) });
+      return;
+    }
     res.json({
       workflows: (data || []).map((r) => ({
         id: r.id,
@@ -931,7 +963,7 @@ router.post('/phase46/workstyle/learn', verifySupabaseAuth, async (req: Authenti
 
     const admin = getSupabaseAdmin();
     if (admin) {
-      await admin.from('workstyle_workflows').insert({
+      const { error } = await admin.from('workstyle_workflows').insert({
         id: workflow.id,
         organization_id: workflow.organizationId,
         agent_id: workflow.agentId,
@@ -940,6 +972,9 @@ router.post('/phase46/workstyle/learn', verifySupabaseAuth, async (req: Authenti
         steps: workflow.steps,
         status: workflow.status,
       });
+      if (error && isMissingSchemaTableError(error)) {
+        previewWorkstyles.unshift(workflow);
+      }
     } else {
       previewWorkstyles.unshift(workflow);
     }
@@ -970,12 +1005,23 @@ router.post('/phase46/workstyle/:id/validate', verifySupabaseAuth, async (req: A
       res.json({ workflow: previewWorkstyles[idx] });
       return;
     }
-    const { data: curr } = await admin
+    const { data: curr, error: currErr } = await admin
       .from('workstyle_workflows')
       .select('*')
       .eq('id', req.params.id)
       .eq('organization_id', String(organizationId))
       .single();
+    if (currErr && isMissingSchemaTableError(currErr)) {
+      const idx = previewWorkstyles.findIndex((w) => w.id === req.params.id && w.organizationId === organizationId);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Procédure introuvable.' });
+        return;
+      }
+      previewWorkstyles[idx].status = 'validated';
+      previewWorkstyles[idx].steps = previewWorkstyles[idx].steps.map((s) => ({ ...s, humanConfirmed: true }));
+      res.json({ workflow: previewWorkstyles[idx] });
+      return;
+    }
     if (!curr) {
       res.status(404).json({ error: 'Procédure introuvable.' });
       return;

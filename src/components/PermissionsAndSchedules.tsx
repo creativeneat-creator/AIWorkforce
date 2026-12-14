@@ -77,9 +77,9 @@ export const PermissionsView: React.FC<PermissionsViewProps> = ({
   }
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-8 studio-enter">
       <div className="border-b border-slate-200 dark:border-slate-800 pb-5">
-        <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">
+        <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
           {uiMode === 'simple'
             ? 'Définir ce que chaque agent a le droit de faire'
             : 'Universal Permission Center · Compilateur NL & Matrice A→E'}
@@ -278,9 +278,9 @@ export const SchedulesView: React.FC<SchedulesViewProps> = ({
   }
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-8 studio-enter">
       <div className="border-b border-slate-200 dark:border-slate-800 pb-5">
-        <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">
+        <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
           {uiMode === 'simple'
             ? 'Horaires de présence et budget d’exécution'
             : 'Universal Work Schedule · Disponibilité & Quotas'}

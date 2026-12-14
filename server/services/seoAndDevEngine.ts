@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { GoogleGenAI, Type } from '@google/genai';
 import type { DevPatchProposal, SeoAuditReport, SeoCheckItem, SupportedLanguage } from '../../src/shared/types.ts';
 import { assertSafeExternalHttpsUrl } from './cmsAndRuntime.ts';
-import { getSupabaseAdmin } from './supabase.ts';
+import { getSupabaseAdmin, isMissingSchemaTableError } from './supabase.ts';
 
 function getAiClient(): GoogleGenAI {
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
@@ -204,7 +204,7 @@ export async function runRealSeoAudit(input: {
 
   const admin = getSupabaseAdmin();
   if (admin) {
-    await admin.from('seo_audits').insert({
+    const { error } = await admin.from('seo_audits').insert({
       id: report.id,
       organization_id: report.organizationId,
       target_url: report.targetUrl,
@@ -214,6 +214,9 @@ export async function runRealSeoAudit(input: {
       summary: report.summary,
       json_ld_suggested: report.jsonLdSuggested,
     });
+    if (error && isMissingSchemaTableError(error)) {
+      previewSeoAudits.unshift(report);
+    }
   } else {
     previewSeoAudits.unshift(report);
   }
@@ -298,7 +301,7 @@ export async function generateDevPatchProposal(input: {
 
   const admin = getSupabaseAdmin();
   if (admin) {
-    await admin.from('dev_patches').insert({
+    const { error } = await admin.from('dev_patches').insert({
       id: patch.id,
       organization_id: patch.organizationId,
       agent_id: patch.agentId,
@@ -311,6 +314,9 @@ export async function generateDevPatchProposal(input: {
       test_result: patch.testResult,
       status: patch.status,
     });
+    if (error && isMissingSchemaTableError(error)) {
+      previewDevPatches.unshift(patch);
+    }
   } else {
     previewDevPatches.unshift(patch);
   }

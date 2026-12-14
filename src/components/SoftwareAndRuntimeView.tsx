@@ -400,10 +400,10 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
   }
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-8 studio-enter">
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
         <div>
-          <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">
+          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
             {uiMode === 'simple'
               ? 'Sites WordPress, logiciels et appareils connectés'
               : 'Software Control, WordPress/CMS & Cross-Platform Runtime (Phases 5–6)'}

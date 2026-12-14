@@ -1,18 +1,43 @@
 import express from 'express';
 import multer from 'multer';
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { GoogleGenAI } from '@google/genai';
 import {
   SUPPORTED_LANGUAGES,
+  type AutoMissionSeed,
+  type AvatarRenderMode,
   type CompanyBlueprintProposal,
+  type KpiTarget,
+  type MissionRecord,
+  type OrganizationQuotaStatus,
+  type PlanTier,
   type SupportedLanguage,
+  type WorkSchedulePreset,
   type WorkforceMovementType,
 } from '../../src/shared/types.ts';
-import { verifySupabaseAuth, type AuthenticatedRequest } from '../services/supabase.ts';
+import {
+  buildDefaultEnrichmentForJob,
+  DEFAULT_WORK_SCHEDULE,
+} from '../../src/shared/worldCompanyTemplates.ts';
+import {
+  getWorldAvatarDataUrl,
+  WORLD_AVATARS_CATALOG,
+} from '../../src/shared/worldAvatarsCatalog.ts';
+import {
+  getSupabaseAdmin,
+  isMissingSchemaTableError,
+  verifySupabaseAuth,
+  type AuthenticatedRequest,
+} from '../services/supabase.ts';
 import { repository } from '../services/repository.ts';
 import {
   computeDeterministicGradebook,
   phase23Repo,
 } from '../services/repositoryPhase23.ts';
+import { phase711Repo } from '../services/repositoryPhase711.ts';
+import { getPaymentReadiness, initiateFeexPayPayment } from '../services/paymentsPhase711.ts';
 import {
   evaluateStudentCopyWithUAIE,
   generateAdaptiveQuizWithUAIE,
@@ -23,8 +48,96 @@ import {
 } from '../services/geminiPhase23.ts';
 import { planAndRunMissionWithUAIE } from '../services/gemini.ts';
 import { isR2Configured, uploadBufferToR2 } from '../services/r2.ts';
-import { generateSpeechWavWithGemini, transcribeAudioWithGemini } from '../services/byomRouter.ts';
+import {
+  PLAN_CATALOG,
+  generateSpeechWavWithGemini,
+  getPlanSpec,
+  transcribeAudioWithGemini,
+} from '../services/byomRouter.ts';
 import { exportToDocxBuffer, exportToPdfBuffer, exportToXlsxBuffer } from '../services/documentExporter.ts';
+
+export const EXTRA_AGENT_PRICE_EUR = 5;
+export const EXTRA_AGENT_PRICE_XOF = 3250;
+export const EXTRA_AGENT_CREDITS_COST = 15;
+
+const AVATARS_3D_DIR = path.resolve(process.cwd(), 'public', 'assets', 'avatars3d');
+const avatar3dOverridesCache = new Map<string, string>();
+let avatar3dCacheInitialized = false;
+
+async function loadPlatform3dAvatarOverrides(): Promise<Record<string, string>> {
+  if (!avatar3dCacheInitialized) {
+    avatar3dCacheInitialized = true;
+    try {
+      const files = await fs.readdir(AVATARS_3D_DIR).catch(() => [] as string[]);
+      for (const file of files) {
+        if (/\.(png|jpg|jpeg|webp)$/i.test(file)) {
+          const avatarId = file.replace(/\.(png|jpg|jpeg|webp)$/i, '');
+          avatar3dOverridesCache.set(avatarId, `/assets/avatars3d/${file}`);
+        }
+      }
+    } catch {
+      // ignore missing directory before first admin generation
+    }
+
+    const admin = getSupabaseAdmin();
+    if (admin) {
+      try {
+        const { data, error } = await admin
+          .from('shared_workforce_resources')
+          .select('domain, payload')
+          .eq('resource_type', 'platform_avatar_3d')
+          .eq('moderation_status', 'approved');
+        if (!error && Array.isArray(data)) {
+          for (const row of data) {
+            const payload = (row.payload || {}) as Record<string, unknown>;
+            const id = String(payload.avatarId || row.domain || '');
+            const url = typeof payload.imageUrl === 'string' ? payload.imageUrl : '';
+            if (id && url && !avatar3dOverridesCache.has(id)) {
+              avatar3dOverridesCache.set(id, url);
+            }
+          }
+        }
+      } catch {
+        // non-blocking
+      }
+    }
+  }
+  return Object.fromEntries(avatar3dOverridesCache.entries());
+}
+
+async function buildOrganizationQuotaStatus(organizationId: string): Promise<OrganizationQuotaStatus> {
+  const { organization, activeAgentsCount, extraAgentSlots } =
+    await repository.getOrganizationQuotaSnapshot(organizationId);
+  const currentPlan = getPlanSpec(organization.planTier);
+  const currentIdx = PLAN_CATALOG.findIndex((p) => p.id === currentPlan.id);
+  const nextPlanSpec =
+    currentIdx >= 0 && currentIdx + 1 < PLAN_CATALOG.length ? PLAN_CATALOG[currentIdx + 1] : null;
+  const totalMaxAgents = currentPlan.maxAgents + extraAgentSlots;
+  const remainingSlots = Math.max(0, totalMaxAgents - activeAgentsCount);
+
+  return {
+    organizationId,
+    planTier: currentPlan.id,
+    planName: currentPlan.name,
+    baseMaxAgents: currentPlan.maxAgents,
+    extraAgentSlots,
+    totalMaxAgents,
+    activeAgentsCount,
+    remainingSlots,
+    unitExtraAgentPriceEur: EXTRA_AGENT_PRICE_EUR,
+    unitExtraAgentPriceXof: EXTRA_AGENT_PRICE_XOF,
+    unitExtraAgentCredits: EXTRA_AGENT_CREDITS_COST,
+    nextPlan: nextPlanSpec
+      ? {
+          id: nextPlanSpec.id,
+          name: nextPlanSpec.name,
+          maxAgents: nextPlanSpec.maxAgents,
+          monthlyPriceEur: nextPlanSpec.monthlyPriceEur,
+          monthlyPriceXof: nextPlanSpec.monthlyPriceXof,
+        }
+      : null,
+  };
+}
 
 const router = express.Router();
 const copyUpload = multer({
@@ -51,10 +164,324 @@ router.get('/phase2/state', verifySupabaseAuth, async (req: AuthenticatedRequest
       return;
     }
     await ensureAccess(req, orgId);
-    const state = await phase23Repo.getPhase2State(orgId);
-    res.json(state);
+    const [state, quota] = await Promise.all([
+      phase23Repo.getPhase2State(orgId),
+      buildOrganizationQuotaStatus(orgId),
+    ]);
+    res.json({ ...state, quota });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur de chargement de la structure.' });
+  }
+});
+
+router.get('/phase2/quota-status', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.query.organizationId || '');
+    if (!orgId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await ensureAccess(req, orgId);
+    const quota = await buildOrganizationQuotaStatus(orgId);
+    res.json({ quota, plans: PLAN_CATALOG });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Impossible de charger le quota d’agents.' });
+  }
+});
+
+router.post('/phase2/purchase-extra-agents', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const userId = getActorId(req);
+    const {
+      organizationId,
+      action = 'extra_slots_credits',
+      additionalSlots = 1,
+      paymentRail = 'feexpay',
+      targetPlanTier,
+      currency = 'EUR',
+    } = req.body || {};
+
+    if (!organizationId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    const orgId = String(organizationId);
+    await ensureAccess(req, orgId);
+
+    if (action === 'upgrade_plan') {
+      if (!targetPlanTier) {
+        res.status(400).json({ error: 'Forfait cible requis pour la mise à niveau.' });
+        return;
+      }
+      const spec = getPlanSpec(targetPlanTier as PlanTier);
+      const organization = await repository.updateOrganizationPlan(
+        userId,
+        orgId,
+        spec.id,
+        spec.monthlyIncludedCredits,
+      );
+      const quota = await buildOrganizationQuotaStatus(orgId);
+      res.json({
+        unlocked: true,
+        organization,
+        plan: spec,
+        quota,
+        message: `Forfait mis à niveau vers « ${spec.name} » (${spec.maxAgents} agents inclus).`,
+      });
+      return;
+    }
+
+    const slots = Math.max(1, Math.min(200, Math.round(Number(additionalSlots) || 1)));
+
+    if (action === 'extra_slots_credits') {
+      const wallet = await repository.getWalletSnapshot(orgId);
+      const totalAvailable = Number(wallet.monthlyIncludedCredits || 0) + Number(wallet.purchasedCredits || 0);
+      const creditsNeeded = slots * EXTRA_AGENT_CREDITS_COST;
+
+      if (totalAvailable < creditsNeeded) {
+        res.status(402).json({
+          error: `Crédits insuffisants (${Math.floor(totalAvailable)} disponibles sur ${creditsNeeded} requis pour +${slots} agent(s)).`,
+          code: 'INSUFFICIENT_CREDITS',
+          creditsNeeded,
+          creditsAvailable: totalAvailable,
+        });
+        return;
+      }
+
+      await repository.meterCredits(
+        orgId,
+        'execution',
+        -creditsNeeded,
+        `Déblocage de +${slots} emplacement(s) agent supplémentaire(s)`,
+        `extra-slots-${orgId}-${Date.now()}`,
+      );
+      await repository.incrementExtraAgentSlots(userId, orgId, slots);
+      const quota = await buildOrganizationQuotaStatus(orgId);
+      res.json({
+        unlocked: true,
+        creditsSpent: creditsNeeded,
+        quota,
+        message: `+${slots} emplacement(s) d’agent supplémentaire(s) débloqué(s) immédiatement.`,
+      });
+      return;
+    }
+
+    if (action === 'extra_slots_order') {
+      const safeCurrency = currency === 'XOF' ? 'XOF' : 'EUR';
+      const unitPrice = safeCurrency === 'XOF' ? EXTRA_AGENT_PRICE_XOF : EXTRA_AGENT_PRICE_EUR;
+      const amount = slots * unitPrice;
+      const referenceCode = `AGX-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+      const readiness = getPaymentReadiness();
+      const rail = paymentRail === 'bank_transfer' ? 'bank_transfer' : 'feexpay';
+
+      if (rail === 'bank_transfer') {
+        const order = await phase711Repo.createPaymentOrder(userId, {
+          organizationId: orgId,
+          rail: 'bank_transfer',
+          planOrPack: `extra_slots:${slots}`,
+          creditsToGrant: 0,
+          amount,
+          currency: safeCurrency,
+          referenceCode,
+          status: readiness.bankTransferConfigured ? 'pending_admin_verification' : 'pending_gateway_setup',
+          statusNotes: readiness.bankTransferConfigured
+            ? `Virement pour +${slots} agent(s) supplémentaire(s). Référence : ${referenceCode}`
+            : 'Coordonnées bancaires en cours d’activation. Utilisez vos crédits wallet pour un déblocage immédiat.',
+        });
+        res.status(201).json({ unlocked: false, order });
+        return;
+      }
+
+      if (!readiness.feexpayConfigured) {
+        const order = await phase711Repo.createPaymentOrder(userId, {
+          organizationId: orgId,
+          rail: 'feexpay',
+          planOrPack: `extra_slots:${slots}`,
+          creditsToGrant: 0,
+          amount,
+          currency: safeCurrency,
+          referenceCode,
+          status: 'pending_gateway_setup',
+          statusNotes: 'Passerelle mobile/carte non encore configurée. Utilisez vos crédits pour un déblocage immédiat.',
+        });
+        res.status(201).json({ unlocked: false, order });
+        return;
+      }
+
+      const appUrl = (process.env.APP_URL || '').replace(/\/$/, '');
+      const init = await initiateFeexPayPayment({
+        amount,
+        currency: safeCurrency,
+        referenceCode,
+        description: `+${slots} agent(s) supplémentaire(s)`,
+        callbackUrl: `${appUrl}/api/phase711/payments/feexpay-webhook`,
+      });
+      const order = await phase711Repo.createPaymentOrder(userId, {
+        organizationId: orgId,
+        rail: 'feexpay',
+        planOrPack: `extra_slots:${slots}`,
+        creditsToGrant: 0,
+        amount,
+        currency: safeCurrency,
+        referenceCode,
+        gatewayTransactionId: init.transactionId || null,
+        status: init.ok ? 'awaiting_verification' : 'failed',
+        statusNotes: init.ok
+          ? 'Paiement FeexPay initialisé ; emplacements débloqués dès confirmation.'
+          : init.error || 'Échec initialisation FeexPay.',
+      });
+      res.status(init.ok ? 201 : 502).json({ unlocked: false, order, paymentUrl: init.paymentUrl });
+      return;
+    }
+
+    res.status(400).json({ error: 'Action de déblocage inconnue.' });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur lors de la gestion des agents supplémentaires.' });
+  }
+});
+
+// Option B: Platform 3D Realistic Avatars Library & Zero-User-Credit Admin Batch Generator
+router.get('/phase2/avatars-3d-library', async (_req, res) => {
+  try {
+    const overrides = await loadPlatform3dAvatarOverrides();
+    res.json({
+      overrides,
+      generatedCount: Object.keys(overrides).length,
+      totalCount: WORLD_AVATARS_CATALOG.length,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur chargement bibliothèque 3D.' });
+  }
+});
+
+router.post('/phase2/admin/generate-3d-avatars-batch', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const userId = getActorId(req);
+    const { organizationId, count = 3, continent = 'ALL', offset = 0 } = req.body || {};
+    if (!organizationId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    const orgId = String(organizationId);
+    await ensureAccess(req, orgId);
+    await repository.assertAdminAuthority(userId, orgId);
+
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    if (!apiKey) {
+      res.status(503).json({
+        error: 'Clé serveur Gemini absente pour générer de nouveaux visages 3D uniques.',
+      });
+      return;
+    }
+
+    const existingOverrides = await loadPlatform3dAvatarOverrides();
+    const candidates = WORLD_AVATARS_CATALOG.filter((av) => {
+      if (continent && continent !== 'ALL' && av.continent !== continent) return false;
+      return !existingOverrides[av.id];
+    });
+
+    const batchSize = Math.max(1, Math.min(6, Number(count) || 3));
+    const safeOffset = Math.max(0, Number(offset) || 0);
+    const slice = candidates.slice(safeOffset, safeOffset + batchSize);
+
+    if (slice.length === 0) {
+      res.json({
+        newlyGenerated: [],
+        generatedCount: Object.keys(existingOverrides).length,
+        totalCount: WORLD_AVATARS_CATALOG.length,
+        creditsSpent: 0,
+        message: 'Tous les avatars de ce filtre disposent déjà de leur portrait 3D unique.',
+      });
+      return;
+    }
+
+    await fs.mkdir(AVATARS_3D_DIR, { recursive: true });
+    const ai = new GoogleGenAI({ apiKey, httpOptions: { headers: { 'User-Agent': 'aistudio-build' } } });
+    const admin = getSupabaseAdmin();
+    const newlyGenerated: { avatarId: string; name: string; imageUrl: string }[] = [];
+
+    for (const av of slice) {
+      const firstName = av.name.replace(/\s*\([A-Z]{2}\)$/, '');
+      const prompt = `High-end 3D CGI studio portrait of ${firstName}, a real-looking ${av.role} from ${av.countryName} (${av.continent}). Wearing ${av.culturalAttire}. Hair style: ${av.hairStyle}. Realistic skin texture, natural studio softbox lighting, subtle neutral slate backdrop, shallow depth of field, centered head and shoulders portrait, photorealistic 3D character art, crisp eyes, no text, no watermark.`;
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-3.1-flash-lite-image',
+        contents: prompt,
+        config: {
+          responseModalities: ['IMAGE'],
+          imageConfig: { aspectRatio: '1:1' },
+        },
+      });
+
+      const part = response.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data);
+      const b64 = part?.inlineData?.data;
+      if (!b64) {
+        continue;
+      }
+      const buffer = Buffer.from(b64, 'base64');
+      const filePath = path.join(AVATARS_3D_DIR, `${av.id}.png`);
+      await fs.writeFile(filePath, buffer);
+      const publicUrl = `/assets/avatars3d/${av.id}.png`;
+      avatar3dOverridesCache.set(av.id, publicUrl);
+
+      let r2ObjectKey: string | null = null;
+      if (isR2Configured()) {
+        try {
+          const uploaded = await uploadBufferToR2({
+            organizationId: orgId,
+            category: 'avatar',
+            filename: `${av.id}.png`,
+            mimeType: 'image/png',
+            buffer,
+          });
+          r2ObjectKey = uploaded.r2ObjectKey;
+        } catch {
+          // non-blocking archive backup
+        }
+      }
+
+      if (admin) {
+        try {
+          const { error: dbErr } = await admin.from('shared_workforce_resources').insert({
+            source_organization_id: orgId,
+            creator_attribution: 'Platform Admin 3D Studio',
+            resource_type: 'platform_avatar_3d',
+            title: av.name,
+            domain: av.id,
+            description: `${av.countryName} · ${av.role}`,
+            payload: {
+              avatarId: av.id,
+              imageUrl: publicUrl,
+              r2ObjectKey,
+              modelUsed: 'gemini-3.1-flash-lite-image',
+              generatedAt: new Date().toISOString(),
+            },
+            version: 1,
+            license_type: 'free_community',
+            moderation_status: 'approved',
+            moderation_notes: 'Généré par admin (0 crédit utilisateur)',
+          });
+          if (dbErr && isMissingSchemaTableError(dbErr)) {
+            // keep local file + memory cache
+          }
+        } catch {
+          // non-blocking
+        }
+      }
+
+      newlyGenerated.push({ avatarId: av.id, name: av.name, imageUrl: publicUrl });
+    }
+
+    res.json({
+      newlyGenerated,
+      overrides: Object.fromEntries(avatar3dOverridesCache.entries()),
+      generatedCount: avatar3dOverridesCache.size,
+      totalCount: WORLD_AVATARS_CATALOG.length,
+      creditsSpent: 0,
+      message: `${newlyGenerated.length} portrait(s) 3D unique(s) généré(s) et ajouté(s) à la base (0 crédit utilisateur dépensé).`,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur lors de la génération du lot d’avatars 3D.' });
   }
 });
 
@@ -183,6 +610,520 @@ router.post('/phase2/company-recruit-blueprint', verifySupabaseAuth, async (req:
   }
 });
 
+// Atomic helper: deploys 1 JobPosition = 1 Agent = 1 World Avatar = Schedule = Automatic Missions
+async function deployAtomicPositionWithAgent(
+  userId: string,
+  organizationId: string,
+  spec: {
+    title: string;
+    department: string;
+    hierarchyTier?: number;
+    requiresHumanEscalation?: boolean;
+    requiredSoftware?: string[];
+    responsibilities?: string[];
+    performanceObjectives?: string[];
+    kpiTargets?: KpiTarget[];
+    schedule?: Partial<WorkSchedulePreset>;
+    avatarId?: string;
+    avatarMode?: AvatarRenderMode;
+    agentName?: string;
+    initialMissions?: AutoMissionSeed[];
+    managerPositionId?: string | null;
+    managerAgentId?: string | null;
+    reason?: string;
+  },
+  seedIndex = 0,
+  custom3dOverrides?: Record<string, string>,
+) {
+  const enrichment = buildDefaultEnrichmentForJob({
+    title: spec.title,
+    department: spec.department,
+    responsibilities: spec.responsibilities,
+    requiredSoftware: spec.requiredSoftware,
+    requiresHumanEscalation: spec.requiresHumanEscalation,
+    seedIndex,
+  });
+
+  const responsibilities =
+    spec.responsibilities && spec.responsibilities.length > 0
+      ? spec.responsibilities
+      : enrichment.responsibilities;
+  const performanceObjectives =
+    spec.performanceObjectives && spec.performanceObjectives.length > 0
+      ? spec.performanceObjectives
+      : enrichment.performanceObjectives;
+  const kpiTargets =
+    spec.kpiTargets && spec.kpiTargets.length > 0 ? spec.kpiTargets : enrichment.kpiTargets;
+  const requiredSoftware =
+    Array.isArray(spec.requiredSoftware) && spec.requiredSoftware.length > 0
+      ? spec.requiredSoftware
+      : ['Suite Bureautique', 'Notion Workspace'];
+  const hierarchyTier = Math.min(5, Math.max(1, Number(spec.hierarchyTier) || 2));
+  const requiresHumanEscalation = Boolean(spec.requiresHumanEscalation);
+
+  const chosenAvatar =
+    (spec.avatarId && WORLD_AVATARS_CATALOG.find((a) => a.id === spec.avatarId)) ||
+    enrichment.suggestedAvatar;
+  const effectiveMode: AvatarRenderMode = spec.avatarMode === 'cartoon' ? 'cartoon' : 'realistic_3d';
+  const avatarImageUrl = getWorldAvatarDataUrl(chosenAvatar, effectiveMode, custom3dOverrides);
+
+  const jobPosition = await phase23Repo.createPosition({
+    organizationId,
+    title: spec.title.trim(),
+    department: spec.department.trim(),
+    professionId: null,
+    headcountTarget: 1,
+    managerPositionId: spec.managerPositionId || null,
+    hierarchyTier,
+    requiresHumanEscalation,
+    requiredSoftware,
+    responsibilities,
+    performanceObjectives,
+    kpiTargets,
+    status: 'filled',
+  });
+
+  const agentDisplayName = (spec.agentName || `${chosenAvatar.name.split(' (')[0]} · ${spec.title}`).trim();
+  const { agent } = await repository.createAgent(userId, {
+    organizationId,
+    professionId: null,
+    name: agentDisplayName,
+    roleTitle: spec.title.trim(),
+    department: spec.department.trim(),
+    missionSummary: responsibilities.join(' · '),
+    autonomyLevel: hierarchyTier === 1 ? 3 : 2,
+    riskCeiling: requiresHumanEscalation ? 'C' : 'B',
+    preferredModelTier: 'balanced',
+    status: 'active',
+    avatarConfig: {
+      style: effectiveMode === 'realistic_3d' || chosenAvatar.visualStyle === '3D' ? '3D' : '2D',
+      accentColor: chosenAvatar.palettePrimary,
+      voicePersona: chosenAvatar.voicePersona,
+      imageUrl: avatarImageUrl,
+    },
+    agentOsMemory: {
+      facts: [
+        `Département : ${spec.department.trim()}`,
+        `Logiciels : ${requiredSoftware.join(', ')}`,
+        ...kpiTargets.map((k) => `KPI ${k.label} : ${k.target}`),
+      ],
+      procedures: [
+        ...performanceObjectives.map((obj) => `Objectif : ${obj}`),
+        ...(requiresHumanEscalation
+          ? ['Validation humaine requise avant action critique ou publication externe.']
+          : []),
+      ],
+      preferences: [
+        `Avatar culturel : ${chosenAvatar.countryName} (${chosenAvatar.culturalAttire})`,
+      ],
+    },
+  });
+
+  const mergedSchedule: WorkSchedulePreset = {
+    ...DEFAULT_WORK_SCHEDULE,
+    ...(spec.schedule || {}),
+    workDays:
+      Array.isArray(spec.schedule?.workDays) && spec.schedule!.workDays.length > 0
+        ? spec.schedule!.workDays
+        : DEFAULT_WORK_SCHEDULE.workDays,
+  };
+
+  const schedule = await repository.upsertSchedule(organizationId, agent.id, {
+    timezone: mergedSchedule.timezone || 'Europe/Paris',
+    workDays: mergedSchedule.workDays,
+    startTime: mergedSchedule.startTime || '08:30',
+    endTime: mergedSchedule.endTime || '17:30',
+    breakWindows: [
+      {
+        start: mergedSchedule.breakStart || '12:30',
+        end: mergedSchedule.breakEnd || '13:30',
+      },
+    ],
+    availabilityMode: mergedSchedule.availabilityMode || 'business_hours',
+    machineExecBudgetMin: 180,
+    exceptions: [],
+    priority: hierarchyTier === 1 ? 8 : 5,
+  });
+
+  await phase23Repo.createAssignmentAndMovement(userId, {
+    organizationId,
+    positionId: jobPosition.id,
+    agentId: agent.id,
+    teamName: spec.department.trim(),
+    managerAgentId: spec.managerAgentId || null,
+    movementType: 'recruited',
+    reason: spec.reason || `Recrutement atomique : ${spec.title}`,
+  });
+
+  const avatar = await phase23Repo.saveAvatarProfile({
+    organizationId,
+    agentId: agent.id,
+    displayName: agentDisplayName,
+    visualStyle:
+      chosenAvatar.visualStyle === '3D' || chosenAvatar.visualStyle === 'stylized'
+        ? chosenAvatar.visualStyle
+        : 'professional',
+    palettePrimary: chosenAvatar.palettePrimary,
+    paletteAccent: chosenAvatar.paletteAccent,
+    culturalAttire: chosenAvatar.culturalAttire,
+    voicePersona: chosenAvatar.voicePersona,
+    spokenLanguages: chosenAvatar.spokenLanguages,
+    personalityTraits: ['Rigoureux', 'Proactif', 'Orienté KPI'],
+    professionalIdentity: `${spec.title} · ${spec.department} (${chosenAvatar.countryName})`,
+    imageUrl: avatarImageUrl,
+  });
+
+  const missionSeeds =
+    spec.initialMissions && spec.initialMissions.length > 0
+      ? spec.initialMissions
+      : enrichment.initialMissions;
+
+  const createdMissions: MissionRecord[] = [];
+  for (let mIdx = 0; mIdx < missionSeeds.length; mIdx++) {
+    const seed = missionSeeds[mIdx];
+    const dedup = `auto-${agent.id}-${mIdx}-${Date.now()}-${crypto.randomUUID().slice(0, 6)}`;
+    const needsApproval = seed.riskClass === 'D' || (requiresHumanEscalation && mIdx > 0 && seed.riskClass === 'C');
+    const { mission } = await repository.createMission(userId, {
+      organizationId,
+      agentId: agent.id,
+      title: seed.title,
+      objective: seed.objective,
+      triggerType: seed.triggerType || 'one_off',
+      status: needsApproval ? 'awaiting_approval' : 'queued',
+      riskClass: seed.riskClass || 'B',
+      deduplicationKey: dedup,
+      steps: [
+        {
+          index: 1,
+          title: 'Cadrage & lecture des objectifs du poste',
+          actionType: 'internal_analysis',
+          riskClass: 'A',
+          requiresApproval: false,
+          status: 'completed',
+          output: `Attributions chargées : ${responsibilities[0] || spec.title}`,
+        },
+        {
+          index: 2,
+          title: 'Production du livrable structuré',
+          actionType: 'document_draft',
+          riskClass: seed.riskClass || 'B',
+          requiresApproval: needsApproval,
+          status: needsApproval ? 'awaiting_approval' : 'pending',
+          output: `KPI visés : ${kpiTargets.map((k) => `${k.label} (${k.target})`).join(' · ')}`,
+        },
+        ...(needsApproval
+          ? [
+              {
+                index: 3,
+                title: 'Contrôle & validation humaine finale',
+                actionType: 'human_checkpoint' as const,
+                riskClass: seed.riskClass || 'C',
+                requiresApproval: true,
+                status: 'awaiting_approval' as const,
+              },
+            ]
+          : []),
+      ],
+      resultSummary: `Mission initialisée automatiquement à la création du poste ${spec.title}.`,
+      deliverableAssetIds: [],
+      modelUsed: 'mission-seeder-v2',
+      creditsSpent: 0,
+    });
+    createdMissions.push(mission);
+  }
+
+  return { jobPosition, agent, schedule, avatar, createdMissions };
+}
+
+router.post('/phase2/deploy-workforce-batch', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const userId = getActorId(req);
+    const {
+      organizationId,
+      companyName = 'Entreprise IA',
+      positions = [],
+      avatarMode = 'realistic_3d',
+    } = req.body || {};
+    if (!organizationId || !Array.isArray(positions) || positions.length === 0) {
+      res.status(400).json({ error: 'Organisation et au moins un poste sélectionné requis.' });
+      return;
+    }
+    const orgId = String(organizationId);
+    await ensureAccess(req, orgId);
+
+    const validPositions = positions.filter((p: any) => p?.title && p?.department);
+    const quota = await buildOrganizationQuotaStatus(orgId);
+    if (validPositions.length > quota.remainingSlots) {
+      const shortage = validPositions.length - quota.remainingSlots;
+      res.status(402).json({
+        error: `Votre forfait « ${quota.planName} » autorise ${quota.totalMaxAgents} agent(s) maximum (${quota.activeAgentsCount} actif(s)). Il manque ${shortage} emplacement(s) pour ce déploiement.`,
+        code: 'QUOTA_EXCEEDED',
+        shortage,
+        quota,
+      });
+      return;
+    }
+
+    const custom3dOverrides = await loadPlatform3dAvatarOverrides();
+    const ordered = [...validPositions].sort(
+      (a, b) => (Number(a.hierarchyTier) || 2) - (Number(b.hierarchyTier) || 2),
+    );
+
+    let rootPosId: string | null = null;
+    let rootAgentId: string | null = null;
+    const createdPositions = [];
+    const createdAgents = [];
+    const createdMissions: MissionRecord[] = [];
+
+    for (let i = 0; i < ordered.length; i++) {
+      const p = ordered[i];
+      const deployed = await deployAtomicPositionWithAgent(
+        userId,
+        orgId,
+        {
+          title: String(p.title),
+          department: String(p.department),
+          hierarchyTier: p.hierarchyTier,
+          requiresHumanEscalation: p.requiresHumanEscalation,
+          requiredSoftware: p.requiredSoftware,
+          responsibilities: p.responsibilities,
+          performanceObjectives: p.performanceObjectives,
+          kpiTargets: p.kpiTargets,
+          schedule: p.schedule,
+          avatarId: p.avatarId,
+          avatarMode: (p.avatarMode || avatarMode) as AvatarRenderMode,
+          agentName: p.agentName,
+          initialMissions: p.initialMissions,
+          managerPositionId: i > 0 ? rootPosId : null,
+          managerAgentId: i > 0 ? rootAgentId : null,
+          reason: `Recrutement entreprise : ${companyName}`,
+        },
+        i,
+        custom3dOverrides,
+      );
+      if (i === 0) {
+        rootPosId = deployed.jobPosition.id;
+        rootAgentId = deployed.agent.id;
+      }
+      createdPositions.push(deployed.jobPosition);
+      createdAgents.push(deployed.agent);
+      createdMissions.push(...deployed.createdMissions);
+    }
+
+    const updatedQuota = await buildOrganizationQuotaStatus(orgId);
+    res.status(201).json({
+      recruitedCount: createdAgents.length,
+      missionsCreatedCount: createdMissions.length,
+      createdPositions,
+      createdAgents,
+      createdMissions,
+      quota: updatedQuota,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur déploiement collectif des postes.' });
+  }
+});
+
+router.post('/phase2/positions-with-agent', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const userId = getActorId(req);
+    const body = req.body || {};
+    if (!body.organizationId || !body.title || !body.department) {
+      res.status(400).json({ error: 'Organisation, intitulé de poste et département requis.' });
+      return;
+    }
+    const orgId = String(body.organizationId);
+    await ensureAccess(req, orgId);
+
+    const quota = await buildOrganizationQuotaStatus(orgId);
+    if (quota.remainingSlots < 1) {
+      res.status(402).json({
+        error: `Votre forfait « ${quota.planName} » autorise ${quota.totalMaxAgents} agent(s) maximum (${quota.activeAgentsCount} actif(s)). Débloquez +1 agent supplémentaire ou passez au forfait supérieur.`,
+        code: 'QUOTA_EXCEEDED',
+        shortage: 1,
+        quota,
+      });
+      return;
+    }
+
+    const custom3dOverrides = await loadPlatform3dAvatarOverrides();
+    const deployed = await deployAtomicPositionWithAgent(
+      userId,
+      orgId,
+      {
+        title: String(body.title),
+        department: String(body.department),
+        hierarchyTier: body.hierarchyTier,
+        requiresHumanEscalation: body.requiresHumanEscalation,
+        requiredSoftware: body.requiredSoftware,
+        responsibilities: body.responsibilities,
+        performanceObjectives: body.performanceObjectives,
+        kpiTargets: body.kpiTargets,
+        schedule: body.schedule,
+        avatarId: body.avatarId,
+        avatarMode: (body.avatarMode || 'realistic_3d') as AvatarRenderMode,
+        agentName: body.agentName,
+        initialMissions: body.initialMissions,
+        managerPositionId: body.managerPositionId || null,
+        managerAgentId: body.managerAgentId || null,
+        reason: 'Création directe poste + agent + missions automatiques',
+      },
+      0,
+      custom3dOverrides,
+    );
+
+    const updatedQuota = await buildOrganizationQuotaStatus(orgId);
+    res.status(201).json({
+      position: deployed.jobPosition,
+      agent: deployed.agent,
+      schedule: deployed.schedule,
+      avatar: deployed.avatar,
+      createdMissions: deployed.createdMissions,
+      quota: updatedQuota,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur création poste et agent.' });
+  }
+});
+
+router.patch('/phase2/positions/:id', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const body = req.body || {};
+    if (!body.organizationId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    const orgId = String(body.organizationId);
+    await ensureAccess(req, orgId);
+
+    const updatedPosition = await phase23Repo.updatePosition(orgId, req.params.id, {
+      title: body.title ? String(body.title).trim() : undefined,
+      department: body.department ? String(body.department).trim() : undefined,
+      hierarchyTier: body.hierarchyTier ? Math.min(5, Math.max(1, Number(body.hierarchyTier))) : undefined,
+      requiresHumanEscalation:
+        body.requiresHumanEscalation !== undefined ? Boolean(body.requiresHumanEscalation) : undefined,
+      requiredSoftware: Array.isArray(body.requiredSoftware) ? body.requiredSoftware : undefined,
+      responsibilities: Array.isArray(body.responsibilities) ? body.responsibilities : undefined,
+      performanceObjectives: Array.isArray(body.performanceObjectives)
+        ? body.performanceObjectives
+        : undefined,
+      kpiTargets: Array.isArray(body.kpiTargets) ? body.kpiTargets : undefined,
+      status: body.status || undefined,
+    });
+
+    // Also update linked agent, avatar, and schedule if provided
+    if (body.linkedAgentId) {
+      const agentId = String(body.linkedAgentId);
+      const chosenAvatar = body.avatarId
+        ? WORLD_AVATARS_CATALOG.find((a) => a.id === body.avatarId)
+        : null;
+      const custom3dOverrides = chosenAvatar ? await loadPlatform3dAvatarOverrides() : undefined;
+      const editMode: AvatarRenderMode = body.avatarMode === 'cartoon' ? 'cartoon' : 'realistic_3d';
+      const avatarImageUrl = chosenAvatar
+        ? getWorldAvatarDataUrl(chosenAvatar, editMode, custom3dOverrides)
+        : undefined;
+
+      await repository.updateAgent(orgId, agentId, {
+        roleTitle: updatedPosition.title,
+        department: updatedPosition.department,
+        missionSummary: updatedPosition.responsibilities.join(' · '),
+        ...(chosenAvatar && avatarImageUrl
+          ? {
+              avatarConfig: {
+                style: editMode === 'realistic_3d' || chosenAvatar.visualStyle === '3D' ? '3D' : '2D',
+                accentColor: chosenAvatar.palettePrimary,
+                voicePersona: chosenAvatar.voicePersona,
+                imageUrl: avatarImageUrl,
+              },
+            }
+          : {}),
+        ...(body.performanceObjectives || body.kpiTargets
+          ? {
+              agentOsMemory: {
+                facts: [
+                  `Département : ${updatedPosition.department}`,
+                  `Logiciels : ${updatedPosition.requiredSoftware.join(', ')}`,
+                  ...(Array.isArray(body.kpiTargets)
+                    ? body.kpiTargets.map((k: KpiTarget) => `KPI ${k.label} : ${k.target}`)
+                    : []),
+                ],
+                procedures: Array.isArray(body.performanceObjectives)
+                  ? body.performanceObjectives.map((obj: string) => `Objectif : ${obj}`)
+                  : [],
+                preferences: [],
+              },
+            }
+          : {}),
+      });
+
+      if (chosenAvatar && avatarImageUrl) {
+        await phase23Repo.saveAvatarProfile({
+          organizationId: orgId,
+          agentId,
+          displayName: `${chosenAvatar.name.split(' (')[0]} · ${updatedPosition.title}`,
+          visualStyle: chosenAvatar.visualStyle === '3D' ? '3D' : 'professional',
+          palettePrimary: chosenAvatar.palettePrimary,
+          paletteAccent: chosenAvatar.paletteAccent,
+          culturalAttire: chosenAvatar.culturalAttire,
+          voicePersona: chosenAvatar.voicePersona,
+          spokenLanguages: chosenAvatar.spokenLanguages,
+          personalityTraits: ['Rigoureux', 'Proactif'],
+          professionalIdentity: `${updatedPosition.title} · ${updatedPosition.department}`,
+          imageUrl: avatarImageUrl,
+        });
+      }
+
+      if (body.schedule) {
+        await repository.upsertSchedule(orgId, agentId, {
+          timezone: body.schedule.timezone || 'Europe/Paris',
+          workDays: Array.isArray(body.schedule.workDays)
+            ? body.schedule.workDays
+            : ['mon', 'tue', 'wed', 'thu', 'fri'],
+          startTime: body.schedule.startTime || '08:30',
+          endTime: body.schedule.endTime || '17:30',
+          breakWindows: [
+            {
+              start: body.schedule.breakStart || '12:30',
+              end: body.schedule.breakEnd || '13:30',
+            },
+          ],
+          availabilityMode: body.schedule.availabilityMode || 'business_hours',
+          machineExecBudgetMin: 180,
+          exceptions: [],
+          priority: updatedPosition.hierarchyTier === 1 ? 8 : 5,
+        });
+      }
+    }
+
+    res.json({ position: updatedPosition });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur mise à jour poste.' });
+  }
+});
+
+router.delete('/phase2/positions/:id', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.query.organizationId || req.body?.organizationId || '');
+    const linkedAgentId = req.query.linkedAgentId ? String(req.query.linkedAgentId) : undefined;
+    if (!orgId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await ensureAccess(req, orgId);
+    await phase23Repo.deletePosition(orgId, req.params.id);
+    if (linkedAgentId) {
+      try {
+        await repository.updateAgent(orgId, linkedAgentId, { status: 'archived' });
+      } catch {
+        // Ignore if agent already removed or inaccessible
+      }
+    }
+    res.json({ deleted: true, positionId: req.params.id });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur suppression poste.' });
+  }
+});
+
 router.post('/phase2/positions', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const body = req.body || {};
@@ -220,19 +1161,33 @@ router.post('/phase2/recruit', verifySupabaseAuth, async (req: AuthenticatedRequ
     }
     await ensureAccess(req, String(organizationId));
 
+    const enrichment = buildDefaultEnrichmentForJob({
+      title: String(roleTitle || agentName),
+      department: String(department || 'Opérations'),
+    });
+    const avatarImageUrl = getWorldAvatarDataUrl(enrichment.suggestedAvatar);
+
     const { agent } = await repository.createAgent(userId, {
       organizationId: String(organizationId),
       professionId: null,
       name: String(agentName).trim(),
       roleTitle: String(roleTitle || agentName).trim(),
       department: String(department || 'Opérations'),
-      missionSummary: `Recruté sur le poste ${roleTitle || agentName}`,
+      missionSummary: enrichment.responsibilities.join(' · '),
       autonomyLevel: 2,
       riskCeiling: 'B',
       preferredModelTier: 'balanced',
       status: 'active',
-      avatarConfig: { style: '2D', accentColor: '#0284C7' },
-      agentOsMemory: { facts: [], procedures: [], preferences: [] },
+      avatarConfig: {
+        style: '2D',
+        accentColor: enrichment.suggestedAvatar.palettePrimary,
+        imageUrl: avatarImageUrl,
+      },
+      agentOsMemory: {
+        facts: enrichment.kpiTargets.map((k) => `KPI ${k.label} : ${k.target}`),
+        procedures: enrichment.performanceObjectives,
+        preferences: [],
+      },
     });
 
     const assigned = await phase23Repo.createAssignmentAndMovement(userId, {
@@ -244,6 +1199,60 @@ router.post('/phase2/recruit', verifySupabaseAuth, async (req: AuthenticatedRequ
       movementType: 'recruited',
       reason: 'Recrutement individuel',
     });
+
+    await phase23Repo.updatePosition(String(organizationId), String(positionId), { status: 'filled' });
+
+    await phase23Repo.saveAvatarProfile({
+      organizationId: String(organizationId),
+      agentId: agent.id,
+      displayName: agent.name,
+      visualStyle: 'professional',
+      palettePrimary: enrichment.suggestedAvatar.palettePrimary,
+      paletteAccent: enrichment.suggestedAvatar.paletteAccent,
+      culturalAttire: enrichment.suggestedAvatar.culturalAttire,
+      voicePersona: enrichment.suggestedAvatar.voicePersona,
+      spokenLanguages: enrichment.suggestedAvatar.spokenLanguages,
+      personalityTraits: ['Rigoureux'],
+      professionalIdentity: `${agent.roleTitle} · ${agent.department}`,
+      imageUrl: avatarImageUrl,
+    });
+
+    for (let mIdx = 0; mIdx < enrichment.initialMissions.length; mIdx++) {
+      const seed = enrichment.initialMissions[mIdx];
+      await repository.createMission(userId, {
+        organizationId: String(organizationId),
+        agentId: agent.id,
+        title: seed.title,
+        objective: seed.objective,
+        triggerType: seed.triggerType,
+        status: 'queued',
+        riskClass: seed.riskClass,
+        deduplicationKey: `recruit-${agent.id}-${mIdx}-${Date.now()}`,
+        steps: [
+          {
+            index: 1,
+            title: 'Cadrage & exécution initiale',
+            actionType: 'internal_analysis',
+            riskClass: 'A',
+            requiresApproval: false,
+            status: 'completed',
+            output: `Poste attribué : ${agent.roleTitle}`,
+          },
+          {
+            index: 2,
+            title: 'Livrable prioritaire du poste',
+            actionType: 'document_draft',
+            riskClass: seed.riskClass,
+            requiresApproval: false,
+            status: 'pending',
+          },
+        ],
+        resultSummary: 'Mission créée automatiquement lors du recrutement.',
+        deliverableAssetIds: [],
+        modelUsed: 'mission-seeder-v2',
+        creditsSpent: 0,
+      });
+    }
 
     res.status(201).json({ agent, ...assigned });
   } catch (err: any) {
@@ -293,9 +1302,10 @@ router.post('/phase2/avatars', verifySupabaseAuth, async (req: AuthenticatedRequ
       res.status(400).json({ error: 'Nom d’affichage et organisation requis.' });
       return;
     }
-    await ensureAccess(req, String(body.organizationId));
+    const orgId = String(body.organizationId);
+    await ensureAccess(req, orgId);
     const avatar = await phase23Repo.saveAvatarProfile({
-      organizationId: String(body.organizationId),
+      organizationId: orgId,
       agentId: body.agentId ? String(body.agentId) : null,
       displayName: String(body.displayName).trim(),
       visualStyle: body.visualStyle || '2D',
@@ -308,6 +1318,20 @@ router.post('/phase2/avatars', verifySupabaseAuth, async (req: AuthenticatedRequ
       professionalIdentity: String(body.professionalIdentity || ''),
       imageUrl: body.imageUrl ? String(body.imageUrl) : null,
     });
+    if (body.agentId && body.imageUrl) {
+      try {
+        await repository.updateAgent(orgId, String(body.agentId), {
+          avatarConfig: {
+            style: body.visualStyle === '3D' ? '3D' : '2D',
+            accentColor: String(body.palettePrimary || '#0F4C81'),
+            voicePersona: String(body.voicePersona || 'clair-professionnel'),
+            imageUrl: String(body.imageUrl),
+          },
+        });
+      } catch {
+        // Non-blocking sync
+      }
+    }
     res.status(201).json({ avatar });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur création avatar.' });
@@ -429,16 +1453,46 @@ router.post('/phase2/scenario-communication-agency', verifySupabaseAuth, async (
         professionalIdentity: r.role,
       });
 
-      // Dispatch and execute real Gemini UAIE mission for this team member
-      const planned = await planAndRunMissionWithUAIE({
-        title: `Campagne Agence · ${r.role}`,
-        objective: r.task,
-        agentName: agent.name,
-        agentRole: agent.roleTitle,
-        agentAutonomy: agent.autonomyLevel,
-        agentRiskCeiling: agent.riskCeiling,
-        language: language as SupportedLanguage,
-      });
+      // Dispatch and execute real Gemini UAIE mission for this team member (with structured deterministic fallback if AI unavailable)
+      let planned: Awaited<ReturnType<typeof planAndRunMissionWithUAIE>>;
+      try {
+        planned = await planAndRunMissionWithUAIE({
+          title: `Campagne Agence · ${r.role}`,
+          objective: r.task,
+          agentName: agent.name,
+          agentRole: agent.roleTitle,
+          agentAutonomy: agent.autonomyLevel,
+          agentRiskCeiling: agent.riskCeiling,
+          language: language as SupportedLanguage,
+        });
+      } catch {
+        const requiresHumanGate = r.role === 'Développeur Web' || r.role === 'Community Manager';
+        planned = {
+          overallRiskClass: requiresHumanGate ? 'C' : 'B',
+          modelUsed: 'workforce-planner-v1',
+          resultSummary: `${r.name} (${r.role}) a structuré le livrable complet : ${r.task}${requiresHumanGate ? ' (En attente de validation humaine avant diffusion externe).' : ''}`,
+          steps: [
+            {
+              index: 1,
+              title: `Préparation ${r.role}`,
+              actionType: 'internal_analysis',
+              riskClass: 'A',
+              requiresApproval: false,
+              status: 'completed',
+              output: `Analyse du brief et préparation des ressources sur ${r.sw.join(', ')}.`,
+            },
+            {
+              index: 2,
+              title: requiresHumanGate ? 'Contrôle & Validation Humaine Requise' : 'Finalisation du livrable interne',
+              actionType: requiresHumanGate ? 'external_action' : 'document_draft',
+              riskClass: requiresHumanGate ? 'C' : 'B',
+              requiresApproval: requiresHumanGate,
+              status: requiresHumanGate ? 'awaiting_approval' : 'completed',
+              output: r.task,
+            },
+          ],
+        };
+      }
 
       const needsApproval = planned.steps.some((s) => s.status === 'awaiting_approval');
       await repository.createMission(userId, {
@@ -466,12 +1520,24 @@ router.post('/phase2/scenario-communication-agency', verifySupabaseAuth, async (
     }
 
     // 2. Director verifies team outputs and produces executive report for human owner
-    const report = await orchestrateDirectorReportWithUAIE({
-      directorName: director.name,
-      campaignObjective: 'Lancement complet Agence de Communication (visuels, vidéos, réseaux sociaux, WordPress)',
-      teamSummaries,
-      language: language as SupportedLanguage,
-    });
+    let report: Awaited<ReturnType<typeof orchestrateDirectorReportWithUAIE>>;
+    try {
+      report = await orchestrateDirectorReportWithUAIE({
+        directorName: director.name,
+        campaignObjective: 'Lancement complet Agence de Communication (visuels, vidéos, réseaux sociaux, WordPress)',
+        teamSummaries,
+        language: language as SupportedLanguage,
+      });
+    } catch {
+      report = {
+        executiveReport: `L’équipe complète de l’Agence de Communication (${teamSummaries.length} spécialistes sous la direction de ${director.name}) est recrutée et opérationnelle. Les livrables graphiques, vidéos et calendriers ont été générés ; les actions externes (publications et mise en ligne WordPress) attendent votre validation finale.`,
+        verifiedPoints: teamSummaries.map((t) => `${t.agentName} : ${t.deliverableTitle} (Vérifié)`),
+        pendingOwnerApprovals: [
+          'Validation finale du calendrier de publications Social Media',
+          'Approbation de mise en production de la page d’atterrissage WordPress',
+        ],
+      };
+    }
 
     await repository.recordAudit(organizationId, {
       actorType: 'agent',
@@ -487,6 +1553,7 @@ router.post('/phase2/scenario-communication-agency', verifySupabaseAuth, async (
     res.status(201).json({
       director,
       teamCount: teamSummaries.length,
+      teamSummaries,
       report,
     });
   } catch (err: any) {

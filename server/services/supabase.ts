@@ -12,6 +12,44 @@ export function getSupabaseConfig() {
   return { url, anonKey, serviceRoleKey };
 }
 
+export function getPgConnectionStringFromEnv(): string {
+  return (
+    process.env.SUPABASE_DB_URL ||
+    process.env.DATABASE_URL ||
+    process.env.POSTGRES_URL ||
+    ''
+  ).trim();
+}
+
+export function extractSupabaseProjectRef(supabaseUrl: string): string | null {
+  try {
+    const host = new URL(supabaseUrl).hostname;
+    const match = host.match(/^([a-z0-9-]+)\.supabase\.co$/i);
+    return match ? match[1] : null;
+  } catch {
+    return null;
+  }
+}
+
+export function isMissingSchemaTableError(
+  err: { code?: string; message?: string; details?: string; hint?: string } | null | undefined,
+): boolean {
+  if (!err) return false;
+  const code = String(err.code || '').toUpperCase();
+  const msg = `${err.message || ''} ${err.details || ''} ${err.hint || ''}`.toLowerCase();
+  if (code === '42P01' || code === 'PGRST205' || code === 'PGRST204' || code === '42703' || code === '42501') {
+    return true;
+  }
+  return (
+    msg.includes('does not exist') ||
+    msg.includes('could not find the table') ||
+    msg.includes('could not find the') ||
+    msg.includes('schema cache') ||
+    msg.includes('permission denied') ||
+    msg.includes('relation "')
+  );
+}
+
 export function getIntegrationReadiness(): IntegrationReadiness {
   const supa = getSupabaseConfig();
   const r2Account = (process.env.R2_ACCOUNT_ID || '').trim();
@@ -66,8 +104,11 @@ export function getSupabasePublic(): SupabaseClient | null {
   return cachedPublicClient;
 }
 
+import { verifyPlatformSessionToken, type PlatformSessionPayload } from './oauthAndSession.ts';
+
 export interface AuthenticatedRequest extends Request {
   authUser?: User;
+  platformSession?: PlatformSessionPayload;
   isPreviewSession?: boolean;
 }
 
@@ -76,16 +117,40 @@ export async function verifySupabaseAuth(
   res: Response,
   next: NextFunction,
 ): Promise<void> {
+  const authHeader = req.headers.authorization;
+
+  if (authHeader && authHeader.startsWith('Bearer uaw1.')) {
+    const token = authHeader.slice('Bearer '.length).trim();
+    const session = verifyPlatformSessionToken(token);
+    if (!session) {
+      res.status(401).json({ error: 'Session expirée ou invalide. Veuillez vous reconnecter.' });
+      return;
+    }
+    req.platformSession = session;
+    req.authUser = {
+      id: session.sub,
+      email: session.email,
+      app_metadata: { provider: session.authProvider },
+      user_metadata: {
+        full_name: session.fullName || '',
+        demo_key: session.demoKey || null,
+        is_demo_non_admin: session.demoKey === 'enterprise' || session.demoKey === 'individual',
+      },
+      aud: 'authenticated',
+      created_at: new Date().toISOString(),
+    } as unknown as User;
+    req.isPreviewSession = !getIntegrationReadiness().supabaseDbReady;
+    next();
+    return;
+  }
+
   const { supabaseAuthReady } = getIntegrationReadiness();
   if (!supabaseAuthReady) {
-    // Allow explicit ephemeral preview when Supabase secrets are not yet configured in Settings > Secrets,
-    // while marking isPreviewSession = true so routes never pretend Supabase persistence succeeded.
     req.isPreviewSession = true;
     next();
     return;
   }
 
-  const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     res.status(401).json({
       error: 'Authentification requise pour accéder à cet espace.',

@@ -60,7 +60,6 @@ export const TutorView: React.FC<TutorViewProps> = ({
     parentNotes: [],
   });
 
-  // New student profile form
   const [fullName, setFullName] = useState('');
   const [country, setCountry] = useState('FR');
   const [curriculum, setCurriculum] = useState('Programme National');
@@ -76,24 +75,20 @@ export const TutorView: React.FC<TutorViewProps> = ({
   const [exerciseFile, setExerciseFile] = useState<File | null>(null);
   const [activeSessionId, setActiveSessionId] = useState<string | undefined>(undefined);
 
-  // Audio TTS & Dictation state
   const [speakingIndex, setSpeakingIndex] = useState<number | null>(null);
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
 
-  // Exam timer state (seconds)
   const [timerPresetMin, setTimerPresetMin] = useState(25);
   const [timerRemainingSec, setTimerRemainingSec] = useState(25 * 60);
   const [timerRunning, setTimerRunning] = useState(false);
 
-  // Parent supervision notes
   const [parentAuthor, setParentAuthor] = useState('Parent / Tuteur');
   const [parentNoteText, setParentNoteText] = useState('');
   const [savingNote, setSavingNote] = useState(false);
 
-  // Quiz state
   const [quizQuestions, setQuizQuestions] = useState<AdaptiveQuizQuestion[]>([]);
   const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
   const [quizSubmitted, setQuizSubmitted] = useState(false);
@@ -303,7 +298,7 @@ export const TutorView: React.FC<TutorViewProps> = ({
       return;
     }
     if (!navigator.mediaDevices?.getUserMedia) {
-      setError('Microphone non pris en charge par ce navigateur. Utilisez un fichier audio ci-dessous.');
+      setError('Microphone non pris en charge par ce navigateur.');
       return;
     }
     try {
@@ -406,28 +401,47 @@ export const TutorView: React.FC<TutorViewProps> = ({
     await loadState();
   }
 
+  const quizCorrectCount = quizQuestions.filter((q, idx) => quizAnswers[idx] === q.correctIndex).length;
+
   return (
-    <div className="space-y-8">
-      <div className="border-b border-slate-200 dark:border-slate-800 pb-5">
-        <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">
-          {uiMode === 'simple'
-            ? 'Répétiteur scolaire adapté au programme'
-            : 'AI Home Tutor · Pédagogie Socratique, Multimodal & Audio'}
-        </h1>
-        <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          Accompagnement étape par étape sans livrer la réponse brute, import photo/PDF d’exercices, synthèse & dictée vocale, minuterie d’examen, suivi parental et exports PDF/Word.
-        </p>
+    <div className="space-y-8 studio-enter">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
+            {uiMode === 'simple'
+              ? 'Répétiteur scolaire & explication pédagogique des cours'
+              : 'Cahier de Bord Pédagogique · Explication des Cours & Socratique'}
+          </h1>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+            Explication pédagogique des cours étape par étape sans livrer la réponse brute, photo/PDF d’exercices, synthèse vocale, minuterie d’examen, suivi parental et exports PDF/Word.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 dark:text-slate-400 font-mono-tabular shrink-0">
+          <span>{state.students.length} élève(s)</span>
+          <span aria-hidden="true">·</span>
+          <span>{state.tutorSessions.length} séance(s)</span>
+          {activeStudent?.isMinor && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1 font-sans font-medium">
+                <ShieldCheck className="w-4 h-4" /> Protection mineurs active
+              </span>
+            </>
+          )}
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-5 space-y-6">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left Control Column */}
+        <div className="lg:col-span-4 space-y-5">
           <form
             onSubmit={handleCreateStudent}
             className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3"
           >
             <div className="flex items-center gap-2">
               <GraduationCap className="w-5 h-5 text-sky-700 dark:text-sky-400" />
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
                 Profil élève / étudiant
               </h2>
             </div>
@@ -438,7 +452,7 @@ export const TutorView: React.FC<TutorViewProps> = ({
                   setSelectedStudentId(e.target.value);
                   setActiveSessionId(undefined);
                 }}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
               >
                 {state.students.map((s) => (
                   <option key={s.id} value={s.id}>
@@ -453,28 +467,28 @@ export const TutorView: React.FC<TutorViewProps> = ({
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder="Nom de l’élève"
-                className="col-span-2 px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                className="col-span-2 px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
               />
               <input
                 type="text"
                 value={country}
                 onChange={(e) => setCountry(e.target.value)}
                 placeholder="Pays (FR, BJ, SN...)"
-                className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
               />
               <input
                 type="text"
                 value={gradeLevel}
                 onChange={(e) => setGradeLevel(e.target.value)}
                 placeholder="Niveau (3e, Terminale, L1...)"
-                className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
               />
               <input
                 type="text"
                 value={curriculum}
                 onChange={(e) => setCurriculum(e.target.value)}
                 placeholder="Programme officiel"
-                className="col-span-2 px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                className="col-span-2 px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
               />
             </div>
             <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-400">
@@ -484,7 +498,7 @@ export const TutorView: React.FC<TutorViewProps> = ({
                   checked={isMinor}
                   onChange={(e) => setIsMinor(e.target.checked)}
                 />
-                Protection mineur active
+                Protection mineur
               </label>
               <label className="inline-flex items-center gap-2">
                 <input
@@ -540,7 +554,7 @@ export const TutorView: React.FC<TutorViewProps> = ({
           {/* Exam Countdown Timer */}
           <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
             <div className="flex items-center justify-between">
-              <span className="inline-flex items-center gap-1.5 text-sm font-semibold">
+              <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
                 <Clock className="w-4 h-4 text-sky-700 dark:text-sky-400" />
                 Mode examen chronométré
               </span>
@@ -554,10 +568,10 @@ export const TutorView: React.FC<TutorViewProps> = ({
                   key={m}
                   type="button"
                   onClick={() => selectTimerPreset(m)}
-                  className={`px-2.5 py-1 text-xs rounded-md border ${
+                  className={`px-2.5 py-1 text-xs rounded-md border font-mono-tabular ${
                     timerPresetMin === m
-                      ? 'border-sky-600 bg-sky-50 dark:bg-sky-950/40 font-semibold'
-                      : 'border-slate-300 dark:border-slate-700'
+                      ? 'border-sky-600 bg-sky-50 dark:bg-sky-950/40 font-semibold text-sky-800 dark:text-sky-300'
+                      : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
                   }`}
                 >
                   {m} min
@@ -575,14 +589,13 @@ export const TutorView: React.FC<TutorViewProps> = ({
                 type="button"
                 onClick={() => selectTimerPreset(timerPresetMin)}
                 aria-label="Réinitialiser minuteur"
-                className="px-2.5 py-1 text-xs rounded-md border border-slate-300 dark:border-slate-700 inline-flex items-center"
+                className="px-2.5 py-1 text-xs rounded-md border border-slate-300 dark:border-slate-700 inline-flex items-center text-slate-700 dark:text-slate-300"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
 
-          {/* Parent Supervision Notes */}
           {activeStudent && (
             <form
               onSubmit={handleSaveParentNote}
@@ -596,19 +609,19 @@ export const TutorView: React.FC<TutorViewProps> = ({
                 value={parentAuthor}
                 onChange={(e) => setParentAuthor(e.target.value)}
                 placeholder="Parent / Tuteur"
-                className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
               />
               <textarea
                 rows={2}
                 value={parentNoteText}
                 onChange={(e) => setParentNoteText(e.target.value)}
-                placeholder="Consigne ou observation parentale (ex. : Revoir les fractions avant vendredi)..."
-                className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                placeholder="Consigne ou observation parentale..."
+                className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
               />
               <button
                 type="submit"
                 disabled={savingNote || !parentNoteText.trim()}
-                className="w-full py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
+                className="w-full py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200"
               >
                 Enregistrer la note parentale
               </button>
@@ -625,18 +638,18 @@ export const TutorView: React.FC<TutorViewProps> = ({
           )}
         </div>
 
-        {/* Interactive Learning Stage */}
-        <div className="lg:col-span-7 p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-5">
+        {/* Interactive Pedagogical Stage */}
+        <div className="lg:col-span-8 p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-5">
           {!activeStudent ? (
             <div className="py-12 text-center text-sm text-slate-500 dark:text-slate-400">
-              Créez un profil élève à gauche pour démarrer une séance socratique, un quiz ou un plan d’exposé.
+              Créez un profil élève à gauche pour démarrer l’explication pédagogique des cours, un quiz adaptatif ou un exposé sourcé.
             </div>
           ) : (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4">
                 <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
                   {[
-                    { id: 'socratic' as const, label: 'Aide socratique' },
+                    { id: 'socratic' as const, label: 'Explication pédagogique des cours' },
                     { id: 'quiz' as const, label: 'Quiz adaptatif' },
                     { id: 'research_outline' as const, label: 'Exposé sourcé' },
                   ].map((tab) => (
@@ -644,7 +657,7 @@ export const TutorView: React.FC<TutorViewProps> = ({
                       key={tab.id}
                       type="button"
                       onClick={() => setMode(tab.id)}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                         mode === tab.id
                           ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                           : 'text-slate-600 dark:text-slate-400'
@@ -654,11 +667,9 @@ export const TutorView: React.FC<TutorViewProps> = ({
                     </button>
                   ))}
                 </div>
-                {activeStudent.isMinor && (
-                  <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1">
-                    <ShieldCheck className="w-4 h-4" /> Protection mineurs active
-                  </span>
-                )}
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  {activeStudent.fullName} · {activeStudent.gradeLevel}
+                </span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -667,14 +678,14 @@ export const TutorView: React.FC<TutorViewProps> = ({
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
                   placeholder="Matière"
-                  className="px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  className="px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                 />
                 <input
                   type="text"
                   value={topic}
                   onChange={(e) => setTopic(e.target.value)}
-                  placeholder="Chapitre ou thème"
-                  className="px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  placeholder="Chapitre ou notion de cours"
+                  className="px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                 />
               </div>
 
@@ -682,15 +693,22 @@ export const TutorView: React.FC<TutorViewProps> = ({
 
               {mode === 'quiz' ? (
                 <div className="space-y-4">
-                  <button
-                    type="button"
-                    onClick={handleGenerateQuiz}
-                    disabled={loading}
-                    className="px-4 py-2 text-sm font-medium rounded-lg bg-sky-700 hover:bg-sky-800 text-white inline-flex items-center gap-2"
-                  >
-                    {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <BookOpen className="w-4 h-4" />}
-                    Générer un quiz ({activeStudent.gradeLevel})
-                  </button>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={handleGenerateQuiz}
+                      disabled={loading}
+                      className="px-4 py-2 text-sm font-medium rounded-lg bg-sky-700 hover:bg-sky-800 text-white inline-flex items-center gap-2"
+                    >
+                      {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <BookOpen className="w-4 h-4" />}
+                      Générer un quiz ({activeStudent.gradeLevel})
+                    </button>
+                    {quizSubmitted && quizQuestions.length > 0 && (
+                      <span className="text-sm font-semibold font-mono-tabular text-slate-900 dark:text-slate-100">
+                        Maîtrise : {quizCorrectCount} / {quizQuestions.length}
+                      </span>
+                    )}
+                  </div>
 
                   {quizQuestions.map((q, qIdx) => (
                     <div
@@ -713,10 +731,10 @@ export const TutorView: React.FC<TutorViewProps> = ({
                               }
                               className={`w-full text-left px-3 py-2 rounded-lg border text-xs transition-colors ${
                                 quizSubmitted && isCorrect
-                                  ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/30'
+                                  ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200'
                                   : picked
-                                    ? 'border-sky-600 bg-sky-50 dark:bg-sky-950/30'
-                                    : 'border-slate-200 dark:border-slate-800'
+                                    ? 'border-sky-600 bg-sky-50 dark:bg-sky-950/30 text-slate-900 dark:text-slate-100'
+                                    : 'border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
                               }`}
                             >
                               {choice}
@@ -733,44 +751,32 @@ export const TutorView: React.FC<TutorViewProps> = ({
                   ))}
 
                   {quizQuestions.length > 0 && (
-                    <div className="flex items-center justify-between">
-                      <button
-                        type="button"
-                        onClick={() => setQuizSubmitted(true)}
-                        className="px-4 py-2 text-xs font-medium rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900"
-                      >
-                        Vérifier mes réponses
-                      </button>
-                      {quizSubmitted && (
-                        <span className="text-sm font-semibold font-mono-tabular">
-                          Score :{' '}
-                          {
-                            quizQuestions.filter((q, idx) => quizAnswers[idx] === q.correctIndex)
-                              .length
-                          }{' '}
-                          / {quizQuestions.length}
-                        </span>
-                      )}
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setQuizSubmitted(true)}
+                      className="px-4 py-2 text-xs font-medium rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900"
+                    >
+                      Vérifier mes réponses
+                    </button>
                   )}
                 </div>
               ) : (
                 <div className="space-y-4">
-                  <div className="max-h-[340px] overflow-y-auto space-y-3 p-4 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                  <div className="max-h-[380px] overflow-y-auto space-y-3 p-4 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
                     {!activeSession || activeSession.messages.length === 0 ? (
                       <p className="text-xs text-slate-500 dark:text-slate-400">
                         {mode === 'socratic'
-                          ? 'Posez une question ou joignez la photo/PDF de votre exercice : le répétiteur vous guide étape par étape.'
+                          ? 'Posez une question de cours ou joignez la photo/PDF de votre exercice : le répétiteur explique le cours pas à pas et vous guide vers la solution.'
                           : 'Indiquez votre sujet d’exposé : le répétiteur génère un plan structuré et des pistes de sources à vérifier.'}
                       </p>
                     ) : (
                       activeSession.messages.map((msg, i) => (
                         <div
                           key={i}
-                          className={`p-3 rounded-lg text-sm whitespace-pre-line ${
+                          className={`p-3.5 rounded-lg text-sm whitespace-pre-line ${
                             msg.role === 'student'
                               ? 'bg-sky-700 text-white ml-8'
-                              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 mr-8'
+                              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 mr-8 text-slate-800 dark:text-slate-200'
                           }`}
                         >
                           {msg.imageAttachmentName && (
@@ -800,9 +806,11 @@ export const TutorView: React.FC<TutorViewProps> = ({
                       <span className="inline-flex items-center gap-1">
                         <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                         Prochaine révision espacée :{' '}
-                        {activeSession.nextReviewAt
-                          ? new Date(activeSession.nextReviewAt).toLocaleDateString('fr-FR')
-                          : 'Planifiée'}
+                        <span className="font-mono-tabular">
+                          {activeSession.nextReviewAt
+                            ? new Date(activeSession.nextReviewAt).toLocaleDateString('fr-FR')
+                            : 'Planifiée'}
+                        </span>
                       </span>
                       <div className="flex gap-2">
                         <button
@@ -856,15 +864,15 @@ export const TutorView: React.FC<TutorViewProps> = ({
                         onChange={(e) => setPrompt(e.target.value)}
                         placeholder={
                           mode === 'socratic'
-                            ? 'Expliquez ce que vous avez déjà essayé ou posez votre question...'
+                            ? 'Demandez une explication du cours ou expliquez votre raisonnement...'
                             : 'Précisez le sujet et la durée de votre exposé...'
                         }
-                        className="flex-1 px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                        className="flex-1 px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                       />
                       <button
                         type="submit"
                         disabled={loading || (!prompt.trim() && !exerciseFile)}
-                        className="px-4 py-2.5 text-sm font-medium rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white inline-flex items-center gap-2"
+                        className="px-4 py-2.5 text-sm font-medium rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white inline-flex items-center gap-2 whitespace-nowrap"
                       >
                         {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
                         Envoyer

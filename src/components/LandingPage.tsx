@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowRight,
   Building2,
@@ -9,12 +10,24 @@ import {
   Globe2,
   GraduationCap,
   Lock,
+  LogOut,
+  Mail,
   Moon,
+  Phone,
+  Send,
   ShieldCheck,
   Sun,
   Users,
+  X,
 } from 'lucide-react';
-import type { PlanTierSpec, SupportedLanguage, ThemeMode } from '../shared/types';
+import type {
+  PlanTierSpec,
+  SeoLocalPage,
+  SiteFaqItem,
+  SitePublicSettings,
+  SupportedLanguage,
+  ThemeMode,
+} from '../shared/types';
 import { getUiTexts } from '../lib/i18n';
 import { formatCurrencyAmount, type SupportedCurrency } from '../lib/localeCurrency';
 import { LocaleCurrencySelector } from './LocaleCurrencySelector';
@@ -33,6 +46,11 @@ interface LandingPageProps {
   onChangeLanguage: (lang: SupportedLanguage) => void;
   onChangeCurrency: (curr: SupportedCurrency) => void;
   onResetAutoLocale: () => void;
+  siteSettings?: SitePublicSettings | null;
+  faqs?: SiteFaqItem[];
+  localPages?: SeoLocalPage[];
+  onOpenLocalPage?: (countryCode: string, slug: string) => void;
+  onSignOut?: () => void;
 }
 
 const DEFAULT_PLANS: PlanTierSpec[] = [
@@ -41,15 +59,15 @@ const DEFAULT_PLANS: PlanTierSpec[] = [
     name: 'Découverte',
     monthlyPriceEur: 0,
     monthlyPriceXof: 0,
-    maxAgents: 2,
-    monthlyIncludedCredits: 25,
+    maxAgents: 15,
+    monthlyIncludedCredits: 50,
     maxOrganizations: 1,
     byomAllowed: false,
     digitalTwinAllowed: false,
     highlights: [
-      'Jusqu’à 2 agents spécialisés actifs',
-      '25 crédits mensuels inclus',
-      'Répétiteur scolaire & Studio de base',
+      'Jusqu’à 15 agents spécialisés actifs',
+      '50 crédits mensuels inclus',
+      'Répétiteur scolaire, Entreprises & Studio de base',
     ],
   },
   {
@@ -57,14 +75,14 @@ const DEFAULT_PLANS: PlanTierSpec[] = [
     name: 'Starter',
     monthlyPriceEur: 19,
     monthlyPriceXof: 12500,
-    maxAgents: 8,
-    monthlyIncludedCredits: 120,
+    maxAgents: 35,
+    monthlyIncludedCredits: 150,
     maxOrganizations: 2,
     byomAllowed: true,
     digitalTwinAllowed: false,
     highlights: [
-      'Jusqu’à 8 agents spécialisés actifs',
-      '120 crédits mensuels + modèles IA externes',
+      'Jusqu’à 35 agents spécialisés actifs',
+      '150 crédits mensuels + modèles IA externes',
       'Coffre documentaire chiffré & exports PDF, Word, Excel',
     ],
   },
@@ -73,13 +91,13 @@ const DEFAULT_PLANS: PlanTierSpec[] = [
     name: 'Pro',
     monthlyPriceEur: 49,
     monthlyPriceXof: 32000,
-    maxAgents: 25,
-    monthlyIncludedCredits: 400,
+    maxAgents: 80,
+    monthlyIncludedCredits: 500,
     maxOrganizations: 5,
     byomAllowed: true,
     digitalTwinAllowed: true,
     highlights: [
-      '25 agents multi-métiers coordonnés',
+      '80 agents multi-métiers coordonnés',
       'Audit visibilité web complet & Atelier technique',
       'Simulateur d’activité & connecteurs de sites web',
     ],
@@ -89,13 +107,13 @@ const DEFAULT_PLANS: PlanTierSpec[] = [
     name: 'Business',
     monthlyPriceEur: 119,
     monthlyPriceXof: 78000,
-    maxAgents: 75,
-    monthlyIncludedCredits: 1200,
+    maxAgents: 200,
+    monthlyIncludedCredits: 1500,
     maxOrganizations: 15,
     byomAllowed: true,
     digitalTwinAllowed: true,
     highlights: [
-      '75 agents & générateur d’organigramme complet',
+      '200 agents & générateur d’organigramme complet',
       'Connexion multi-appareils sans limite',
       'Support prioritaire & gestion multi-équipes',
     ],
@@ -105,13 +123,13 @@ const DEFAULT_PLANS: PlanTierSpec[] = [
     name: 'Business+',
     monthlyPriceEur: 249,
     monthlyPriceXof: 163000,
-    maxAgents: 200,
-    monthlyIncludedCredits: 3000,
+    maxAgents: 500,
+    monthlyIncludedCredits: 3500,
     maxOrganizations: 40,
     byomAllowed: true,
     digitalTwinAllowed: true,
     highlights: [
-      '200 agents & gouvernance par rôles avancée',
+      '500 agents & gouvernance par rôles avancée',
       'Bibliothèque d’équipe privée avec modération',
       'Facturation multi-devises & engagement de service',
     ],
@@ -121,8 +139,8 @@ const DEFAULT_PLANS: PlanTierSpec[] = [
     name: 'Enterprise',
     monthlyPriceEur: 590,
     monthlyPriceXof: 387000,
-    maxAgents: 1000,
-    monthlyIncludedCredits: 10000,
+    maxAgents: 2000,
+    monthlyIncludedCredits: 12000,
     maxOrganizations: 200,
     byomAllowed: true,
     digitalTwinAllowed: true,
@@ -163,10 +181,11 @@ const WORLD_PROFESSIONS_BY_SECTOR: SectorCatalogGroup[] = [
     sector: 'Éducation, Tutorat & Formation',
     audience: 'Familles, Élèves, Écoles & Universités',
     description:
-      'Accompagnement socratique adapté aux programmes scolaires de chaque pays et assistance complète pour les enseignants.',
+      'Explication pédagogique des cours, accompagnement socratique adapté aux programmes scolaires de chaque pays et assistance complète pour les enseignants.',
     professions: [
       'Répétiteur scolaire adaptatif',
       'Assistant enseignant & gestion de classe',
+      'Explication pédagogique des cours',
       'Conseiller d’orientation académique',
       'Concepteur de parcours de formation',
       'Tuteur langues étrangères & examens',
@@ -208,8 +227,9 @@ const WORLD_PROFESSIONS_BY_SECTOR: SectorCatalogGroup[] = [
     sector: 'Ingénierie, Numérique & Création',
     audience: 'Studios, Agences, Éditeurs & Développeurs',
     description:
-      'Audits web complets, ateliers de correctifs logiciels avec point de restauration, design vectoriel et dossiers multimédias.',
+      'Équipe de tournage et de production, audits web complets, ateliers de correctifs logiciels avec point de restauration, design vectoriel et dossiers multimédias.',
     professions: [
+      'Équipe de tournage et de production',
       'Ingénieur logiciel & déploiement contrôlé',
       'Auditeur visibilité & référencement web',
       'Designer graphique & identité visuelle',
@@ -267,13 +287,146 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onChangeLanguage,
   onChangeCurrency,
   onResetAutoLocale,
+  siteSettings,
+  faqs,
+  localPages,
+  onOpenLocalPage,
+  onSignOut,
 }) => {
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [activeSectorId, setActiveSectorId] = useState<string>(WORLD_PROFESSIONS_BY_SECTOR[0].id);
+  const [showContactModal, setShowContactModal] = useState(false);
+  const [contactName, setContactName] = useState('');
+  const [contactEmail, setContactEmail] = useState('');
+  const [contactSubject, setContactSubject] = useState('');
+  const [contactMessage, setContactMessage] = useState('');
+  const [contactStatus, setContactStatus] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
+  const [contactFeedback, setContactFeedback] = useState('');
+
+  useEffect(() => {
+    if (!showContactModal) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [showContactModal]);
 
   const texts = getUiTexts(language, 'simple');
+  const brandName = siteSettings?.siteName || 'Universal AI Workforce';
   const activeSector =
     WORLD_PROFESSIONS_BY_SECTOR.find((s) => s.id === activeSectorId) || WORLD_PROFESSIONS_BY_SECTOR[0];
+
+  const displayedFaqs =
+    faqs && faqs.length > 0
+      ? faqs.map((f) => ({ q: f.question, a: f.answer }))
+      : FAQ_ITEMS;
+
+  const socialEntries: { id: string; label: string; url: string }[] = siteSettings
+    ? [
+        { id: 'facebook', label: 'Facebook', url: siteSettings.socialLinks.facebookUrl },
+        { id: 'x', label: 'X (Twitter)', url: siteSettings.socialLinks.xUrl },
+        { id: 'linkedin', label: 'LinkedIn', url: siteSettings.socialLinks.linkedinUrl },
+        { id: 'instagram', label: 'Instagram', url: siteSettings.socialLinks.instagramUrl },
+        { id: 'youtube', label: 'YouTube', url: siteSettings.socialLinks.youtubeUrl },
+        { id: 'tiktok', label: 'TikTok', url: siteSettings.socialLinks.tiktokUrl },
+        { id: 'telegram', label: 'Telegram', url: siteSettings.socialLinks.telegramUrl },
+        { id: 'whatsapp', label: 'WhatsApp', url: siteSettings.socialLinks.whatsappChannelUrl },
+      ].filter((s) => Boolean(s.url && s.url.startsWith('http')))
+    : [];
+
+  const renderSocialIcon = (id: string) => {
+    switch (id) {
+      case 'facebook':
+        return (
+          <svg viewBox="0 0 24 24" className="w-4 h-4 fill-current" aria-hidden="true">
+            <path d="M13.5 22v-8h2.7l.4-3h-3.1V9.1c0-.9.3-1.5 1.6-1.5H17V5c-.3 0-1.4-.1-2.6-.1-2.6 0-4.4 1.6-4.4 4.5V11H7.3v3H10v8h3.5z" />
+          </svg>
+        );
+      case 'x':
+        return (
+          <svg viewBox="0 0 24 24" className="w-4 h-4 fill-current" aria-hidden="true">
+            <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+          </svg>
+        );
+      case 'linkedin':
+        return (
+          <svg viewBox="0 0 24 24" className="w-4 h-4 fill-current" aria-hidden="true">
+            <path d="M6.94 8.5H3.56V19.5H6.94V8.5ZM5.25 3.5C4.14 3.5 3.25 4.39 3.25 5.5C3.25 6.6 4.14 7.5 5.25 7.5C6.35 7.5 7.25 6.6 7.25 5.5C7.25 4.39 6.35 3.5 5.25 3.5ZM20.44 13.02C20.44 9.88 18.76 8.22 16.16 8.22C14.37 8.22 13.48 9.2 13.02 9.93V8.5H9.65C9.7 9.48 9.65 19.5 9.65 19.5H13.02V13.36C13.02 13.02 13.05 12.69 13.15 12.45C13.42 11.78 14.03 11.09 15.07 11.09C16.41 11.09 17.06 12.11 17.06 13.6V19.5H20.44V13.02Z" />
+          </svg>
+        );
+      case 'instagram':
+        return (
+          <svg viewBox="0 0 24 24" className="w-4 h-4 fill-none stroke-current" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="2" y="2" width="20" height="20" rx="5" ry="5" />
+            <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
+            <line x1="17.5" y1="6.5" x2="17.51" y2="6.5" />
+          </svg>
+        );
+      case 'youtube':
+        return (
+          <svg viewBox="0 0 24 24" className="w-4 h-4 fill-current" aria-hidden="true">
+            <path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31.2 31.2 0 0 0 0 12a31.2 31.2 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31.2 31.2 0 0 0 24 12a31.2 31.2 0 0 0-.5-5.8zM9.6 15.6V8.4l6.3 3.6-6.3 3.6z" />
+          </svg>
+        );
+      case 'tiktok':
+        return (
+          <svg viewBox="0 0 24 24" className="w-4 h-4 fill-current" aria-hidden="true">
+            <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-2.88 2.5 2.89 2.89 0 0 1-2.89-2.89 2.89 2.89 0 0 1 2.89-2.89c.28 0 .54.04.79.1V9.01a6.27 6.27 0 0 0-.79-.05 6.34 6.34 0 0 0-6.34 6.34 6.34 6.34 0 0 0 6.34 6.34 6.34 6.34 0 0 0 6.34-6.34V8.81a8.26 8.26 0 0 0 4.76 1.5V6.86a4.85 4.85 0 0 1-1-.17z" />
+          </svg>
+        );
+      case 'telegram':
+        return (
+          <svg viewBox="0 0 24 24" className="w-4 h-4 fill-current" aria-hidden="true">
+            <path d="M21.94 4.66a1.1 1.1 0 0 0-1.15-.18L3.08 11.4a1.1 1.1 0 0 0 .06 2.06l4.47 1.46 1.69 5.3a1 1 0 0 0 1.72.37l2.52-2.78 4.46 3.29a1.1 1.1 0 0 0 1.72-.65l2.53-14.6a1.1 1.1 0 0 0-.31-1.19zM9.42 14.37l7.97-5.02-6.13 6.08-.34 2.98-1.5-4.04z" />
+          </svg>
+        );
+      case 'whatsapp':
+        return (
+          <svg viewBox="0 0 24 24" className="w-4 h-4 fill-current" aria-hidden="true">
+            <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38a9.9 9.9 0 0 0 4.74 1.2h.01c5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.82 9.82 0 0 0 12.04 2zm5.79 14.12c-.24.68-1.42 1.31-1.97 1.39-.51.07-1.16.1-1.87-.12-.43-.14-.98-.32-1.69-.63-2.97-1.28-4.91-4.27-5.06-4.47-.15-.2-1.21-1.61-1.21-3.07s.76-2.18 1.04-2.48c.27-.3.6-.37.8-.37h.58c.19 0 .44-.07.69.53.25.6.86 2.09.94 2.24.07.15.12.32.02.52-.1.2-.15.32-.3.5-.15.17-.31.39-.45.52-.15.15-.3.31-.13.61.18.3.78 1.28 1.67 2.08 1.15 1.02 2.11 1.34 2.41 1.49.3.15.48.12.66-.07.17-.2.75-.87.95-1.17.2-.3.4-.25.67-.15.27.1 1.74.82 2.04.97.3.15.5.22.57.34.08.13.08.73-.16 1.41z" />
+          </svg>
+        );
+      default:
+        return <Globe2 className="w-4 h-4" />;
+    }
+  };
+
+  const copyrightDisplay = (() => {
+    const base = siteSettings?.renderedCopyright || `© ${new Date().getFullYear()} ${brandName}`;
+    if (/genuis box/i.test(base)) return base;
+    return `${base} · Propriété du groupe Genuis Box · Développé par ${siteSettings?.developerCreditName || 'Genuis Box'}`;
+  })();
+
+  const handleSubmitContact = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setContactStatus('sending');
+    setContactFeedback('');
+    try {
+      const res = await fetch('/api/site/contact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          senderName: contactName,
+          senderEmail: contactEmail,
+          subject: contactSubject || `Demande · ${brandName}`,
+          message: contactMessage,
+          sourceChannel: 'landing_modal',
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json?.error || 'Envoi impossible.');
+      setContactStatus('sent');
+      setContactFeedback('Votre message a bien été transmis à notre équipe.');
+      setContactName('');
+      setContactEmail('');
+      setContactSubject('');
+      setContactMessage('');
+    } catch (err: any) {
+      setContactStatus('error');
+      setContactFeedback(err?.message || 'Erreur lors de l’envoi.');
+    }
+  };
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
@@ -284,17 +437,21 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             href="#top"
             className="flex items-center gap-2.5 font-display font-bold text-lg tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 group"
           >
-            <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-sky-600 to-indigo-600 flex items-center justify-center text-white text-xs font-black shadow-md group-hover:scale-105 transition-transform">
-              AI
-            </div>
-            <span>Universal AI Workforce</span>
-            <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              LIVE
-            </span>
+            {siteSettings?.logoUrl ? (
+              <img
+                src={siteSettings.logoUrl}
+                alt={brandName}
+                className="w-8 h-8 rounded-lg object-contain bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-0.5"
+              />
+            ) : (
+              <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-sky-600 to-indigo-600 flex items-center justify-center text-white text-xs font-black shadow-md group-hover:scale-105 transition-transform">
+                AI
+              </div>
+            )}
+            <span>{brandName}</span>
           </a>
 
-          <nav className="hidden lg:flex items-center gap-3.5 xl:gap-6 text-sm font-medium text-slate-600 dark:text-slate-300">
+          <nav className="hidden lg:flex items-center gap-3.5 xl:gap-5 text-sm font-medium text-slate-600 dark:text-slate-300">
             <a href="#metiers" className="hover:text-sky-600 dark:hover:text-sky-400 transition-colors whitespace-nowrap">
               Métiers du monde
             </a>
@@ -310,6 +467,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <a href="#faq" className="hover:text-sky-600 dark:hover:text-sky-400 transition-colors whitespace-nowrap">
               FAQ
             </a>
+            <button
+              type="button"
+              onClick={() => onOpenLegal('about')}
+              className="hover:text-sky-600 dark:hover:text-sky-400 transition-colors whitespace-nowrap"
+            >
+              À propos
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowContactModal(true)}
+              className="hover:text-sky-600 dark:hover:text-sky-400 transition-colors whitespace-nowrap"
+            >
+              Contact
+            </button>
           </nav>
 
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
@@ -334,13 +505,26 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </button>
 
             {isAuthenticated && onEnterWorkspaceIfAuthenticated ? (
-              <button
-                type="button"
-                onClick={onEnterWorkspaceIfAuthenticated}
-                className="px-3.5 sm:px-4 py-2 text-xs font-bold rounded-lg bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white shadow-md shadow-sky-500/20 hover:shadow-sky-500/40 hover:scale-105 active:scale-95 transition-all whitespace-nowrap"
-              >
-                {texts.openDashboard}
-              </button>
+              <div className="flex items-center gap-1.5 sm:gap-2">
+                <button
+                  type="button"
+                  onClick={onEnterWorkspaceIfAuthenticated}
+                  className="px-3.5 sm:px-4 py-2 text-xs font-bold rounded-lg bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white shadow-md shadow-sky-500/20 hover:shadow-sky-500/40 hover:scale-105 active:scale-95 transition-all whitespace-nowrap"
+                >
+                  {texts.openDashboard}
+                </button>
+                {onSignOut && (
+                  <button
+                    type="button"
+                    onClick={onSignOut}
+                    title={texts.signOut}
+                    aria-label={texts.signOut}
+                    className="p-2 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 hover:bg-red-100 dark:hover:bg-red-900/40 text-red-700 dark:text-red-300 transition-colors"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
             ) : (
               <div className="flex items-center gap-1.5 sm:gap-2">
                 <button
@@ -373,7 +557,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-sky-400 opacity-75" />
                   <span className="relative inline-flex rounded-full h-2 w-2 bg-sky-500" />
                 </span>
-                {texts.heroEyebrow}
+                Groupe Genuis Box · {texts.heroEyebrow}
               </div>
 
               <h1
@@ -626,8 +810,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </div>
                   <h3 className="font-display text-lg font-bold">Répétiteur & Assistant Enseignant</h3>
                   <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Aide aux devoirs par questionnement guidé (photo d’exercice, voix, minuteur d’examen) et
-                    correction de copies par lot avec validation finale par l’enseignant.
+                    Explication pédagogique des cours, aide aux devoirs par questionnement guidé (photo d’exercice,
+                    voix, minuteur d’examen) et correction de copies par lot avec validation finale par l’enseignant.
                   </p>
                 </div>
               </div>
@@ -648,8 +832,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </div>
                   <h3 className="font-display text-lg font-bold">Studios Créatifs, Web & Ingénierie</h3>
                   <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Générez vos rapports PDF, présentations PowerPoint, feuilles Excel, visuels, audits de site web
-                    et correctifs logiciels avec point de restauration immédiat.
+                    Équipe de tournage et de production, rapports PDF, présentations PowerPoint, feuilles Excel,
+                    visuels, audits de site web et correctifs logiciels avec point de restauration immédiat.
                   </p>
                 </div>
               </div>
@@ -875,10 +1059,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               05. {texts.faqTitle}
             </h2>
             <div className="divide-y divide-slate-200 dark:divide-slate-800 border-y border-slate-200 dark:border-slate-800">
-              {FAQ_ITEMS.map((item, idx) => {
+              {displayedFaqs.map((item, idx) => {
                 const isOpen = openFaq === idx;
                 return (
-                  <div key={item.q}>
+                  <div key={`${item.q}-${idx}`}>
                     <button
                       type="button"
                       onClick={() => setOpenFaq(isOpen ? null : idx)}
@@ -902,59 +1086,311 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
           </div>
         </section>
+
+        {/* Local Country & Sector Pages Directory */}
+        {localPages && localPages.length > 0 && (
+          <section className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70">
+            <div className="max-w-[1240px] mx-auto px-6 py-8">
+              <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-3">
+                Déploiements locaux par pays et secteur
+              </div>
+              <div className="flex flex-wrap gap-2.5">
+                {localPages.slice(0, 8).map((lp) => (
+                  <button
+                    key={lp.id}
+                    type="button"
+                    onClick={() => onOpenLocalPage?.(lp.countryCode, lp.slug)}
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 hover:border-sky-600 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors"
+                  >
+                    {lp.countryCode} · {lp.serviceFocus}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </section>
+        )}
       </main>
 
       <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-        <div className="max-w-[1240px] mx-auto px-6 py-10 flex flex-col md:flex-row md:items-center justify-between gap-6 text-xs text-slate-500 dark:text-slate-400">
-          <div className="space-y-1">
-            <div className="font-display font-semibold text-sm text-slate-900 dark:text-slate-100 flex items-center gap-2">
-              <Globe2 className="w-4 h-4 text-sky-700 dark:text-sky-400" />
-              Universal AI Workforce
+        <div className="max-w-[1240px] mx-auto px-6 py-10 space-y-8 text-xs text-slate-500 dark:text-slate-400">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
+            <div className="lg:col-span-5 space-y-2.5">
+              <div className="font-display font-semibold text-sm text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                {siteSettings?.logoUrl ? (
+                  <img src={siteSettings.logoUrl} alt={brandName} className="w-5 h-5 rounded object-contain" />
+                ) : (
+                  <Globe2 className="w-4 h-4 text-sky-700 dark:text-sky-400" />
+                )}
+                <span>{brandName}</span>
+              </div>
+              <p className="leading-relaxed max-w-md">
+                {siteSettings?.slogan || 'Plateforme mondiale multi-métiers pour entreprises, établissements et particuliers.'}
+              </p>
+              {siteSettings && (
+                <div className="space-y-0.5 text-[11px] text-slate-500 dark:text-slate-400 pt-1">
+                  <p>{siteSettings.physicalAddress}</p>
+                  <p>
+                    {siteSettings.contactPhone1} · {siteSettings.supportEmail}
+                  </p>
+                </div>
+              )}
             </div>
-            <p>Plateforme mondiale multi-métiers pour entreprises, établissements et particuliers.</p>
+
+            <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-3 gap-6">
+              <div className="space-y-2.5">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-900 dark:text-slate-100">
+                  Plateforme
+                </div>
+                <ul className="space-y-2">
+                  <li>
+                    <a href="#metiers" className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors">
+                      Métiers du monde
+                    </a>
+                  </li>
+                  <li>
+                    <a href="#univers" className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors">
+                      Capacités
+                    </a>
+                  </li>
+                  <li>
+                    <a href="#securite" className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors">
+                      Sécurité
+                    </a>
+                  </li>
+                  <li>
+                    <a href="#tarifs" className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors">
+                      Tarifs
+                    </a>
+                  </li>
+                </ul>
+              </div>
+
+              <div className="space-y-2.5">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-900 dark:text-slate-100">
+                  Ressources
+                </div>
+                <ul className="space-y-2">
+                  <li>
+                    <a href="#faq" className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors">
+                      FAQ
+                    </a>
+                  </li>
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => onOpenLegal('about')}
+                      className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
+                    >
+                      À propos
+                    </button>
+                  </li>
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => setShowContactModal(true)}
+                      className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
+                    >
+                      Contact
+                    </button>
+                  </li>
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        isAuthenticated && onEnterWorkspaceIfAuthenticated
+                          ? onEnterWorkspaceIfAuthenticated()
+                          : onOpenAuth('signin')
+                      }
+                      className="font-semibold text-slate-800 dark:text-slate-200 hover:text-sky-700 dark:hover:text-sky-400 transition-colors"
+                    >
+                      {isAuthenticated ? texts.openDashboard : texts.signIn}
+                    </button>
+                  </li>
+                </ul>
+              </div>
+
+              <div className="space-y-2.5 col-span-2 sm:col-span-1">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-900 dark:text-slate-100">
+                  Légal
+                </div>
+                <ul className="space-y-2">
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => onOpenLegal('legal')}
+                      className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors text-left"
+                    >
+                      {texts.legalNotice}
+                    </button>
+                  </li>
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => onOpenLegal('privacy')}
+                      className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors text-left"
+                    >
+                      {texts.privacyPolicy}
+                    </button>
+                  </li>
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => onOpenLegal('terms')}
+                      className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors text-left"
+                    >
+                      {texts.termsOfUse}
+                    </button>
+                  </li>
+                </ul>
+              </div>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-            <a href="#metiers" className="hover:text-slate-900 dark:hover:text-slate-200">
-              Métiers du monde
-            </a>
-            <a href="#securite" className="hover:text-slate-900 dark:hover:text-slate-200">
-              Sécurité
-            </a>
-            <a href="#tarifs" className="hover:text-slate-900 dark:hover:text-slate-200">
-              Tarifs
-            </a>
-            <button
-              type="button"
-              onClick={() => onOpenLegal('legal')}
-              className="hover:text-slate-900 dark:hover:text-slate-200"
-            >
-              {texts.legalNotice}
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenLegal('privacy')}
-              className="hover:text-slate-900 dark:hover:text-slate-200"
-            >
-              {texts.privacyPolicy}
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenLegal('terms')}
-              className="hover:text-slate-900 dark:hover:text-slate-200"
-            >
-              {texts.termsOfUse}
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenAuth('signin')}
-              className="font-semibold text-slate-800 dark:text-slate-200 hover:text-sky-700 dark:hover:text-sky-400"
-            >
-              {texts.signIn}
-            </button>
+          <div className="pt-6 border-t border-slate-200 dark:border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="text-slate-600 dark:text-slate-400">
+              {copyrightDisplay}
+            </div>
+            {socialEntries.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {socialEntries.map((s) => (
+                  <a
+                    key={s.id}
+                    href={s.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={s.label}
+                    aria-label={s.label}
+                    className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:border-sky-500 hover:text-sky-600 dark:hover:text-sky-400 transition-colors"
+                  >
+                    {renderSocialIcon(s.id)}
+                  </a>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </footer>
+
+      {/* Public Contact & About Quick Modal */}
+      {showContactModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[120] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Contacter ${brandName}`}
+            onClick={() => setShowContactModal(false)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-2xl my-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5 shadow-2xl max-h-[88vh] overflow-y-auto"
+            >
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
+                    Contacter {brandName}
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {siteSettings?.supportSla || 'Réponse rapide de notre équipe.'} · {siteSettings?.supportHours}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowContactModal(false)}
+                  className="p-2 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                  aria-label="Fermer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {siteSettings && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
+                    <div className="font-semibold flex items-center gap-1.5 text-slate-900 dark:text-slate-100">
+                      <Phone className="w-3.5 h-3.5 text-sky-700" /> Lignes directes & WhatsApp
+                    </div>
+                    <div>{siteSettings.contactPhone1} · {siteSettings.contactPhone2}</div>
+                    <div>WhatsApp : {siteSettings.whatsappNumber}</div>
+                    <div>{siteSettings.physicalAddress}</div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
+                    <div className="font-semibold flex items-center gap-1.5 text-slate-900 dark:text-slate-100">
+                      <Mail className="w-3.5 h-3.5 text-sky-700" /> Emails & Facturation
+                    </div>
+                    <div>Support : {siteSettings.supportEmail}</div>
+                    <div>DPO : {siteSettings.dpoEmail}</div>
+                    <div>Juridique : {siteSettings.legalEmail}</div>
+                  </div>
+                </div>
+              )}
+
+              <form onSubmit={handleSubmitContact} className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input
+                    type="text"
+                    required
+                    value={contactName}
+                    onChange={(e) => setContactName(e.target.value)}
+                    placeholder="Votre nom complet"
+                    className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                  />
+                  <input
+                    type="email"
+                    required
+                    value={contactEmail}
+                    onChange={(e) => setContactEmail(e.target.value)}
+                    placeholder="Votre email professionnel ou personnel"
+                    className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                  />
+                </div>
+                <input
+                  type="text"
+                  value={contactSubject}
+                  onChange={(e) => setContactSubject(e.target.value)}
+                  placeholder="Objet de votre demande"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                />
+                <textarea
+                  required
+                  rows={3}
+                  value={contactMessage}
+                  onChange={(e) => setContactMessage(e.target.value)}
+                  placeholder="Décrivez votre besoin (entreprise, établissement scolaire, famille)..."
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                />
+                {contactFeedback && (
+                  <div
+                    className={`text-xs font-medium ${
+                      contactStatus === 'sent' ? 'text-emerald-600' : 'text-red-600'
+                    }`}
+                  >
+                    {contactFeedback}
+                  </div>
+                )}
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowContactModal(false)}
+                    className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium"
+                  >
+                    Fermer
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={contactStatus === 'sending'}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    {contactStatus === 'sending' ? 'Envoi...' : 'Envoyer le message'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 };

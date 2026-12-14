@@ -8,6 +8,8 @@ import {
   Loader2,
   Send,
   ShieldAlert,
+  Sparkles,
+  Users,
   XCircle,
 } from 'lucide-react';
 import type {
@@ -19,6 +21,7 @@ import type {
   UiMode,
 } from '../shared/types';
 import { apiFetch } from '../lib/supabaseClient';
+import { AdminSecurityConsole } from './AdminSecurityConsole';
 
 // ==================== 1. BYOM VIEW (EXTERNAL ONLY — NO GEMINI KEY UI) ====================
 
@@ -110,9 +113,9 @@ export const BYOMView: React.FC<{ uiMode: UiMode; organizationId: string }> = ({
   }
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-8 studio-enter">
       <div className="border-b border-slate-200 dark:border-slate-800 pb-5">
-        <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">
+        <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
           {uiMode === 'simple'
             ? 'Connecter vos modèles IA externes'
             : 'Routeur IA Externe · OpenAI, Anthropic, Mistral & Serveurs privés'}
@@ -249,6 +252,32 @@ export const AdminBackOfficeView: React.FC<{
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Admin-only 3D avatar library generator state (0 user credits)
+  const [avatar3dStats, setAvatar3dStats] = useState<{ generatedCount: number; totalCount: number }>({
+    generatedCount: 0,
+    totalCount: 540,
+  });
+  const [avatarContinent, setAvatarContinent] = useState<string>('ALL');
+  const [avatarBatchCount, setAvatarBatchCount] = useState<number>(3);
+  const [generating3dBatch, setGenerating3dBatch] = useState(false);
+  const [newlyGenerated3d, setNewlyGenerated3d] = useState<
+    { avatarId: string; name: string; imageUrl: string }[]
+  >([]);
+
+  async function loadAvatar3dStats() {
+    try {
+      const res = await apiFetch<{ generatedCount: number; totalCount: number }>(
+        '/api/phase2/avatars-3d-library',
+      );
+      setAvatar3dStats({
+        generatedCount: res.generatedCount || 0,
+        totalCount: res.totalCount || 540,
+      });
+    } catch {
+      // non-blocking
+    }
+  }
+
   async function loadOverview() {
     setError(null);
     try {
@@ -265,7 +294,41 @@ export const AdminBackOfficeView: React.FC<{
 
   useEffect(() => {
     loadOverview();
+    loadAvatar3dStats();
   }, [organizationId]);
+
+  async function handleGenerate3dAvatarsBatch() {
+    setGenerating3dBatch(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiFetch<{
+        newlyGenerated: { avatarId: string; name: string; imageUrl: string }[];
+        generatedCount: number;
+        totalCount: number;
+        message: string;
+      }>('/api/phase2/admin/generate-3d-avatars-batch', {
+        method: 'POST',
+        body: JSON.stringify({
+          organizationId,
+          continent: avatarContinent,
+          count: avatarBatchCount,
+        }),
+      });
+      setAvatar3dStats({
+        generatedCount: res.generatedCount || 0,
+        totalCount: res.totalCount || 540,
+      });
+      if (Array.isArray(res.newlyGenerated) && res.newlyGenerated.length > 0) {
+        setNewlyGenerated3d((prev) => [...res.newlyGenerated, ...prev].slice(0, 12));
+      }
+      setNotice(res.message);
+    } catch (err: any) {
+      setError(err?.message || 'Erreur lors de la génération du lot de portraits 3D.');
+    } finally {
+      setGenerating3dBatch(false);
+    }
+  }
 
   async function handleModerate(id: string, decision: 'approved' | 'rejected') {
     setBusy(true);
@@ -318,11 +381,11 @@ export const AdminBackOfficeView: React.FC<{
   }
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-8 studio-enter">
       <div className="border-b border-slate-200 dark:border-slate-800 pb-5">
         <div className="flex items-center gap-2">
           <ShieldAlert className="w-5 h-5 text-sky-700 dark:text-sky-400" />
-          <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">
+          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
             Administration · Back-Office Gouvernance, Paiements & Support
           </h1>
         </div>
@@ -333,6 +396,103 @@ export const AdminBackOfficeView: React.FC<{
 
       {notice && <p className="text-sm text-emerald-700 dark:text-emerald-400">{notice}</p>}
       {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+
+      <AdminSecurityConsole
+        organizationId={organizationId}
+        onRefreshWorkspace={onRefreshWorkspace}
+      />
+
+      {/* Admin-only 3D Realistic Avatar Library Generator (Zero User Credits) */}
+      <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <Users className="w-5 h-5 text-sky-700 dark:text-sky-400" />
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Studio Avatars 3D Uniques (Admin · 0 crédit utilisateur)
+              </h2>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Les 540 avatars disposent déjà de visages 3D réalistes prêts à l’emploi et de 540 cartoons conservés. Générez ici des visages 3D individuels uniques supplémentaires via la clé serveur sans consommer de crédits client.
+            </p>
+          </div>
+          <div className="text-xs font-mono-tabular px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 shrink-0 self-start lg:self-center">
+            {avatar3dStats.generatedCount} / {avatar3dStats.totalCount} visages uniques générés
+          </div>
+        </div>
+
+        <div className="w-full h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+          <div
+            className="h-full bg-sky-600 transition-all duration-300"
+            style={{
+              width: `${Math.min(
+                100,
+                Math.round((avatar3dStats.generatedCount / Math.max(1, avatar3dStats.totalCount)) * 100),
+              )}%`,
+            }}
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 text-xs">
+          <select
+            value={avatarContinent}
+            onChange={(e) => setAvatarContinent(e.target.value)}
+            aria-label="Filtrer par continent"
+            className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+          >
+            <option value="ALL">Tous les continents (540)</option>
+            <option value="Afrique">Afrique</option>
+            <option value="Europe">Europe</option>
+            <option value="Amériques">Amériques</option>
+            <option value="Asie">Asie</option>
+            <option value="Océanie">Océanie</option>
+          </select>
+
+          <select
+            value={avatarBatchCount}
+            onChange={(e) => setAvatarBatchCount(Number(e.target.value))}
+            aria-label="Taille du lot"
+            className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+          >
+            <option value={3}>3 portraits par lot</option>
+            <option value={5}>5 portraits par lot</option>
+          </select>
+
+          <button
+            type="button"
+            disabled={generating3dBatch}
+            onClick={handleGenerate3dAvatarsBatch}
+            className="px-4 py-2 rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white font-semibold inline-flex items-center gap-2"
+          >
+            {generating3dBatch ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Sparkles className="w-4 h-4" />
+            )}
+            Générer un lot 3D réaliste (0 cr. utilisateur)
+          </button>
+        </div>
+
+        {newlyGenerated3d.length > 0 && (
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3 pt-2">
+            {newlyGenerated3d.map((item) => (
+              <div
+                key={item.avatarId}
+                className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-center space-y-1.5"
+              >
+                <img
+                  src={item.imageUrl}
+                  alt={item.name}
+                  className="w-16 h-16 mx-auto rounded-full object-cover border border-slate-300 dark:border-slate-700"
+                />
+                <div className="text-[11px] font-medium text-slate-800 dark:text-slate-200 truncate">
+                  {item.name}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
@@ -501,9 +661,9 @@ export const HelpAndSupportView: React.FC<{ uiMode: UiMode; organizationId: stri
   }
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-8 studio-enter">
       <div className="border-b border-slate-200 dark:border-slate-800 pb-5">
-        <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">
+        <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
           {uiMode === 'simple' ? 'Centre d’aide & Support' : 'Documentation Débutant, Sécurité & Tickets Support'}
         </h1>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
@@ -515,7 +675,7 @@ export const HelpAndSupportView: React.FC<{ uiMode: UiMode; organizationId: stri
         {[
           {
             title: '1. Choisir un métier ou créer une équipe',
-            body: 'Depuis le Tableau de bord ou le Studio des Agents & Équipes, sélectionnez un métier (Répétiteur, Assistant Enseignant, Marketing, Juridique...) ou décrivez votre structure complète.',
+            body: 'Depuis le Tableau de bord ou le Studio des Agents & Équipes, sélectionnez un métier (Répétiteur avec explication pédagogique des cours, Assistant Enseignant, Équipe de tournage et de production, Marketing, Juridique...) ou décrivez votre structure complète.',
           },
           {
             title: '2. Garder le contrôle humain',

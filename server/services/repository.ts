@@ -279,19 +279,22 @@ interface PreviewState {
   ledger: CreditLedgerEntry[];
 }
 
-const previewStore: PreviewState = {
-  organizations: [],
-  professions: [...SYSTEM_PROFESSIONS],
-  skills: [...SYSTEM_SKILLS],
-  agents: [],
-  schedules: [],
-  permissions: [],
-  missions: [],
-  assets: [],
-  auditLogs: [],
-  wallets: {},
-  ledger: [],
-};
+const gStore = globalThis as typeof globalThis & { __uawPreviewStore?: PreviewState };
+const previewStore: PreviewState =
+  gStore.__uawPreviewStore ||
+  (gStore.__uawPreviewStore = {
+    organizations: [],
+    professions: [...SYSTEM_PROFESSIONS],
+    skills: [...SYSTEM_SKILLS],
+    agents: [],
+    schedules: [],
+    permissions: [],
+    missions: [],
+    assets: [],
+    auditLogs: [],
+    wallets: {},
+    ledger: [],
+  });
 
 function ensurePreviewOrg(ownerUserId: string): Organization {
   if (previewStore.organizations.length === 0) {
@@ -452,7 +455,7 @@ export class WorkforceRepository {
         professions: previewStore.professions,
         skills: previewStore.skills,
         agents: previewStore.agents
-          .filter((a) => a.organizationId === activeOrg.id)
+          .filter((a) => a.organizationId === activeOrg.id && a.status !== 'archived')
           .map((a) => ({
             ...a,
             roleProfile: a.roleProfile || a.agentOsMemory?.roleProfile,
@@ -596,9 +599,12 @@ export class WorkforceRepository {
 
     const dbAgents = agentRes.error && this.isMissingTableErr(agentRes.error)
       ? []
-      : (agentRes.data || []).map((r) => this.mapAgent(r));
+      : (agentRes.data || []).map((r) => this.mapAgent(r)).filter((a) => a.status !== 'archived');
     const memAgents = previewStore.agents.filter(
-      (a) => a.organizationId === activeOrganization.id && !dbAgents.some((d) => d.id === a.id),
+      (a) =>
+        a.organizationId === activeOrganization.id &&
+        a.status !== 'archived' &&
+        !dbAgents.some((d) => d.id === a.id),
     );
 
     const dbSchedules = schedRes.error && this.isMissingTableErr(schedRes.error)
@@ -1188,6 +1194,151 @@ export class WorkforceRepository {
     }
   }
 
+  async updateProfession(
+    userId: string,
+    professionId: string,
+    patch: Partial<
+      Pick<
+        ProfessionDefinition,
+        | 'title'
+        | 'domain'
+        | 'category'
+        | 'description'
+        | 'isRegulated'
+        | 'guardrailPolicy'
+        | 'responsibilities'
+        | 'tasks'
+        | 'skillsRequired'
+        | 'toolsRequired'
+        | 'softwareRequired'
+        | 'defaultPermissions'
+        | 'expectedDeliverables'
+        | 'workMethods'
+      >
+    >,
+  ): Promise<ProfessionDefinition> {
+    const updateMemory = (): ProfessionDefinition => {
+      const idx = previewStore.professions.findIndex((p) => p.id === professionId);
+      if (idx === -1) {
+        const sysMatch = SYSTEM_PROFESSIONS.find((p) => p.id === professionId);
+        if (!sysMatch) throw new Error('Fiche métier introuvable.');
+        const updated: ProfessionDefinition = { ...sysMatch, ...patch, version: sysMatch.version + 1 };
+        previewStore.professions.unshift(updated);
+        return updated;
+      }
+      const next: ProfessionDefinition = {
+        ...previewStore.professions[idx],
+        ...patch,
+        version: (previewStore.professions[idx].version || 1) + 1,
+      };
+      previewStore.professions[idx] = next;
+      return next;
+    };
+
+    const admin = getSupabaseAdmin();
+    if (!admin) return updateMemory();
+
+    // If editing a built-in system profession that isn't persisted in DB yet, upsert it first
+    const sysTemplate = SYSTEM_PROFESSIONS.find((p) => p.id === professionId);
+    const dbPatch: Record<string, unknown> = {};
+    if (patch.title !== undefined) dbPatch.title = patch.title;
+    if (patch.domain !== undefined) dbPatch.domain = patch.domain;
+    if (patch.category !== undefined) dbPatch.category = patch.category;
+    if (patch.description !== undefined) dbPatch.description = patch.description;
+    if (patch.isRegulated !== undefined) dbPatch.is_regulated = patch.isRegulated;
+    if (patch.guardrailPolicy !== undefined) dbPatch.guardrail_policy = patch.guardrailPolicy;
+    if (patch.responsibilities !== undefined) dbPatch.responsibilities = patch.responsibilities;
+    if (patch.tasks !== undefined) dbPatch.tasks = patch.tasks;
+    if (patch.skillsRequired !== undefined) dbPatch.skills_required = patch.skillsRequired;
+    if (patch.toolsRequired !== undefined) dbPatch.tools_required = patch.toolsRequired;
+    if (patch.softwareRequired !== undefined) dbPatch.software_required = patch.softwareRequired;
+    if (patch.defaultPermissions !== undefined) dbPatch.default_permissions = patch.defaultPermissions;
+    if (patch.expectedDeliverables !== undefined) dbPatch.expected_deliverables = patch.expectedDeliverables;
+    if (patch.workMethods !== undefined) dbPatch.work_methods = patch.workMethods;
+
+    if (sysTemplate) {
+      const merged = { ...sysTemplate, ...patch, version: sysTemplate.version + 1 };
+      const { data: existingBySlug } = await admin
+        .from('professions')
+        .select('id')
+        .eq('slug', sysTemplate.slug)
+        .maybeSingle();
+      if (existingBySlug?.id) {
+        const { data, error } = await admin
+          .from('professions')
+          .update({ ...dbPatch, version: merged.version })
+          .eq('id', existingBySlug.id)
+          .select('*')
+          .single();
+        if (error && this.isMissingTableErr(error)) return updateMemory();
+        if (error || !data) throw new Error(error?.message || 'Erreur mise à jour fiche métier.');
+        return this.mapProfession(data);
+      }
+      const { data: inserted, error: insErr } = await admin
+        .from('professions')
+        .insert({
+          organization_id: null,
+          created_by: userId,
+          title: merged.title,
+          slug: sysTemplate.slug,
+          domain: merged.domain,
+          category: merged.category,
+          description: merged.description,
+          is_regulated: merged.isRegulated,
+          guardrail_policy: merged.guardrailPolicy || null,
+          responsibilities: merged.responsibilities,
+          tasks: merged.tasks,
+          skills_required: merged.skillsRequired,
+          tools_required: merged.toolsRequired,
+          software_required: merged.softwareRequired,
+          default_permissions: merged.defaultPermissions,
+          expected_deliverables: merged.expectedDeliverables,
+          work_methods: merged.workMethods,
+          version: merged.version,
+          visibility: 'system',
+        })
+        .select('*')
+        .single();
+      if (insErr && this.isMissingTableErr(insErr)) return updateMemory();
+      if (insErr || !inserted) throw new Error(insErr?.message || 'Erreur mise à jour fiche métier système.');
+      return this.mapProfession(inserted);
+    }
+
+    const { data, error } = await admin
+      .from('professions')
+      .update(dbPatch)
+      .eq('id', professionId)
+      .select('*')
+      .single();
+    if (error && this.isMissingTableErr(error)) return updateMemory();
+    if (error || !data) throw new Error(error?.message || 'Fiche métier introuvable ou erreur mise à jour.');
+    return this.mapProfession(data);
+  }
+
+  async deleteProfession(professionId: string): Promise<void> {
+    previewStore.professions = previewStore.professions.filter((p) => p.id !== professionId);
+    const admin = getSupabaseAdmin();
+    if (!admin) return;
+    const sysTemplate = SYSTEM_PROFESSIONS.find((p) => p.id === professionId);
+    if (sysTemplate) {
+      await admin.from('professions').delete().eq('slug', sysTemplate.slug);
+      return;
+    }
+    const { error } = await admin.from('professions').delete().eq('id', professionId);
+    if (error && !this.isMissingTableErr(error)) {
+      throw new Error(error.message || 'Erreur suppression fiche métier.');
+    }
+  }
+
+  async restoreSystemProfessions(): Promise<ProfessionDefinition[]> {
+    for (const sp of SYSTEM_PROFESSIONS) {
+      if (!previewStore.professions.some((p) => p.id === sp.id || p.slug === sp.slug)) {
+        previewStore.professions.push(sp);
+      }
+    }
+    return previewStore.professions;
+  }
+
   async saveProfession(userId: string, orgId: string, prof: Omit<ProfessionDefinition, 'id' | 'slug' | 'version' | 'createdAt'>) {
     const slug = `${prof.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40)}-${Date.now().toString(36)}`;
     const saveMemory = (): ProfessionDefinition => {
@@ -1397,6 +1548,111 @@ export class WorkforceRepository {
       return memMatch || null;
     }
     return this.mapAgent(data);
+  }
+
+  async listAgents(organizationId: string): Promise<AgentRecord[]> {
+    const memAgents = previewStore.agents
+      .filter((a) => a.organizationId === organizationId && a.status !== 'archived')
+      .map((a) => ({
+        ...a,
+        roleProfile: a.roleProfile || a.agentOsMemory?.roleProfile,
+      }));
+    const admin = getSupabaseAdmin();
+    if (!admin || organizationId === 'preview-org-default') {
+      return memAgents;
+    }
+    const { data, error } = await admin
+      .from('agents')
+      .select('*')
+      .eq('organization_id', organizationId)
+      .neq('status', 'archived')
+      .order('created_at', { ascending: false });
+    if (error && this.isMissingTableErr(error)) {
+      return memAgents;
+    }
+    const dbAgents = (data || []).map((r) => this.mapAgent(r));
+    const memOnly = memAgents.filter((m) => !dbAgents.some((d) => d.id === m.id));
+    return [...memOnly, ...dbAgents];
+  }
+
+  async dismissAgentAndCascade(
+    userId: string,
+    orgId: string,
+    agentId: string,
+    options?: { positionId?: string; reason?: string },
+  ): Promise<{ dismissedAgentId: string; removedPositionIds: string[] }> {
+    const existing = await this.findAgentById(agentId, orgId);
+
+    // 1. Remove from in-memory core stores
+    previewStore.agents = previewStore.agents.filter(
+      (a) => !(a.id === agentId && a.organizationId === orgId),
+    );
+    previewStore.schedules = previewStore.schedules.filter(
+      (s) => !(s.agentId === agentId && s.organizationId === orgId),
+    );
+    previewStore.permissions = previewStore.permissions.filter(
+      (p) => !(p.agentId === agentId && p.organizationId === orgId),
+    );
+    previewStore.missions = previewStore.missions.filter(
+      (m) => !(m.agentId === agentId && m.organizationId === orgId),
+    );
+
+    // 2. Purge Phase23 (positions, assignments, avatars, movements), Agent Desk, & Intelligence Cache
+    const [{ phase23Repo }, { purgeAgentFromDeskStore }, { purgeAgentIntelligenceCache }] =
+      await Promise.all([
+        import('./repositoryPhase23.ts'),
+        import('./agentDeskEngine.ts'),
+        import('./grandRagAndCacheService.ts'),
+      ]);
+
+    const removedPositionIds = await phase23Repo.purgeAgentAndPosition(
+      orgId,
+      agentId,
+      options?.positionId,
+    );
+    await purgeAgentFromDeskStore(orgId, agentId).catch(() => undefined);
+    await purgeAgentIntelligenceCache(orgId, agentId).catch(() => undefined);
+
+    // 3. Remove from Supabase core tables + agent row itself
+    const admin = getSupabaseAdmin();
+    if (admin) {
+      await Promise.all([
+        admin.from('agent_schedules').delete().eq('organization_id', orgId).eq('agent_id', agentId),
+        admin.from('permission_policies').delete().eq('organization_id', orgId).eq('agent_id', agentId),
+        admin.from('missions').delete().eq('organization_id', orgId).eq('agent_id', agentId),
+      ]).catch(() => undefined);
+
+      const { error: delErr } = await admin
+        .from('agents')
+        .delete()
+        .eq('id', agentId)
+        .eq('organization_id', orgId);
+      if (delErr && !this.isMissingTableErr(delErr)) {
+        throw new Error(delErr.message || 'Impossible de licencier cet agent.');
+      }
+    }
+
+    // 4. Record compliance audit trail
+    await this.recordAudit(orgId, {
+      actorType: 'human',
+      actorId: userId,
+      action: 'agent.dismissed_cascade',
+      targetType: 'agent',
+      targetId: agentId,
+      riskClass: 'D',
+      decision: 'approved',
+      metadata: {
+        agentName: existing?.name || 'Agent',
+        roleTitle: existing?.roleTitle || '',
+        removedPositionIds,
+        reason: options?.reason || 'Licenciement et suppression complète du poste recruté',
+      },
+    });
+
+    return {
+      dismissedAgentId: agentId,
+      removedPositionIds,
+    };
   }
 
   async upsertSchedule(orgId: string, agentId: string, schedule: Omit<AgentSchedule, 'id' | 'organizationId' | 'agentId' | 'updatedAt'>) {

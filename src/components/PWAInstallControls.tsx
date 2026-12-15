@@ -167,39 +167,123 @@ export const AppsDownloadHubContent: React.FC<{
     setDownloadNotice(msg);
   };
 
-  const osTabs: { id: DetectedClientPlatform; label: string; sub: string }[] = [
-    { id: 'windows', label: 'Windows 10 / 11', sub: 'Installateur Bureau .cmd + Compagnon' },
-    { id: 'macos', label: 'macOS Apple Silicon & Intel', sub: 'Bundle .app + Compagnon .command' },
-    { id: 'android', label: 'Android & Play Store', sub: 'PWA native + Manifest Capacitor' },
-    { id: 'ios', label: 'iPhone & App Store', sub: 'App écran d’accueil + Manifest iOS' },
-    { id: 'linux', label: 'Linux Desktop', sub: 'Lanceur .desktop + Compagnon' },
+  const osTabs: {
+    id: DetectedClientPlatform;
+    label: string;
+    sub: string;
+    icon: React.ComponentType<{ className?: string }>;
+    gradient: string;
+    activeRing: string;
+    badgeBg: string;
+    glowShadow: string;
+  }[] = [
+    {
+      id: 'windows',
+      label: 'Windows 10 / 11',
+      sub: 'Installateur Bureau .cmd + Compagnon',
+      icon: Monitor,
+      gradient: 'from-sky-500 via-blue-500 to-cyan-500',
+      activeRing: 'border-sky-500 bg-gradient-to-br from-sky-50 via-white to-cyan-50/70 dark:from-sky-950/70 dark:via-slate-900 dark:to-cyan-950/40',
+      badgeBg: 'bg-sky-500/15 text-sky-600 dark:text-sky-300',
+      glowShadow: 'shadow-[0_8px_28px_-6px_rgba(14,165,233,0.4)]',
+    },
+    {
+      id: 'macos',
+      label: 'macOS Apple Silicon & Intel',
+      sub: 'Bundle .app + Compagnon .command',
+      icon: Laptop,
+      gradient: 'from-indigo-500 via-violet-500 to-purple-500',
+      activeRing: 'border-indigo-500 bg-gradient-to-br from-indigo-50 via-white to-violet-50/70 dark:from-indigo-950/70 dark:via-slate-900 dark:to-violet-950/40',
+      badgeBg: 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300',
+      glowShadow: 'shadow-[0_8px_28px_-6px_rgba(99,102,241,0.4)]',
+    },
+    {
+      id: 'android',
+      label: 'Android & Play Store',
+      sub: 'PWA native + Manifest Capacitor',
+      icon: Smartphone,
+      gradient: 'from-emerald-500 via-teal-500 to-lime-500',
+      activeRing: 'border-emerald-500 bg-gradient-to-br from-emerald-50 via-white to-teal-50/70 dark:from-emerald-950/70 dark:via-slate-900 dark:to-teal-950/40',
+      badgeBg: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300',
+      glowShadow: 'shadow-[0_8px_28px_-6px_rgba(16,185,129,0.4)]',
+    },
+    {
+      id: 'ios',
+      label: 'iPhone & App Store',
+      sub: 'App écran d’accueil + Manifest iOS',
+      icon: Smartphone,
+      gradient: 'from-rose-500 via-fuchsia-500 to-indigo-500',
+      activeRing: 'border-fuchsia-500 bg-gradient-to-br from-rose-50 via-white to-fuchsia-50/70 dark:from-rose-950/60 dark:via-slate-900 dark:to-fuchsia-950/40',
+      badgeBg: 'bg-fuchsia-500/15 text-fuchsia-600 dark:text-fuchsia-300',
+      glowShadow: 'shadow-[0_8px_28px_-6px_rgba(217,70,239,0.4)]',
+    },
+    {
+      id: 'linux',
+      label: 'Linux Desktop',
+      sub: 'Lanceur .desktop + Compagnon',
+      icon: Terminal,
+      gradient: 'from-amber-500 via-orange-500 to-rose-500',
+      activeRing: 'border-amber-500 bg-gradient-to-br from-amber-50 via-white to-orange-50/70 dark:from-amber-950/60 dark:via-slate-900 dark:to-orange-950/40',
+      badgeBg: 'bg-amber-500/15 text-amber-600 dark:text-amber-300',
+      glowShadow: 'shadow-[0_8px_28px_-6px_rgba(245,158,11,0.4)]',
+    },
   ];
+
+  const activeOsMeta = osTabs.find((t) => t.id === selectedOs) || osTabs[0];
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap gap-2">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
         {osTabs.map((tab) => {
           const active = selectedOs === tab.id;
+          const Icon = tab.icon;
           return (
             <button
               key={tab.id}
               type="button"
               onClick={() => setSelectedOs(tab.id)}
-              className={`px-3.5 py-2.5 rounded-xl border text-left transition-colors ${
+              className={`group relative overflow-hidden p-3.5 rounded-2xl border text-left transition-all duration-300 transform hover:-translate-y-1 ${
                 active
-                  ? 'border-sky-600 bg-sky-50 dark:bg-sky-950/60 text-sky-900 dark:text-sky-100'
-                  : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
+                  ? `${tab.activeRing} ${tab.glowShadow} scale-[1.01]`
+                  : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700 hover:shadow-md'
               }`}
             >
-              <div className="text-xs font-bold flex items-center gap-1.5">
-                {tab.label}
-                {detectedPlatform === tab.id && (
-                  <span className="text-[10px] font-semibold text-sky-700 dark:text-sky-400">
-                    (Détecté)
-                  </span>
-                )}
+              {/* Animated vibrant top ribbon */}
+              <div
+                className={`absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${tab.gradient} animate-gradient-shift transition-opacity ${
+                  active ? 'opacity-100' : 'opacity-45 group-hover:opacity-100'
+                }`}
+              />
+              {/* Hover shimmer sweep */}
+              <div className="pointer-events-none absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity overflow-hidden">
+                <div className="w-1/2 h-full bg-gradient-to-r from-transparent via-white/30 dark:via-white/10 to-transparent skew-x-[-20deg] animate-shimmer-sweep" />
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{tab.sub}</div>
+
+              <div className="relative z-10 flex items-start gap-2.5 pt-0.5">
+                <div
+                  className={`p-2 rounded-xl shrink-0 transition-transform duration-300 group-hover:scale-110 group-hover:rotate-3 ${
+                    active
+                      ? `bg-gradient-to-br ${tab.gradient} text-white shadow-sm`
+                      : tab.badgeBg
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-bold flex flex-wrap items-center gap-1.5 text-slate-900 dark:text-slate-100">
+                    <span className="truncate">{tab.label}</span>
+                    {detectedPlatform === tab.id && (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
+                        Détecté
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2">
+                    {tab.sub}
+                  </div>
+                </div>
+              </div>
             </button>
           );
         })}
@@ -213,10 +297,13 @@ export const AppsDownloadHubContent: React.FC<{
       )}
 
       {selectedOs === 'windows' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-          <div className="lg:col-span-7 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch studio-enter">
+          <div className="lg:col-span-7 relative overflow-hidden p-6 rounded-2xl border border-sky-200/80 dark:border-sky-800/70 bg-white dark:bg-slate-900 space-y-4 shadow-md">
+            <div className={`absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${activeOsMeta.gradient} animate-gradient-shift`} />
             <div className="flex items-center gap-2.5">
-              <Monitor className="w-5 h-5 text-sky-700 dark:text-sky-400" />
+              <div className={`p-2 rounded-xl bg-gradient-to-br ${activeOsMeta.gradient} text-white shadow-sm`}>
+                <Monitor className="w-5 h-5" />
+              </div>
               <h3 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
                 Application Bureau Windows (.cmd + Mode App)
               </h3>
@@ -227,13 +314,13 @@ export const AppsDownloadHubContent: React.FC<{
               poste au Compagnon local en 1 clic.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-slate-600 dark:text-slate-400">
-              <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
+              <div className="p-3 rounded-xl border border-sky-200/70 dark:border-sky-900/60 bg-sky-50/40 dark:bg-slate-950">
                 <div className="font-semibold text-slate-900 dark:text-slate-100 mb-1">
                   Démarrage instantané
                 </div>
                 Ouverture directe depuis le Bureau Windows avec session persistante.
               </div>
-              <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
+              <div className="p-3 rounded-xl border border-cyan-200/70 dark:border-cyan-900/60 bg-cyan-50/40 dark:bg-slate-950">
                 <div className="font-semibold text-slate-900 dark:text-slate-100 mb-1">
                   Pilotage logiciels locaux
                 </div>
@@ -249,16 +336,17 @@ export const AppsDownloadHubContent: React.FC<{
                     'Installateur Windows téléchargé : double-cliquez sur « AIWorkforce-Windows-Installer.cmd » pour créer votre application Bureau.',
                   )
                 }
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold shadow-sm"
+                className={`relative group overflow-hidden inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r ${activeOsMeta.gradient} text-white text-xs font-bold shadow-md hover:shadow-lg hover:-translate-y-0.5 transition-all`}
               >
-                <Download className="w-4 h-4" />
-                Télécharger l’installateur Windows (.cmd)
+                <span className="absolute inset-0 w-1/2 h-full bg-white/25 skew-x-[-20deg] -translate-x-full group-hover:animate-shimmer-sweep" />
+                <Download className="w-4 h-4 relative z-10" />
+                <span className="relative z-10">Télécharger l’installateur Windows (.cmd)</span>
               </button>
               {canInstallNatively && (
                 <button
                   type="button"
                   onClick={() => void onPromptPwaInstall()}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-sky-300 dark:border-sky-700 text-xs font-semibold text-sky-800 dark:text-sky-200 hover:bg-sky-50 dark:hover:bg-sky-950/60 transition-colors"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
                   Installer via Edge / Chrome maintenant
@@ -272,7 +360,7 @@ export const AppsDownloadHubContent: React.FC<{
                     'Configuration Tauri desktop téléchargée pour compiler votre binaire signé .exe / .msi.',
                   )
                 }
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
                 <Terminal className="w-3.5 h-3.5" />
                 Packager Tauri (.exe / .msi)
@@ -293,10 +381,13 @@ export const AppsDownloadHubContent: React.FC<{
       )}
 
       {selectedOs === 'macos' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-          <div className="lg:col-span-7 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch studio-enter">
+          <div className="lg:col-span-7 relative overflow-hidden p-6 rounded-2xl border border-indigo-200/80 dark:border-indigo-800/70 bg-white dark:bg-slate-900 space-y-4 shadow-md">
+            <div className={`absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${activeOsMeta.gradient} animate-gradient-shift`} />
             <div className="flex items-center gap-2.5">
-              <Laptop className="w-5 h-5 text-sky-700 dark:text-sky-400" />
+              <div className={`p-2 rounded-xl bg-gradient-to-br ${activeOsMeta.gradient} text-white shadow-sm`}>
+                <Laptop className="w-5 h-5" />
+              </div>
               <h3 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
                 Application macOS (.app / .command)
               </h3>
@@ -315,10 +406,11 @@ export const AppsDownloadHubContent: React.FC<{
                     'Installateur macOS téléchargé : lancez « AIWorkforce-macOS-Installer.command » pour installer dans ~/Applications.',
                   )
                 }
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold shadow-sm"
+                className={`relative group overflow-hidden inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r ${activeOsMeta.gradient} text-white text-xs font-bold shadow-md hover:shadow-lg hover:-translate-y-0.5 transition-all`}
               >
-                <Download className="w-4 h-4" />
-                Télécharger l’installateur macOS (.command)
+                <span className="absolute inset-0 w-1/2 h-full bg-white/25 skew-x-[-20deg] -translate-x-full group-hover:animate-shimmer-sweep" />
+                <Download className="w-4 h-4 relative z-10" />
+                <span className="relative z-10">Télécharger l’installateur macOS (.command)</span>
               </button>
               <button
                 type="button"
@@ -328,7 +420,7 @@ export const AppsDownloadHubContent: React.FC<{
                     'Manifest Tauri téléchargé pour générer le bundle macOS .dmg signé.',
                   )
                 }
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-indigo-300 dark:border-indigo-800 text-xs font-medium text-indigo-800 dark:text-indigo-200 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 transition-colors"
               >
                 <Terminal className="w-3.5 h-3.5" />
                 Manifest Tauri (.dmg)
@@ -349,10 +441,19 @@ export const AppsDownloadHubContent: React.FC<{
       )}
 
       {(selectedOs === 'android' || selectedOs === 'ios') && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-          <div className="lg:col-span-7 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch studio-enter">
+          <div
+            className={`lg:col-span-7 relative overflow-hidden p-6 rounded-2xl border bg-white dark:bg-slate-900 space-y-4 shadow-md ${
+              selectedOs === 'android'
+                ? 'border-emerald-200/80 dark:border-emerald-800/70'
+                : 'border-fuchsia-200/80 dark:border-fuchsia-800/70'
+            }`}
+          >
+            <div className={`absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${activeOsMeta.gradient} animate-gradient-shift`} />
             <div className="flex items-center gap-2.5">
-              <Smartphone className="w-5 h-5 text-sky-700 dark:text-sky-400" />
+              <div className={`p-2 rounded-xl bg-gradient-to-br ${activeOsMeta.gradient} text-white shadow-sm`}>
+                <Smartphone className="w-5 h-5" />
+              </div>
               <h3 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
                 {selectedOs === 'android'
                   ? 'Android & Google Play (App Mobile PWA / Capacitor)'
@@ -369,10 +470,11 @@ export const AppsDownloadHubContent: React.FC<{
                 <button
                   type="button"
                   onClick={() => void onPromptPwaInstall()}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold shadow-sm"
+                  className={`relative group overflow-hidden inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r ${activeOsMeta.gradient} text-white text-xs font-bold shadow-md hover:shadow-lg hover:-translate-y-0.5 transition-all`}
                 >
-                  <Download className="w-4 h-4" />
-                  Installer l’application Android maintenant
+                  <span className="absolute inset-0 w-1/2 h-full bg-white/25 skew-x-[-20deg] -translate-x-full group-hover:animate-shimmer-sweep" />
+                  <Download className="w-4 h-4 relative z-10" />
+                  <span className="relative z-10">Installer l’application Android maintenant</span>
                 </button>
               )}
               <button
@@ -383,10 +485,11 @@ export const AppsDownloadHubContent: React.FC<{
                     'Configuration Capacitor Play Store / App Store téléchargée (capacitor.config.json).',
                   )
                 }
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className={`relative group overflow-hidden inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r ${activeOsMeta.gradient} text-white text-xs font-bold shadow-md hover:shadow-lg hover:-translate-y-0.5 transition-all`}
               >
-                <Download className="w-4 h-4" />
-                Télécharger Manifest Play Store & App Store (.json)
+                <span className="absolute inset-0 w-1/2 h-full bg-white/25 skew-x-[-20deg] -translate-x-full group-hover:animate-shimmer-sweep" />
+                <Download className="w-4 h-4 relative z-10" />
+                <span className="relative z-10">Télécharger Manifest Play Store & App Store (.json)</span>
               </button>
             </div>
           </div>
@@ -412,9 +515,12 @@ export const AppsDownloadHubContent: React.FC<{
       )}
 
       {selectedOs === 'linux' && (
-        <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+        <div className="relative overflow-hidden p-6 rounded-2xl border border-amber-200/80 dark:border-amber-800/70 bg-white dark:bg-slate-900 space-y-4 shadow-md studio-enter">
+          <div className={`absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${activeOsMeta.gradient} animate-gradient-shift`} />
           <div className="flex items-center gap-2.5">
-            <Terminal className="w-5 h-5 text-sky-700 dark:text-sky-400" />
+            <div className={`p-2 rounded-xl bg-gradient-to-br ${activeOsMeta.gradient} text-white shadow-sm`}>
+              <Terminal className="w-5 h-5" />
+            </div>
             <h3 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
               Lanceur Desktop Linux (.sh + .desktop)
             </h3>
@@ -430,10 +536,11 @@ export const AppsDownloadHubContent: React.FC<{
                 'Script Linux téléchargé : exécutez « chmod +x aiworkforce-linux-installer.sh && ./aiworkforce-linux-installer.sh ».',
               )
             }
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold shadow-sm"
+            className={`relative group overflow-hidden inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r ${activeOsMeta.gradient} text-white text-xs font-bold shadow-md hover:shadow-lg hover:-translate-y-0.5 transition-all`}
           >
-            <Download className="w-4 h-4" />
-            Télécharger l’installateur Linux (.sh)
+            <span className="absolute inset-0 w-1/2 h-full bg-white/25 skew-x-[-20deg] -translate-x-full group-hover:animate-shimmer-sweep" />
+            <Download className="w-4 h-4 relative z-10" />
+            <span className="relative z-10">Télécharger l’installateur Linux (.sh)</span>
           </button>
         </div>
       )}

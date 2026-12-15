@@ -12,6 +12,7 @@ import {
   type AuthenticatedRequest,
 } from '../services/supabase.ts';
 import { repository } from '../services/repository.ts';
+import { phase23Repo } from '../services/repositoryPhase23.ts';
 import { authSecurityStore, getAppBaseUrl } from '../services/authSecurityStore.ts';
 import {
   canonicalizeEmail,
@@ -160,23 +161,28 @@ async function seedDemoWorkspaceIfNeeded(params: {
   if (org.id === 'preview-org-default') {
     return org.id;
   }
-  const { data: existingAgents, error: agentsErr } = await admin
-    .from('agents')
-    .select('id')
-    .eq('organization_id', org.id)
-    .limit(1);
+  const [{ data: existingAgents, error: agentsErr }, { data: priorDismissals }] = await Promise.all([
+    admin.from('agents').select('id').eq('organization_id', org.id).limit(1),
+    admin
+      .from('audit_logs')
+      .select('id')
+      .eq('organization_id', org.id)
+      .in('action', ['agent.dismissed_cascade', 'agent.created'])
+      .limit(1),
+  ]);
 
   if (agentsErr) {
     return org.id;
   }
 
-  if (!existingAgents || existingAgents.length === 0) {
+  // Only seed starter demo agents on brand-new demo workspace (never re-seed after user dismissals)
+  if ((!existingAgents || existingAgents.length === 0) && (!priorDismissals || priorDismissals.length === 0)) {
     if (params.demoKey === 'admin') {
       await admin
         .from('organizations')
         .update({ name: 'Plateforme Administration Démo', sector: 'Gouvernance & Sécurité', plan_tier: 'enterprise' })
         .eq('id', org.id);
-      await repository.createAgent(params.userId, {
+      const { agent } = await repository.createAgent(params.userId, {
         organizationId: org.id,
         professionId: null,
         name: 'Sentinelle Gouvernance',
@@ -190,12 +196,13 @@ async function seedDemoWorkspaceIfNeeded(params: {
         avatarConfig: { style: 'monogram', accentColor: '#0284C7' },
         agentOsMemory: { facts: ['Mode Administration active'], procedures: ['Vérification double facteur optionnelle'], preferences: [] },
       });
+      await phase23Repo.ensurePositionForAgent(params.userId, agent).catch(() => undefined);
     } else if (params.demoKey === 'enterprise') {
       await admin
         .from('organizations')
         .update({ name: 'Groupe Horizon Entreprise (Démo)', sector: 'Conseil & Opérations', plan_tier: 'business' })
         .eq('id', org.id);
-      await repository.createAgent(params.userId, {
+      const { agent: camille } = await repository.createAgent(params.userId, {
         organizationId: org.id,
         professionId: null,
         name: 'Camille Stratège',
@@ -209,7 +216,8 @@ async function seedDemoWorkspaceIfNeeded(params: {
         avatarConfig: { style: 'monogram', accentColor: '#0F766E' },
         agentOsMemory: { facts: ['Organisation Entreprise Démo'], procedures: ['Validation humaine requise niveau C+'], preferences: [] },
       });
-      await repository.createAgent(params.userId, {
+      await phase23Repo.ensurePositionForAgent(params.userId, camille).catch(() => undefined);
+      const { agent: kofi } = await repository.createAgent(params.userId, {
         organizationId: org.id,
         professionId: null,
         name: 'Kofi Analytique',
@@ -223,12 +231,13 @@ async function seedDemoWorkspaceIfNeeded(params: {
         avatarConfig: { style: 'monogram', accentColor: '#1D4ED8' },
         agentOsMemory: { facts: ['Respect strict conformité'], procedures: [], preferences: [] },
       });
+      await phase23Repo.ensurePositionForAgent(params.userId, kofi).catch(() => undefined);
     } else {
       await admin
         .from('organizations')
         .update({ name: 'Espace Personnel (Démo Particulier)', sector: 'Personnel & Éducation', plan_tier: 'free' })
         .eq('id', org.id);
-      await repository.createAgent(params.userId, {
+      const { agent: lea } = await repository.createAgent(params.userId, {
         organizationId: org.id,
         professionId: null,
         name: 'Léa Répétitrice',
@@ -242,6 +251,7 @@ async function seedDemoWorkspaceIfNeeded(params: {
         avatarConfig: { style: 'monogram', accentColor: '#7C3AED' },
         agentOsMemory: { facts: ['Pédagogie socratique'], procedures: [], preferences: [] },
       });
+      await phase23Repo.ensurePositionForAgent(params.userId, lea).catch(() => undefined);
     }
   }
 

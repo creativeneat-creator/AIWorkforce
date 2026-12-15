@@ -194,56 +194,104 @@ function createDefaultSiteAdminSettings(): SiteAdminSettings {
 
 function createDefaultFaqs(): SiteFaqItem[] {
   const now = new Date().toISOString();
-  return [
+  const items: { id: string; question: string; answer: string; category: string }[] = [
     {
       id: 'faq-1',
-      question: 'Convient-elle autant aux grandes entreprises qu’aux particuliers ?',
+      category: 'Général & Métiers',
+      question: 'Comment fonctionne le principe « 1 poste = 1 agent » dans mon entreprise ?',
       answer:
-        'Oui. Un particulier ou une famille peut activer en quelques clics un répétiteur scolaire, un assistant administratif ou un créateur de présentations. Une grande entreprise peut structurer des dizaines de départements, attribuer des droits par équipe et imposer une validation humaine avant chaque décision sensible.',
-      countryCode: 'ALL',
-      category: 'Général',
-      published: true,
-      sortOrder: 1,
-      createdAt: now,
-      updatedAt: now,
+        'Chaque poste que vous recrutez (Comptable, Conducteur de travaux BTP, Répétiteur, Directeur Commercial...) déploie automatiquement son propre agent IA dédié, doté d’un avatar culturel, d’horaires de travail, d’objectifs KPI et de missions automatiques. Si vous licenciez un agent, son poste déployé et toutes ses traces opérationnelles sont retirés partout sans jamais toucher au catalogue des métiers du site.',
     },
     {
       id: 'faq-2',
-      question: 'Tous les métiers du monde sont-ils vraiment disponibles ?',
+      category: 'Général & Métiers',
+      question: 'Les 199+ métiers du monde sont-ils modifiables ou personnalisables ?',
       answer:
-        'La plateforme regroupe tous les grands secteurs d’activité mondiaux (Direction, Éducation, Santé, Droit, Finance, Ingénierie, Artisanat, Commerce, Industrie, Création) et s’adapte aux usages et programmes de chaque pays. Vous pouvez aussi générer un métier sur mesure en décrivant ses missions.',
-      countryCode: 'ALL',
-      category: 'Métiers',
-      published: true,
-      sortOrder: 2,
-      createdAt: now,
-      updatedAt: now,
+        'Le catalogue mondial couvre 24 départements et 29 secteurs préconfigurés (Direction, BTP, Santé, Droit, Finance OHADA/IFRS, Éducation, Cinéma & Tournage, Logistique, E-Commerce, Énergie Solaire...). Les fiches métiers officielles du catalogue sont protégées et gérées exclusivement par l’administration, mais vous pouvez créer librement des postes adaptés à votre contexte en un clic.',
     },
     {
       id: 'faq-3',
-      question: 'Comment mes données et documents sont-ils protégés ?',
+      category: 'Général & Métiers',
+      question: 'La plateforme convient-elle autant aux grandes entreprises qu’aux particuliers ?',
       answer:
-        'Chaque organisation ou foyer dispose d’un espace hermétiquement isolé. Vos documents, copies scolaires, bilans financiers et clés sont chiffrés, accessibles uniquement par votre espace, et ne sont jamais revendus ni exploités à des fins publicitaires.',
-      countryCode: 'ALL',
-      category: 'Sécurité',
-      published: true,
-      sortOrder: 3,
-      createdAt: now,
-      updatedAt: now,
+        'Oui. Un particulier ou une famille peut activer immédiatement un Répétiteur scolaire, un coach de langues ou un assistant personnel. Une entreprise peut déployer plusieurs organisations, gérer des équipes mixtes humains + IA, connecter ses logiciels métier et imposer des validations hiérarchiques strictes.',
     },
     {
       id: 'faq-4',
-      question: 'Comment fonctionnent les langues et les devises ?',
+      category: 'Éducation & Studios',
+      question: 'Que propose l’espace Répétiteur & Assistant Enseignant ?',
       answer:
-        'La langue et la devise s’ajustent automatiquement selon votre fuseau horaire et les réglages de votre appareil, sans aucun traçage externe. Vous pouvez à tout moment choisir manuellement une langue parmi tous les continents et l’une des 20 devises prises en charge.',
-      countryCode: 'ALL',
-      category: 'International',
-      published: true,
-      sortOrder: 4,
-      createdAt: now,
-      updatedAt: now,
+        'Le Répétiteur pratique l’explication pédagogique socratique adaptée au programme officiel de chaque pays, analyse les photos d’exercices, génère des quiz vocaux et offre un contrôle parental complet. L’Assistant Enseignant prépare les séances, corrige des lots de copies avec barème transparent et exporte les bulletins en PDF et Excel.',
+    },
+    {
+      id: 'faq-5',
+      category: 'Éducation & Studios',
+      question: 'Quels livrables peuvent produire le Studio Créatif et les ateliers techniques ?',
+      answer:
+        'Selon les postes actifs, vos agents génèrent des dossiers PDF scellés, documents Word (.docx), tableaux Excel (.xlsx), présentations PowerPoint (.pptx), storyboards de tournage, visuels SVG/HD et pistes audio WAV. L’Atelier SEO réalise des audits techniques en 32 points et l’Atelier Développeur propose des correctifs avec diff unifié et restauration instantanée.',
+    },
+    {
+      id: 'faq-6',
+      category: 'Sécurité & Gouvernance',
+      question: 'Comment mes données, documents et accès sont-ils protégés ?',
+      answer:
+        'Chaque organisation ou foyer dispose d’un espace hermétiquement cloisonné avec chiffrement des secrets et coffre documentaire privé. L’accès est renforcé par la double authentification (2FA par application TOTP ou code e-mail), et aucune donnée n’est jamais revendue ni utilisée à des fins publicitaires.',
+    },
+    {
+      id: 'faq-7',
+      category: 'Sécurité & Gouvernance',
+      question: 'Comment fonctionne la matrice de risque A à E et la validation humaine ?',
+      answer:
+        'Chaque action d’un agent est classée selon son niveau de sensibilité (de A pour la lecture/brouillon jusqu’à E pour les actes critiques ou financiers). Dès qu’une tâche touche une publication externe, un paiement ou une décision réglementée (Santé, Droit, Finance), l’agent s’arrête automatiquement en attente de votre validation explicite.',
+    },
+    {
+      id: 'faq-8',
+      category: 'Tarifs & Crédits',
+      question: 'Quelle est la différence entre crédits mensuels inclus et crédits achetés ?',
+      answer:
+        'Votre abonnement inclut chaque mois une dotation de crédits consommée en priorité. Les crédits supplémentaires achetés à la carte sont permanents et n’expirent jamais : ils prennent le relais uniquement si votre dotation mensuelle est épuisée.',
+    },
+    {
+      id: 'faq-9',
+      category: 'Tarifs & Crédits',
+      question: 'Puis-je augmenter mon nombre d’agents ou changer de forfait à tout moment ?',
+      answer:
+        'Oui. Vous pouvez passer à un forfait supérieur à tout moment ou débloquer des emplacements d’agents individuels supplémentaires (+1 agent) directement depuis l’onglet Recrutement, sans perdre vos équipes ni vos archives.',
+    },
+    {
+      id: 'faq-10',
+      category: 'Applications & Technique',
+      question: 'Comment fonctionnent les applications Windows, macOS, Linux, Android et iPhone ?',
+      answer:
+        'Vous pouvez installer la plateforme en fenêtre applicative native sur PC/Mac (via nos installateurs dédiés .cmd / .command / .sh) ou sur mobile Android & iPhone (PWA hors-ligne et manifest Capacitor). Le module Compagnon permet aussi de relier vos logiciels locaux et sites web autorisés.',
+    },
+    {
+      id: 'faq-11',
+      category: 'Applications & Technique',
+      question: 'Puis-je connecter mes propres clés API ou modèles IA privés (BYOM) ?',
+      answer:
+        'Oui, dès le forfait Starter, le routeur BYOM (Bring Your Own Model) permet de brancher vos propres modèles cloud ou serveurs locaux chiffrés (OpenAI, Anthropic, Mistral, Ollama/vLLM...) et d’assigner un moteur différent selon le poste.',
+    },
+    {
+      id: 'faq-12',
+      category: 'Général & Métiers',
+      question: 'Comment sont gérées les langues, les devises et les fuseaux horaires ?',
+      answer:
+        'La langue et la devise (20 devises internationales dont EUR, USD, FCFA XOF/XAF, GBP, CAD, MAD...) s’adaptent automatiquement à votre appareil sans traçage externe, avec possibilité de basculer manuellement à tout instant.',
     },
   ];
+
+  return items.map((item, idx) => ({
+    id: item.id,
+    question: item.question,
+    answer: item.answer,
+    countryCode: 'ALL',
+    category: item.category,
+    published: true,
+    sortOrder: idx + 1,
+    createdAt: now,
+    updatedAt: now,
+  }));
 }
 
 function createDefaultLocalPages(): SeoLocalPage[] {
@@ -821,7 +869,15 @@ export const siteSeoStore = {
       if (publishedOnly) q = q.eq('published', true);
       const { data, error } = await q;
       if (!error && data && data.length > 0) {
-        return data.map(rowToFaq);
+        const mapped = data.map(rowToFaq);
+        // If DB still only contains the old 4 legacy seed items, serve the upgraded 12-item catalog
+        const isLegacy4Only =
+          mapped.length <= 4 &&
+          mapped.every((f) => /^faq-[1-4]$/.test(f.id) || f.question.includes('Convient-elle autant'));
+        if (isLegacy4Only) {
+          return publishedOnly ? mem.faqs.filter((f) => f.published) : mem.faqs;
+        }
+        return mapped;
       }
       if (!error && data && data.length === 0 && mem.faqs.length > 0) {
         return publishedOnly ? mem.faqs.filter((f) => f.published) : mem.faqs;

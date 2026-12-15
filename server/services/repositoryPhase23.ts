@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type {
   AgentAssignment,
+  AgentRecord,
   AvatarProfile,
   GradebookEntry,
   JobPosition,
@@ -31,19 +32,22 @@ interface Phase23PreviewState {
   links: TutorTeacherLink[];
 }
 
-const preview23: Phase23PreviewState = {
-  positions: [],
-  assignments: [],
-  movements: [],
-  avatars: [],
-  students: [],
-  tutorSessions: [],
-  parentNotes: [],
-  classes: [],
-  assessments: [],
-  gradebook: [],
-  links: [],
-};
+const g23 = globalThis as typeof globalThis & { __uawPreview23?: Phase23PreviewState };
+const preview23: Phase23PreviewState =
+  g23.__uawPreview23 ||
+  (g23.__uawPreview23 = {
+    positions: [],
+    assignments: [],
+    movements: [],
+    avatars: [],
+    students: [],
+    tutorSessions: [],
+    parentNotes: [],
+    classes: [],
+    assessments: [],
+    gradebook: [],
+    links: [],
+  });
 
 export interface DeterministicStudentRanking {
   studentName: string;
@@ -144,7 +148,7 @@ export function computeDeterministicGradebook(
 export class Phase23Repository {
   async getPhase2State(organizationId: string) {
     const admin = getSupabaseAdmin();
-    if (!admin) {
+    if (!admin || organizationId === 'preview-org-default') {
       return {
         positions: preview23.positions.filter((p) => p.organizationId === organizationId),
         assignments: preview23.assignments.filter((a) => a.organizationId === organizationId),
@@ -284,7 +288,7 @@ export class Phase23Repository {
       return record;
     };
     const admin = getSupabaseAdmin();
-    if (!admin) return createMem();
+    if (!admin || input.organizationId === 'preview-org-default') return createMem();
 
     const { data, error } = await admin
       .from('job_positions')
@@ -475,7 +479,7 @@ export class Phase23Repository {
       return { assignment, movement };
     };
     const admin = getSupabaseAdmin();
-    if (!admin) return createMem();
+    if (!admin || input.organizationId === 'preview-org-default') return createMem();
 
     const { data: assignRow, error: aErr } = await admin
       .from('agent_assignments')
@@ -1478,6 +1482,236 @@ export class Phase23Repository {
       consentedAt: data.consented_at,
       revokedAt: data.revoked_at,
     };
+  }
+
+  async findLinkedAgentIdsForPosition(organizationId: string, positionId: string): Promise<string[]> {
+    const ids = new Set<string>();
+    for (const a of preview23.assignments) {
+      if (a.organizationId === organizationId && a.positionId === positionId && a.agentId) {
+        ids.add(a.agentId);
+      }
+    }
+    const admin = getSupabaseAdmin();
+    if (admin) {
+      const { data, error } = await admin
+        .from('agent_assignments')
+        .select('agent_id')
+        .eq('organization_id', organizationId)
+        .eq('position_id', positionId);
+      if (!error && Array.isArray(data)) {
+        for (const r of data) {
+          if (r.agent_id) ids.add(String(r.agent_id));
+        }
+      }
+    }
+    return Array.from(ids);
+  }
+
+  async purgeAgentAndPosition(
+    organizationId: string,
+    agentId?: string,
+    positionId?: string,
+  ): Promise<string[]> {
+    const positionIdsToDelete = new Set<string>();
+    if (positionId) positionIdsToDelete.add(positionId);
+
+    if (agentId) {
+      for (const a of preview23.assignments) {
+        if (a.organizationId === organizationId && a.agentId === agentId && a.positionId) {
+          positionIdsToDelete.add(a.positionId);
+        }
+      }
+    }
+
+    const admin = getSupabaseAdmin();
+    if (admin && agentId) {
+      const { data: assignRows } = await admin
+        .from('agent_assignments')
+        .select('position_id')
+        .eq('organization_id', organizationId)
+        .eq('agent_id', agentId);
+      if (Array.isArray(assignRows)) {
+        for (const r of assignRows) {
+          if (r.position_id) positionIdsToDelete.add(String(r.position_id));
+        }
+      }
+    }
+
+    // Purge in-memory Phase23 records
+    if (agentId) {
+      preview23.assignments = preview23.assignments.filter(
+        (a) => !(a.organizationId === organizationId && a.agentId === agentId),
+      );
+      preview23.avatars = preview23.avatars.filter(
+        (av) => !(av.organizationId === organizationId && av.agentId === agentId),
+      );
+      preview23.movements = preview23.movements.filter(
+        (m) => !(m.organizationId === organizationId && m.agentId === agentId),
+      );
+    }
+    for (const posId of positionIdsToDelete) {
+      preview23.assignments = preview23.assignments.filter(
+        (a) => !(a.organizationId === organizationId && a.positionId === posId),
+      );
+      preview23.positions = preview23.positions.filter(
+        (p) => !(p.organizationId === organizationId && p.id === posId),
+      );
+    }
+
+    if (admin && organizationId !== 'preview-org-default') {
+      if (agentId) {
+        await admin
+          .from('agent_assignments')
+          .delete()
+          .eq('organization_id', organizationId)
+          .eq('agent_id', agentId)
+          .then(() => undefined, () => undefined);
+        await admin
+          .from('avatar_profiles')
+          .delete()
+          .eq('organization_id', organizationId)
+          .eq('agent_id', agentId)
+          .then(() => undefined, () => undefined);
+        await admin
+          .from('workforce_movements')
+          .delete()
+          .eq('organization_id', organizationId)
+          .eq('agent_id', agentId)
+          .then(() => undefined, () => undefined);
+      }
+      for (const posId of positionIdsToDelete) {
+        await admin
+          .from('agent_assignments')
+          .delete()
+          .eq('organization_id', organizationId)
+          .eq('position_id', posId)
+          .then(() => undefined, () => undefined);
+        await admin
+          .from('workforce_movements')
+          .update({ from_position_id: null })
+          .eq('organization_id', organizationId)
+          .eq('from_position_id', posId)
+          .then(() => undefined, () => undefined);
+        await admin
+          .from('workforce_movements')
+          .update({ to_position_id: null })
+          .eq('organization_id', organizationId)
+          .eq('to_position_id', posId)
+          .then(() => undefined, () => undefined);
+        await admin
+          .from('job_positions')
+          .delete()
+          .eq('organization_id', organizationId)
+          .eq('id', posId)
+          .then(() => undefined, () => undefined);
+      }
+    }
+
+    return Array.from(positionIdsToDelete);
+  }
+
+  async ensurePositionForAgent(userId: string, agent: AgentRecord): Promise<JobPosition> {
+    const state = await this.getPhase2State(agent.organizationId);
+    const activeAssign = state.assignments.find(
+      (a) =>
+        a.agentId === agent.id &&
+        a.status === 'active' &&
+        state.positions.some((p) => p.id === a.positionId),
+    );
+    if (activeAssign) {
+      const existingPos = state.positions.find((p) => p.id === activeAssign.positionId);
+      if (existingPos) return existingPos;
+    }
+
+    const assignedPosIds = new Set(
+      state.assignments.filter((a) => a.status === 'active').map((a) => a.positionId),
+    );
+    const matchingOpenPos = state.positions.find(
+      (p) =>
+        !assignedPosIds.has(p.id) &&
+        p.title.trim().toLowerCase() === (agent.roleTitle || agent.name).trim().toLowerCase() &&
+        p.department.trim().toLowerCase() === (agent.department || 'Opérations').trim().toLowerCase(),
+    );
+
+    const pos =
+      matchingOpenPos ||
+      (await this.createPosition({
+        organizationId: agent.organizationId,
+        title: (agent.roleTitle || agent.name).trim(),
+        department: (agent.department || 'Opérations').trim(),
+        professionId: agent.professionId || null,
+        headcountTarget: 1,
+        managerPositionId: null,
+        hierarchyTier: agent.autonomyLevel >= 3 ? 1 : 2,
+        requiresHumanEscalation: ['C', 'D', 'E'].includes(agent.riskCeiling),
+        requiredSoftware: [],
+        responsibilities: agent.missionSummary ? [agent.missionSummary] : [],
+        performanceObjectives: agent.agentOsMemory?.procedures || [],
+        kpiTargets: [],
+        roleProfile: agent.roleProfile || agent.agentOsMemory?.roleProfile,
+        status: 'filled',
+      }));
+
+    if (matchingOpenPos && matchingOpenPos.status !== 'filled') {
+      await this.updatePosition(agent.organizationId, pos.id, { status: 'filled' });
+    }
+
+    await this.createAssignmentAndMovement(userId, {
+      organizationId: agent.organizationId,
+      positionId: pos.id,
+      agentId: agent.id,
+      teamName: (agent.department || 'Opérations').trim(),
+      managerAgentId: null,
+      movementType: 'recruited',
+      reason: 'Synchronisation 1 poste = 1 agent',
+    });
+
+    return pos;
+  }
+
+  async reconcileAgentsAndPositions(
+    userId: string,
+    organizationId: string,
+    agents: AgentRecord[],
+  ): Promise<void> {
+    const activeAgents = agents.filter((a) => a.status !== 'archived');
+    const activeAgentIds = new Set(activeAgents.map((a) => a.id));
+    const state = await this.getPhase2State(organizationId);
+
+    // 1. Clean orphaned active assignments/filled positions whose agent no longer exists
+    const orphanedAssignments = state.assignments.filter(
+      (a) => a.status === 'active' && !activeAgentIds.has(a.agentId),
+    );
+    const orphanPosIdsToDelete = new Set<string>();
+    for (const oa of orphanedAssignments) {
+      const pos = state.positions.find((p) => p.id === oa.positionId);
+      const hasValidOtherAgent = state.assignments.some(
+        (other) =>
+          other.positionId === oa.positionId &&
+          other.status === 'active' &&
+          activeAgentIds.has(other.agentId),
+      );
+      if (pos && pos.status === 'filled' && !hasValidOtherAgent) {
+        orphanPosIdsToDelete.add(pos.id);
+      }
+      await this.purgeAgentAndPosition(organizationId, oa.agentId, undefined).catch(() => undefined);
+    }
+    for (const posId of orphanPosIdsToDelete) {
+      await this.deletePosition(organizationId, posId).catch(() => undefined);
+    }
+
+    // 2. Ensure every active agent has a linked JobPosition & active AgentAssignment (1:1)
+    for (const agent of activeAgents) {
+      const hasValidAssign = state.assignments.some(
+        (a) =>
+          a.agentId === agent.id &&
+          a.status === 'active' &&
+          state.positions.some((p) => p.id === a.positionId && !orphanPosIdsToDelete.has(p.id)),
+      );
+      if (!hasValidAssign) {
+        await this.ensurePositionForAgent(userId, agent).catch(() => undefined);
+      }
+    }
   }
 }
 

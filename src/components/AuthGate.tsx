@@ -4,6 +4,7 @@ import {
   Building2,
   CheckCircle2,
   KeyRound,
+  Loader2,
   Lock,
   Mail,
   Moon,
@@ -60,6 +61,45 @@ interface PublicProvidersState {
 }
 
 type AuthStep = 'form' | 'signup_otp' | 'two_factor';
+
+function GoogleBrandIcon() {
+  return (
+    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+      />
+    </svg>
+  );
+}
+
+function FacebookBrandIcon() {
+  return (
+    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M24 12.073C24 5.405 18.627 0 12 0S0 5.405 0 12.073C0 18.1 4.388 23.094 10.125 24v-8.437H7.078v-3.49h3.047V9.41c0-3.025 1.792-4.697 4.533-4.697 1.312 0 2.686.236 2.686.236v2.971H15.83c-1.491 0-1.956.93-1.956 1.886v2.267h3.328l-.532 3.49h-2.796V24C19.612 23.094 24 18.1 24 12.073Z" />
+    </svg>
+  );
+}
+
+function XBrandIcon() {
+  return (
+    <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231Zm-1.161 17.52h1.833L7.084 4.126H5.117Z" />
+    </svg>
+  );
+}
 
 const DEFAULT_PUBLIC_DEMOS: DemoAccountRecord[] = [
   {
@@ -514,20 +554,25 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 grid grid-cols-1 lg:grid-cols-12">
       {/* Left Creative Architectural Showcase */}
-      <div className="lg:col-span-6 relative min-h-[280px] lg:min-h-screen bg-slate-900 overflow-hidden flex flex-col justify-between">
+      <div className="lg:col-span-6 relative min-h-[280px] lg:min-h-screen bg-slate-900 overflow-hidden flex flex-col justify-between group">
         <img
           src="/src/assets/images/ai_auth_command_1797196759487.jpg"
           alt="Poste de commandement souverain privé supervisant les départements IA et la gouvernance globale de l'entreprise"
           referrerPolicy="no-referrer"
-          className="absolute inset-0 w-full h-full object-cover"
+          className="absolute inset-0 w-full h-full object-cover animate-auth-drift"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/65 to-slate-950/35" />
+        {/* Subtle holographic light scan layer */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-sky-400/15 via-cyan-300/5 to-transparent animate-holo-scan"
+        />
 
-        <div className="relative z-10 p-8 lg:p-12 flex items-center justify-between">
+        <div className="relative z-10 p-8 lg:p-12 flex items-center justify-between studio-enter">
           <button
             type="button"
             onClick={onBackToLanding}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-white/10 hover:bg-white/20 backdrop-blur text-xs font-semibold text-white transition-colors"
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-white/10 hover:bg-white/20 backdrop-blur text-xs font-semibold text-white transition-all duration-200 hover:-translate-x-0.5 active:scale-95"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             {texts.homeSite}
@@ -538,8 +583,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({
         </div>
 
         <div className="relative z-10 p-8 lg:p-12 space-y-6 text-white max-w-xl">
-          <div className="space-y-3">
-            <p className="text-xs font-semibold text-sky-300">
+          <div className="space-y-3 studio-enter" style={{ animationDelay: '60ms' }}>
+            <p className="text-xs font-semibold text-sky-300 inline-flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 animate-holo-flicker" />
               Espace souverain pour entreprises et particuliers
             </p>
             <h2
@@ -554,31 +600,38 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-4 border-t border-white/15 text-xs text-slate-100">
-            <div className="flex items-start gap-2.5">
-              <ShieldCheck className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
+          <div
+            className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-4 border-t border-white/15 text-xs text-slate-100 studio-enter"
+            style={{ animationDelay: '120ms' }}
+          >
+            <div className="flex items-start gap-2.5 p-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 transition-all duration-200 hover:-translate-y-0.5">
+              <ShieldCheck className="w-4 h-4 text-sky-300 shrink-0 mt-0.5 animate-orbit-pulse" />
               <span>Bouclier anti-adresses jetables, factices & doublons</span>
             </div>
-            <div className="flex items-start gap-2.5">
-              <Lock className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
+            <div className="flex items-start gap-2.5 p-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 transition-all duration-200 hover:-translate-y-0.5">
+              <Lock className="w-4 h-4 text-sky-300 shrink-0 mt-0.5 animate-orbit-pulse" />
               <span>Code OTP 6 chiffres cryptographique + 2FA TOTP interne</span>
             </div>
           </div>
 
-          <div className="flex items-center gap-3 pt-2">
+          <div
+            className="flex items-center gap-3 pt-2 studio-enter"
+            style={{ animationDelay: '180ms' }}
+          >
             <div className="flex -space-x-2">
               {[
                 '/src/assets/images/avatar_exec_classic_1797192275768.jpg',
                 '/src/assets/images/avatar_creative_studio_1797192275289.jpg',
                 '/src/assets/images/avatar_global_heritage_1797192277674.jpg',
                 '/src/assets/images/avatar_tutor_pedagogy_1797192276921.jpg',
-              ].map((src) => (
+              ].map((src, idx) => (
                 <img
                   key={src}
                   src={src}
                   alt="Spécialiste métier"
                   referrerPolicy="no-referrer"
-                  className="w-9 h-9 rounded-full object-cover border-2 border-slate-900"
+                  style={{ animationDelay: `${idx * 450}ms` }}
+                  className="w-9 h-9 rounded-full object-cover border-2 border-slate-900 shadow-md transition-transform duration-200 hover:-translate-y-1 hover:scale-110 hover:z-10 animate-holo-float"
                 />
               ))}
             </div>
@@ -591,7 +644,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
       {/* Right Authentication Form Panel */}
       <div className="lg:col-span-6 flex flex-col justify-between px-6 py-8 lg:px-14 lg:py-10 overflow-y-auto">
-        <div className="flex items-center justify-end gap-2">
+        <div className="flex items-center justify-end gap-2 studio-enter">
           <LocaleCurrencySelector
             language={language}
             currency={currency}
@@ -605,13 +658,13 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             type="button"
             onClick={onToggleTheme}
             aria-label="Basculer thème clair ou sombre"
-            className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all duration-200 active:scale-95"
           >
             {theme === 'light' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
           </button>
         </div>
 
-        <div className="max-w-md w-full mx-auto my-auto py-6 space-y-5">
+        <div key={step} className="max-w-md w-full mx-auto my-auto py-6 space-y-5 studio-enter">
           {step === 'signup_otp' ? (
             <div className="space-y-5">
               <div>
@@ -766,7 +819,14 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                 </p>
               </div>
 
-              <div className="flex p-1 rounded-xl bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+              <div className="relative flex p-1 rounded-xl bg-slate-200/75 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-lg bg-white dark:bg-slate-800 shadow-xs transition-transform duration-200 ease-out"
+                  style={{
+                    transform: mode === 'signin' ? 'translateX(100%)' : 'translateX(0%)',
+                  }}
+                />
                 <button
                   type="button"
                   onClick={() => {
@@ -774,10 +834,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     setError(null);
                     setMessage(null);
                   }}
-                  className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-colors ${
+                  className={`relative z-10 flex-1 py-2 text-xs font-semibold rounded-lg transition-colors duration-200 ${
                     mode === 'signup'
-                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400'
+                      ? 'text-slate-900 dark:text-white'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   }`}
                 >
                   Inscription vérifiée
@@ -789,10 +849,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     setError(null);
                     setMessage(null);
                   }}
-                  className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-colors ${
+                  className={`relative z-10 flex-1 py-2 text-xs font-semibold rounded-lg transition-colors duration-200 ${
                     mode === 'signin'
-                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400'
+                      ? 'text-slate-900 dark:text-white'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   }`}
                 >
                   Connexion
@@ -801,7 +861,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
               <form onSubmit={handleFormSubmit} className="space-y-3.5">
                 {mode === 'signup' && (
-                  <div>
+                  <div className="studio-enter">
                     <label className="block text-xs font-medium mb-1">Nom complet ou raison sociale</label>
                     <input
                       type="text"
@@ -809,15 +869,15 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
                       placeholder="Ex. Aminata Diallo ou Groupe Horizon"
-                      className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                      className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:border-sky-600 focus:ring-2 focus:ring-sky-500/20 transition-all duration-200"
                     />
                   </div>
                 )}
 
                 <div>
                   <label className="block text-xs font-medium mb-1">Adresse e-mail permanente</label>
-                  <div className="relative">
-                    <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                  <div className="relative group">
+                    <Mail className="w-4 h-4 text-slate-400 group-focus-within:text-sky-600 dark:group-focus-within:text-sky-400 transition-colors absolute left-3 top-3" />
                     <input
                       type="email"
                       required
@@ -827,15 +887,15 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                         setEmailSuggestion(null);
                       }}
                       placeholder="vous@entreprise.com"
-                      className="w-full pl-9 pr-3 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                      className="w-full pl-9 pr-3 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:border-sky-600 focus:ring-2 focus:ring-sky-500/20 transition-all duration-200"
                     />
                   </div>
                 </div>
 
                 <div>
                   <label className="block text-xs font-medium mb-1">Mot de passe</label>
-                  <div className="relative">
-                    <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                  <div className="relative group">
+                    <KeyRound className="w-4 h-4 text-slate-400 group-focus-within:text-sky-600 dark:group-focus-within:text-sky-400 transition-colors absolute left-3 top-3" />
                     <input
                       type="password"
                       required
@@ -843,13 +903,13 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="6 caractères minimum"
-                      className="w-full pl-9 pr-3 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                      className="w-full pl-9 pr-3 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:border-sky-600 focus:ring-2 focus:ring-sky-500/20 transition-all duration-200"
                     />
                   </div>
                 </div>
 
                 {error && (
-                  <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300 space-y-2">
+                  <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300 space-y-2 studio-enter">
                     <p>{error}</p>
                     {emailSuggestion && (
                       <button
@@ -867,7 +927,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   </div>
                 )}
                 {message && (
-                  <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-700 dark:text-emerald-300">
+                  <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-700 dark:text-emerald-300 studio-enter">
                     {message}
                   </div>
                 )}
@@ -875,19 +935,26 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                 <button
                   type="submit"
                   disabled={busy}
-                  className="w-full py-2.5 px-4 rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white text-sm font-semibold transition-colors"
+                  className="group relative overflow-hidden w-full py-2.5 px-4 rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white text-sm font-semibold transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 shadow-sm hover:shadow-md"
                 >
-                  {busy
-                    ? 'Vérification en cours...'
-                    : mode === 'signup'
-                      ? providersState.otpRequiredOnSignup
-                        ? 'Recevoir mon code à 6 chiffres'
-                        : 'Créer mon compte sécurisé'
-                      : 'Accéder au tableau de bord'}
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-white/25 to-transparent opacity-0 group-hover:opacity-100 animate-shimmer-sweep"
+                  />
+                  <span className="relative z-10 inline-flex items-center justify-center gap-2">
+                    {busy && <Loader2 className="w-4 h-4 animate-spin" />}
+                    {busy
+                      ? 'Vérification en cours...'
+                      : mode === 'signup'
+                        ? providersState.otpRequiredOnSignup
+                          ? 'Recevoir mon code à 6 chiffres'
+                          : 'Créer mon compte sécurisé'
+                        : 'Accéder au tableau de bord'}
+                  </span>
                 </button>
               </form>
 
-              {/* Social OAuth Providers: Google, Facebook, X */}
+              {/* Social OAuth Providers: Google, Facebook, X with Native Brand Colors */}
               <div className="space-y-2.5 pt-1">
                 <div className="relative flex items-center py-1">
                   <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
@@ -897,12 +964,33 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
                 </div>
 
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-3 gap-2.5">
                   {(
                     [
-                      { id: 'google' as const, label: 'Google' },
-                      { id: 'facebook' as const, label: 'Facebook' },
-                      { id: 'x' as const, label: 'X' },
+                      {
+                        id: 'google' as const,
+                        label: 'Google',
+                        icon: <GoogleBrandIcon />,
+                        brandClasses:
+                          'bg-white hover:bg-slate-50 text-slate-800 border-slate-300 hover:border-[#4285F4] dark:bg-slate-900 dark:hover:bg-slate-800 dark:text-white dark:border-slate-700 dark:hover:border-[#4285F4] shadow-xs hover:shadow-[0_6px_18px_-6px_rgba(66,133,244,0.45)]',
+                        accentBar: 'from-[#4285F4] via-[#EA4335] via-[#FBBC05] to-[#34A853]',
+                      },
+                      {
+                        id: 'facebook' as const,
+                        label: 'Facebook',
+                        icon: <FacebookBrandIcon />,
+                        brandClasses:
+                          'bg-[#1877F2] hover:bg-[#166FE5] text-white border-[#1877F2] shadow-sm shadow-[#1877F2]/25 hover:shadow-[0_6px_18px_-4px_rgba(24,119,242,0.55)]',
+                        accentBar: 'from-white/40 via-white/80 to-white/40',
+                      },
+                      {
+                        id: 'x' as const,
+                        label: 'X',
+                        icon: <XBrandIcon />,
+                        brandClasses:
+                          'bg-[#0F1419] hover:bg-[#1C232A] text-white border-[#0F1419] dark:bg-white dark:hover:bg-slate-100 dark:text-[#0F1419] dark:border-white shadow-sm hover:shadow-[0_6px_18px_-4px_rgba(15,20,25,0.4)] dark:hover:shadow-[0_6px_18px_-4px_rgba(255,255,255,0.3)]',
+                        accentBar: 'from-sky-400/50 via-white/70 to-sky-400/50',
+                      },
                     ]
                   ).map((item) => {
                     const oauthList = Array.isArray(providersState?.oauthProviders)
@@ -911,19 +999,33 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     const enabled =
                       oauthList.find((p) => p.provider === item.id)?.enabled ||
                       (item.id === 'google' && Boolean(readiness?.supabaseAuthReady));
+                    const isBusy = oauthBusy === item.id;
+
                     return (
                       <button
                         key={item.id}
                         type="button"
                         disabled={oauthBusy !== null}
                         onClick={() => handleSocialOAuth(item.id)}
-                        className={`py-2.5 px-3 rounded-lg border text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 ${
+                        title={
                           enabled
-                            ? 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-900 dark:text-slate-100'
-                            : 'border-slate-200 dark:border-slate-800 bg-slate-100/70 dark:bg-slate-900/50 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-                        }`}
+                            ? `Se connecter avec ${item.label}`
+                            : `${item.label} (en attente de configuration par l’administrateur)`
+                        }
+                        className={`group relative overflow-hidden py-2.5 px-3 rounded-xl border text-xs font-semibold transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98] disabled:opacity-60 flex items-center justify-center gap-2 whitespace-nowrap ${item.brandClasses}`}
                       >
-                        <span>{oauthBusy === item.id ? '...' : item.label}</span>
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-white/25 to-transparent opacity-0 group-hover:opacity-100 animate-shimmer-sweep"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className={`pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-gradient-to-r ${item.accentBar} opacity-0 group-hover:opacity-100 transition-opacity duration-200`}
+                        />
+                        <span className="relative z-10 inline-flex items-center gap-2">
+                          {isBusy ? <Loader2 className="w-4 h-4 animate-spin shrink-0" /> : item.icon}
+                          <span>{isBusy ? 'Connexion...' : item.label}</span>
+                        </span>
                       </button>
                     );
                   })}
@@ -941,16 +1043,17 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     <span className="text-[11px] text-slate-500">Gérable par l’Admin</span>
                   </div>
                   <div className="grid grid-cols-1 gap-2">
-                    {providersState.demos.map((demo) => (
+                    {providersState.demos.map((demo, idx) => (
                       <button
                         key={demo.demoKey}
                         type="button"
                         disabled={demoBusy !== null}
                         onClick={() => handleDemoLogin(demo.demoKey)}
-                        className="w-full p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-sky-500 dark:hover:border-sky-500 bg-slate-50 dark:bg-slate-950/60 hover:bg-sky-50/50 dark:hover:bg-sky-950/20 text-left transition-colors flex items-center justify-between gap-3"
+                        style={{ animationDelay: `${idx * 50}ms` }}
+                        className="group w-full p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-sky-500 dark:hover:border-sky-500 bg-slate-50 dark:bg-slate-950/60 hover:bg-sky-50/50 dark:hover:bg-sky-950/20 text-left transition-all duration-200 hover:-translate-y-0.5 flex items-center justify-between gap-3 studio-enter"
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="p-1.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shrink-0">
+                          <div className="p-1.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shrink-0 transition-transform duration-200 group-hover:scale-110">
                             {demoIcon(demo.demoKey)}
                           </div>
                           <div className="min-w-0">
@@ -962,7 +1065,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                             </div>
                           </div>
                         </div>
-                        <span className="text-[11px] font-semibold text-sky-700 dark:text-sky-400 shrink-0">
+                        <span className="text-[11px] font-semibold text-sky-700 dark:text-sky-400 shrink-0 transition-transform duration-200 group-hover:translate-x-0.5">
                           {demoBusy === demo.demoKey ? 'Ouverture...' : 'Entrer →'}
                         </span>
                       </button>

@@ -12,6 +12,7 @@ import {
   Laptop,
   Mail,
   MessagesSquare,
+  Network,
   Plus,
   Search,
   Shield,
@@ -20,15 +21,21 @@ import {
   Users,
 } from 'lucide-react';
 import type {
+  AgentAssignment,
   AgentPerformanceSummary,
   AgentRecord,
   AgentSchedule,
+  CreditWallet,
+  JobPosition,
+  MissionRecord,
+  OrganizationQuotaStatus,
   PermissionPolicy,
   ProfessionDefinition,
   TeamMemberRecord,
   TeamMemberRole,
 } from '../shared/types';
 import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
+import { confirmAndRunAction } from '../lib/actionConfirmBus';
 
 interface TeamAndAiWorkforceTabProps {
   organizationId: string;
@@ -37,6 +44,9 @@ interface TeamAndAiWorkforceTabProps {
   professions?: ProfessionDefinition[];
   schedules?: AgentSchedule[];
   permissions?: PermissionPolicy[];
+  missions?: MissionRecord[];
+  wallet?: CreditWallet;
+  isPlatformAdmin?: boolean;
   onRefreshWorkspace?: () => Promise<void>;
   onNavigateToWorkforce?: () => void;
   onOpenAgentDesk?: (agentId: string) => void;
@@ -46,14 +56,18 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
   organizationId,
   organizationName,
   agents = [],
-  professions = [],
   schedules = [],
   permissions = [],
+  missions = [],
   onRefreshWorkspace,
   onNavigateToWorkforce,
   onOpenAgentDesk,
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<'ai_workforce' | 'human_team'>('ai_workforce');
+  const [studioViewMode, setStudioViewMode] = useState<'cards' | 'org_tree'>('cards');
+  const [phase2Positions, setPhase2Positions] = useState<JobPosition[]>([]);
+  const [phase2Assignments, setPhase2Assignments] = useState<AgentAssignment[]>([]);
+  const [quota, setQuota] = useState<OrganizationQuotaStatus | null>(null);
 
   // Human team members state
   const [members, setMembers] = useState<TeamMemberRecord[]>([]);
@@ -102,8 +116,24 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
     }
   }
 
+  async function loadStudioState() {
+    try {
+      const stateRes = await apiFetch<{
+        positions?: JobPosition[];
+        assignments?: AgentAssignment[];
+        quota?: OrganizationQuotaStatus;
+      }>(`/api/phase2/state?organizationId=${encodeURIComponent(organizationId)}`);
+      setPhase2Positions(stateRes.positions || []);
+      setPhase2Assignments(stateRes.assignments || []);
+      if (stateRes.quota) setQuota(stateRes.quota);
+    } catch {
+      // non blocking
+    }
+  }
+
   useEffect(() => {
     loadMembers();
+    loadStudioState();
     apiFetch<{ performance?: AgentPerformanceSummary[] }>(
       `/api/phase711/state?organizationId=${encodeURIComponent(organizationId)}`,
     )
@@ -207,18 +237,53 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
     }
   }
 
+  async function handleDismissAgent(agent: AgentRecord) {
+    setError(null);
+    setNotice(null);
+    await confirmAndRunAction(
+      {
+        title: `Licencier « ${agent.name} » (${agent.roleTitle})`,
+        description:
+          'Cet agent et son poste recruté seront supprimés de partout dans votre espace (organigramme, bureau IA, missions, horaires). Le poste reste disponible dans le catalogue.',
+        confirmLabel: 'Licencier définitivement',
+        tone: 'danger',
+        successMessage: `${agent.name} a été licencié et retiré de tous les espaces.`,
+      },
+      async () => {
+        try {
+          await apiFetch(
+            `/api/agents/${encodeURIComponent(agent.id)}?organizationId=${encodeURIComponent(organizationId)}`,
+            { method: 'DELETE' },
+          );
+          setNotice(`${agent.name} a été licencié et supprimé de tous les espaces.`);
+          await Promise.all([
+            loadStudioState(),
+            onRefreshWorkspace ? onRefreshWorkspace() : Promise.resolve(),
+          ]);
+        } catch (err: any) {
+          setError(err?.message || 'Impossible de licencier cet agent.');
+        }
+      },
+    );
+  }
+
+  const activeStudioAgents = useMemo(
+    () => agents.filter((a) => a.status !== 'archived'),
+    [agents],
+  );
+
   // Compute departments from AI agents
   const departmentsList = useMemo(() => {
     const set = new Set<string>();
-    for (const a of agents) {
+    for (const a of activeStudioAgents) {
       if (a.department) set.add(a.department);
     }
     return Array.from(set).sort();
-  }, [agents]);
+  }, [activeStudioAgents]);
 
   // Filtered AI agents
   const filteredAgents = useMemo(() => {
-    return agents.filter((a) => {
+    return activeStudioAgents.filter((a) => {
       if (selectedDeptFilter !== 'all' && a.department !== selectedDeptFilter) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
@@ -230,7 +295,7 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
       }
       return true;
     });
-  }, [agents, searchQuery, selectedDeptFilter]);
+  }, [activeStudioAgents, searchQuery, selectedDeptFilter]);
 
   function handleExportHrEvaluationsCsv() {
     const headers = [
@@ -399,7 +464,7 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
             }`}
           >
             <BriefcaseBusiness className="w-4 h-4 text-sky-600" />
-            <span>Personnel IA de l'Entreprise ({agents.length} agents)</span>
+            <span>Équipe IA active ({activeStudioAgents.length} poste{activeStudioAgents.length > 1 ? 's' : ''})</span>
           </button>
 
           <button
@@ -417,6 +482,33 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+          {activeSubTab === 'ai_workforce' && (
+            <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs">
+              <button
+                type="button"
+                onClick={() => setStudioViewMode('cards')}
+                className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                  studioViewMode === 'cards'
+                    ? 'bg-sky-700 text-white'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                }`}
+              >
+                Fiches Studio
+              </button>
+              <button
+                type="button"
+                onClick={() => setStudioViewMode('org_tree')}
+                className={`px-2.5 py-1 rounded-md font-semibold transition-colors inline-flex items-center gap-1 ${
+                  studioViewMode === 'org_tree'
+                    ? 'bg-sky-700 text-white'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                }`}
+              >
+                <Network className="w-3.5 h-3.5" />
+                Organigramme
+              </button>
+            </div>
+          )}
           {activeSubTab === 'ai_workforce' && onNavigateToWorkforce && (
             <button
               type="button"
@@ -424,7 +516,7 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
               className="px-3.5 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold inline-flex items-center gap-1.5"
             >
               <Plus className="w-3.5 h-3.5" />
-              Recruter / Configurer les postes
+              Recruter un poste
             </button>
           )}
           {activeSubTab === 'human_team' && (
@@ -441,10 +533,30 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
       </div>
 
       {/* ========================================================
-          SUB-TAB 1: PERSONNEL IA DE L'ENTREPRISE
+          SUB-TAB 1: STUDIO D'ÉQUIPE IA (1 POSTE = 1 AGENT)
          ======================================================== */}
       {activeSubTab === 'ai_workforce' && (
         <div className="space-y-6">
+          {/* Synchronized 1:1 Quota & Roster Strip */}
+          {quota && (
+            <div className="p-4 rounded-xl border border-sky-200/80 dark:border-sky-900/60 bg-sky-50/60 dark:bg-sky-950/20 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                  Forfait {quota.planName}
+                </span>
+                <span className="px-2.5 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-sky-200 dark:border-sky-800 font-mono-tabular font-bold text-sky-700 dark:text-sky-300">
+                  {activeStudioAgents.length} / {quota.totalMaxAgents} poste(s) occupé(s)
+                </span>
+                <span className="text-slate-600 dark:text-slate-400">
+                  · Synchronisation stricte 1 poste = 1 agent · {Math.max(0, quota.totalMaxAgents - activeStudioAgents.length)} place(s) disponible(s)
+                </span>
+              </div>
+              <span className="text-[11px] font-mono-tabular text-emerald-700 dark:text-emerald-400 font-semibold">
+                {phase2Positions.length} fiche(s) poste synchronisée(s)
+              </span>
+            </div>
+          )}
+
           {/* AI Workforce KPI Summary */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1">
@@ -452,7 +564,7 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
                 Agents Recrutés
               </div>
               <div className="text-2xl font-bold font-mono-tabular text-slate-900 dark:text-slate-100">
-                {agents.length}
+                {activeStudioAgents.length}
               </div>
               <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
                 Opérationnels & déployés
@@ -511,7 +623,7 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
                 onChange={(e) => setSelectedDeptFilter(e.target.value)}
                 className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-medium"
               >
-                <option value="all">Tous les départements ({agents.length})</option>
+                <option value="all">Tous les départements ({activeStudioAgents.length})</option>
                 {departmentsList.map((d) => (
                   <option key={d} value={d}>
                     {d}
@@ -577,6 +689,104 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
                 Rendez-vous dans la section « Entreprises, Postes & Agents » pour recruter vos premiers agents spécialisés.
               </p>
             </div>
+          ) : studioViewMode === 'org_tree' ? (
+            <div className="space-y-4">
+              {Array.from(
+                new Set(filteredAgents.map((a) => a.department || 'Opérations')),
+              ).map((deptName) => {
+                const deptAgents = filteredAgents.filter(
+                  (a) => (a.department || 'Opérations') === deptName,
+                );
+                return (
+                  <div
+                    key={deptName}
+                    className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3"
+                  >
+                    <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2.5">
+                      <div className="flex items-center gap-2">
+                        <Building2 className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                          {deptName}
+                        </h3>
+                      </div>
+                      <span className="text-xs font-mono-tabular text-slate-500">
+                        {deptAgents.length} poste(s) actif(s)
+                      </span>
+                    </div>
+                    <div className="space-y-2.5 pl-3 border-l-2 border-sky-200 dark:border-sky-900">
+                      {deptAgents.map((agent) => {
+                        const assign = phase2Assignments.find(
+                          (as) => as.agentId === agent.id && as.status === 'active',
+                        );
+                        const linkedPos = assign
+                          ? phase2Positions.find((p) => p.id === assign.positionId)
+                          : undefined;
+                        const agentMissionsCount = missions.filter((m) => m.agentId === agent.id).length;
+                        return (
+                          <div
+                            key={agent.id}
+                            className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 flex flex-wrap items-center justify-between gap-3"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              {agent.avatarConfig?.imageUrl ? (
+                                <img
+                                  src={agent.avatarConfig.imageUrl}
+                                  alt={agent.name}
+                                  className="w-10 h-10 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                                />
+                              ) : (
+                                <div
+                                  className="w-10 h-10 rounded-xl text-white flex items-center justify-center text-xs font-bold shrink-0"
+                                  style={{ backgroundColor: agent.avatarConfig?.accentColor || '#0284C7' }}
+                                >
+                                  {agent.name.slice(0, 2).toUpperCase()}
+                                </div>
+                              )}
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                                    {agent.name}
+                                  </span>
+                                  <span className="text-[11px] font-mono-tabular px-2 py-0.5 rounded bg-sky-100 dark:bg-sky-950 text-sky-800 dark:text-sky-300">
+                                    Niv. {linkedPos?.hierarchyTier ?? agent.autonomyLevel}
+                                  </span>
+                                  <span className="text-xs text-slate-500">
+                                    {linkedPos?.title || agent.roleTitle} · {agentMissionsCount} mission(s)
+                                  </span>
+                                </div>
+                                <p className="text-xs text-slate-600 dark:text-slate-400 truncate max-w-xl">
+                                  {agent.missionSummary}
+                                </p>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              {onOpenAgentDesk && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenAgentDesk(agent.id)}
+                                  className="px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                                >
+                                  <MessagesSquare className="w-3.5 h-3.5" />
+                                  Bureau IA
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleDismissAgent(agent)}
+                                className="px-2.5 py-1.5 rounded-lg border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/30 text-xs font-semibold inline-flex items-center gap-1"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                Licencier
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
               {filteredAgents.map((agent) => {
@@ -590,11 +800,20 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
                     <div className="space-y-3">
                       {/* Agent Header */}
                       <div className="flex items-start gap-3">
-                        <img
-                          src={agent.avatarConfig?.imageUrl || '/src/assets/images/avatar_exec_classic_1797192275768.jpg'}
-                          alt={agent.name}
-                          className="w-14 h-14 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                        />
+                        {agent.avatarConfig?.imageUrl ? (
+                          <img
+                            src={agent.avatarConfig.imageUrl}
+                            alt={agent.name}
+                            className="w-14 h-14 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                          />
+                        ) : (
+                          <div
+                            className="w-14 h-14 rounded-xl text-white flex items-center justify-center font-display font-bold text-base shrink-0"
+                            style={{ backgroundColor: agent.avatarConfig?.accentColor || '#0284C7' }}
+                          >
+                            {agent.name.slice(0, 2).toUpperCase()}
+                          </div>
+                        )}
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-1.5">
                             <div className="flex items-center gap-1.5 min-w-0">
@@ -759,16 +978,27 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
                           Risque : {assignedPerm?.riskClass || agent.riskCeiling || 'B'}
                         </span>
                       </div>
-                      {onOpenAgentDesk && (
+                      <div className="flex items-center gap-2">
+                        {onOpenAgentDesk && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenAgentDesk(agent.id)}
+                            className="flex-1 py-2 px-3 rounded-lg bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/40 dark:hover:bg-sky-900/50 border border-sky-200 dark:border-sky-800 text-sky-800 dark:text-sky-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                          >
+                            <MessagesSquare className="w-3.5 h-3.5" />
+                            Bureau & Chat IA
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={() => onOpenAgentDesk(agent.id)}
-                          className="w-full py-2 px-3 rounded-lg bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/40 dark:hover:bg-sky-900/50 border border-sky-200 dark:border-sky-800 text-sky-800 dark:text-sky-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                          onClick={() => handleDismissAgent(agent)}
+                          title="Licencier cet agent (supprime l'agent et son poste recruté de partout)"
+                          className="py-2 px-2.5 rounded-lg border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/30 text-xs font-semibold inline-flex items-center gap-1 transition-colors shrink-0"
                         >
-                          <MessagesSquare className="w-3.5 h-3.5" />
-                          Ouvrir Bureau & Chat IA
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Licencier
                         </button>
-                      )}
+                      </div>
                     </div>
                   </div>
                 );

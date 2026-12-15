@@ -6,7 +6,9 @@ import {
   BookOpen,
   Bot,
   BriefcaseBusiness,
+  Building,
   Building2,
+  Calculator,
   CheckCircle2,
   Clapperboard,
   Clock,
@@ -16,14 +18,23 @@ import {
   Globe2,
   GraduationCap,
   HardHat,
+  HeartPulse,
+  Languages,
   Layers,
+  Megaphone,
   MessagesSquare,
   Play,
   Scale,
   Search,
   ShieldAlert,
   ShieldCheck,
+  ShoppingBag,
+  Sun,
+  TrendingUp,
+  Truck,
   UserCheck,
+  Users,
+  Utensils,
   Wallet,
   X,
 } from 'lucide-react';
@@ -45,6 +56,8 @@ import type { NavSectionId } from '../lib/i18n';
 import { RISK_LABELS } from '../lib/i18n';
 import { computeUnlockedRoleCapabilities } from '../shared/roleIntelligence';
 import { apiFetch } from '../lib/supabaseClient';
+import { ModernDoubleRowRail } from './ModernDoubleRowRail';
+import type { CatalogRecruitIntent } from './AgentAndProfessionViews';
 
 interface OverviewProps {
   uiMode: UiMode;
@@ -59,79 +72,502 @@ interface OverviewProps {
   isPlatformAdmin?: boolean;
   onNavigate: (section: NavSectionId) => void;
   onOpenAgentDesk?: (agentId?: string) => void;
+  onRecruitFromSpace?: (intent: CatalogRecruitIntent) => void;
 }
 
-const CONCRETE_OBJECTIVES: {
+type SpaceCategoryId =
+  | 'ALL'
+  | 'pilotage'
+  | 'education'
+  | 'studios'
+  | 'reglemente'
+  | 'industrie'
+  | 'commerce';
+
+interface SpecializedSpaceItem {
   id: string;
   title: string;
   subtitle: string;
   domainLabel: string;
+  category: Exclude<SpaceCategoryId, 'ALL'>;
   target: NavSectionId;
   icon: React.ComponentType<{ className?: string }>;
-}[] = [
+  accentClass: string;
+  recruitIntent?: CatalogRecruitIntent;
+}
+
+const SPACE_CATEGORIES: { id: SpaceCategoryId; label: string }[] = [
+  { id: 'ALL', label: 'Tous les espaces (24)' },
+  { id: 'pilotage', label: 'Pilotage & IA' },
+  { id: 'education', label: 'Éducation & Savoir' },
+  { id: 'studios', label: 'Studios & Tech' },
+  { id: 'reglemente', label: 'Réglementé A→E' },
+  { id: 'industrie', label: 'BTP & Industrie' },
+  { id: 'commerce', label: 'Commerce & Services' },
+];
+
+const SPECIALIZED_SPACES: SpecializedSpaceItem[] = [
   {
     id: 'company',
     title: 'Recruter pour mon entreprise',
     subtitle: 'BTP, Agence Comm, Studio, Santé, École : 1 poste = 1 agent avec missions automatiques et horaires.',
     domainLabel: 'Entreprises & Postes',
+    category: 'pilotage',
     target: 'workforce',
+    accentClass: 'bg-sky-500/10 text-sky-700 dark:text-sky-400',
     icon: Building2,
+  },
+  {
+    id: 'agent_desk',
+    title: 'Bureau & Chat IA 1-à-1',
+    subtitle: 'Messagerie temps réel, pièces jointes, réunions multi-agents et objectifs mesurés.',
+    domainLabel: 'Communication',
+    category: 'pilotage',
+    target: 'agent_desk',
+    accentClass: 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-400',
+    icon: MessagesSquare,
   },
   {
     id: 'btp_quick',
     title: 'Créer un poste directement',
-    subtitle: 'Sélection parmi 192+ métiers mondiaux, avatar éditable et démarrage immédiat sans modèle d’entreprise.',
-    domainLabel: 'Création directe',
+    subtitle: 'Sélection parmi 199+ métiers mondiaux, avatar éditable et démarrage immédiat.',
+    domainLabel: 'Création directe 1:1',
+    category: 'pilotage',
     target: 'workforce',
-    icon: HardHat,
+    accentClass: 'bg-cyan-500/10 text-cyan-700 dark:text-cyan-400',
+    icon: BriefcaseBusiness,
+  },
+  {
+    id: 'governance_ae',
+    title: 'Gouvernance & Garde-fous A→E',
+    subtitle: 'Matrice de risque stricte, validation humaine obligatoire et plages horaires.',
+    domainLabel: 'Contrôle & Sécurité',
+    category: 'pilotage',
+    target: 'workforce',
+    accentClass: 'bg-slate-500/10 text-slate-700 dark:text-slate-300',
+    icon: ShieldCheck,
   },
   {
     id: 'tutor',
     title: 'Répétiteur scolaire adaptatif',
-    subtitle: 'Explication pédagogique des cours, accompagnement socratique, photo d’exercice, quiz, voix et contrôle parental.',
+    subtitle: 'Explication socratique des cours, photo d’exercice, quiz, voix et contrôle parental.',
     domainLabel: 'Pédagogie & Élèves',
+    category: 'education',
     target: 'tutor',
+    accentClass: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
     icon: GraduationCap,
+    recruitIntent: {
+      title: 'Répétiteur scolaire à domicile',
+      department: 'Éducation & Pédagogie',
+      responsibilities: [
+        'Expliquer les leçons étape par étape selon la méthode socratique',
+        'Corriger les devoirs photo et préparer des quiz adaptés',
+        'Produire des bilans hebdomadaires pour les parents',
+      ],
+      requiredSoftware: ['Tableau interactif', 'Générateur Quiz', 'Synthèse vocale'],
+      requiresHumanEscalation: false,
+      hierarchyTier: 3,
+    },
   },
   {
     id: 'teacher',
     title: 'Assistant enseignant & correction',
-    subtitle: 'Explication pédagogique des cours, fiches de séance, correction par lot, barème et bulletins PDF/XLSX.',
+    subtitle: 'Fiches de séance, correction par lot, barème personnalisé et bulletins PDF/XLSX.',
     domainLabel: 'Enseignement & Classes',
+    category: 'education',
     target: 'teacher',
+    accentClass: 'bg-teal-500/10 text-teal-700 dark:text-teal-400',
     icon: BookOpen,
+    recruitIntent: {
+      title: 'Assistant enseignant & correction',
+      department: 'Éducation & Pédagogie',
+      responsibilities: [
+        'Préparer les plans de séance et exercices différenciés',
+        'Corriger des lots de copies avec barème transparent',
+        'Générer les bulletins et synthèses de classe PDF/XLSX',
+      ],
+      requiredSoftware: ['Éditeur de barème', 'Export PDF/XLSX'],
+      requiresHumanEscalation: true,
+      hierarchyTier: 2,
+    },
+  },
+  {
+    id: 'languages_coach',
+    title: 'Coach Langues & Concours',
+    subtitle: 'Pratique orale multilingue, préparation TOEFL/IELTS/DELF et examens blancs.',
+    domainLabel: 'Langues & Examens',
+    category: 'education',
+    target: 'workforce',
+    accentClass: 'bg-violet-500/10 text-violet-700 dark:text-violet-400',
+    icon: Languages,
+    recruitIntent: {
+      title: 'Formateur Langues & Préparation Concours',
+      department: 'Éducation & Pédagogie',
+      responsibilities: [
+        'Conduire des simulations orales et corrections grammaticales',
+        'Concevoir des plans de révision intensifs personnalisés',
+      ],
+      requiredSoftware: ['Audio Studio', 'Fiches Anki/Quiz'],
+      requiresHumanEscalation: false,
+      hierarchyTier: 3,
+    },
+  },
+  {
+    id: 'lms_architect',
+    title: 'Ingénierie Pédagogique & LMS',
+    subtitle: 'Structuration de formations en ligne, syllabus, modules vidéo et certifications.',
+    domainLabel: 'Formation Pro',
+    category: 'education',
+    target: 'workforce',
+    accentClass: 'bg-sky-500/10 text-sky-700 dark:text-sky-400',
+    icon: Layers,
+    recruitIntent: {
+      title: 'Concepteur E-Learning & LMS',
+      department: 'Éducation & Pédagogie',
+      responsibilities: [
+        'Scénariser les parcours de formation et évaluations',
+        'Produire les supports PPTX, PDF et guides formateurs',
+      ],
+      requiredSoftware: ['LMS Builder', 'Export PPTX/PDF'],
+      requiresHumanEscalation: false,
+      hierarchyTier: 2,
+    },
   },
   {
     id: 'creative',
     title: 'Studio Créatif & Production',
-    subtitle: 'Équipe de tournage et de production, storyboards vidéo, SVG, PPTX, Word/PDF et audio WAV.',
+    subtitle: 'Équipe de tournage, storyboards vidéo, SVG, PPTX, Word/PDF et audio WAV.',
     domainLabel: 'Tournage & Médias',
+    category: 'studios',
     target: 'creative',
+    accentClass: 'bg-fuchsia-500/10 text-fuchsia-700 dark:text-fuchsia-400',
     icon: Clapperboard,
+    recruitIntent: {
+      title: 'Directeur Artistique & Studio Production',
+      department: 'Création, Médias & Production',
+      responsibilities: [
+        'Réaliser des storyboards, visuels HD et présentations clients',
+        'Orchestrer la production vidéo, audio et documentaire',
+      ],
+      requiredSoftware: ['Studio Créatif', 'Générateur PPTX/PDF/WAV'],
+      requiresHumanEscalation: false,
+      hierarchyTier: 2,
+    },
   },
   {
     id: 'seo',
-    title: 'Audit SEO 32 points',
+    title: 'Audit SEO 32 points & SGEO',
     subtitle: 'Analyse HTTP technique réelle, balises, sécurité et Schema.org JSON-LD.',
     domainLabel: 'Visibilité Web',
+    category: 'studios',
     target: 'seo_studio',
+    accentClass: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
     icon: Globe2,
+    recruitIntent: {
+      title: 'Consultant SEO & Visibilité Web',
+      department: 'Marketing, SEO & Croissance',
+      responsibilities: [
+        'Exécuter des audits techniques 32 points et corriger le maillage',
+        'Optimiser les pages locales et données structurées Schema.org',
+      ],
+      requiredSoftware: ['Labo SEO 32 pts', 'Analyseur HTTP'],
+      requiresHumanEscalation: false,
+      hierarchyTier: 2,
+    },
   },
   {
     id: 'dev',
-    title: 'Atelier Développeur',
+    title: 'Atelier Développeur & Code',
     subtitle: 'Correctifs structurés avec diff unifié, revue de risque et restauration immédiate.',
     domainLabel: 'Ingénierie Code',
+    category: 'studios',
     target: 'dev_studio',
+    accentClass: 'bg-amber-500/10 text-amber-700 dark:text-amber-400',
     icon: Code2,
+    recruitIntent: {
+      title: 'Ingénieur Full-Stack & DevOps',
+      department: 'Technologie, Cloud & IA',
+      responsibilities: [
+        'Analyser les journaux d’erreur et proposer des patchs sécurisés',
+        'Vérifier la qualité TypeScript, API REST et sécurité',
+      ],
+      requiredSoftware: ['Git Diff Reviewer', 'Terminal & CI'],
+      requiresHumanEscalation: true,
+      hierarchyTier: 2,
+    },
   },
   {
-    id: 'regulated',
-    title: 'Métiers réglementés encadrés',
-    subtitle: 'Santé, Droit et Finance sous matrice de risque A à E et validation humaine stricte.',
-    domainLabel: 'Conformité A→E',
+    id: 'omnichannel',
+    title: 'Pôle Omnicanal & Réseaux',
+    subtitle: 'Animation WhatsApp, Telegram, calendriers éditoriaux et support client 24/7.',
+    domainLabel: 'Social & Support',
+    category: 'studios',
     target: 'workforce',
+    accentClass: 'bg-pink-500/10 text-pink-700 dark:text-pink-400',
+    icon: Megaphone,
+    recruitIntent: {
+      title: 'Community Manager & Omnicanal',
+      department: 'Marketing, SEO & Croissance',
+      responsibilities: [
+        'Planifier les campagnes multicanales et répondre aux prospects',
+        'Mesurer l’engagement et qualifier les demandes entrantes',
+      ],
+      requiredSoftware: ['Hub Omnicanal', 'Calendrier Éditorial'],
+      requiresHumanEscalation: false,
+      hierarchyTier: 3,
+    },
+  },
+  {
+    id: 'accounting_ohada',
+    title: 'Comptabilité & Finance OHADA',
+    subtitle: 'Saisie comptable, rapprochements bancaires, TVA et clôtures sous contrôle.',
+    domainLabel: 'Finance & Audit',
+    category: 'reglemente',
+    target: 'workforce',
+    accentClass: 'bg-blue-500/10 text-blue-700 dark:text-blue-400',
+    icon: Calculator,
+    recruitIntent: {
+      title: 'Expert-Comptable & Fiscalité',
+      department: 'Finance, Comptabilité & Audit',
+      responsibilities: [
+        'Contrôler les écritures comptables et rapprochements bancaires',
+        'Préparer les déclarations fiscales et états financiers OHADA/IFRS',
+      ],
+      requiredSoftware: ['Excel / Ledger', 'Export Liasse PDF'],
+      requiresHumanEscalation: true,
+      hierarchyTier: 1,
+    },
+  },
+  {
+    id: 'legal_compliance',
+    title: 'Juridique, Contrats & RGPD',
+    subtitle: 'Analyse de clauses critiques, baux, CGV/CGU et registres de conformité.',
+    domainLabel: 'Droit & Conformité',
+    category: 'reglemente',
+    target: 'workforce',
+    accentClass: 'bg-amber-500/10 text-amber-700 dark:text-amber-400',
     icon: Scale,
+    recruitIntent: {
+      title: 'Juriste Contrats & Conformité',
+      department: 'Juridique & Gouvernance',
+      responsibilities: [
+        'Relire les contrats commerciaux et signaler les risques juridiques',
+        'Rédiger les politiques de confidentialité, CGU et avenants',
+      ],
+      requiredSoftware: ['Word Scellé', 'Matrice Risque A→E'],
+      requiresHumanEscalation: true,
+      hierarchyTier: 2,
+    },
+  },
+  {
+    id: 'health_coordination',
+    title: 'Santé & Coordination Patients',
+    subtitle: 'Triage administratif, dossiers médicaux, rappels de rendez-vous et protocoles.',
+    domainLabel: 'Santé Encadrée',
+    category: 'reglemente',
+    target: 'workforce',
+    accentClass: 'bg-rose-500/10 text-rose-700 dark:text-rose-400',
+    icon: HeartPulse,
+    recruitIntent: {
+      title: 'Coordinateur Santé & Dossier Patient',
+      department: 'Santé & Sciences Médicales',
+      responsibilities: [
+        'Organiser les plannings médicaux et comptes rendus administratifs',
+        'Escalade immédiate au praticien humain pour tout avis clinique',
+      ],
+      requiredSoftware: ['Agenda Clinique', 'Coffre Chiffré'],
+      requiresHumanEscalation: true,
+      hierarchyTier: 2,
+    },
+  },
+  {
+    id: 'hr_payroll',
+    title: 'Direction RH, Paie & Talents',
+    subtitle: 'Contrats d’embauche, préparation paie, congés et bilans annuels d’équipe.',
+    domainLabel: 'Ressources Humaines',
+    category: 'reglemente',
+    target: 'workforce',
+    accentClass: 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-400',
+    icon: Users,
+    recruitIntent: {
+      title: 'Responsable RH & Administration Paie',
+      department: 'Ressources Humaines',
+      responsibilities: [
+        'Préparer les contrats, variables de paie et dossiers du personnel',
+        'Suivre les entretiens annuels et plans de formation',
+      ],
+      requiredSoftware: ['SIRH & Excel Paie', 'Coffre RH'],
+      requiresHumanEscalation: true,
+      hierarchyTier: 2,
+    },
+  },
+  {
+    id: 'btp_site',
+    title: 'Conducteur de Travaux & BTP',
+    subtitle: 'Devis gros œuvre, planning chantier, sous-traitants et rapports sécurité.',
+    domainLabel: 'BTP & Chantiers',
+    category: 'industrie',
+    target: 'workforce',
+    accentClass: 'bg-orange-500/10 text-orange-700 dark:text-orange-400',
+    icon: HardHat,
+    recruitIntent: {
+      title: 'Conducteur de Travaux BTP',
+      department: 'BTP, Génie Civil & Architecture',
+      responsibilities: [
+        'Suivre l’avancement des lots, métrés et approvisionnements',
+        'Rédiger les PV de chantier hebdomadaires et contrôles HSE',
+      ],
+      requiredSoftware: ['Planning Gantt', 'Tableur Métrés'],
+      requiresHumanEscalation: true,
+      hierarchyTier: 2,
+    },
+  },
+  {
+    id: 'architecture_design',
+    title: 'Architecture & Bureau d’Études',
+    subtitle: 'Cahiers des charges techniques, CCTP, normes d’urbanisme et appels d’offres.',
+    domainLabel: 'Maîtrise d’Œuvre',
+    category: 'industrie',
+    target: 'workforce',
+    accentClass: 'bg-stone-500/10 text-stone-700 dark:text-stone-300',
+    icon: Building,
+    recruitIntent: {
+      title: 'Architecte & Maître d’Œuvre',
+      department: 'BTP, Génie Civil & Architecture',
+      responsibilities: [
+        'Structurer les dossiers d’appels d’offres et notices descriptives',
+        'Coordonner les bureaux d’études techniques et permis',
+      ],
+      requiredSoftware: ['Dossier CCTP', 'Export PDF Plans'],
+      requiresHumanEscalation: true,
+      hierarchyTier: 1,
+    },
+  },
+  {
+    id: 'supply_chain',
+    title: 'Logistique, Transit & Douane',
+    subtitle: 'Suivi import-export, connaissements, stocks entrepôt et plans de tournées.',
+    domainLabel: 'Supply Chain',
+    category: 'industrie',
+    target: 'workforce',
+    accentClass: 'bg-cyan-500/10 text-cyan-700 dark:text-cyan-400',
+    icon: Truck,
+    recruitIntent: {
+      title: 'Responsable Logistique & Import-Export',
+      department: 'Logistique, Transport & Douane',
+      responsibilities: [
+        'Préparer les dossiers douaniers et suivre les expéditions maritimes/aériennes',
+        'Optimiser les niveaux de stock et coûts de transport',
+      ],
+      requiredSoftware: ['Suivi Conteneurs', 'Excel Stocks'],
+      requiresHumanEscalation: false,
+      hierarchyTier: 2,
+    },
+  },
+  {
+    id: 'solar_energy',
+    title: 'Énergie Solaire & Transition',
+    subtitle: 'Dimensionnement photovoltaïque, audits énergétiques et maintenance réseau.',
+    domainLabel: 'Énergie & Climat',
+    category: 'industrie',
+    target: 'workforce',
+    accentClass: 'bg-yellow-500/10 text-yellow-700 dark:text-yellow-400',
+    icon: Sun,
+    recruitIntent: {
+      title: 'Ingénieur Énergie Solaire & Audits',
+      department: 'Énergie, Environnement & Agro',
+      responsibilities: [
+        'Calculer le dimensionnement des centrales solaires et ROI client',
+        'Établir les bilans carbone et plans de maintenance préventive',
+      ],
+      requiredSoftware: ['Calculateur PV', 'Rapport Technique PDF'],
+      requiresHumanEscalation: false,
+      hierarchyTier: 2,
+    },
+  },
+  {
+    id: 'sales_b2b',
+    title: 'Direction Commerciale & B2B',
+    subtitle: 'Prospection ciblée, propositions commerciales, relances CRM et closing.',
+    domainLabel: 'Ventes & Pipeline',
+    category: 'commerce',
+    target: 'workforce',
+    accentClass: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
+    icon: TrendingUp,
+    recruitIntent: {
+      title: 'Directeur Commercial B2B',
+      department: 'Ventes & Développement Commercial',
+      responsibilities: [
+        'Qualifier les comptes stratégiques et rédiger des offres gagnantes',
+        'Piloter le pipeline de ventes et relancer les devis en attente',
+      ],
+      requiredSoftware: ['CRM & Pipeline', 'Générateur Devis'],
+      requiresHumanEscalation: false,
+      hierarchyTier: 1,
+    },
+  },
+  {
+    id: 'ecommerce_retail',
+    title: 'E-Commerce & Conversion Retail',
+    subtitle: 'Fiches produits multilingues, merchandising, pricing et fidélisation client.',
+    domainLabel: 'Boutiques & Retail',
+    category: 'commerce',
+    target: 'workforce',
+    accentClass: 'bg-purple-500/10 text-purple-700 dark:text-purple-400',
+    icon: ShoppingBag,
+    recruitIntent: {
+      title: 'Responsable E-Commerce & Conversion',
+      department: 'Commerce, Retail & E-Commerce',
+      responsibilities: [
+        'Optimiser les catalogues produits SEO et fiches de vente',
+        'Réduire l’abandon panier et automatiser les réponses SAV',
+      ],
+      requiredSoftware: ['Catalogue E-Commerce', 'Analytics'],
+      requiresHumanEscalation: false,
+      hierarchyTier: 2,
+    },
+  },
+  {
+    id: 'real_estate',
+    title: 'Immobilier, Syndic & Gestion',
+    subtitle: 'Estimations de biens, mandats, quittances locatives et visites qualifiées.',
+    domainLabel: 'Immobilier',
+    category: 'commerce',
+    target: 'workforce',
+    accentClass: 'bg-sky-500/10 text-sky-700 dark:text-sky-400',
+    icon: Building2,
+    recruitIntent: {
+      title: 'Gestionnaire Immobilier & Syndic',
+      department: 'Immobilier & Gestion Locative',
+      responsibilities: [
+        'Gérer les baux, quittances, relances loyers et états des lieux',
+        'Rédiger les annonces immobilières et dossiers acquéreurs',
+      ],
+      requiredSoftware: ['Registre Locatif', 'Word/PDF Mandats'],
+      requiresHumanEscalation: true,
+      hierarchyTier: 2,
+    },
+  },
+  {
+    id: 'hospitality_food',
+    title: 'Hôtellerie, Tourisme & Food',
+    subtitle: 'Réservations, conciergerie multilingue, cartes/menus et réponses avis clients.',
+    domainLabel: 'Accueil & Tourisme',
+    category: 'commerce',
+    target: 'workforce',
+    accentClass: 'bg-amber-500/10 text-amber-700 dark:text-amber-400',
+    icon: Utensils,
+    recruitIntent: {
+      title: 'Directeur Hôtellerie & Conciergerie',
+      department: 'Hôtellerie, Restauration & Tourisme',
+      responsibilities: [
+        'Gérer les réservations VIP et recommandations touristiques multilingues',
+        'Répondre aux avis en ligne et optimiser les plannings d’accueil',
+      ],
+      requiredSoftware: ['Booking Desk', 'Traducteur Multilingue'],
+      requiresHumanEscalation: false,
+      hierarchyTier: 2,
+    },
   },
 ];
 
@@ -148,8 +584,10 @@ export const OverviewView: React.FC<OverviewProps> = ({
   isPlatformAdmin = false,
   onNavigate,
   onOpenAgentDesk,
+  onRecruitFromSpace,
 }) => {
   const [goalQuery, setGoalQuery] = useState('');
+  const [spaceCategory, setSpaceCategory] = useState<SpaceCategoryId>('ALL');
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
   const [perfList, setPerfList] = useState<AgentPerformanceSummary[]>([]);
 
@@ -185,27 +623,77 @@ export const OverviewView: React.FC<OverviewProps> = ({
     return true;
   };
 
+  const visibleAgents = useMemo(() => agents.filter((a) => a.status !== 'archived'), [agents]);
   const pendingApprovals = missions.filter((m) => m.status === 'awaiting_approval');
-  const activeAgents = agents.filter((a) => a.status === 'active').length;
+  const activeAgents = visibleAgents.filter((a) => a.status === 'active').length;
   const activePolicies = permissions.filter((p) => !p.revokedAt).length;
   const totalCredits = wallet.purchasedCredits + wallet.monthlyIncludedCredits;
 
+  const filteredSpaces = useMemo(() => {
+    const q = goalQuery.trim().toLowerCase();
+    return SPECIALIZED_SPACES.filter((item) => {
+      if (spaceCategory !== 'ALL' && item.category !== spaceCategory) return false;
+      if (!q) return true;
+      const hay = `${item.title} ${item.subtitle} ${item.domainLabel} ${item.recruitIntent?.department || ''}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [spaceCategory, goalQuery]);
+
+  function handleOpenSpecializedSpace(item: SpecializedSpaceItem) {
+    const unlocked = isTargetUnlocked(item.target);
+    if (unlocked && item.target !== 'workforce') {
+      onNavigate(item.target);
+      return;
+    }
+    if (item.recruitIntent && onRecruitFromSpace) {
+      onRecruitFromSpace(item.recruitIntent);
+      return;
+    }
+    onNavigate(unlocked ? item.target : 'workforce');
+  }
+
   function handleCustomGoalSubmit(e: React.FormEvent) {
     e.preventDefault();
-    const q = goalQuery.toLowerCase();
-    if (q.includes('répétiteur') || q.includes('repetiteur') || q.includes('élève') || q.includes('devoir')) {
-      onNavigate(caps.canTutor ? 'tutor' : 'workforce');
-    } else if (q.includes('enseignant') || q.includes('classe') || q.includes('copie') || q.includes('bulletin')) {
-      onNavigate(caps.canTeacher ? 'teacher' : 'workforce');
-    } else if (q.includes('seo') || q.includes('référencement')) {
-      onNavigate(caps.canSeoStudio ? 'seo_studio' : 'workforce');
-    } else if (q.includes('code') || q.includes('dev') || q.includes('patch')) {
-      onNavigate(caps.canDevStudio ? 'dev_studio' : 'workforce');
-    } else if (q.includes('créa') || q.includes('vidéo') || q.includes('tournage') || q.includes('image') || q.includes('pdf')) {
-      onNavigate(caps.canCreative ? 'creative' : 'workforce');
-    } else {
+    const q = goalQuery.trim().toLowerCase();
+    if (!q) {
       onNavigate('workforce');
+      return;
     }
+    if (q.includes('répétiteur') || q.includes('repetiteur') || q.includes('élève') || q.includes('devoir')) {
+      const tutorItem = SPECIALIZED_SPACES.find((s) => s.id === 'tutor')!;
+      handleOpenSpecializedSpace(tutorItem);
+      return;
+    }
+    if (q.includes('enseignant') || q.includes('classe') || q.includes('copie') || q.includes('bulletin')) {
+      const teacherItem = SPECIALIZED_SPACES.find((s) => s.id === 'teacher')!;
+      handleOpenSpecializedSpace(teacherItem);
+      return;
+    }
+    if (q.includes('seo') || q.includes('référencement')) {
+      const seoItem = SPECIALIZED_SPACES.find((s) => s.id === 'seo')!;
+      handleOpenSpecializedSpace(seoItem);
+      return;
+    }
+    if (q.includes('code') || q.includes('dev') || q.includes('patch')) {
+      const devItem = SPECIALIZED_SPACES.find((s) => s.id === 'dev')!;
+      handleOpenSpecializedSpace(devItem);
+      return;
+    }
+    if (q.includes('créa') || q.includes('vidéo') || q.includes('tournage') || q.includes('image') || q.includes('pdf')) {
+      const creativeItem = SPECIALIZED_SPACES.find((s) => s.id === 'creative')!;
+      handleOpenSpecializedSpace(creativeItem);
+      return;
+    }
+    const matchedSpace = SPECIALIZED_SPACES.find((item) =>
+      `${item.title} ${item.subtitle} ${item.domainLabel} ${item.recruitIntent?.department || ''}`
+        .toLowerCase()
+        .includes(q),
+    );
+    if (matchedSpace) {
+      handleOpenSpecializedSpace(matchedSpace);
+      return;
+    }
+    onNavigate('workforce');
   }
 
   const workflowStages = [
@@ -213,7 +701,7 @@ export const OverviewView: React.FC<OverviewProps> = ({
       step: '01',
       title: 'Entreprise ou Poste',
       detail: 'Choisissez un secteur (BTP, Agence, Studio...) ou créez un poste directement.',
-      done: agents.length > 0,
+      done: visibleAgents.length > 0,
       target: 'workforce' as NavSectionId,
       icon: Building2,
     },
@@ -221,7 +709,7 @@ export const OverviewView: React.FC<OverviewProps> = ({
       step: '02',
       title: 'Agent, Avatar & Horaires',
       detail: '1 poste = 1 agent avec avatar mondial et plage horaire configurée.',
-      done: agents.length > 0,
+      done: visibleAgents.length > 0,
       target: 'workforce' as NavSectionId,
       icon: UserCheck,
     },
@@ -298,7 +786,7 @@ export const OverviewView: React.FC<OverviewProps> = ({
       </div>
 
       {/* Onboarding Banner (clean hairline surface, zero pill/dot clutter) */}
-      {agents.length === 0 && !onboardingDismissed && (
+      {visibleAgents.length === 0 && !onboardingDismissed && (
         <div className="p-5 rounded-xl border border-sky-200 dark:border-sky-800/70 bg-sky-50/70 dark:bg-sky-950/30 flex items-start justify-between gap-4">
           <div className="space-y-1">
             <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -377,7 +865,7 @@ export const OverviewView: React.FC<OverviewProps> = ({
           <div className="mt-2.5 flex items-baseline justify-between">
             <span className="text-2xl font-bold font-mono-tabular text-slate-900 dark:text-slate-100">
               {activeAgents}{' '}
-              <span className="text-sm font-normal text-slate-400">/ {agents.length}</span>
+              <span className="text-sm font-normal text-slate-400">/ {visibleAgents.length}</span>
             </span>
             <button
               type="button"
@@ -388,7 +876,7 @@ export const OverviewView: React.FC<OverviewProps> = ({
             </button>
           </div>
           <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-            {professions.length} qualifications mondiales chargées
+            199+ métiers & qualifications mondiales disponibles
           </p>
         </div>
 
@@ -464,7 +952,7 @@ export const OverviewView: React.FC<OverviewProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-4">
           <div>
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-              Équipe active et missions assignées ({agents.length})
+              Équipe active et missions assignées ({visibleAgents.length})
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               Vue instantanée de vos collaborateurs IA déployés, leur avatar et le nombre de missions liées.
@@ -486,7 +974,7 @@ export const OverviewView: React.FC<OverviewProps> = ({
                   'Score de Mérite /100',
                   'Palier Prime Annuelle',
                 ];
-                const rows = agents.map((ag) => {
+                const rows = visibleAgents.map((ag) => {
                   const p = perfMap[ag.id];
                   const agMissions = missions.filter((m) => m.agentId === ag.id);
                   const completed = p?.completedMissions ?? agMissions.filter((m) => m.status === 'completed').length;
@@ -522,7 +1010,7 @@ export const OverviewView: React.FC<OverviewProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => onNavigate('workforce')}
+              onClick={() => onNavigate('team')}
               className="text-xs font-semibold text-sky-700 dark:text-sky-400 hover:underline inline-flex items-center gap-1"
             >
               Ouvrir le studio d’équipe <ArrowRight className="w-3.5 h-3.5" />
@@ -530,7 +1018,7 @@ export const OverviewView: React.FC<OverviewProps> = ({
           </div>
         </div>
 
-        {agents.length === 0 ? (
+        {visibleAgents.length === 0 ? (
           <div className="py-8 text-center space-y-3">
             <p className="text-sm text-slate-600 dark:text-slate-400">
               Aucun poste ni agent actif dans cette organisation pour le moment.
@@ -546,7 +1034,7 @@ export const OverviewView: React.FC<OverviewProps> = ({
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {agents.slice(0, 6).map((ag) => {
+            {visibleAgents.slice(0, 6).map((ag) => {
               const linkedMissions = missions.filter((m) => m.agentId === ag.id);
               const pendingForAgent = linkedMissions.filter((m) => m.status === 'awaiting_approval').length;
               const imgUrl = (ag.avatarConfig as { imageUrl?: string } | undefined)?.imageUrl;
@@ -643,25 +1131,33 @@ export const OverviewView: React.FC<OverviewProps> = ({
         )}
       </section>
 
-      {/* Specialized Studios & Objective Launcher */}
+      {/* Specialized Studios & Objective Launcher (2-Row Horizontal Modern Rail) */}
       <section className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
-            <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
-              Espaces métiers et ateliers spécialisés
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
+                Espaces métiers et ateliers spécialisés
+              </h2>
+              <span className="px-2 py-0.5 text-[11px] font-mono-tabular font-semibold rounded-md bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800">
+                {filteredSpaces.length} espace(s)
+              </span>
+            </div>
             <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-              Sélectionnez directement un espace opérationnel ou décrivez votre besoin pour être redirigé.
+              Alignés sur 2 lignes avec défilement horizontal fluide : sélectionnez un atelier ou filtrez par pôle.
             </p>
           </div>
           <form onSubmit={handleCustomGoalSubmit} className="flex gap-2 w-full lg:w-auto">
-            <input
-              type="text"
-              value={goalQuery}
-              onChange={(e) => setGoalQuery(e.target.value)}
-              placeholder="Ex. : BTP, répétiteur maths, tournage vidéo, SEO..."
-              className="flex-1 lg:w-72 px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500/40"
-            />
+            <div className="relative flex-1 lg:w-72">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={goalQuery}
+                onChange={(e) => setGoalQuery(e.target.value)}
+                placeholder="Ex. : BTP, répétiteur, comptable, SEO..."
+                className="w-full pl-8 pr-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500/40"
+              />
+            </div>
             <button
               type="submit"
               className="px-4 py-2 text-xs font-semibold rounded-lg bg-slate-900 dark:bg-sky-700 text-white hover:bg-slate-800 dark:hover:bg-sky-600 transition-colors whitespace-nowrap"
@@ -671,41 +1167,91 @@ export const OverviewView: React.FC<OverviewProps> = ({
           </form>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {CONCRETE_OBJECTIVES.map((item) => {
-            const Icon = item.icon;
-            const unlocked = isTargetUnlocked(item.target);
+        {/* Category Filter Strip (Horizontal Scroll) */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1.5 thin-h-scrollbar">
+          {SPACE_CATEGORIES.map((cat) => {
+            const active = spaceCategory === cat.id;
             return (
               <button
-                key={item.id}
+                key={cat.id}
                 type="button"
-                onClick={() => onNavigate(unlocked ? item.target : 'workforce')}
-                className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 hover:border-sky-500 hover:bg-white dark:hover:bg-slate-900 text-left flex flex-col justify-between gap-3 transition-colors group"
+                onClick={() => setSpaceCategory(cat.id)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                  active
+                    ? 'border-sky-600 bg-sky-600 text-white shadow-xs'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 hover:border-sky-400'
+                }`}
               >
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="p-2 rounded-lg bg-sky-500/10 text-sky-700 dark:text-sky-400">
-                      <Icon className="w-4 h-4" />
-                    </div>
-                    <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                      {item.domainLabel}
-                    </span>
-                  </div>
-                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 group-hover:text-sky-700 dark:group-hover:text-sky-400 transition-colors">
-                    {item.title}
-                  </div>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    {item.subtitle}
-                  </p>
-                </div>
-                <div className="text-xs font-medium text-sky-700 dark:text-sky-400 inline-flex items-center gap-1 pt-2 border-t border-slate-200/70 dark:border-slate-800/70">
-                  <span>{unlocked ? 'Accéder' : 'Créer & activer ce poste'}</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </div>
+                {cat.label}
               </button>
             );
           })}
         </div>
+
+        {filteredSpaces.length === 0 ? (
+          <div className="p-8 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 text-center space-y-2">
+            <p className="text-sm text-slate-600 dark:text-slate-400">
+              Aucun espace ne correspond à « {goalQuery} ».
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setGoalQuery('');
+                setSpaceCategory('ALL');
+              }}
+              className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+            >
+              Réinitialiser le filtre
+            </button>
+          </div>
+        ) : (
+          <ModernDoubleRowRail
+            itemCount={filteredSpaces.length}
+            columnWidthClass="auto-cols-[265px] sm:auto-cols-[288px] lg:auto-cols-[300px]"
+            ariaLabel="Espaces métiers et ateliers spécialisés sur deux lignes"
+            hintText="Glissez de gauche à droite sur 2 lignes pour explorer les 24 ateliers métiers"
+          >
+            {filteredSpaces.map((item) => {
+              const Icon = item.icon;
+              const unlocked = isTargetUnlocked(item.target);
+              const actionLabel =
+                unlocked && item.target !== 'workforce'
+                  ? 'Accéder à l’atelier'
+                  : item.recruitIntent
+                    ? 'Recruter & activer (1:1)'
+                    : 'Ouvrir l’espace';
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleOpenSpecializedSpace(item)}
+                  className="snap-start h-full p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/70 hover:border-sky-500 hover:bg-white dark:hover:bg-slate-900 text-left flex flex-col justify-between gap-3 transition-all group shadow-2xs"
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className={`p-2 rounded-lg ${item.accentClass}`}>
+                        <Icon className="w-4 h-4" />
+                      </div>
+                      <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
+                        {item.domainLabel}
+                      </span>
+                    </div>
+                    <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 group-hover:text-sky-700 dark:group-hover:text-sky-400 transition-colors line-clamp-1">
+                      {item.title}
+                    </div>
+                    <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed line-clamp-2">
+                      {item.subtitle}
+                    </p>
+                  </div>
+                  <div className="flex items-center justify-between text-xs font-medium text-sky-700 dark:text-sky-400 pt-2 border-t border-slate-200/70 dark:border-slate-800/70">
+                    <span>{actionLabel}</span>
+                    <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                  </div>
+                </button>
+              );
+            })}
+          </ModernDoubleRowRail>
+        )}
       </section>
 
       {readiness.persistenceMode === 'session_preview_unconfigured' && (

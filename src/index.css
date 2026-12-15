@@ -113,3 +113,141 @@
   background: rgba(2, 132, 199, 0.9);
 }
 
+@keyframes holoScanY {
+  0% {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
+  15%, 85% {
+    opacity: 0.75;
+  }
+  100% {
+    transform: translateY(220%);
+    opacity: 0;
+  }
+}
+
+@keyframes holoFloat {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-5px) scale(1.015);
+  }
+}
+
+@keyframes holoFlicker {
+  0%, 100% {
+    opacity: 0.85;
+  }
+  45% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.72;
+  }
+  55% {
+    opacity: 1;
+  }
+}
+
+@keyframes dashFlow {
+  from {
+    stroke-dashoffset: 64;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes orbitPulse {
+  0%, 100% {
+    transform: scale(0.96);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 0.95;
+  }
+}
+
+@keyframes gradientShift {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.animate-holo-scan {
+  animation: holoScanY 4.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.animate-holo-float {
+  animation: holoFloat 4.6s ease-in-out infinite;
+}
+
+.animate-holo-flicker {
+  animation: holoFlicker 3.4s ease-in-out infinite;
+}
+
+.animate-dash-flow {
+  stroke-dasharray: 8 8;
+  animation: dashFlow 2.2s linear infinite;
+}
+
+.animate-orbit-pulse {
+  animation: orbitPulse 3s ease-in-out infinite;
+}
+
+.animate-gradient-shift {
+  background-size: 200% 200%;
+  animation: gradientShift 6s ease infinite;
+}
+
+@keyframes authHeroDrift {
+  0% {
+    transform: scale(1.02) translate3d(0, 0, 0);
+  }
+  100% {
+    transform: scale(1.08) translate3d(-1.5%, -1%, 0);
+  }
+}
+
+.animate-auth-drift {
+  animation: authHeroDrift 18s ease-in-out infinite alternate;
+}
+
+@keyframes drawerSlideLeft {
+  from {
+    opacity: 0;
+    transform: translateX(-20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes drawerSlideRight {
+  from {
+    opacity: 0;
+    transform: translateX(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.animate-drawer-left {
+  animation: drawerSlideLeft 200ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+.animate-drawer-right {
+  animation: drawerSlideRight 200ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}

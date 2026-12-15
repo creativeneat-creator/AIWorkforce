@@ -31,6 +31,7 @@ import {
   planAndRunMissionWithUAIE,
 } from './server/services/gemini.ts';
 import { repository } from './server/services/repository.ts';
+import { phase23Repo } from './server/services/repositoryPhase23.ts';
 import phase23Router, { buildOrganizationQuotaStatus } from './server/routes/phase23.ts';
 import phase46Router from './server/routes/phase46.ts';
 import phase711Router from './server/routes/phase711.ts';
@@ -97,6 +98,32 @@ function getActor(req: AuthenticatedRequest) {
 async function requireOrgAccess(req: AuthenticatedRequest, orgId: string) {
   if (req.isPreviewSession || !req.authUser) return;
   await repository.assertOrganizationAccess(req.authUser.id, orgId);
+}
+
+async function requirePlatformAdminActor(req: AuthenticatedRequest, orgId?: string) {
+  const userId = req.authUser?.id || 'preview-user';
+  const email = (req.authUser?.email || '').toLowerCase();
+  const demoKey = req.platformSession?.demoKey;
+  if (
+    email === 'demo.entreprise@workforce.demo' ||
+    email === 'demo.particulier@workforce.demo' ||
+    demoKey === 'enterprise' ||
+    demoKey === 'individual'
+  ) {
+    throw new Error('Action réservée exclusivement à l’administrateur de la plateforme.');
+  }
+  if (
+    email === 'demo.admin@workforce.demo' ||
+    email === 'codjiabernadette@gmail.com' ||
+    Boolean(req.platformSession?.isPlatformAdmin)
+  ) {
+    await repository.assertAdminAuthority(userId, orgId || 'preview-org-default');
+    return;
+  }
+  if (req.isPreviewSession || !req.authUser) {
+    throw new Error('Action réservée exclusivement à l’administrateur de la plateforme.');
+  }
+  await repository.assertAdminAuthority(userId, orgId || 'preview-org-default');
 }
 
 // Public non-secret configuration for client Supabase Auth initialization
@@ -229,6 +256,58 @@ app.post('/api/professions/generate', verifySupabaseAuth, async (req: Authentica
   }
 });
 
+// Admin-only Profession Catalog Governance (Edit / Delete / Restore)
+app.patch('/api/professions/:id', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { userId } = getActor(req);
+    const body = req.body || {};
+    await requirePlatformAdminActor(req, typeof body.organizationId === 'string' ? body.organizationId : undefined);
+    const updated = await repository.updateProfession(userId, String(req.params.id), {
+      title: typeof body.title === 'string' ? body.title.trim() : undefined,
+      domain: typeof body.domain === 'string' ? body.domain.trim() : undefined,
+      category: typeof body.category === 'string' ? body.category.trim() : undefined,
+      description: typeof body.description === 'string' ? body.description.trim() : undefined,
+      isRegulated: body.isRegulated !== undefined ? Boolean(body.isRegulated) : undefined,
+      guardrailPolicy: body.guardrailPolicy !== undefined ? (body.guardrailPolicy || null) : undefined,
+      responsibilities: Array.isArray(body.responsibilities) ? body.responsibilities : undefined,
+      tasks: Array.isArray(body.tasks) ? body.tasks : undefined,
+      skillsRequired: Array.isArray(body.skillsRequired) ? body.skillsRequired : undefined,
+      toolsRequired: Array.isArray(body.toolsRequired) ? body.toolsRequired : undefined,
+      softwareRequired: Array.isArray(body.softwareRequired) ? body.softwareRequired : undefined,
+      defaultPermissions: Array.isArray(body.defaultPermissions) ? body.defaultPermissions : undefined,
+      expectedDeliverables: Array.isArray(body.expectedDeliverables) ? body.expectedDeliverables : undefined,
+      workMethods: Array.isArray(body.workMethods) ? body.workMethods : undefined,
+    });
+    res.json({ profession: updated });
+  } catch (err: any) {
+    const msg = err?.message || 'Erreur mise à jour fiche métier.';
+    res.status(msg.includes('administrateur') ? 403 : 400).json({ error: msg });
+  }
+});
+
+app.delete('/api/professions/:id', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = typeof req.query.organizationId === 'string' ? req.query.organizationId : undefined;
+    await requirePlatformAdminActor(req, orgId);
+    await repository.deleteProfession(String(req.params.id));
+    res.json({ deleted: true, professionId: req.params.id });
+  } catch (err: any) {
+    const msg = err?.message || 'Impossible de supprimer cette fiche métier.';
+    res.status(msg.includes('administrateur') ? 403 : 400).json({ error: msg });
+  }
+});
+
+app.post('/api/professions/restore-defaults', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    await requirePlatformAdminActor(req, typeof req.body?.organizationId === 'string' ? req.body.organizationId : undefined);
+    const professions = await repository.restoreSystemProfessions();
+    res.json({ restored: true, count: professions.length });
+  } catch (err: any) {
+    const msg = err?.message || 'Impossible de restaurer les fiches métiers système.';
+    res.status(msg.includes('administrateur') ? 403 : 400).json({ error: msg });
+  }
+});
+
 // UAIE Agent Builder (Design + Create)
 app.post('/api/agents/design-and-create', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
@@ -278,6 +357,8 @@ app.post('/api/agents/design-and-create', verifySupabaseAuth, async (req: Authen
         preferences: [],
       },
     });
+
+    await phase23Repo.ensurePositionForAgent(userId, created.agent).catch(() => undefined);
 
     await repository.meterCredits(
       String(organizationId),
@@ -333,6 +414,7 @@ app.post('/api/agents', verifySupabaseAuth, async (req: AuthenticatedRequest, re
         preferences: [],
       },
     });
+    await phase23Repo.ensurePositionForAgent(userId, created.agent).catch(() => undefined);
     res.status(201).json(created);
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur création manuelle agent.' });
@@ -357,6 +439,28 @@ app.patch('/api/agents/:id', verifySupabaseAuth, async (req: AuthenticatedReques
     res.json({ agent: updated });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur mise à jour agent.' });
+  }
+});
+
+// Dismiss (licencier) a recruited agent & its deployed position instance from everywhere (catalog intact)
+app.delete('/api/agents/:id', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { userId } = getActor(req);
+    const orgId = String(req.query.organizationId || req.body?.organizationId || '');
+    const positionId = req.query.positionId ? String(req.query.positionId) : undefined;
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason : undefined;
+    if (!orgId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await requireOrgAccess(req, orgId);
+    const result = await repository.dismissAgentAndCascade(userId, orgId, String(req.params.id), {
+      positionId,
+      reason,
+    });
+    res.json({ dismissed: true, ...result });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur lors du licenciement de l’agent.' });
   }
 });
 

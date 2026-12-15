@@ -43,9 +43,14 @@ import {
   purgeAgentIntelligenceCache,
 } from './grandRagAndCacheService.ts';
 
+import { getActiveStorageDriver } from './cloudflareStore.ts';
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function canUseSupabaseDesk(organizationId: string): boolean {
+  if (getActiveStorageDriver() === 'cloudflare_r2') {
+    return false;
+  }
   return Boolean(getSupabaseAdmin() && UUID_RE.test(organizationId));
 }
 
@@ -3528,3 +3533,66 @@ export async function postSiteAutopilotWelcomeToDesk(input: {
 
   return thread;
 }
+
+export async function purgeAgentFromDeskStore(organizationId: string, agentId: string): Promise<void> {
+  const store = getDeskStore();
+  store.goals.delete(goalKey(organizationId, agentId));
+
+  for (const [threadId, thread] of store.threads.entries()) {
+    if (thread.organizationId !== organizationId) continue;
+    const isSoloForAgent =
+      thread.participantAgentIds.includes(agentId) &&
+      thread.participantAgentIds.filter((id) => id !== agentId).length === 0;
+    if (isSoloForAgent) {
+      store.threads.delete(threadId);
+    } else if (thread.participantAgentIds.includes(agentId)) {
+      thread.participantAgentIds = thread.participantAgentIds.filter((id) => id !== agentId);
+      thread.tasks = thread.tasks.filter((t) => t.agentId !== agentId);
+      thread.messages = thread.messages.filter((m) => m.senderAgentId !== agentId);
+    }
+  }
+
+  if (canUseSupabaseDesk(organizationId)) {
+    const admin = getSupabaseAdmin();
+    if (!admin) return;
+    await admin
+      .from('agent_desk_tasks')
+      .delete()
+      .eq('organization_id', organizationId)
+      .eq('agent_id', agentId)
+      .then(() => undefined, () => undefined);
+    await admin
+      .from('agent_desk_goals')
+      .delete()
+      .eq('organization_id', organizationId)
+      .eq('agent_id', agentId)
+      .then(() => undefined, () => undefined);
+    const { data: threads } = await admin
+      .from('agent_desk_threads')
+      .select('id, participant_agent_ids')
+      .eq('organization_id', organizationId);
+    if (Array.isArray(threads)) {
+      for (const th of threads) {
+        const parts: string[] = Array.isArray(th.participant_agent_ids) ? th.participant_agent_ids : [];
+        if (!parts.includes(agentId)) continue;
+        const remaining = parts.filter((id) => id !== agentId);
+        if (remaining.length === 0) {
+          await admin
+            .from('agent_desk_threads')
+            .delete()
+            .eq('organization_id', organizationId)
+            .eq('id', th.id)
+            .then(() => undefined, () => undefined);
+        } else {
+          await admin
+            .from('agent_desk_threads')
+            .update({ participant_agent_ids: remaining })
+            .eq('organization_id', organizationId)
+            .eq('id', th.id)
+            .then(() => undefined, () => undefined);
+        }
+      }
+    }
+  }
+}
+

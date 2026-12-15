@@ -679,7 +679,7 @@ export interface UnlockedRoleCapabilities {
 
 export function computeUnlockedRoleCapabilities(
   agents: AgentRecord[],
-  isPlatformAdmin: boolean,
+  _isPlatformAdmin = false,
 ): UnlockedRoleCapabilities {
   const activeAgents = (agents || []).filter((a) => a.status === 'active');
 
@@ -694,22 +694,30 @@ export function computeUnlockedRoleCapabilities(
   for (const agent of activeAgents) {
     const title = (agent.roleTitle || '').toLowerCase();
     const dept = (agent.department || '').toLowerCase();
-    const summary = (agent.missionSummary || '').toLowerCase();
-    const hay = `${title} ${dept} ${summary}`;
+    // Match strictly on recruited role title & department (never missionSummary) to avoid false positives
+    const hay = `${title} ${dept}`;
 
-    if (/répétiteur|repetiteur|tutor|soutien scolaire|aide aux devoirs/.test(hay)) {
+    if (/(répétiteur|repetiteur|\btutor\b|soutien scolaire|aide aux devoirs)/.test(hay)) {
       hasTutor = true;
     }
-    if (/enseignant|professeur|teacher|assistant pédagogique|gestion de classe/.test(hay)) {
+    if (/(enseignant|professeur|\bteacher\b|assistant pédagogique|gestion de classe|formateur)/.test(hay)) {
       hasTeacher = true;
     }
-    if (/tournage|production|réalisateur|monteur|vidéaste|graphiste|designer|studio créatif|audiovisuel|community manager|social media|photographe|son/.test(hay)) {
+    if (
+      /(tournage|réalisateur|monteur|vidéaste|graphiste|designer|studio créatif|studio audiovisuel|audiovisuel|cinéma|community manager|social media|photographe|ingénieur son|sound designer|directeur artistique|production vidéo|production audiovisuelle|création,\s*médias)/.test(
+        hay,
+      )
+    ) {
       hasCreative = true;
     }
-    if (/seo|référencement|visibilité web|acquisition web|search/.test(hay)) {
+    if (/(\bseo\b|référencement|visibilité web|acquisition web)/.test(hay)) {
       hasSeo = true;
     }
-    if (/développeur|developer|ingénieur logiciel|software|webmaster|devops|fullstack|full-stack|frontend|backend|architecte cloud/.test(hay)) {
+    if (
+      /(développeur|\bdeveloper\b|ingénieur logiciel|\bsoftware\b|webmaster|\bdevops\b|fullstack|full-stack|frontend|backend|architecte cloud)/.test(
+        hay,
+      )
+    ) {
       hasDev = true;
     }
 
@@ -732,13 +740,12 @@ export function computeUnlockedRoleCapabilities(
   );
 
   return {
-    // Specialty studios unlock strictly when user has created & activated a matching role
+    // Specialty studios unlock strictly when the user has recruited & activated a matching position
     canTutor: hasTutor,
     canTeacher: hasTeacher,
     canCreative: hasCreative,
-    // Option 1 Hybrid: hidden by default for 100% of non-admin users, unlocked ONLY by an active SEO/Dev role (or admin)
-    canSeoStudio: isPlatformAdmin || hasSeo,
-    canDevStudio: isPlatformAdmin || hasDev,
+    canSeoStudio: hasSeo,
+    canDevStudio: hasDev,
     activeAgentsCount: activeAgents.length,
     activeDepartments,
   };

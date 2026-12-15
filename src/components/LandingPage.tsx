@@ -1,24 +1,33 @@
-import React, { useEffect, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowRight,
+  Bot,
   Building2,
   Check,
   ChevronDown,
+  Cpu,
+  CreditCard,
   Eye,
   FileCheck2,
   Globe2,
   GraduationCap,
+  HelpCircle,
+  Layers,
   Lock,
   LogOut,
   Mail,
+  MessageSquare,
   Moon,
   Phone,
+  Search,
   Send,
   ShieldCheck,
+  Sparkles,
   Sun,
   Users,
   X,
+  Zap,
 } from 'lucide-react';
 import type {
   PlanTierSpec,
@@ -36,6 +45,13 @@ import { useBodyScrollLock } from '../lib/scrollLock';
 import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { AppsDownloadHubContent, OfflineIndicator, PWAInstallButton } from './PWAInstallControls';
+import {
+  HeroAnimatedScene,
+  PedagogyAnimatedScene,
+  SecurityVaultAnimatedScene,
+  StudioEngineeringAnimatedScene,
+  WorldProfessionsAnimatedScene,
+} from './LandingAnimatedScenes';
 
 interface LandingPageProps {
   onOpenAuth: (mode: 'signup' | 'signin') => void;
@@ -260,22 +276,81 @@ const WORLD_PROFESSIONS_BY_SECTOR: SectorCatalogGroup[] = [
   },
 ];
 
-const FAQ_ITEMS = [
+interface LandingFaqEntry {
+  q: string;
+  a: string;
+  category: string;
+}
+
+const FAQ_CATEGORIES = [
+  'Toutes',
+  'Général & Métiers',
+  'Éducation & Studios',
+  'Sécurité & Gouvernance',
+  'Tarifs & Crédits',
+  'Applications & Technique',
+] as const;
+
+const FAQ_ITEMS: LandingFaqEntry[] = [
   {
-    q: 'Convient-elle autant aux grandes entreprises qu’aux particuliers ?',
-    a: 'Oui. Un particulier ou une famille peut activer en quelques clics un répétiteur scolaire, un assistant administratif ou un créateur de présentations. Une grande entreprise peut structurer des dizaines de départements, attribuer des droits par équipe et imposer une validation humaine avant chaque décision sensible.',
+    category: 'Général & Métiers',
+    q: 'Comment fonctionne le principe « 1 poste = 1 agent » dans mon entreprise ?',
+    a: 'Chaque poste recruté (Comptable, Conducteur de travaux BTP, Répétiteur, Directeur Commercial...) déploie automatiquement son propre agent IA dédié, avec avatar culturel, horaires et missions automatiques. Si vous licenciez un agent, son poste déployé est supprimé de partout tout en gardant le métier intact dans le catalogue.',
   },
   {
-    q: 'Tous les métiers du monde sont-ils vraiment disponibles ?',
-    a: 'La plateforme regroupe tous les grands secteurs d’activité mondiaux (Direction, Éducation, Santé, Droit, Finance, Ingénierie, Artisanat, Commerce, Industrie, Création) et s’adapte aux usages et programmes de chaque pays. Si votre métier est très spécifique, vous le créez en décrivant simplement ses missions et logiciels.',
+    category: 'Général & Métiers',
+    q: 'Les 199+ métiers du monde sont-ils protégés et personnalisables ?',
+    a: 'Le catalogue mondial regroupe 24 départements et 29 secteurs préconfigurés. Les fiches métiers officielles sont protégées par l’administration afin de ne jamais être altérées par erreur, tandis que vous pouvez créer librement des postes adaptés à votre organisation en un clic.',
   },
   {
-    q: 'Comment mes données et documents sont-ils protégés ?',
-    a: 'Chaque organisation ou foyer dispose d’un espace hermétiquement isolé. Vos documents, copies scolaires, bilans financiers et secrets sont chiffrés, accessibles uniquement par votre espace, et ne sont jamais revendus ni exploités à des fins publicitaires.',
+    category: 'Général & Métiers',
+    q: 'La plateforme convient-elle autant aux grandes entreprises qu’aux particuliers ?',
+    a: 'Oui. Un particulier ou une famille peut activer un répétiteur scolaire ou un assistant personnel en quelques secondes. Une entreprise peut structurer plusieurs départements, gérer ses équipes mixtes humains + IA et imposer une validation humaine hiérarchique.',
   },
   {
-    q: 'Comment fonctionnent les langues et les devises ?',
-    a: 'La langue et la devise s’ajustent automatiquement selon votre fuseau horaire et les réglages de votre appareil, sans aucun traçage externe. Vous pouvez à tout moment choisir manuellement une langue parmi tous les continents et l’une des 20 devises prises en charge.',
+    category: 'Éducation & Studios',
+    q: 'Que propose l’espace Répétiteur & Assistant Enseignant ?',
+    a: 'Le Répétiteur pratique l’explication pédagogique socratique conforme au programme officiel de chaque pays, analyse les photos d’exercices et propose quiz vocaux et contrôle parental. L’Assistant Enseignant prépare les séances, corrige les copies par lot et exporte les bulletins PDF/XLSX.',
+  },
+  {
+    category: 'Éducation & Studios',
+    q: 'Quels livrables peuvent générer le Studio Créatif, SEO et Développeur ?',
+    a: 'Vos agents génèrent des dossiers PDF scellés, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), storyboards vidéo, SVG et audio WAV. L’Atelier SEO exécute des audits techniques en 32 points et l’Atelier Développeur produit des correctifs avec diff unifié et rollback instantané.',
+  },
+  {
+    category: 'Sécurité & Gouvernance',
+    q: 'Comment mes données, documents et accès sont-ils protégés ?',
+    a: 'Chaque organisation ou foyer dispose d’un espace hermétiquement isolé avec chiffrement des secrets et coffre documentaire privé. L’accès est sécurisé par double authentification (2FA TOTP ou e-mail) et aucune donnée n’est jamais revendue ni utilisée à des fins publicitaires.',
+  },
+  {
+    category: 'Sécurité & Gouvernance',
+    q: 'Comment fonctionne la matrice de risque A à E et la validation humaine ?',
+    a: 'Chaque tâche est classée de A (lecture/brouillon) à E (acte critique ou financier). Dès qu’une action implique une publication externe, un paiement ou un domaine réglementé (Santé, Droit, Finance), l’agent s’arrête et attend votre approbation explicite.',
+  },
+  {
+    category: 'Tarifs & Crédits',
+    q: 'Quelle est la différence entre crédits mensuels inclus et crédits achetés ?',
+    a: 'Votre abonnement fournit chaque mois des crédits mensuels consommés en priorité. Les crédits achetés à la carte sont permanents et n’expirent jamais : ils prennent le relais uniquement si la dotation mensuelle est épuisée.',
+  },
+  {
+    category: 'Tarifs & Crédits',
+    q: 'Puis-je augmenter mon nombre d’agents ou changer de forfait à tout moment ?',
+    a: 'Oui. Vous pouvez changer de forfait à tout moment ou ajouter des emplacements individuels (+1 agent) directement depuis l’onglet Recrutement sans perdre vos agents actifs ni vos documents.',
+  },
+  {
+    category: 'Applications & Technique',
+    q: 'Comment fonctionnent les applications Windows, macOS, Linux, Android et iPhone ?',
+    a: 'Installez la plateforme en fenêtre native sur PC/Mac (via nos installateurs .cmd / .command / .sh) ou sur mobile Android & iPhone (PWA hors-ligne et manifest Capacitor), avec liaison directe au Compagnon pour piloter vos logiciels et sites autorisés.',
+  },
+  {
+    category: 'Applications & Technique',
+    q: 'Puis-je connecter mes propres clés API ou modèles IA privés (BYOM) ?',
+    a: 'Oui, dès le forfait Starter, le routeur BYOM permet de connecter vos propres modèles cloud ou locaux chiffrés (OpenAI, Anthropic, Mistral, Ollama/vLLM...) et d’assigner un moteur spécifique par poste.',
+  },
+  {
+    category: 'Général & Métiers',
+    q: 'Comment fonctionnent les langues, les devises et les fuseaux horaires ?',
+    a: 'La langue et la devise (20 devises internationales dont EUR, USD, FCFA, GBP, CAD, MAD...) s’adaptent automatiquement à votre appareil sans aucun traçage externe, avec choix manuel libre à tout moment.',
   },
 ];
 
@@ -300,7 +375,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onSignOut,
 }) => {
   const activePlans = (plans && plans.length > 0) ? plans : DEFAULT_PLANS;
+  const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>('monthly');
   const [openFaq, setOpenFaq] = useState<number | null>(0);
+  const [faqCategory, setFaqCategory] = useState<string>('Toutes');
+  const [faqQuery, setFaqQuery] = useState('');
   const [activeSectorId, setActiveSectorId] = useState<string>(WORLD_PROFESSIONS_BY_SECTOR[0].id);
   const [showContactModal, setShowContactModal] = useState(false);
   const [contactName, setContactName] = useState('');
@@ -317,10 +395,36 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const activeSector =
     WORLD_PROFESSIONS_BY_SECTOR.find((s) => s.id === activeSectorId) || WORLD_PROFESSIONS_BY_SECTOR[0];
 
-  const displayedFaqs =
-    faqs && faqs.length > 0
-      ? faqs.map((f) => ({ q: f.question, a: f.answer }))
-      : FAQ_ITEMS;
+  const displayedFaqs = useMemo<LandingFaqEntry[]>(() => {
+    if (faqs && faqs.length > 0) {
+      const isLegacy4 =
+        faqs.length <= 4 &&
+        faqs.every((f) => /^faq-[1-4]$/.test(f.id) || f.question.includes('Convient-elle autant'));
+      if (!isLegacy4) {
+        return faqs.map((f) => ({
+          q: f.question,
+          a: f.answer,
+          category: f.category || 'Général & Métiers',
+        }));
+      }
+    }
+    return FAQ_ITEMS;
+  }, [faqs]);
+
+  const filteredFaqs = useMemo(() => {
+    const q = faqQuery.trim().toLowerCase();
+    return displayedFaqs.filter((item) => {
+      if (faqCategory !== 'Toutes') {
+        const cat = item.category.toLowerCase();
+        const sel = faqCategory.toLowerCase();
+        if (cat !== sel && !sel.includes(cat) && !cat.includes(sel.split(' ')[0])) {
+          return false;
+        }
+      }
+      if (!q) return true;
+      return `${item.q} ${item.a} ${item.category}`.toLowerCase().includes(q);
+    });
+  }, [displayedFaqs, faqCategory, faqQuery]);
 
   const socialEntries: { id: string; label: string; url: string }[] = siteSettings
     ? [
@@ -454,7 +558,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <span>{brandName}</span>
           </a>
 
-          <nav className="hidden lg:flex items-center gap-3.5 xl:gap-5 text-sm font-medium text-slate-600 dark:text-slate-300">
+          <nav className="hidden lg:flex items-center gap-4 xl:gap-6 text-sm font-medium text-slate-600 dark:text-slate-300">
             <a href="#metiers" className="hover:text-sky-600 dark:hover:text-sky-400 transition-colors whitespace-nowrap">
               Métiers du monde
             </a>
@@ -470,23 +574,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <a href="#applications" className="hover:text-sky-600 dark:hover:text-sky-400 transition-colors whitespace-nowrap">
               Applications
             </a>
-            <a href="#faq" className="hover:text-sky-600 dark:hover:text-sky-400 transition-colors whitespace-nowrap">
-              FAQ
-            </a>
-            <button
-              type="button"
-              onClick={() => onOpenLegal('about')}
-              className="hover:text-sky-600 dark:hover:text-sky-400 transition-colors whitespace-nowrap"
-            >
-              À propos
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowContactModal(true)}
-              className="hover:text-sky-600 dark:hover:text-sky-400 transition-colors whitespace-nowrap"
-            >
-              Contact
-            </button>
           </nav>
 
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
@@ -563,10 +650,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       </header>
 
       <main id="top">
-        {/* Hero Split */}
+        {/* Hero Split — balanced 6/6 grid with full panoramic 1376x768 image */}
         <section className="max-w-[1280px] mx-auto px-4 sm:px-6 py-10 lg:py-16">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
-            <div className="lg:col-span-7 flex flex-col justify-center">
+            <div className="lg:col-span-6 flex flex-col justify-center">
               <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300 text-xs font-semibold mb-4 w-fit shadow-sm">
                 <span className="flex h-2 w-2 relative">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-sky-400 opacity-75" />
@@ -577,7 +664,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
               <h1
                 className="font-display font-extrabold tracking-tight text-slate-900 dark:text-slate-100 leading-[1.08]"
-                style={{ fontSize: 'clamp(2.1rem, 3.8vw, 3.4rem)', textWrap: 'balance' }}
+                style={{ fontSize: 'clamp(2.0rem, 3.5vw, 3.2rem)', textWrap: 'balance' }}
               >
                 Remplacez et automatisez vos fonctions par l’IA dans{' '}
                 <span className="bg-gradient-to-r from-sky-600 via-indigo-600 to-cyan-500 bg-clip-text text-transparent">
@@ -624,20 +711,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     <div className="w-1/2 h-full bg-gradient-to-r from-transparent via-white/45 dark:via-white/30 to-transparent skew-x-[-22deg] animate-shimmer-sweep" />
                   </div>
 
-                  {/* Inner Content with strictly zero scrollbar and perfectly proportioned sizes */}
-                  <div className="relative z-10 w-full overflow-hidden rounded-[14px] bg-slate-900/90 dark:bg-slate-950/95 backdrop-blur-md px-2.5 sm:px-3.5 py-2 flex items-center justify-between text-white text-[9.5px] sm:text-[10.5px] xl:text-[11.5px] tracking-tight font-semibold whitespace-nowrap select-none no-scrollbar">
-                    <span className="inline-flex items-center gap-1 sm:gap-1.5 text-sky-300 font-bold shrink-0">
-                      <Building2 className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-sky-400 shrink-0 animate-pulse" />
+                  {/* Inner Content balanced to never clip or overflow on any desktop/mobile width */}
+                  <div className="relative z-10 w-full rounded-[14px] bg-slate-900/90 dark:bg-slate-950/95 backdrop-blur-md px-2.5 sm:px-3 py-2 flex flex-wrap xl:flex-nowrap items-center justify-center sm:justify-between gap-x-1.5 gap-y-1 text-white text-[9.5px] sm:text-[10px] tracking-tight font-semibold select-none">
+                    <span className="inline-flex items-center gap-1 text-sky-300 font-bold shrink-0">
+                      <Building2 className="w-3 h-3 text-sky-400 shrink-0 animate-pulse" />
                       Entreprises & particuliers
                     </span>
-                    <span className="text-sky-400/80 font-black text-xs shrink-0 px-0.5">·</span>
-                    <span className="inline-flex items-center gap-1 sm:gap-1.5 text-emerald-300 font-bold shrink-0">
-                      <Lock className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-400 shrink-0" />
+                    <span className="hidden sm:inline text-sky-400/80 font-black text-[11px] shrink-0">·</span>
+                    <span className="inline-flex items-center gap-1 text-emerald-300 font-bold shrink-0">
+                      <Lock className="w-3 h-3 text-emerald-400 shrink-0" />
                       Double authentification & chiffrement
                     </span>
-                    <span className="text-emerald-400/80 font-black text-xs shrink-0 px-0.5">·</span>
-                    <span className="inline-flex items-center gap-1 sm:gap-1.5 text-indigo-300 font-bold shrink-0">
-                      <ShieldCheck className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-indigo-400 shrink-0" />
+                    <span className="hidden sm:inline text-emerald-400/80 font-black text-[11px] shrink-0">·</span>
+                    <span className="inline-flex items-center gap-1 text-indigo-300 font-bold shrink-0">
+                      <ShieldCheck className="w-3 h-3 text-indigo-400 shrink-0" />
                       Validation humaine obligatoire
                     </span>
                   </div>
@@ -645,30 +732,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
             </div>
 
-            <div className="lg:col-span-5">
-              <div className="relative w-full h-[320px] sm:h-[380px] lg:h-[420px] rounded-2xl overflow-hidden border border-slate-200/80 dark:border-slate-800 bg-slate-900 shadow-2xl group">
-                <img
-                  src="/src/assets/images/hero_ai_workforce_1797195324115.jpg"
-                  alt="Équipe autonome d'agents et collaborateurs IA remplaçant les fonctions traditionnelles"
-                  referrerPolicy="no-referrer"
-                  className="absolute inset-0 w-full h-full object-cover object-center group-hover:scale-[1.02] transition-transform duration-700"
-                />
-
-                {/* Floating HUD Badge */}
-                <div className="absolute top-4 right-4 px-3 py-1.5 rounded-lg bg-slate-950/80 backdrop-blur-md border border-sky-500/40 text-xs font-semibold text-sky-300 flex items-center gap-2 shadow-lg">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                  Agents IA Opérationnels Actifs
-                </div>
-
-                <div className="absolute inset-x-0 bottom-0 p-6 bg-gradient-to-t from-slate-950/90 via-slate-950/50 to-transparent text-white">
-                  <div className="text-xs font-semibold text-sky-400 mb-1 flex items-center gap-1.5">
-                    <Check className="w-3.5 h-3.5 text-emerald-400" /> Remplacement & Automatisation Intelligente
-                  </div>
-                  <div className="text-sm font-medium leading-snug text-slate-100">
-                    Organigrammes complets, délégations autonomes et contrôle humain garanti sur chaque validation sensible.
-                  </div>
-                </div>
-              </div>
+            <div className="lg:col-span-6">
+              <HeroAnimatedScene />
             </div>
           </div>
         </section>
@@ -736,14 +801,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
             </div>
             <div className="lg:col-span-6">
-              <div className="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 aspect-video shadow-xl group">
-                <img
-                  src="/src/assets/images/ai_world_professions_1797196758031.jpg"
-                  alt="Centre d’opérations mondial où des agents IA spécialisés remplacent les fonctions traditionnelles en médecine, finance, ingénierie et droit"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-500"
-                />
-              </div>
+              <WorldProfessionsAnimatedScene />
             </div>
           </div>
 
@@ -810,15 +868,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
               {/* Card 1: Education */}
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 overflow-hidden flex flex-col">
-                <div className="aspect-[4/3] bg-slate-200 dark:bg-slate-800 overflow-hidden group">
-                  <img
-                    src="/src/assets/images/ai_pedagogy_tutor_1797196757529.jpg"
-                    alt="Agent répétiteur IA holographique accompagnant un élève avec modélisation 3D et pédagogie socratique"
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                  />
-                </div>
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 overflow-hidden flex flex-col hover:border-sky-500/60 transition-colors shadow-sm">
+                <PedagogyAnimatedScene />
                 <div className="p-6 space-y-2 flex-1">
                   <div className="text-xs font-medium text-sky-700 dark:text-sky-400 flex items-center gap-1.5">
                     <GraduationCap className="w-3.5 h-3.5" /> Éducation & Familles
@@ -832,15 +883,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
 
               {/* Card 2: Studio Creatif & Technique */}
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 overflow-hidden flex flex-col">
-                <div className="aspect-[4/3] bg-slate-200 dark:bg-slate-800 overflow-hidden group">
-                  <img
-                    src="/src/assets/images/ai_studio_engineering_1797196760249.jpg"
-                    alt="Poste de travail autonome d'ingénierie et création IA générant code, diffs, architectures 3D et médias"
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                  />
-                </div>
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 overflow-hidden flex flex-col hover:border-indigo-500/60 transition-colors shadow-sm">
+                <StudioEngineeringAnimatedScene />
                 <div className="p-6 space-y-2 flex-1">
                   <div className="text-xs font-medium text-sky-700 dark:text-sky-400 flex items-center gap-1.5">
                     <FileCheck2 className="w-3.5 h-3.5" /> Production & Technique
@@ -886,12 +930,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       { src: '/src/assets/images/avatar_creative_studio_1797192275289.jpg', label: 'Médias', role: 'Studio' },
                       { src: '/src/assets/images/avatar_tutor_pedagogy_1797192276921.jpg', label: 'Pédagogie', role: 'Socratique' },
                     ].map((av) => (
-                      <div key={av.src} className="group relative rounded-lg overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-950 aspect-square">
+                      <div
+                        key={av.src}
+                        className="group relative rounded-lg overflow-hidden border border-slate-200 dark:border-slate-800 hover:border-sky-400 bg-slate-950 aspect-square transition-all duration-300 hover:-translate-y-0.5 hover:shadow-[0_0_16px_rgba(56,189,248,0.35)]"
+                      >
                         <img
                           src={av.src}
                           alt={`${av.role} - ${av.label}`}
                           referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="absolute top-1 right-1 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-slate-950 animate-pulse"
                         />
                         <div className="absolute inset-x-0 bottom-0 p-1 bg-slate-950/80 backdrop-blur-xs text-[9px] font-semibold text-white text-center truncate">
                           {av.label}
@@ -900,7 +951,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     ))}
                   </div>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-                    Portraits photographiques haute fidélité représentant chaque continent — aucune caricature ni cartoon.
+                    Portraits photographiques haute fidélité et présence active en direct pour chaque continent.
                   </p>
                 </div>
               </div>
@@ -912,23 +963,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <section id="securite" className="max-w-[1240px] mx-auto px-6 py-16">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
             <div className="lg:col-span-5">
-              <div className="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-900 aspect-[4/3] relative shadow-xl group">
-                <img
-                  src="/src/assets/images/sovereignty_defense_vault_1797195321464.jpg"
-                  alt="Poste de cybersécurité souveraine avec portail de validation humaine biométrique"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-500"
-                />
-                <div className="absolute inset-x-0 bottom-0 p-4 bg-gradient-to-t from-slate-950/95 via-slate-950/60 to-transparent text-white">
-                  <div className="text-xs font-semibold text-sky-400 flex items-center gap-1.5">
-                    <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                    Contrôle humain obligatoire & Souveraineté
-                  </div>
-                  <div className="text-[11px] text-slate-300 mt-0.5">
-                    Chaque action critique nécessite un accord explicite d’un superviseur avant exécution.
-                  </div>
-                </div>
-              </div>
+              <SecurityVaultAnimatedScene />
             </div>
 
             <div className="lg:col-span-7 space-y-6">
@@ -996,73 +1031,200 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </section>
 
-        {/* 04. Tarifs Multi-Devises */}
+        {/* 04. Tarifs Multi-Devises — Animated Living Plan Cards */}
         <section id="tarifs" className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
           <div className="max-w-[1240px] mx-auto px-6 py-16">
-            <div className="mb-10">
-              <div className="text-xs font-semibold text-sky-700 dark:text-sky-400 mb-1">
-                04. Forfaits & Abonnements
+            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-10">
+              <div>
+                <div className="text-xs font-semibold text-sky-700 dark:text-sky-400 mb-1 flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 animate-pulse" />
+                  <span>04. Forfaits & Abonnements</span>
+                </div>
+                <h2 className="font-display text-2xl lg:text-3xl font-bold tracking-tight">
+                  {texts.pricingTitle}
+                </h2>
+                <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
+                  Tarifs transparents selon vos volumes d’agents et de missions. Évolutifs en 1 clic à tout moment.
+                </p>
               </div>
-              <h2 className="font-display text-2xl lg:text-3xl font-bold tracking-tight">
-                {texts.pricingTitle}
-              </h2>
-              <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-                Tarifs transparents selon vos volumes d’agents et de missions. Aucune surprise, ajustables à tout moment.
-              </p>
-            </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-              {activePlans.map((plan: any) => (
-                <div
-                  key={plan.id}
-                  className={`p-6 rounded-2xl bg-slate-50/70 dark:bg-slate-950/70 border flex flex-col justify-between ${
-                    plan.id === 'pro'
-                      ? 'border-sky-600 dark:border-sky-500'
-                      : 'border-slate-200 dark:border-slate-800'
+              <div className="inline-flex items-center gap-1 p-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-950 self-start">
+                <button
+                  type="button"
+                  onClick={() => setBillingCycle('monthly')}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                    billingCycle === 'monthly'
+                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   }`}
                 >
-                  <div>
-                    <div className="flex items-baseline justify-between gap-2">
-                      <h3 className="font-display font-semibold text-lg">{plan.name}</h3>
-                      <span className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
-                        {plan.maxAgents} agents max
-                      </span>
-                    </div>
-                    <div className="mt-3 font-mono-tabular text-3xl font-bold text-slate-900 dark:text-slate-100">
-                      {formatCurrencyAmount(plan.monthlyPriceEur, currency, language, plan.monthlyPriceXof)}
-                      <span className="text-xs font-normal text-slate-500 dark:text-slate-400"> / mois</span>
-                    </div>
-                    <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 font-mono-tabular">
-                      {plan.monthlyIncludedCredits.toLocaleString('fr-FR')} crédits mensuels · {plan.maxOrganizations} espace(s)
-                    </div>
-
-                    <ul className="mt-5 space-y-2 text-xs text-slate-700 dark:text-slate-300">
-                      {(plan.highlights || []).map((h: string) => (
-                        <li key={h} className="flex items-start gap-2">
-                          <Check className="w-3.5 h-3.5 text-sky-700 dark:text-sky-400 shrink-0 mt-0.5" />
-                          <span>{h}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      isAuthenticated && onEnterWorkspaceIfAuthenticated
-                        ? onEnterWorkspaceIfAuthenticated()
-                        : onOpenAuth('signup')
-                    }
-                    className={`mt-6 w-full py-2.5 px-4 rounded-lg text-xs font-semibold transition-colors ${
-                      plan.id === 'pro'
-                        ? 'bg-sky-700 hover:bg-sky-800 text-white'
-                        : 'border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-900 dark:text-slate-100'
+                  Facturation mensuelle
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBillingCycle('annual')}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all inline-flex items-center gap-1.5 ${
+                    billingCycle === 'annual'
+                      ? 'bg-gradient-to-r from-sky-600 to-indigo-600 text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <span>Annuel</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                      billingCycle === 'annual'
+                        ? 'bg-white/20 text-white'
+                        : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
                     }`}
                   >
-                    {plan.monthlyPriceEur === 0 ? 'Commencer gratuitement' : `Choisir ${plan.name}`}
-                  </button>
-                </div>
-              ))}
+                    -15%
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {activePlans.map((plan: any) => {
+                const isPro = plan.id === 'pro';
+                const tierTheme: Record<
+                  string,
+                  { gradient: string; glow: string; iconBg: string; accentBorder: string }
+                > = {
+                  free: {
+                    gradient: 'from-slate-500 via-sky-500 to-cyan-500',
+                    glow: 'hover:shadow-[0_14px_34px_-12px_rgba(14,165,233,0.3)]',
+                    iconBg: 'bg-sky-500/10 text-sky-600 dark:text-sky-400',
+                    accentBorder: 'hover:border-sky-400/70',
+                  },
+                  starter: {
+                    gradient: 'from-cyan-500 via-sky-500 to-blue-600',
+                    glow: 'hover:shadow-[0_14px_34px_-12px_rgba(6,182,212,0.35)]',
+                    iconBg: 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400',
+                    accentBorder: 'hover:border-cyan-400/70',
+                  },
+                  pro: {
+                    gradient: 'from-sky-500 via-indigo-500 to-violet-600',
+                    glow: 'shadow-[0_18px_45px_-12px_rgba(79,70,229,0.45)] hover:shadow-[0_22px_55px_-10px_rgba(14,165,233,0.55)]',
+                    iconBg: 'bg-gradient-to-br from-sky-500 to-indigo-600 text-white',
+                    accentBorder: 'border-sky-500/80 dark:border-sky-400/80',
+                  },
+                  business: {
+                    gradient: 'from-indigo-500 via-purple-500 to-fuchsia-500',
+                    glow: 'hover:shadow-[0_14px_34px_-12px_rgba(139,92,246,0.38)]',
+                    iconBg: 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400',
+                    accentBorder: 'hover:border-indigo-400/70',
+                  },
+                  business_plus: {
+                    gradient: 'from-emerald-500 via-teal-500 to-cyan-500',
+                    glow: 'hover:shadow-[0_14px_34px_-12px_rgba(16,185,129,0.38)]',
+                    iconBg: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+                    accentBorder: 'hover:border-emerald-400/70',
+                  },
+                  enterprise: {
+                    gradient: 'from-amber-500 via-orange-500 to-rose-500',
+                    glow: 'hover:shadow-[0_14px_34px_-12px_rgba(245,158,11,0.38)]',
+                    iconBg: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
+                    accentBorder: 'hover:border-amber-400/70',
+                  },
+                };
+                const themeCfg = tierTheme[plan.id] || tierTheme.starter;
+                const priceFactor = billingCycle === 'annual' ? 0.85 : 1;
+                const displayEur = Math.round((Number(plan.monthlyPriceEur) || 0) * priceFactor);
+                const displayXof = Math.round((Number(plan.monthlyPriceXof) || 0) * priceFactor);
+
+                return (
+                  <div
+                    key={plan.id}
+                    className={`group relative overflow-hidden p-6 rounded-2xl bg-slate-50/80 dark:bg-slate-950/80 border flex flex-col justify-between transition-all duration-300 transform hover:-translate-y-1.5 ${
+                      isPro
+                        ? `${themeCfg.accentBorder} ${themeCfg.glow} scale-[1.01]`
+                        : `border-slate-200 dark:border-slate-800 ${themeCfg.accentBorder} ${themeCfg.glow}`
+                    }`}
+                  >
+                    {/* Animated gradient top accent bar */}
+                    <div
+                      className={`absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r ${themeCfg.gradient} animate-gradient-shift ${
+                        isPro ? 'opacity-100' : 'opacity-65 group-hover:opacity-100'
+                      }`}
+                    />
+                    {/* Shimmer sweep overlay on hover */}
+                    <div className="pointer-events-none absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity overflow-hidden">
+                      <div className="w-1/2 h-full bg-gradient-to-r from-transparent via-white/25 dark:via-white/10 to-transparent skew-x-[-20deg] animate-shimmer-sweep" />
+                    </div>
+
+                    <div className="relative z-10">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <div className={`p-2 rounded-xl transition-transform duration-300 group-hover:scale-110 ${themeCfg.iconBg}`}>
+                            <Zap className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <h3 className="font-display font-bold text-lg text-slate-900 dark:text-slate-100">
+                              {plan.name}
+                            </h3>
+                          </div>
+                        </div>
+                        {isPro ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-sky-600 to-indigo-600 text-white text-[10px] font-bold shadow-sm">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-300 animate-ping" />
+                            Recommandé
+                          </span>
+                        ) : (
+                          <span className="font-mono-tabular text-xs font-semibold text-slate-600 dark:text-slate-300 px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                            {plan.maxAgents} agents
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-4 flex items-baseline gap-2">
+                        <span className="font-mono-tabular text-3xl font-extrabold text-slate-900 dark:text-slate-100">
+                          {formatCurrencyAmount(displayEur, currency, language, displayXof)}
+                        </span>
+                        <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                          / mois {billingCycle === 'annual' && displayEur > 0 ? '· annuel' : ''}
+                        </span>
+                      </div>
+
+                      <div className="mt-3 grid grid-cols-2 gap-2 text-[11px] font-mono-tabular">
+                        <div className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                          <Bot className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+                          <span>{plan.maxAgents} agents max</span>
+                        </div>
+                        <div className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                          <Sparkles className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                          <span>{Number(plan.monthlyIncludedCredits || 0).toLocaleString('fr-FR')} cr/mois</span>
+                        </div>
+                      </div>
+
+                      <ul className="mt-5 space-y-2.5 text-xs text-slate-700 dark:text-slate-300">
+                        {(plan.highlights || []).map((h: string) => (
+                          <li key={h} className="flex items-start gap-2 group-hover:translate-x-0.5 transition-transform">
+                            <Check className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
+                            <span>{h}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        isAuthenticated && onEnterWorkspaceIfAuthenticated
+                          ? onEnterWorkspaceIfAuthenticated()
+                          : onOpenAuth('signup')
+                      }
+                      className={`relative z-10 mt-6 w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-all overflow-hidden group/btn inline-flex items-center justify-center gap-2 ${
+                        isPro
+                          ? `bg-gradient-to-r ${themeCfg.gradient} text-white shadow-md hover:shadow-lg`
+                          : 'border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-sky-500 hover:bg-sky-50 dark:hover:bg-sky-950/60 text-slate-900 dark:text-slate-100'
+                      }`}
+                    >
+                      <span>{plan.monthlyPriceEur === 0 ? 'Commencer gratuitement' : `Choisir ${plan.name}`}</span>
+                      <ArrowRight className="w-3.5 h-3.5 group-hover/btn:translate-x-0.5 transition-transform" />
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </section>
@@ -1093,37 +1255,167 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </section>
 
-        {/* 06. FAQ */}
+        {/* 06. FAQ — Interactive Knowledge Hub */}
         <section id="faq" className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-          <div className="max-w-[900px] mx-auto px-6 py-16">
-            <h2 className="font-display text-2xl font-bold tracking-tight mb-8">
-              06. {texts.faqTitle}
-            </h2>
-            <div className="divide-y divide-slate-200 dark:divide-slate-800 border-y border-slate-200 dark:border-slate-800">
-              {displayedFaqs.map((item, idx) => {
-                const isOpen = openFaq === idx;
+          <div className="max-w-[1180px] mx-auto px-6 py-16 space-y-8">
+            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5">
+              <div className="space-y-1.5 max-w-2xl">
+                <div className="text-xs font-semibold text-sky-700 dark:text-sky-400 flex items-center gap-1.5">
+                  <HelpCircle className="w-3.5 h-3.5" />
+                  <span>06. Centre de réponses & Architecture</span>
+                </div>
+                <h2 className="font-display text-2xl lg:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+                  {texts.faqTitle}
+                </h2>
+                <p className="text-sm text-slate-600 dark:text-slate-400">
+                  Tout savoir sur le modèle 1 poste = 1 agent, la sécurité 2FA, les crédits, les studios et les applications multiplateformes.
+                </p>
+              </div>
+
+              <div className="relative w-full lg:w-80">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={faqQuery}
+                  onChange={(e) => {
+                    setFaqQuery(e.target.value);
+                    setOpenFaq(0);
+                  }}
+                  placeholder="Rechercher (ex : licenciement, 2FA, SEO...)"
+                  className="w-full pl-10 pr-3 py-2.5 text-xs rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500/40"
+                />
+              </div>
+            </div>
+
+            {/* Category Filter Strip */}
+            <div className="flex items-center gap-2 overflow-x-auto pb-1 thin-h-scrollbar">
+              {FAQ_CATEGORIES.map((cat) => {
+                const active = faqCategory === cat;
                 return (
-                  <div key={`${item.q}-${idx}`}>
-                    <button
-                      type="button"
-                      onClick={() => setOpenFaq(isOpen ? null : idx)}
-                      className="w-full py-4 flex items-center justify-between gap-4 text-left text-sm font-semibold text-slate-900 dark:text-slate-100"
-                    >
-                      <span>{item.q}</span>
-                      <ChevronDown
-                        className={`w-4 h-4 shrink-0 text-slate-500 transition-transform ${
-                          isOpen ? 'rotate-180' : ''
-                        }`}
-                      />
-                    </button>
-                    {isOpen && (
-                      <p className="pb-4 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                        {item.a}
-                      </p>
-                    )}
-                  </div>
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => {
+                      setFaqCategory(cat);
+                      setOpenFaq(0);
+                    }}
+                    className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold border transition-all whitespace-nowrap shrink-0 ${
+                      active
+                        ? 'border-sky-600 bg-gradient-to-r from-sky-600 to-indigo-600 text-white shadow-sm'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 hover:border-sky-400'
+                    }`}
+                  >
+                    {cat}
+                  </button>
                 );
               })}
+            </div>
+
+            {filteredFaqs.length === 0 ? (
+              <div className="p-8 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 text-center space-y-2">
+                <p className="text-sm text-slate-600 dark:text-slate-400">
+                  Aucune question ne correspond à « {faqQuery} ».
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFaqQuery('');
+                    setFaqCategory('Toutes');
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+                >
+                  Afficher toutes les questions
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+                {filteredFaqs.map((item, idx) => {
+                  const isOpen = openFaq === idx;
+                  const catLower = item.category.toLowerCase();
+                  const CatIcon = catLower.includes('sécurité')
+                    ? ShieldCheck
+                    : catLower.includes('tarif')
+                      ? CreditCard
+                      : catLower.includes('éducation') || catLower.includes('studio')
+                        ? GraduationCap
+                        : catLower.includes('app') || catLower.includes('tech')
+                          ? Cpu
+                          : Layers;
+                  return (
+                    <div
+                      key={`${item.q}-${idx}`}
+                      className={`rounded-2xl border transition-all duration-300 overflow-hidden ${
+                        isOpen
+                          ? 'border-sky-500/70 bg-gradient-to-br from-sky-50/60 via-white to-indigo-50/40 dark:from-sky-950/40 dark:via-slate-900 dark:to-indigo-950/30 shadow-md'
+                          : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 hover:border-sky-400/60'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setOpenFaq(isOpen ? null : idx)}
+                        className="w-full p-5 flex items-start justify-between gap-3 text-left"
+                      >
+                        <div className="flex items-start gap-3 min-w-0">
+                          <div
+                            className={`p-2 rounded-xl shrink-0 transition-colors ${
+                              isOpen
+                                ? 'bg-gradient-to-br from-sky-600 to-indigo-600 text-white shadow-xs'
+                                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sky-600 dark:text-sky-400'
+                            }`}
+                          >
+                            <CatIcon className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0 space-y-1">
+                            <span className="inline-block text-[10px] font-semibold uppercase tracking-wider text-sky-700 dark:text-sky-400">
+                              {item.category}
+                            </span>
+                            <div className="text-sm font-bold text-slate-900 dark:text-slate-100 leading-snug">
+                              {item.q}
+                            </div>
+                          </div>
+                        </div>
+                        <ChevronDown
+                          className={`w-4 h-4 shrink-0 mt-1 text-slate-500 transition-transform duration-300 ${
+                            isOpen ? 'rotate-180 text-sky-600 dark:text-sky-400' : ''
+                          }`}
+                        />
+                      </button>
+                      {isOpen && (
+                        <div className="px-5 pb-5 pt-0 pl-[60px] studio-enter">
+                          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                            {item.a}
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Direct Assistance Card */}
+            <div className="rounded-2xl border border-sky-200/80 dark:border-sky-800/70 bg-gradient-to-r from-sky-50 via-white to-indigo-50/80 dark:from-slate-950 dark:via-slate-900 dark:to-indigo-950/40 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3.5">
+                <div className="p-2.5 rounded-xl bg-gradient-to-br from-sky-600 to-indigo-600 text-white shadow-sm shrink-0">
+                  <MessageSquare className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
+                    Vous avez un besoin spécifique pour votre entreprise ou établissement ?
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                    Notre équipe technique vous accompagne sur l’architecture des postes, les connecteurs API et la sécurité.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowContactModal(true)}
+                className="px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-sky-600 hover:bg-slate-800 dark:hover:bg-sky-500 text-white text-xs font-bold whitespace-nowrap inline-flex items-center gap-2 transition-colors self-start sm:self-center"
+              >
+                <span>Contacter l’équipe</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
             </div>
           </div>
         </section>

@@ -111,4 +111,93 @@ adminDatabaseRouter.post('/admin/database/sync', verifySupabaseAuth, async (req:
   }
 });
 
+// GET /api/admin/storage/cloudflare
+adminDatabaseRouter.get('/admin/storage/cloudflare', verifySupabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const orgId = typeof req.query.organizationId === 'string' ? req.query.organizationId : undefined;
+    await requireAdmin(req, orgId);
+
+    const { getCloudflareStatus } = await import('../services/cloudflareStore.ts');
+    res.json(getCloudflareStatus());
+  } catch (err: any) {
+    res.status(403).json({ error: err?.message || 'Accès refusé au stockage Cloudflare.' });
+  }
+});
+
+// POST /api/admin/storage/cloudflare
+adminDatabaseRouter.post('/admin/storage/cloudflare', verifySupabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { organizationId, accountId, accessKeyId, secretAccessKey, bucketName, publicUrl } = req.body || {};
+    await requireAdmin(req, organizationId ? String(organizationId) : undefined);
+
+    if (!accountId || !accessKeyId || !secretAccessKey || !bucketName) {
+      res.status(400).json({ error: 'Tous les paramètres Cloudflare R2 sont obligatoires (Account ID, Access Key, Secret Key, Bucket).' });
+      return;
+    }
+
+    const { updateCloudflareConfig } = await import('../services/cloudflareStore.ts');
+    const updated = await updateCloudflareConfig({
+      accountId: String(accountId),
+      accessKeyId: String(accessKeyId),
+      secretAccessKey: String(secretAccessKey),
+      bucketName: String(bucketName),
+      publicUrl: publicUrl ? String(publicUrl) : undefined,
+    });
+
+    res.json(updated);
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur lors de la configuration de Cloudflare R2.' });
+  }
+});
+
+// POST /api/admin/storage/migrate-to-cloudflare
+adminDatabaseRouter.post('/admin/storage/migrate-to-cloudflare', verifySupabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { organizationId } = req.body || {};
+    await requireAdmin(req, organizationId ? String(organizationId) : undefined);
+
+    const { executeMigrationToCloudflare } = await import('../services/cloudflareStore.ts');
+    const { listThreadsForOrganization } = await import('../services/agentDeskEngine.ts');
+    const fs = await import('node:fs/promises');
+    const path = await import('node:path');
+
+    // 1. Gather all existing threads
+    const orgIdStr = organizationId ? String(organizationId) : 'default';
+    const threads = (await listThreadsForOrganization(orgIdStr, []).catch(() => [])) || [];
+
+    // 2. Gather existing binary deliverable files
+    const uploadDir = path.resolve(process.cwd(), 'uploads', 'desk-files');
+    const filesToMigrate: { filename: string; mimeType: string; buffer: Buffer; organizationId: string }[] = [];
+
+    try {
+      const fileNames = await fs.readdir(uploadDir);
+      for (const fn of fileNames) {
+        if (fn.startsWith('.')) continue;
+        const filePath = path.join(uploadDir, fn);
+        const stat = await fs.stat(filePath);
+        if (stat.isFile() && stat.size < 25 * 1024 * 1024) {
+          const buf = await fs.readFile(filePath);
+          filesToMigrate.push({
+            filename: fn,
+            mimeType: 'application/octet-stream',
+            buffer: buf,
+            organizationId: orgIdStr,
+          });
+        }
+      }
+    } catch {
+      // directory might be empty or in memory
+    }
+
+    const result = await executeMigrationToCloudflare({
+      threads,
+      files: filesToMigrate,
+    });
+
+    res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur lors de la migration vers Cloudflare R2.' });
+  }
+});
+
 export default adminDatabaseRouter;

@@ -9,9 +9,15 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import type { AssetCategory } from '../../src/shared/types.ts';
 
+import { getDynamicR2Config } from './cloudflareStore.ts';
+
 let cachedR2Client: S3Client | null = null;
 
 export function getR2Config() {
+  const dynamic = getDynamicR2Config();
+  if (dynamic.accountId && dynamic.accessKeyId) {
+    return dynamic;
+  }
   const accountId = (process.env.R2_ACCOUNT_ID || '').trim();
   const accessKeyId = (process.env.R2_ACCESS_KEY_ID || '').trim();
   const secretAccessKey = (process.env.R2_SECRET_ACCESS_KEY || '').trim();

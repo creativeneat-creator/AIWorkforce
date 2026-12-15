@@ -22,6 +22,7 @@ import {
   FileVideo,
   Globe,
   GraduationCap,
+  Headphones,
   Image as ImageIcon,
   Laptop,
   Layers,
@@ -30,8 +31,13 @@ import {
   Maximize2,
   MessageCircle,
   MessagesSquare,
+  Mic,
+  MicOff,
+  Minimize2,
   Paperclip,
+  Pause,
   PauseCircle,
+  Play,
   Plus,
   Presentation,
   Radio,
@@ -42,12 +48,15 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Square,
   Target,
   Timer,
   Trash2,
   Unlink,
   UserPlus,
   Users,
+  Volume2,
+  VolumeX,
   X,
   XCircle,
 } from 'lucide-react';
@@ -186,9 +195,26 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Mobile responsive view switcher
+  // Mobile responsive view switcher + Expanded Full-Width Focus Mode
   const [mobilePane, setMobilePane] = useState<'directory' | 'chat' | 'board'>('chat');
   const [directorySearch, setDirectorySearch] = useState('');
+  const [chatExpanded, setChatExpanded] = useState(false);
+  const [expandedDrawer, setExpandedDrawer] = useState<
+    'directory' | 'tasks' | 'goals' | 'connections' | null
+  >(null);
+
+  const closeDrawerIfExpanded = () => {
+    if (chatExpanded) setExpandedDrawer(null);
+  };
+
+  const openBoardTarget = (tab: 'tasks' | 'goals' | 'connections') => {
+    setRightTab(tab);
+    if (chatExpanded) {
+      setExpandedDrawer(tab);
+    } else {
+      setMobilePane('board');
+    }
+  };
 
   // Composer state
   const [draftText, setDraftText] = useState('');
@@ -199,6 +225,344 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  // Voice Recording (Microphone) state
+  const [isRecording, setIsRecording] = useState(false);
+  const [isRecordingPaused, setIsRecordingPaused] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [recordedAudioBlob, setRecordedAudioBlob] = useState<Blob | null>(null);
+  const [recordedAudioUrl, setRecordedAudioUrl] = useState<string | null>(null);
+  const [recordedAudioFile, setRecordedAudioFile] = useState<File | null>(null);
+  const [recordingLevels, setRecordingLevels] = useState<number[]>([15, 25, 45, 60, 30, 20, 50, 70, 40, 25, 35, 55]);
+  const [micError, setMicError] = useState<string | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const recordTimerRef = useRef<any>(null);
+  const animFrameRef = useRef<any>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+
+  // Agent Voice Response (Audio + Text)
+  const [agentAudioMode, setAgentAudioMode] = useState<'off' | 'free_browser' | 'ai_neural'>(() => {
+    try {
+      return (localStorage.getItem('agent_audio_mode') as any) || 'free_browser';
+    } catch {
+      return 'free_browser';
+    }
+  });
+  const [showVoiceMenu, setShowVoiceMenu] = useState(false);
+  const [activeSpeechMsgId, setActiveSpeechMsgId] = useState<string | null>(null);
+  const [speechPlaybackRate, setSpeechPlaybackRate] = useState<number>(1);
+  const [aiSynthesizingId, setAiSynthesizingId] = useState<string | null>(null);
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const audioElementRef = useRef<HTMLAudioElement | null>(null);
+
+  // Format seconds to MM:SS
+  const formatRecordingTime = (secs: number) => {
+    const m = Math.floor(secs / 60);
+    const s = secs % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
+
+  // Start microphone recording
+  const startVoiceRecording = async () => {
+    setMicError(null);
+    setRecordedAudioBlob(null);
+    setRecordedAudioUrl(null);
+    setRecordedAudioFile(null);
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('Votre navigateur ne prend pas en charge la capture audio.');
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+
+      // Audio analyser for real-time waveform bars
+      try {
+        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+        if (AudioCtx) {
+          const ctx = new AudioCtx();
+          audioContextRef.current = ctx;
+          const source = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 64;
+          source.connect(analyser);
+          analyserRef.current = analyser;
+
+          const dataArray = new Uint8Array(analyser.frequencyBinCount);
+          const updateLevels = () => {
+            if (analyserRef.current) {
+              analyserRef.current.getByteFrequencyData(dataArray);
+              const slice = Array.from(dataArray.slice(0, 12)).map((v) => Math.max(12, Math.round((v / 255) * 100)));
+              setRecordingLevels(slice);
+              animFrameRef.current = requestAnimationFrame(updateLevels);
+            }
+          };
+          updateLevels();
+        }
+      } catch (err) {
+        console.warn('AudioAnalyser non disponible, animation fallback', err);
+      }
+
+      // Check supported mime type for opus compression
+      let mimeType = 'audio/webm;codecs=opus';
+      if (typeof MediaRecorder !== 'undefined') {
+        if (!MediaRecorder.isTypeSupported(mimeType)) {
+          if (MediaRecorder.isTypeSupported('audio/webm')) {
+            mimeType = 'audio/webm';
+          } else if (MediaRecorder.isTypeSupported('audio/mp4')) {
+            mimeType = 'audio/mp4';
+          } else if (MediaRecorder.isTypeSupported('audio/ogg')) {
+            mimeType = 'audio/ogg';
+          } else {
+            mimeType = '';
+          }
+        }
+      }
+
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+      const chunks: Blob[] = [];
+
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) {
+          chunks.push(e.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        const finalBlob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+        const finalUrl = URL.createObjectURL(finalBlob);
+        const ext = recorder.mimeType.includes('ogg') ? 'ogg' : recorder.mimeType.includes('mp4') ? 'm4a' : 'webm';
+        const file = new File([finalBlob], `instruction_vocale_${Date.now()}.${ext}`, {
+          type: finalBlob.type,
+        });
+        setRecordedAudioBlob(finalBlob);
+        setRecordedAudioUrl(finalUrl);
+        setRecordedAudioFile(file);
+        setIsRecording(false);
+        setIsRecordingPaused(false);
+
+        // cleanup streams
+        if (mediaStreamRef.current) {
+          mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+          mediaStreamRef.current = null;
+        }
+        if (audioContextRef.current) {
+          audioContextRef.current.close().catch(() => {});
+          audioContextRef.current = null;
+        }
+        if (animFrameRef.current) {
+          cancelAnimationFrame(animFrameRef.current);
+          animFrameRef.current = null;
+        }
+        if (recordTimerRef.current) {
+          clearInterval(recordTimerRef.current);
+          recordTimerRef.current = null;
+        }
+      };
+
+      recorder.start(250);
+      setIsRecording(true);
+      setIsRecordingPaused(false);
+      setRecordingSeconds(0);
+
+      recordTimerRef.current = setInterval(() => {
+        setRecordingSeconds((prev) => prev + 1);
+      }, 1000);
+    } catch (err: any) {
+      setMicError(err?.message || 'Accès au microphone refusé ou non disponible.');
+      setIsRecording(false);
+    }
+  };
+
+  // Pause / Resume recording
+  const pauseVoiceRecording = () => {
+    if (mediaRecorderRef.current && isRecording) {
+      if (isRecordingPaused) {
+        mediaRecorderRef.current.resume();
+        setIsRecordingPaused(false);
+      } else {
+        mediaRecorderRef.current.pause();
+        setIsRecordingPaused(true);
+      }
+    }
+  };
+
+  // Stop recording and show preview
+  const stopVoiceRecording = () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    }
+  };
+
+  // Cancel and discard recording
+  const cancelVoiceRecording = () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+    }
+    if (recordTimerRef.current) {
+      clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    if (animFrameRef.current) {
+      cancelAnimationFrame(animFrameRef.current);
+      animFrameRef.current = null;
+    }
+    if (audioContextRef.current) {
+      audioContextRef.current.close().catch(() => {});
+      audioContextRef.current = null;
+    }
+    setIsRecording(false);
+    setIsRecordingPaused(false);
+    setRecordingSeconds(0);
+    setRecordedAudioBlob(null);
+    setRecordedAudioUrl(null);
+    setRecordedAudioFile(null);
+  };
+
+  // Attach recorded file to composer
+  const attachRecordedVoiceNote = () => {
+    if (recordedAudioFile) {
+      addFilesToQueue([recordedAudioFile]);
+      setRecordedAudioBlob(null);
+      setRecordedAudioUrl(null);
+      setRecordedAudioFile(null);
+      setRecordingSeconds(0);
+    }
+  };
+
+  // Stop any active speech (speechSynthesis or HTMLAudio)
+  const stopAgentSpeech = () => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    if (audioElementRef.current) {
+      audioElementRef.current.pause();
+      audioElementRef.current.currentTime = 0;
+      audioElementRef.current = null;
+    }
+    setActiveSpeechMsgId(null);
+    setAiSynthesizingId(null);
+  };
+
+  // Speak agent message
+  const playAgentMessage = async (msgId: string, text: string) => {
+    if (activeSpeechMsgId === msgId) {
+      stopAgentSpeech();
+      return;
+    }
+    stopAgentSpeech();
+    setActiveSpeechMsgId(msgId);
+
+    // Filter text for natural speech reading
+    const cleanText = text
+      .replace(/```[\s\S]*?```/g, '')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/#+\s/g, '')
+      .replace(/[*_~]/g, '')
+      .trim();
+
+    if (!cleanText) {
+      setActiveSpeechMsgId(null);
+      return;
+    }
+
+    if (agentAudioMode === 'ai_neural') {
+      try {
+        setAiSynthesizingId(msgId);
+        const res = await apiFetch<{ audioDataUrl?: string; error?: string }>('/api/desk/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            organizationId,
+            text: cleanText.slice(0, 1500),
+            voice: 'Puck',
+          }),
+        });
+        setAiSynthesizingId(null);
+        if (res.audioDataUrl) {
+          const audio = new Audio(res.audioDataUrl);
+          audio.playbackRate = speechPlaybackRate;
+          audioElementRef.current = audio;
+          audio.onended = () => {
+            setActiveSpeechMsgId(null);
+            audioElementRef.current = null;
+          };
+          audio.onerror = () => {
+            setActiveSpeechMsgId(null);
+            audioElementRef.current = null;
+          };
+          await audio.play();
+          return;
+        }
+      } catch (err) {
+        console.warn('AI TTS fallback to browser speech', err);
+        setAiSynthesizingId(null);
+      }
+    }
+
+    // Free Browser SpeechSynthesis
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      const utterance = new SpeechSynthesisUtterance(cleanText);
+      utterance.lang = 'fr-FR';
+      utterance.rate = speechPlaybackRate;
+
+      const voices = window.speechSynthesis.getVoices();
+      const frVoice = voices.find((v) => v.lang.startsWith('fr') || v.name.includes('French'));
+      if (frVoice) utterance.voice = frVoice;
+
+      utterance.onend = () => {
+        setActiveSpeechMsgId(null);
+      };
+      utterance.onerror = () => {
+        setActiveSpeechMsgId(null);
+      };
+
+      window.speechSynthesis.speak(utterance);
+    } else {
+      setActiveSpeechMsgId(null);
+    }
+  };
+
+  const handleSelectAudioMode = (mode: 'off' | 'free_browser' | 'ai_neural') => {
+    setAgentAudioMode(mode);
+    try {
+      localStorage.setItem('agent_audio_mode', mode);
+    } catch {}
+    setShowVoiceMenu(false);
+    if (mode === 'ai_neural') {
+      setVoiceNotice('Voix Studio IA activée : consomme ~0.2 crédit par réponse vocale générée.');
+      setTimeout(() => setVoiceNotice(null), 5000);
+    } else if (mode === 'free_browser') {
+      setVoiceNotice('Voix gratuite activée : 0 crédit débité, synthèse instantanée.');
+      setTimeout(() => setVoiceNotice(null), 4000);
+    } else {
+      stopAgentSpeech();
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (mediaStreamRef.current) {
+        mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      }
+      if (recordTimerRef.current) clearInterval(recordTimerRef.current);
+      if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+      if (audioContextRef.current) audioContextRef.current.close().catch(() => {});
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      if (audioElementRef.current) {
+        audioElementRef.current.pause();
+        audioElementRef.current = null;
+      }
+    };
+  }, []);
 
   // Right panel tabs & filters
   const [rightTab, setRightTab] = useState<'tasks' | 'goals' | 'connections'>('tasks');
@@ -378,6 +742,43 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
     }
   }, [initialAgentId, threads]);
 
+  useEffect(() => {
+    if (!chatExpanded) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (
+        previewState ||
+        meetingModalOpen ||
+        readersModalOpen ||
+        inviteModalOpen ||
+        sealModalOpen ||
+        siteAutopilotOpen ||
+        deviceAutopilotOpen ||
+        grandRagModalOpen
+      ) {
+        return;
+      }
+      if (expandedDrawer) {
+        setExpandedDrawer(null);
+      } else {
+        setChatExpanded(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    chatExpanded,
+    expandedDrawer,
+    previewState,
+    meetingModalOpen,
+    readersModalOpen,
+    inviteModalOpen,
+    sealModalOpen,
+    siteAutopilotOpen,
+    deviceAutopilotOpen,
+    grandRagModalOpen,
+  ]);
+
   const activeThread = useMemo(
     () => threads.find((t) => t.id === selectedThreadId) || threads[0] || null,
     [threads, selectedThreadId],
@@ -425,6 +826,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
         });
         setNotice(`Liaison coupée immédiatement avec « ${conn.label} ».`);
         await loadDeskState(primaryAgent?.id || null);
+        closeDrawerIfExpanded();
       },
     );
   }
@@ -464,6 +866,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
             : `Mode Absence activé pendant 4 heures sur « ${dev.deviceName} ».`,
         );
         await loadDeskState(primaryAgent?.id || null);
+        closeDrawerIfExpanded();
       },
     );
   }
@@ -487,6 +890,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
         });
         setNotice(`Liaison coupée immédiatement avec « ${dev.deviceName} ».`);
         await loadDeskState(primaryAgent?.id || null);
+        closeDrawerIfExpanded();
       },
     );
   }
@@ -542,6 +946,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
         }`,
       );
       await loadOmnichannelInbox();
+      closeDrawerIfExpanded();
     } catch (err: any) {
       if (!isActionCancelled(err)) {
         setError(err?.message || 'Erreur lors du traitement omnicanal.');
@@ -558,8 +963,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
     if (rec.subject) {
       setOmniSubject(rec.subject.startsWith('Re:') ? rec.subject : `Re: ${rec.subject}`);
     }
-    setRightTab('connections');
-    setMobilePane('board');
+    openBoardTarget('connections');
   }
 
   useEffect(() => {
@@ -651,7 +1055,13 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
   async function handleSendMessage(e?: React.FormEvent) {
     e?.preventDefault();
     if (!activeThread || sending) return;
-    if (!draftText.trim() && pendingFiles.length === 0) return;
+
+    const filesToSend = [...pendingFiles];
+    if (recordedAudioFile && !filesToSend.includes(recordedAudioFile)) {
+      filesToSend.push(recordedAudioFile);
+    }
+
+    if (!draftText.trim() && filesToSend.length === 0) return;
 
     setSending(true);
     setError(null);
@@ -662,7 +1072,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
       formData.append('content', draftText.trim());
       formData.append('language', language);
       if (horizonHint) formData.append('horizonHint', horizonHint);
-      for (const file of pendingFiles) {
+      for (const file of filesToSend) {
         formData.append('files', file);
       }
 
@@ -681,6 +1091,18 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
       setDraftText('');
       setPendingFiles([]);
       setHorizonHint('');
+      setRecordedAudioBlob(null);
+      setRecordedAudioUrl(null);
+      setRecordedAudioFile(null);
+      setRecordingSeconds(0);
+
+      // Auto-speak agent response when voice is enabled
+      const lastMsg = res.thread?.messages?.[res.thread.messages.length - 1];
+      if (lastMsg && lastMsg.senderType === 'agent' && agentAudioMode !== 'off') {
+        setTimeout(() => {
+          void playAgentMessage(lastMsg.id, lastMsg.content);
+        }, 300);
+      }
     } catch (err: any) {
       if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible d’envoyer le message.');
@@ -716,6 +1138,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
           ? `Tâche #${task.order} renvoyée pour reprise.`
           : `Tâche #${task.order} validée et vérifiée.`,
       );
+      closeDrawerIfExpanded();
     } catch (err: any) {
       if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur lors de la validation.');
@@ -751,6 +1174,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
           setNotice(
             `Retour arrière effectué sur « ${task.siteAction?.connectionLabel} » (remis en brouillon).`,
           );
+          closeDrawerIfExpanded();
         } finally {
           setTaskBusyId(null);
         }
@@ -781,6 +1205,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
       setNewGoalDesc('');
       setShowGoalForm(false);
       setNotice('Objectif enregistré et transmis à l’employé IA.');
+      closeDrawerIfExpanded();
     } catch (err: any) {
       if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur ajout objectif.');
@@ -804,6 +1229,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
         },
       );
       setGoals(res.goals || []);
+      closeDrawerIfExpanded();
     } catch (err: any) {
       if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible de mettre à jour l’objectif.');
@@ -819,6 +1245,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
         { method: 'DELETE' },
       );
       setGoals(res.goals || []);
+      closeDrawerIfExpanded();
     } catch (err: any) {
       if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible de supprimer l’objectif.');
@@ -968,6 +1395,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
     taskId?: string | null,
     taskTitle?: string | null,
   ) {
+    closeDrawerIfExpanded();
     setPreviewState({ file, taskId: taskId || null, taskTitle: taskTitle || null });
     setCorrectionDraft('');
     if (file.previewPayload) {
@@ -1084,6 +1512,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
   }
 
   function openSealModalForFile(df?: DeskDeliverableFile) {
+    closeDrawerIfExpanded();
     setSealTargetFilename(df?.filename || '');
     setSealIdInput('');
     setSealHashInput('');
@@ -1326,44 +1755,86 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
         </div>
       )}
 
-      {/* Mobile Pane Switcher */}
-      <div className="flex xl:hidden items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-        {(
-          [
-            { id: 'directory', label: `Équipe (${agents.length})` },
-            { id: 'chat', label: 'Discussion' },
-            { id: 'board', label: `Suivi & Objectifs (${allTasks.length})` },
-          ] as const
-        ).map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => setMobilePane(item.id)}
-            className={`flex-1 py-2 px-3 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
-              mobilePane === item.id
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400'
-            }`}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
+      {/* Mobile Pane Switcher (hidden when expanded focus mode is active) */}
+      {!chatExpanded && (
+        <div className="flex xl:hidden items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+          {(
+            [
+              { id: 'directory', label: `Équipe (${agents.length})` },
+              { id: 'chat', label: 'Discussion' },
+              { id: 'board', label: `Suivi & Objectifs (${allTasks.length})` },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setMobilePane(item.id)}
+              className={`flex-1 py-2 px-3 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                mobilePane === item.id
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
 
-      {/* Main 3-Pane Interactive Workbench */}
+      {/* Main 3-Pane Interactive Workbench (or Full-Width Focus Chat with Floating Option Drawers) */}
       {loading ? (
         <div className="p-16 text-center rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-500">
           <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2 text-sky-600" />
           Ouverture des bureaux et salles de réunion...
         </div>
       ) : (
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
-          {/* ================= LEFT PANE: DIRECTORY (1-ON-1 + GROUP MEETINGS) ================= */}
+        <div
+          className={`relative ${
+            chatExpanded ? 'block' : 'grid grid-cols-1 xl:grid-cols-12 gap-4 items-start'
+          }`}
+        >
+          {/* Backdrop when an on-demand option drawer is open in Expanded Mode */}
+          {chatExpanded && expandedDrawer && (
+            <div
+              onClick={() => setExpandedDrawer(null)}
+              className="absolute inset-0 z-30 rounded-xl bg-slate-950/25 backdrop-blur-[1px] transition-opacity"
+            />
+          )}
+
+          {/* ================= LEFT PANE / OPTION DRAWER: DIRECTORY (1-ON-1 + GROUP MEETINGS) ================= */}
           <aside
-            className={`xl:col-span-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden flex flex-col xl:h-[760px] ${
-              mobilePane === 'directory' ? 'block' : 'hidden xl:flex'
-            }`}
+            className={
+              chatExpanded
+                ? expandedDrawer === 'directory'
+                  ? 'absolute top-0 bottom-0 left-0 z-40 w-full sm:w-[350px] max-w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden flex flex-col animate-drawer-left'
+                  : 'hidden'
+                : `xl:col-span-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden flex flex-col xl:h-[760px] ${
+                    mobilePane === 'directory' ? 'block' : 'hidden xl:flex'
+                  }`
+            }
           >
+            {chatExpanded && (
+              <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-sky-50/70 dark:bg-sky-950/30 flex items-center justify-between gap-2 shrink-0">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                    <Users className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                    Équipe & Réunions
+                  </div>
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                    Se referme automatiquement après sélection
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setExpandedDrawer(null)}
+                  aria-label="Fermer le panneau équipe"
+                  className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-slate-100"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
             <div className="p-3 border-b border-slate-200 dark:border-slate-800 space-y-2.5">
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -1386,7 +1857,10 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                   </span>
                   <button
                     type="button"
-                    onClick={openNewMeetingModal}
+                    onClick={() => {
+                      closeDrawerIfExpanded();
+                      openNewMeetingModal();
+                    }}
                     className="text-[11px] font-semibold text-sky-700 dark:text-sky-400 hover:underline inline-flex items-center gap-0.5 whitespace-nowrap"
                   >
                     <Plus className="w-3 h-3" /> Créer
@@ -1408,6 +1882,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                         onClick={() => {
                           setSelectedThreadId(m.id);
                           setMobilePane('chat');
+                          closeDrawerIfExpanded();
                         }}
                         className={`w-full text-left p-2.5 rounded-lg border transition-colors ${
                           isSelected
@@ -1461,6 +1936,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                       onClick={() => {
                         setSelectedThreadId(thread.id);
                         setMobilePane('chat');
+                        closeDrawerIfExpanded();
                       }}
                       className={`w-full text-left p-2.5 rounded-lg border transition-colors flex items-start gap-2.5 ${
                         isSelected
@@ -1517,15 +1993,21 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
               setDragOver(false);
               if (e.dataTransfer.files?.length) addFilesToQueue(e.dataTransfer.files);
             }}
-            className={`xl:col-span-5 rounded-xl border bg-white dark:bg-slate-900 overflow-hidden flex flex-col h-[700px] xl:h-[760px] transition-colors ${
+            className={`rounded-xl border bg-white dark:bg-slate-900 overflow-hidden flex flex-col transition-all duration-200 ${
+              chatExpanded
+                ? 'w-full h-[78vh] min-h-[680px] max-h-[880px] flex shadow-lg'
+                : `xl:col-span-5 h-[700px] xl:h-[760px] ${
+                    mobilePane === 'chat' ? 'flex' : 'hidden xl:flex'
+                  }`
+            } ${
               dragOver
                 ? 'border-sky-500 ring-2 ring-sky-500/30'
                 : 'border-slate-200 dark:border-slate-800'
-            } ${mobilePane === 'chat' ? 'flex' : 'hidden xl:flex'}`}
+            }`}
           >
             {activeThread && (
               <>
-                {/* Thread Role-Aware Header — Clean Title & Meeting Controls (Connections moved to Right Tab + Contextual Chat) */}
+                {/* Thread Role-Aware Header + Expand/Reduce Mode & Contextual Option Bar */}
                 <div className="p-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2.5 shrink-0">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -1571,59 +2053,293 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                       </div>
                     </div>
 
-                    {activeThread.type === 'meeting' && (
-                      <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
-                        <button
-                          type="button"
-                          onClick={() => void handleDownloadMeetingIcs(activeThread)}
-                          className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1 whitespace-nowrap"
-                          title="Télécharger l’événement calendrier RFC 5545 (.ics)"
-                        >
-                          <CalendarClock className="w-3 h-3 text-sky-600 dark:text-sky-400" />
-                          Agenda .ics
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setInviteModalOpen(true)}
-                          className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-sky-800 dark:text-sky-200 hover:bg-sky-100 inline-flex items-center gap-1 whitespace-nowrap"
-                          title="Envoyer une invitation calendrier .ics par e-mail"
-                        >
-                          <Mail className="w-3 h-3" />
-                          Inviter e-mail
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openEditMeetingModal(activeThread)}
-                          className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
-                        >
-                          Participants
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openReadersModal(activeThread)}
-                          className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
-                          title="Autoriser des agents absents à lire le compte rendu et les décisions"
-                        >
-                          Lecteurs absents ({(activeThread.reportReaderAgentIds || []).length})
-                        </button>
-                        {activeThread.meetingStatus !== 'closed' && (
+                    <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                      {activeThread.type === 'meeting' && (
+                        <>
                           <button
                             type="button"
-                            disabled={meetingCloseBusy}
-                            onClick={() => void handleCloseMeeting()}
-                            className="px-2.5 py-1.5 text-[11px] font-semibold rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-50"
+                            onClick={() => void handleDownloadMeetingIcs(activeThread)}
+                            className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1 whitespace-nowrap"
+                            title="Télécharger l’événement calendrier RFC 5545 (.ics)"
                           >
-                            {meetingCloseBusy ? (
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                            ) : (
-                              <ClipboardCheck className="w-3 h-3" />
-                            )}
-                            Clôturer & Compte rendu
+                            <CalendarClock className="w-3 h-3 text-sky-600 dark:text-sky-400" />
+                            Agenda .ics
                           </button>
+                          <button
+                            type="button"
+                            onClick={() => setInviteModalOpen(true)}
+                            className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-sky-800 dark:text-sky-200 hover:bg-sky-100 inline-flex items-center gap-1 whitespace-nowrap"
+                            title="Envoyer une invitation calendrier .ics par e-mail"
+                          >
+                            <Mail className="w-3 h-3" />
+                            Inviter e-mail
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openEditMeetingModal(activeThread)}
+                            className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                          >
+                            Participants
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openReadersModal(activeThread)}
+                            className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                            title="Autoriser des agents absents à lire le compte rendu et les décisions"
+                          >
+                            Lecteurs absents ({(activeThread.reportReaderAgentIds || []).length})
+                          </button>
+                          {activeThread.meetingStatus !== 'closed' && (
+                            <button
+                              type="button"
+                              disabled={meetingCloseBusy}
+                              onClick={() => void handleCloseMeeting()}
+                              className="px-2.5 py-1.5 text-[11px] font-semibold rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-50"
+                            >
+                              {meetingCloseBusy ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <ClipboardCheck className="w-3 h-3" />
+                              )}
+                              Clôturer & Compte rendu
+                            </button>
+                          )}
+                        </>
+                      )}
+
+                      {/* Agent Voice Dropdown / Switch */}
+                      <div className="relative">
+                        <button
+                          type="button"
+                          onClick={() => setShowVoiceMenu((prev) => !prev)}
+                          aria-label="Voix et réponses audio de l'agent"
+                          title={`Voix de l'agent : ${
+                            agentAudioMode === 'off'
+                              ? 'Désactivée (Texte seul)'
+                              : agentAudioMode === 'ai_neural'
+                              ? 'Studio IA Gemini (~0.2 crédit / rép.)'
+                              : 'Gratuite Navigateur (0 crédit)'
+                          }`}
+                          className={`p-2 rounded-lg border transition-all duration-200 active:scale-95 shrink-0 inline-flex items-center gap-1.5 ${
+                            agentAudioMode === 'off'
+                              ? 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200'
+                              : agentAudioMode === 'ai_neural'
+                              ? 'border-purple-500 bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 shadow-2xs'
+                              : 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 shadow-2xs'
+                          }`}
+                        >
+                          {agentAudioMode === 'off' ? (
+                            <VolumeX className="w-4 h-4" />
+                          ) : agentAudioMode === 'ai_neural' ? (
+                            <Sparkles className="w-4 h-4 text-purple-600 dark:text-purple-400" />
+                          ) : (
+                            <Volume2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                          )}
+                          <span className="hidden sm:inline text-[11px] font-semibold">
+                            {agentAudioMode === 'off'
+                              ? 'Voix off'
+                              : agentAudioMode === 'ai_neural'
+                              ? 'Voix IA'
+                              : 'Voix active'}
+                          </span>
+                        </button>
+
+                        {showVoiceMenu && (
+                          <div className="absolute right-0 top-full mt-1.5 w-68 p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl z-50 text-xs space-y-1 studio-enter">
+                            <div className="px-2 py-1 text-[11px] font-semibold text-slate-500 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                              <span>Voix & Réponses Audio Agent</span>
+                              <button
+                                type="button"
+                                onClick={() => setShowVoiceMenu(false)}
+                                className="text-slate-400 hover:text-slate-600"
+                              >
+                                ✕
+                              </button>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => handleSelectAudioMode('off')}
+                              className={`w-full px-2.5 py-2 rounded-lg flex items-center justify-between text-left transition-colors ${
+                                agentAudioMode === 'off'
+                                  ? 'bg-slate-100 dark:bg-slate-800 font-semibold text-slate-900 dark:text-slate-100'
+                                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2">
+                                <VolumeX className="w-4 h-4 text-slate-400" />
+                                <div>
+                                  <div>Désactivé</div>
+                                  <div className="text-[10px] text-slate-400 font-normal">Réponses textuelles seules</div>
+                                </div>
+                              </span>
+                              {agentAudioMode === 'off' && <Check className="w-3.5 h-3.5 text-slate-600" />}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleSelectAudioMode('free_browser')}
+                              className={`w-full px-2.5 py-2 rounded-lg flex items-center justify-between text-left transition-colors ${
+                                agentAudioMode === 'free_browser'
+                                  ? 'bg-emerald-50 dark:bg-emerald-950/50 font-semibold text-emerald-800 dark:text-emerald-200'
+                                  : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2">
+                                <Volume2 className="w-4 h-4 text-emerald-600" />
+                                <div>
+                                  <div>Voix Gratuite (Navigateur)</div>
+                                  <div className="text-[10px] text-emerald-600/80 dark:text-emerald-400 font-normal">100% gratuit · 0 crédit débité</div>
+                                </div>
+                              </span>
+                              {agentAudioMode === 'free_browser' && <Check className="w-3.5 h-3.5 text-emerald-600" />}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleSelectAudioMode('ai_neural')}
+                              className={`w-full px-2.5 py-2 rounded-lg flex items-center justify-between text-left transition-colors ${
+                                agentAudioMode === 'ai_neural'
+                                  ? 'bg-purple-50 dark:bg-purple-950/50 font-semibold text-purple-800 dark:text-purple-200'
+                                  : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2">
+                                <Sparkles className="w-4 h-4 text-purple-600" />
+                                <div>
+                                  <div>Voix Studio IA (Gemini)</div>
+                                  <div className="text-[10px] text-purple-600/80 dark:text-purple-400 font-normal">Synthèse humaine · ~0.2 crédit / rép.</div>
+                                </div>
+                              </span>
+                              {agentAudioMode === 'ai_neural' && <Check className="w-3.5 h-3.5 text-purple-600" />}
+                            </button>
+                          </div>
                         )}
                       </div>
-                    )}
+
+                      {/* Compact Expand / Reduce Focus Chat Icon */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (chatExpanded) {
+                            setChatExpanded(false);
+                            setExpandedDrawer(null);
+                          } else {
+                            setChatExpanded(true);
+                            setExpandedDrawer(null);
+                          }
+                        }}
+                        aria-label={chatExpanded ? 'Réduire le chat' : 'Agrandir le chat'}
+                        title={
+                          chatExpanded
+                            ? 'Réduire le chat et revenir à la vue complète (Échap)'
+                            : 'Agrandir le chat en mode large (les autres fenêtres passent en options)'
+                        }
+                        className={`p-2 rounded-lg border transition-all duration-200 active:scale-95 shrink-0 ${
+                          chatExpanded
+                            ? 'border-sky-600 bg-sky-700 text-white hover:bg-sky-800 shadow-xs'
+                            : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-sky-500 hover:text-sky-700 dark:hover:text-sky-300'
+                        }`}
+                      >
+                        {chatExpanded ? (
+                          <Minimize2 className="w-4 h-4" />
+                        ) : (
+                          <Maximize2 className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
                   </div>
+
+                  {/* Expanded Mode: On-Demand Floating Option Bar */}
+                  {chatExpanded && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/80 dark:border-slate-800 studio-enter">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedDrawer((prev) =>
+                              prev === 'directory' ? null : 'directory',
+                            )
+                          }
+                          className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                            expandedDrawer === 'directory'
+                              ? 'border-sky-600 bg-sky-700 text-white shadow-xs'
+                              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-sky-500'
+                          }`}
+                        >
+                          <Users className="w-3.5 h-3.5" />
+                          Équipe & Réunions ({agents.length})
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRightTab('tasks');
+                            setExpandedDrawer((prev) => (prev === 'tasks' ? null : 'tasks'));
+                          }}
+                          className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                            expandedDrawer === 'tasks'
+                              ? 'border-sky-600 bg-sky-700 text-white shadow-xs'
+                              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-sky-500'
+                          }`}
+                        >
+                          <Layers className="w-3.5 h-3.5" />
+                          Suivi & Livrables ({allTasks.length})
+                          {awaitingCount > 0 && (
+                            <span className="ml-0.5 px-1.5 py-0.2 rounded-md bg-amber-500 text-white font-mono-tabular text-[10px]">
+                              {awaitingCount}
+                            </span>
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRightTab('goals');
+                            setExpandedDrawer((prev) => (prev === 'goals' ? null : 'goals'));
+                          }}
+                          className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                            expandedDrawer === 'goals'
+                              ? 'border-emerald-600 bg-emerald-700 text-white shadow-xs'
+                              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-emerald-500'
+                          }`}
+                        >
+                          <Target className="w-3.5 h-3.5" />
+                          Objectifs ({relevantGoals.length})
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRightTab('connections');
+                            setExpandedDrawer((prev) =>
+                              prev === 'connections' ? null : 'connections',
+                            );
+                          }}
+                          className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                            expandedDrawer === 'connections'
+                              ? 'border-indigo-600 bg-indigo-700 text-white shadow-xs'
+                              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-indigo-500'
+                          }`}
+                        >
+                          <Globe className="w-3.5 h-3.5" />
+                          Connexions & Omnicanal ({threadLinkedSites.length + threadLinkedDevices.length})
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setChatExpanded(false);
+                          setExpandedDrawer(null);
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap"
+                      >
+                        <Minimize2 className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                        Mode normal
+                      </button>
+                    </div>
+                  )}
 
                   {/* Participant Chips, Schedule & Minutes for Group Meeting */}
                   {activeThread.type === 'meeting' && (
@@ -1668,8 +2384,44 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                   )}
                 </div>
 
+                {/* Voice Notice or Mic Error Toast Banner */}
+                {voiceNotice && (
+                  <div className="px-3.5 py-2 mx-4 mt-2 rounded-lg bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800 text-xs text-purple-800 dark:text-purple-200 flex items-center justify-between gap-2 studio-enter">
+                    <span className="flex items-center gap-1.5 font-medium">
+                      <Sparkles className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+                      {voiceNotice}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setVoiceNotice(null)}
+                      className="text-purple-400 hover:text-purple-600 font-bold"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                )}
+                {micError && (
+                  <div className="px-3.5 py-2 mx-4 mt-2 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-800 dark:text-red-200 flex items-center justify-between gap-2 studio-enter">
+                    <span className="flex items-center gap-1.5 font-medium">
+                      <AlertCircle className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                      {micError}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setMicError(null)}
+                      className="text-red-400 hover:text-red-600 font-bold"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                )}
+
                 {/* Chat Messages Stream */}
-                <div className="flex-1 overflow-y-auto p-4 space-y-4">
+                <div
+                  className={`flex-1 overflow-y-auto space-y-4 ${
+                    chatExpanded ? 'p-4 sm:px-8 sm:py-5' : 'p-4'
+                  }`}
+                >
                   {activeThread.messages.map((msg) => {
                     const isUser = msg.senderType === 'user';
                     const isSystem = msg.senderType === 'system';
@@ -1732,7 +2484,9 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                         </div>
 
                         <div
-                          className={`max-w-[92%] rounded-xl px-4 py-3 text-sm leading-relaxed space-y-3 ${
+                          className={`rounded-xl px-4 py-3 text-sm leading-relaxed space-y-3 ${
+                            chatExpanded ? 'max-w-[88%] xl:max-w-4xl' : 'max-w-[92%]'
+                          } ${
                             isUser
                               ? 'bg-sky-700 text-white'
                               : 'border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/70 text-slate-900 dark:text-slate-100'
@@ -1740,6 +2494,71 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                         >
                           {msg.content && (
                             <div className="whitespace-pre-line">{msg.content}</div>
+                          )}
+
+                          {/* Agent Audio Response Player Chip */}
+                          {!isUser && msg.content && (
+                            <div className="pt-2 border-t border-slate-200/60 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => void playAgentMessage(msg.id, msg.content)}
+                                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 transition-all ${
+                                    activeSpeechMsgId === msg.id
+                                      ? 'border-emerald-500 bg-emerald-600 text-white shadow-xs'
+                                      : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-sky-500 text-slate-700 dark:text-slate-200'
+                                  }`}
+                                  title={activeSpeechMsgId === msg.id ? 'Arrêter la lecture' : "Écouter la réponse de l'agent"}
+                                >
+                                  {aiSynthesizingId === msg.id ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-600" />
+                                  ) : activeSpeechMsgId === msg.id ? (
+                                    <Square className="w-3 h-3 fill-current" />
+                                  ) : (
+                                    <Volume2 className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                                  )}
+                                  {aiSynthesizingId === msg.id
+                                    ? 'Génération voix IA...'
+                                    : activeSpeechMsgId === msg.id
+                                    ? 'Arrêter la voix'
+                                    : 'Écouter la réponse'}
+                                </button>
+
+                                {activeSpeechMsgId === msg.id && (
+                                  <div className="flex items-center gap-0.5 h-4 px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60">
+                                    <span className="w-0.5 h-2.5 bg-emerald-600 dark:bg-emerald-400 animate-pulse" />
+                                    <span className="w-0.5 h-4 bg-emerald-600 dark:bg-emerald-400 animate-pulse delay-75" />
+                                    <span className="w-0.5 h-1.5 bg-emerald-600 dark:bg-emerald-400 animate-pulse delay-150" />
+                                    <span className="w-0.5 h-3 bg-emerald-600 dark:bg-emerald-400 animate-pulse delay-100" />
+                                  </div>
+                                )}
+
+                                <span className="text-[10px] text-slate-400 font-medium">
+                                  {agentAudioMode === 'ai_neural' ? 'Voix Studio IA' : 'Voix Gratuite'}
+                                </span>
+                              </div>
+
+                              <div className="flex items-center gap-1 text-[10px] text-slate-500">
+                                <span className="text-slate-400">Vitesse :</span>
+                                {([1, 1.25, 1.5] as const).map((rate) => (
+                                  <button
+                                    key={rate}
+                                    type="button"
+                                    onClick={() => {
+                                      setSpeechPlaybackRate(rate);
+                                      if (audioElementRef.current) audioElementRef.current.playbackRate = rate;
+                                    }}
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold transition-colors ${
+                                      speechPlaybackRate === rate
+                                        ? 'bg-sky-700 text-white'
+                                        : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300'
+                                    }`}
+                                  >
+                                    {rate}x
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
                           )}
 
                           {/* Contextual Inline Site / Device Link Prompt (Triggered Only When Task Demands Linking) */}
@@ -2007,9 +2826,8 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        setRightTab('tasks');
                                         setExpandedTaskIds((prev) => ({ ...prev, [t.id]: true }));
-                                        setMobilePane('board');
+                                        openBoardTarget('tasks');
                                       }}
                                       className="text-sky-700 dark:text-sky-400 hover:underline font-medium"
                                     >
@@ -2107,28 +2925,140 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                     </div>
                   )}
 
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <textarea
-                      rows={2}
-                      value={draftText}
-                      onChange={(e) => setDraftText(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && !e.shiftKey) {
-                          e.preventDefault();
-                          void handleSendMessage();
-                        }
-                      }}
-                      placeholder={
-                        activeThread.interactionMode === 'tutor_pedagogical'
-                          ? 'Posez votre question, décrivez le chapitre ou glissez votre cahier/PDF...'
-                          : 'Donnez une directive précise, ajustez une tâche ou glissez vos fichiers (Image, PDF, Word, Excel, PPT, Audio, Vidéo)...'
-                      }
-                      className="flex-1 px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 resize-none focus:outline-2 focus:outline-sky-600"
-                    />
-                  </div>
+                  {/* Dynamic Composer: Recording Deck vs Audio Preview vs Textarea */}
+                  {isRecording ? (
+                    <div className="p-3.5 rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-inner studio-enter">
+                      <div className="flex items-center gap-3">
+                        <div className="flex items-center gap-2">
+                          <span className="relative flex h-3 w-3">
+                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
+                            <span className="relative inline-flex rounded-full h-3 w-3 bg-red-600"></span>
+                          </span>
+                          <span className="font-mono font-bold text-xs text-red-600 dark:text-red-400">
+                            REC {formatRecordingTime(recordingSeconds)}
+                          </span>
+                        </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
+                        {/* Real-time Audio Waveform Equalizer */}
+                        <div className="flex items-center gap-1 h-6 px-2 py-0.5 rounded-lg bg-white/70 dark:bg-slate-900/70 border border-red-100 dark:border-red-900/40">
+                          {recordingLevels.map((lvl, idx) => (
+                            <span
+                              key={idx}
+                              className="w-1 rounded-full bg-gradient-to-t from-red-600 to-amber-500 transition-all duration-100"
+                              style={{
+                                height: isRecordingPaused ? '4px' : `${Math.max(4, Math.min(22, Math.round(lvl * 0.22)))}px`,
+                              }}
+                            />
+                          ))}
+                        </div>
+
+                        <span className="text-[11px] text-slate-600 dark:text-slate-300 hidden md:inline">
+                          {isRecordingPaused ? 'Enregistrement en pause' : 'Parlez dans votre micro (instructions vocales)...'}
+                        </span>
+                      </div>
+
+                      {/* Live Recording Action Controls */}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={pauseVoiceRecording}
+                          className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 shadow-2xs transition-colors"
+                          title={isRecordingPaused ? 'Reprendre l’enregistrement' : 'Mettre en pause'}
+                        >
+                          {isRecordingPaused ? (
+                            <>
+                              <Play className="w-3.5 h-3.5 text-emerald-600 fill-current" />
+                              <span>Reprendre</span>
+                            </>
+                          ) : (
+                            <>
+                              <Pause className="w-3.5 h-3.5 text-amber-600 fill-current" />
+                              <span>Pause</span>
+                            </>
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={stopVoiceRecording}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1 shadow-2xs transition-colors"
+                          title="Terminer et écouter l’enregistrement"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Terminer</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={cancelVoiceRecording}
+                          className="p-1.5 rounded-lg border border-red-200 dark:border-red-900/60 bg-white dark:bg-slate-900 hover:bg-red-50 text-red-600 dark:text-red-400 text-xs inline-flex items-center transition-colors"
+                          title="Annuler et supprimer l’enregistrement"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ) : recordedAudioUrl ? (
+                    <div className="p-3 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 studio-enter">
+                      <div className="flex items-center gap-2.5 flex-1 min-w-0">
+                        <div className="w-8 h-8 rounded-lg bg-sky-600 text-white flex items-center justify-center shrink-0">
+                          <Headphones className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[11px] font-semibold text-sky-950 dark:text-sky-200 truncate flex items-center gap-1.5">
+                            <span>Note vocale prête à l’envoi</span>
+                            <span className="font-mono text-slate-500 text-[10px]">({formatRecordingTime(recordingSeconds)})</span>
+                          </div>
+                          <audio controls src={recordedAudioUrl} className="mt-1 w-full h-7" />
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={cancelVoiceRecording}
+                          className="px-2.5 py-1.5 rounded-lg border border-red-200 dark:border-red-800 bg-white dark:bg-slate-900 hover:bg-red-50 text-red-600 dark:text-red-400 text-xs font-medium inline-flex items-center gap-1 transition-colors"
+                          title="Supprimer la note vocale"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Supprimer</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={attachRecordedVoiceNote}
+                          className="px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold inline-flex items-center gap-1 shadow-2xs transition-colors"
+                          title="Joindre la note vocale aux pièces jointes"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Joindre au message</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <textarea
+                        rows={2}
+                        value={draftText}
+                        onChange={(e) => setDraftText(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault();
+                            void handleSendMessage();
+                          }
+                        }}
+                        placeholder={
+                          activeThread.interactionMode === 'tutor_pedagogical'
+                            ? 'Posez votre question, instruction vocale ou glissez votre cahier/PDF...'
+                            : 'Donnez une directive précise, instruction vocale (Rec) ou glissez vos fichiers...'
+                        }
+                        className="flex-1 px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 resize-none focus:outline-2 focus:outline-sky-600"
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-1.5">
+                    <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-x-auto no-scrollbar">
                       <input
                         ref={fileInputRef}
                         type="file"
@@ -2143,17 +3073,39 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                       <button
                         type="button"
                         onClick={() => fileInputRef.current?.click()}
-                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap"
+                        aria-label="Joindre fichiers"
+                        title="Joindre fichiers"
+                        className="w-9 h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 inline-flex items-center justify-center shrink-0 transition-colors shadow-2xs"
                       >
-                        <Paperclip className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
-                        Joindre fichiers
+                        <Paperclip className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+                      </button>
+
+                      {/* Microphone Voice Recording Button (Icon Only) */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isRecording) {
+                            stopVoiceRecording();
+                          } else {
+                            void startVoiceRecording();
+                          }
+                        }}
+                        aria-label={isRecording ? `Arrêter l'enregistrement (${formatRecordingTime(recordingSeconds)})` : "Enregistrer une instruction vocale"}
+                        title={isRecording ? `Enregistrement en cours (${formatRecordingTime(recordingSeconds)})... Cliquer pour arrêter` : "Enregistrer une instruction vocale (micro)"}
+                        className={`w-9 h-9 rounded-lg border inline-flex items-center justify-center shrink-0 transition-colors shadow-2xs ${
+                          isRecording
+                            ? 'border-red-500 bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 animate-pulse'
+                            : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        <Mic className={`w-4 h-4 ${isRecording ? 'text-red-600 animate-bounce' : 'text-red-500'}`} />
                       </button>
 
                       <select
                         aria-label="Horizon de l’instruction"
                         value={horizonHint}
                         onChange={(e) => setHorizonHint(e.target.value as WorkHorizon | '')}
-                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-200"
+                        className="px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-200 shrink-0"
                       >
                         <option value="">Horizon : Libre</option>
                         <option value="day">Objectif du Jour</option>
@@ -2168,28 +3120,31 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                           if (draftText.trim() && !omniMessage.trim()) {
                             setOmniMessage(draftText.trim());
                           }
-                          setRightTab('connections');
-                          setMobilePane('board');
+                          openBoardTarget('connections');
                         }}
                         title="Répondre sur WhatsApp, E-mail, Réseaux ou Connecteurs et piloter un site/PC"
-                        className="px-2.5 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 text-xs font-medium text-emerald-800 dark:text-emerald-200 inline-flex items-center gap-1.5 whitespace-nowrap"
+                        className="px-2 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 text-xs font-medium text-emerald-800 dark:text-emerald-200 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                       >
-                        <MessageCircle className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                        <MessageCircle className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                         Omnicanal
                       </button>
                     </div>
 
                     <button
                       type="submit"
-                      disabled={sending || (!draftText.trim() && pendingFiles.length === 0)}
-                      className="px-4 py-2 rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                      disabled={
+                        sending ||
+                        (!draftText.trim() && pendingFiles.length === 0 && !recordedAudioFile)
+                      }
+                      aria-label={sending ? 'Exécution en cours...' : 'Envoyer'}
+                      title={sending ? 'Exécution en cours...' : 'Envoyer (Entrée)'}
+                      className="w-9 h-9 rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white inline-flex items-center justify-center shrink-0 transition-all duration-200 active:scale-95"
                     >
                       {sending ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <Loader2 className="w-4 h-4 animate-spin" />
                       ) : (
-                        <Send className="w-3.5 h-3.5" />
+                        <Send className="w-4 h-4" />
                       )}
-                      {sending ? 'Exécution...' : 'Envoyer'}
                     </button>
                   </div>
                 </form>
@@ -2197,17 +3152,53 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
             )}
           </section>
 
-          {/* ================= RIGHT PANE: ANIMATED TASK CARDS & J/S/M/A GOALS ================= */}
+          {/* ================= RIGHT PANE / OPTION DRAWER: ANIMATED TASK CARDS, GOALS & CONNECTIONS ================= */}
           <aside
-            className={`xl:col-span-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden flex flex-col xl:h-[760px] ${
-              mobilePane === 'board' ? 'flex' : 'hidden xl:flex'
-            }`}
+            className={
+              chatExpanded
+                ? expandedDrawer === 'tasks' ||
+                  expandedDrawer === 'goals' ||
+                  expandedDrawer === 'connections'
+                  ? 'absolute top-0 bottom-0 right-0 z-40 w-full sm:w-[440px] max-w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden flex flex-col animate-drawer-right'
+                  : 'hidden'
+                : `xl:col-span-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden flex flex-col xl:h-[760px] ${
+                    mobilePane === 'board' ? 'flex' : 'hidden xl:flex'
+                  }`
+            }
           >
+            {chatExpanded && (
+              <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-sky-50/70 dark:bg-sky-950/30 flex items-center justify-between gap-2 shrink-0">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                    {rightTab === 'tasks'
+                      ? 'Suivi & Livrables'
+                      : rightTab === 'goals'
+                        ? 'Objectifs J/S/M/A'
+                        : 'Connexions & Omnicanal'}
+                  </div>
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                    Se referme automatiquement après votre action
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setExpandedDrawer(null)}
+                  aria-label="Fermer le panneau options"
+                  className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-slate-100"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
             {/* Segmented Tab Bar (3 tabs: Suivi & Livrables | Objectifs J/S/M/A | Connexions) */}
             <div className="p-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center gap-1 bg-slate-50/70 dark:bg-slate-950/60 shrink-0 overflow-x-auto no-scrollbar">
               <button
                 type="button"
-                onClick={() => setRightTab('tasks')}
+                onClick={() => {
+                  setRightTab('tasks');
+                  if (chatExpanded) setExpandedDrawer('tasks');
+                }}
                 className={`flex-1 py-2 px-2.5 rounded-lg text-[11px] font-semibold transition-colors inline-flex items-center justify-center gap-1 whitespace-nowrap ${
                   rightTab === 'tasks'
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
@@ -2219,7 +3210,10 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setRightTab('goals')}
+                onClick={() => {
+                  setRightTab('goals');
+                  if (chatExpanded) setExpandedDrawer('goals');
+                }}
                 className={`flex-1 py-2 px-2.5 rounded-lg text-[11px] font-semibold transition-colors inline-flex items-center justify-center gap-1 whitespace-nowrap ${
                   rightTab === 'goals'
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
@@ -2231,7 +3225,10 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setRightTab('connections')}
+                onClick={() => {
+                  setRightTab('connections');
+                  if (chatExpanded) setExpandedDrawer('connections');
+                }}
                 className={`flex-1 py-2 px-2.5 rounded-lg text-[11px] font-semibold transition-colors inline-flex items-center justify-center gap-1 whitespace-nowrap ${
                   rightTab === 'connections'
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
@@ -2533,6 +3530,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                                       async () => {
                                         await navigator.clipboard.writeText(task.deliverable);
                                         setNotice(`Livrable #${task.order} copié.`);
+                                        closeDrawerIfExpanded();
                                       },
                                     );
                                   }}
@@ -2827,6 +3825,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                     <button
                       type="button"
                       onClick={() => {
+                        closeDrawerIfExpanded();
                         setSiteAutopilotAgentId(
                           activeThread?.participantAgentIds?.[0] || primaryAgent?.id || null,
                         );
@@ -2840,6 +3839,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                     <button
                       type="button"
                       onClick={() => {
+                        closeDrawerIfExpanded();
                         setDeviceAutopilotAgentId(
                           activeThread?.participantAgentIds?.[0] || primaryAgent?.id || null,
                         );
@@ -2855,7 +3855,10 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                   {activeThread?.interactionMode === 'tutor_pedagogical' && onNavigate && (
                     <button
                       type="button"
-                      onClick={() => onNavigate('tutor')}
+                      onClick={() => {
+                        closeDrawerIfExpanded();
+                        onNavigate('tutor');
+                      }}
                       className="w-full px-3 py-2 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 font-semibold inline-flex items-center justify-center gap-1.5"
                     >
                       <GraduationCap className="w-4 h-4" /> Ouvrir Quiz & Leçons adaptatives
@@ -2864,7 +3867,10 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                   {activeThread?.interactionMode === 'teacher_assistant' && onNavigate && (
                     <button
                       type="button"
-                      onClick={() => onNavigate('teacher')}
+                      onClick={() => {
+                        closeDrawerIfExpanded();
+                        onNavigate('teacher');
+                      }}
                       className="w-full px-3 py-2 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 font-semibold inline-flex items-center justify-center gap-1.5"
                     >
                       <BookOpen className="w-4 h-4" /> Ouvrir l’Espace Classe

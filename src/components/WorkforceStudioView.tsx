@@ -21,7 +21,7 @@ import type {
 } from '../shared/types';
 import type { NavSectionId } from '../lib/i18n';
 import type { SupportedCurrency } from '../lib/localeCurrency';
-import { AgentsView, ProfessionsView } from './AgentAndProfessionViews';
+import { AgentsView, ProfessionsView, type CatalogRecruitIntent } from './AgentAndProfessionViews';
 import { CompanyAndRecruitmentView } from './CompanyAndRecruitmentView';
 import { AvatarStudioView } from './AvatarStudioView';
 import { PermissionsView, SchedulesView } from './PermissionsAndSchedules';
@@ -41,6 +41,9 @@ interface WorkforceStudioProps {
   permissions: PermissionPolicy[];
   missions: MissionRecord[];
   departmentFilter?: string | null;
+  isPlatformAdmin?: boolean;
+  preselectedRecruitIntent?: CatalogRecruitIntent | null;
+  onClearRecruitIntent?: () => void;
   onClearDepartmentFilter?: () => void;
   onRefreshWorkspace: () => Promise<void>;
   onNavigate: (section: NavSectionId) => void;
@@ -64,16 +67,20 @@ export const WorkforceStudioView: React.FC<WorkforceStudioProps> = ({
   permissions,
   missions,
   departmentFilter = null,
+  isPlatformAdmin = false,
+  preselectedRecruitIntent = null,
+  onClearRecruitIntent,
   onClearDepartmentFilter,
   onRefreshWorkspace,
   onNavigate,
   onOpenAgentDesk,
 }) => {
   const [tab, setTab] = useState<WorkforceTab>('company');
+  const [localRecruitIntent, setLocalRecruitIntent] = useState<CatalogRecruitIntent | null>(null);
 
   React.useEffect(() => {
-    if (departmentFilter) setTab('company');
-  }, [departmentFilter]);
+    if (departmentFilter || preselectedRecruitIntent) setTab('company');
+  }, [departmentFilter, preselectedRecruitIntent]);
 
   function handleLaunchProfessionWorkspace(professionId: string) {
     if (professionId === 'sys-prof-home-tutor') {
@@ -82,6 +89,13 @@ export const WorkforceStudioView: React.FC<WorkforceStudioProps> = ({
       onNavigate('teacher');
     }
   }
+
+  function handleRecruitFromCatalog(intent: CatalogRecruitIntent) {
+    setLocalRecruitIntent(intent);
+    setTab('company');
+  }
+
+  const effectiveRecruitIntent = preselectedRecruitIntent || localRecruitIntent;
 
   const tabs: { id: WorkforceTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'company', label: 'Entreprises, Postes & Recrutement', icon: Building2 },
@@ -142,6 +156,12 @@ export const WorkforceStudioView: React.FC<WorkforceStudioProps> = ({
           missions={missions}
           schedules={schedules}
           departmentFilter={departmentFilter}
+          isPlatformAdmin={isPlatformAdmin}
+          preselectedRecruitIntent={effectiveRecruitIntent}
+          onClearRecruitIntent={() => {
+            setLocalRecruitIntent(null);
+            if (onClearRecruitIntent) onClearRecruitIntent();
+          }}
           onClearDepartmentFilter={onClearDepartmentFilter}
           onRefreshWorkspace={onRefreshWorkspace}
           onNavigateToMissions={() => onNavigate('missions')}
@@ -157,6 +177,7 @@ export const WorkforceStudioView: React.FC<WorkforceStudioProps> = ({
           agents={agents}
           professions={professions}
           missions={missions}
+          isPlatformAdmin={isPlatformAdmin}
           onRefresh={onRefreshWorkspace}
           onOpenAgentDesk={onOpenAgentDesk ? (id) => onOpenAgentDesk(id) : undefined}
         />
@@ -169,8 +190,10 @@ export const WorkforceStudioView: React.FC<WorkforceStudioProps> = ({
           organizationId={organizationId}
           professions={professions}
           skills={skills}
+          isPlatformAdmin={isPlatformAdmin}
           onRefresh={onRefreshWorkspace}
           onLaunchProfessionWorkspace={handleLaunchProfessionWorkspace}
+          onRecruitFromCatalog={handleRecruitFromCatalog}
         />
       )}
 

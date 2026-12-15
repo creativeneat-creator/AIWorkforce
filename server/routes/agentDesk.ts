@@ -202,6 +202,66 @@ agentDeskRouter.get('/desk/state', verifySupabaseAuth, async (req: Authenticated
   }
 });
 
+// Synthesize neural agent voice audio (or signal fallback to native browser SpeechSynthesis)
+agentDeskRouter.post('/desk/tts', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const rawText = String(req.body?.text || '').trim();
+    const orgId = String(req.body?.organizationId || '').trim();
+    if (!rawText) {
+      res.status(400).json({ error: 'Texte requis pour la synthèse vocale.' });
+      return;
+    }
+
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    if (!apiKey) {
+      res.json({ fallback: true, reason: 'no_api_key' });
+      return;
+    }
+
+    if (orgId) {
+      await repository
+        .meterCredits(
+          orgId,
+          'ai_reasoning',
+          -0.2,
+          'Synthèse vocale Studio IA de l’agent',
+          `tts-${Date.now()}`,
+        )
+        .catch(() => undefined);
+    }
+
+    const { GoogleGenAI } = await import('@google/genai');
+    const ai = new GoogleGenAI({ apiKey });
+    const cleanText = rawText.slice(0, 1200);
+
+    const audioRes = await (ai as any).models.generateContent({
+      model: 'gemini-3.8-flash-lite-tts',
+      contents: cleanText,
+      config: {
+        responseMimeType: 'audio/mp3',
+      },
+    }).catch(async () => {
+      return (ai as any).interactions.create({
+        model: 'gemini-3.8-flash-lite-tts',
+        input: cleanText,
+      });
+    });
+
+    const candidate = audioRes?.candidates?.[0]?.content?.parts?.[0];
+    if (candidate?.inlineData?.data) {
+      res.json({
+        audioBase64: candidate.inlineData.data,
+        mimeType: candidate.inlineData.mimeType || 'audio/mp3',
+      });
+      return;
+    }
+
+    res.json({ fallback: true });
+  } catch (err: any) {
+    res.json({ fallback: true, error: err?.message });
+  }
+});
+
 // Ensure/open direct 1-on-1 desk thread for a specific agent
 agentDeskRouter.post('/desk/threads/direct', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {

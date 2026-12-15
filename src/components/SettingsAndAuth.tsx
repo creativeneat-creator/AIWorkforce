@@ -235,7 +235,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }[] = [
     { id: 'org_security', label: 'Organisations & Sécurité (2FA)', icon: ShieldCheck },
     { id: 'profile', label: 'Mon Profil & Identité', icon: UserCircle2 },
-    { id: 'team', label: `Équipe & Personnel IA (${agents.length})`, icon: Users },
+    { id: 'team', label: `Studio d’équipe (${agents.filter((a) => a.status !== 'archived').length})`, icon: Users },
   ];
 
   return (

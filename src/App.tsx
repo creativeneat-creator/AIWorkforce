@@ -45,6 +45,7 @@ import { LegalPagesView, type LegalDocTab } from './components/LegalPagesView';
 import { LocaleCurrencySelector } from './components/LocaleCurrencySelector';
 import { ControlRoomView, OverviewView } from './components/OverviewAndControl';
 import { WorkforceStudioView } from './components/WorkforceStudioView';
+import type { CatalogRecruitIntent } from './components/AgentAndProfessionViews';
 import { MissionsView, StorageView } from './components/MissionsAndStorage';
 import { SettingsView } from './components/SettingsAndAuth';
 import { TutorView } from './components/TutorView';
@@ -125,6 +126,7 @@ export default function App() {
   const [workspaceViewMode, setWorkspaceViewMode] = useState<'user' | 'admin'>('user');
   const [deskTargetAgentId, setDeskTargetAgentId] = useState<string | null>(null);
   const [selectedDepartmentFilter, setSelectedDepartmentFilter] = useState<string | null>(null);
+  const [preselectedRecruitIntent, setPreselectedRecruitIntent] = useState<CatalogRecruitIntent | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [uiMode, setUiMode] = useState<UiMode>('simple');
   const [appsModalOpen, setAppsModalOpen] = useState(false);
@@ -280,6 +282,11 @@ export default function App() {
   const handleOpenAgentDesk = useCallback((agentId?: string) => {
     setDeskTargetAgentId(agentId || null);
     setActiveSection('agent_desk');
+  }, []);
+
+  const handleRecruitFromSpace = useCallback((intent: CatalogRecruitIntent) => {
+    setPreselectedRecruitIntent(intent);
+    setActiveSection('workforce');
   }, []);
 
   const handleSwitchWorkspaceView = useCallback((nextMode: 'user' | 'admin') => {
@@ -508,8 +515,8 @@ export default function App() {
     if (section === 'tutor') return roleCapabilities.canTutor;
     if (section === 'teacher') return roleCapabilities.canTeacher;
     if (section === 'creative') return roleCapabilities.canCreative;
-    if (section === 'seo_studio') return roleCapabilities.canSeoStudio;
-    if (section === 'dev_studio') return roleCapabilities.canDevStudio;
+    if (section === 'seo_studio') return isAdmin || roleCapabilities.canSeoStudio;
+    if (section === 'dev_studio') return isAdmin || roleCapabilities.canDevStudio;
     return true;
   };
 
@@ -846,6 +853,7 @@ export default function App() {
                       isPlatformAdmin={Boolean(data.isPlatformAdmin)}
                       onNavigate={setActiveSection}
                       onOpenAgentDesk={handleOpenAgentDesk}
+                      onRecruitFromSpace={handleRecruitFromSpace}
                     />
                   )}
                   {activeSection === 'agent_desk' && (
@@ -887,6 +895,9 @@ export default function App() {
                       permissions={data.permissions}
                       missions={data.missions}
                       departmentFilter={selectedDepartmentFilter}
+                      isPlatformAdmin={Boolean(data.isPlatformAdmin)}
+                      preselectedRecruitIntent={preselectedRecruitIntent}
+                      onClearRecruitIntent={() => setPreselectedRecruitIntent(null)}
                       onClearDepartmentFilter={() => setSelectedDepartmentFilter(null)}
                       onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
                       onNavigate={setActiveSection}
@@ -898,11 +909,11 @@ export default function App() {
                       <div className="border-b border-slate-200 dark:border-slate-800 pb-5">
                         <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
                           {uiMode === 'simple'
-                            ? 'Équipe & Personnel IA de l’entreprise'
-                            : 'Annuaire Collaborateurs Humains & Personnel IA Déployé'}
+                            ? 'Studio d’équipe · Postes actifs & Collaborateurs'
+                            : 'Studio d’équipe · Effectif IA 1:1, Organigramme & Collaborateurs Humains'}
                         </h1>
                         <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                          Pilotez l’ensemble du personnel IA de {data.activeOrganization.name} et gérez les collaborateurs humains de votre équipe avec leurs rôles d’accès.
+                          Pilotez en un seul espace l’ensemble des agents déployés dans {data.activeOrganization.name} (1 poste = 1 agent), leur organigramme, leurs horaires, leur licenciement et vos collaborateurs humains.
                         </p>
                       </div>
                       <TeamAndAiWorkforceTab
@@ -912,6 +923,9 @@ export default function App() {
                         professions={data.professions}
                         schedules={data.schedules}
                         permissions={data.permissions}
+                        missions={data.missions}
+                        wallet={data.wallet}
+                        isPlatformAdmin={Boolean(data.isPlatformAdmin)}
                         onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
                         onNavigateToWorkforce={() => setActiveSection('workforce')}
                         onOpenAgentDesk={handleOpenAgentDesk}

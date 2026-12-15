@@ -165,16 +165,47 @@ async function ensureAccess(req: AuthenticatedRequest, orgId: string) {
   await repository.assertOrganizationAccess(req.authUser.id, orgId);
 }
 
+async function isPlatformAdminActor(req: AuthenticatedRequest, orgId: string): Promise<boolean> {
+  const userId = getActorId(req);
+  const email = (req.authUser?.email || '').toLowerCase();
+  const demoKey = req.platformSession?.demoKey;
+  if (
+    email === 'demo.entreprise@workforce.demo' ||
+    email === 'demo.particulier@workforce.demo' ||
+    demoKey === 'enterprise' ||
+    demoKey === 'individual'
+  ) {
+    return false;
+  }
+  if (
+    email === 'demo.admin@workforce.demo' ||
+    email === 'codjiabernadette@gmail.com' ||
+    Boolean(req.platformSession?.isPlatformAdmin)
+  ) {
+    return true;
+  }
+  if (req.isPreviewSession || !req.authUser) return false;
+  try {
+    await repository.assertAdminAuthority(userId, orgId);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // ==================== PHASE 2 ROUTES ====================
 
 router.get('/phase2/state', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
+    const userId = getActorId(req);
     const orgId = String(req.query.organizationId || '');
     if (!orgId) {
       res.status(400).json({ error: 'organizationId requis.' });
       return;
     }
     await ensureAccess(req, orgId);
+    const activeAgents = await repository.listAgents(orgId);
+    await phase23Repo.reconcileAgentsAndPositions(userId, orgId, activeAgents).catch(() => undefined);
     const [state, quota] = await Promise.all([
       phase23Repo.getPhase2State(orgId),
       buildOrganizationQuotaStatus(orgId),
@@ -1310,6 +1341,14 @@ router.patch('/phase2/positions/:id', verifySupabaseAuth, async (req: Authentica
     const orgId = String(body.organizationId);
     await ensureAccess(req, orgId);
 
+    const isAdmin = await isPlatformAdminActor(req, orgId);
+    if (!isAdmin) {
+      res.status(403).json({
+        error: 'Seul l’administrateur plateforme peut éditer un métier ou la définition d’un poste.',
+      });
+      return;
+    }
+
     const updatedPosition = await phase23Repo.updatePosition(orgId, req.params.id, {
       title: body.title ? String(body.title).trim() : undefined,
       department: body.department ? String(body.department).trim() : undefined,
@@ -1470,22 +1509,41 @@ router.patch('/phase2/positions/:id', verifySupabaseAuth, async (req: Authentica
 
 router.delete('/phase2/positions/:id', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
+    const userId = getActorId(req);
     const orgId = String(req.query.organizationId || req.body?.organizationId || '');
-    const linkedAgentId = req.query.linkedAgentId ? String(req.query.linkedAgentId) : undefined;
+    const explicitLinkedAgentId = req.query.linkedAgentId ? String(req.query.linkedAgentId) : undefined;
     if (!orgId) {
       res.status(400).json({ error: 'organizationId requis.' });
       return;
     }
     await ensureAccess(req, orgId);
-    await phase23Repo.deletePosition(orgId, req.params.id);
-    if (linkedAgentId) {
-      try {
-        await repository.updateAgent(orgId, linkedAgentId, { status: 'archived' });
-      } catch {
-        // Ignore if agent already removed or inaccessible
-      }
+
+    const assignedAgentIds = await phase23Repo.findLinkedAgentIdsForPosition(orgId, req.params.id);
+    const allLinkedAgentIds = Array.from(
+      new Set([...(explicitLinkedAgentId ? [explicitLinkedAgentId] : []), ...assignedAgentIds]),
+    );
+
+    const isAdmin = await isPlatformAdminActor(req, orgId);
+    if (allLinkedAgentIds.length === 0 && !isAdmin) {
+      res.status(403).json({
+        error: 'Seul l’administrateur plateforme peut supprimer un poste structurel sans agent recruté.',
+      });
+      return;
     }
-    res.json({ deleted: true, positionId: req.params.id });
+
+    for (const agId of allLinkedAgentIds) {
+      await repository.dismissAgentAndCascade(userId, orgId, agId, {
+        positionId: req.params.id,
+        reason: 'Licenciement et suppression complète du poste recruté',
+      });
+    }
+    await phase23Repo.purgeAgentAndPosition(orgId, undefined, req.params.id);
+
+    res.json({
+      deleted: true,
+      positionId: req.params.id,
+      dismissedAgentIds: allLinkedAgentIds,
+    });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur suppression poste.' });
   }
@@ -1659,6 +1717,24 @@ router.post('/phase2/movements', verifySupabaseAuth, async (req: AuthenticatedRe
       return;
     }
     await ensureAccess(req, String(organizationId));
+    if (movementType === 'archived') {
+      const dismissal = await repository.dismissAgentAndCascade(userId, String(organizationId), String(agentId), {
+        reason: String(reason || 'Licenciement et suppression complète du poste recruté'),
+      });
+      res.json({
+        deleted: true,
+        dismissal,
+        movement: {
+          id: crypto.randomUUID(),
+          organizationId: String(organizationId),
+          agentId: String(agentId),
+          movementType: 'archived',
+          reason: String(reason || 'Licenciement et suppression complète du poste recruté'),
+          createdAt: new Date().toISOString(),
+        },
+      });
+      return;
+    }
     const movement = await phase23Repo.performWorkforceMovement(userId, {
       organizationId: String(organizationId),
       agentId: String(agentId),

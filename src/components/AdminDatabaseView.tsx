@@ -4,20 +4,27 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowRight,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Clock,
+  Cloud,
+  CloudUpload,
   Code2,
   Copy,
   Cpu,
   Database,
   Download,
   ExternalLink,
+  FileArchive,
   HardDrive,
   KeyRound,
   Layers,
+  Loader2,
+  Lock,
   Play,
+  Radio,
   RefreshCw,
   Search,
   Server,
@@ -29,6 +36,23 @@ import {
 } from 'lucide-react';
 import { apiFetch, downloadAuthenticatedBinary, isActionCancelled } from '../lib/supabaseClient';
 import { confirmAndRunAction } from '../lib/actionConfirmBus';
+
+export interface CloudflareStorageStatus {
+  isConfigured: boolean;
+  activeDriver: 'supabase' | 'cloudflare_r2';
+  accountIdMasked?: string;
+  bucketName?: string;
+  publicUrl?: string;
+  migrationCompleted: boolean;
+  migrationStats?: {
+    migratedAt: string;
+    threadsCount: number;
+    messagesCount: number;
+    filesCount: number;
+    totalBytes: number;
+  };
+  lastError?: string | null;
+}
 
 interface ServerHealth {
   nodeVersion: string;
@@ -140,6 +164,19 @@ export const AdminDatabaseView: React.FC<AdminDatabaseViewProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [syncResult, setSyncResult] = useState<SyncExecutionResult | null>(null);
 
+  // Cloudflare R2 Storage & Zero-Egress State
+  const [cfStatus, setCfStatus] = useState<CloudflareStorageStatus | null>(null);
+  const [cfLoading, setCfLoading] = useState(false);
+  const [cfSaving, setCfSaving] = useState(false);
+  const [cfMigrating, setCfMigrating] = useState(false);
+  const [cfMessage, setCfMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [showCfForm, setShowCfForm] = useState(false);
+  const [cfAccountId, setCfAccountId] = useState('');
+  const [cfAccessKeyId, setCfAccessKeyId] = useState('');
+  const [cfSecretAccessKey, setCfSecretAccessKey] = useState('');
+  const [cfBucketName, setCfBucketName] = useState('aiworkforce-media');
+  const [cfPublicUrl, setCfPublicUrl] = useState('');
+
   // Sync inputs
   const [showOverrideInputs, setShowOverrideInputs] = useState(false);
   const [customPgUrl, setCustomPgUrl] = useState('');
@@ -184,10 +221,113 @@ export const AdminDatabaseView: React.FC<AdminDatabaseViewProps> = ({
     }
   }, [organizationId]);
 
+  const fetchCloudflareStatus = useCallback(async () => {
+    try {
+      setCfLoading(true);
+      const res = await apiFetch<CloudflareStorageStatus>(
+        `/api/admin/storage/cloudflare?organizationId=${encodeURIComponent(organizationId)}`
+      );
+      if (res && !('error' in (res as any))) {
+        setCfStatus(res);
+        if (res.bucketName) setCfBucketName(res.bucketName);
+        if (res.publicUrl) setCfPublicUrl(res.publicUrl);
+      }
+    } catch {
+      // non-blocking
+    } finally {
+      setCfLoading(false);
+    }
+  }, [organizationId]);
+
+  const handleSaveCloudflare = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!cfAccountId.trim() || !cfAccessKeyId.trim() || !cfSecretAccessKey.trim() || !cfBucketName.trim()) {
+      setCfMessage({
+        type: 'error',
+        text: 'Veuillez renseigner les 4 champs obligatoires : Account ID, Access Key, Secret Key et Bucket Name.',
+      });
+      return;
+    }
+    try {
+      setCfSaving(true);
+      setCfMessage(null);
+      const res = await apiFetch('/api/admin/storage/cloudflare', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          organizationId,
+          accountId: cfAccountId.trim(),
+          accessKeyId: cfAccessKeyId.trim(),
+          secretAccessKey: cfSecretAccessKey.trim(),
+          bucketName: cfBucketName.trim(),
+          publicUrl: cfPublicUrl.trim() || undefined,
+        }),
+      });
+      if (res.error) {
+        throw new Error(res.error);
+      }
+      setCfMessage({
+        type: 'success',
+        text: 'Clés Cloudflare R2 validées avec succès ! Le stockage est prêt pour la migration 1-clic.',
+      });
+      setCfSecretAccessKey('');
+      setShowCfForm(false);
+      await fetchCloudflareStatus();
+    } catch (err: any) {
+      setCfMessage({
+        type: 'error',
+        text: err?.message || 'Erreur lors de la validation des identifiants Cloudflare R2.',
+      });
+    } finally {
+      setCfSaving(false);
+    }
+  };
+
+  const handleMigrateToCloudflare = async () => {
+    try {
+      await confirmAndRunAction(
+        {
+          title: 'Migrer tous les chats et médias vers Cloudflare R2',
+          description:
+            'Cette action va compresser toutes les conversations (.json.gz) et copier tous les fichiers médias vers votre bucket Cloudflare R2. Dès la fin de la migration, le pilote R2 sera activé et Supabase ne recevra plus aucun nouveau chat, éliminant tout coût d’egress.',
+          successMessage: 'Migration vers Cloudflare R2 achevée avec succès !',
+        },
+        async () => {
+          setCfMigrating(true);
+          setCfMessage(null);
+          const res = await apiFetch('/api/admin/storage/migrate-to-cloudflare', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ organizationId }),
+          });
+          if (res.error) {
+            throw new Error(res.error);
+          }
+          const stats = res.stats;
+          setCfMessage({
+            type: 'success',
+            text: `Migration réussie ! ${stats?.threadsCount || 0} conversations et ${stats?.filesCount || 0} médias transférés (${Math.round((stats?.totalBytes || 0) / 1024)} Ko compressés). Le pilote Cloudflare R2 est désormais actif à 100%.`,
+          });
+          await fetchCloudflareStatus();
+        }
+      );
+    } catch (err: any) {
+      if (!isActionCancelled(err)) {
+        setCfMessage({
+          type: 'error',
+          text: err?.message || 'Erreur lors de la migration vers Cloudflare R2.',
+        });
+      }
+    } finally {
+      setCfMigrating(false);
+    }
+  };
+
   useEffect(() => {
     fetchStatus();
     loadSqlScript();
-  }, [fetchStatus, loadSqlScript]);
+    fetchCloudflareStatus();
+  }, [fetchStatus, loadSqlScript, fetchCloudflareStatus]);
 
   const handleCopySql = async () => {
     try {
@@ -856,6 +996,279 @@ export const AdminDatabaseView: React.FC<AdminDatabaseViewProps> = ({
             <div className="py-8 text-center text-xs text-slate-400">Chargement de l’état de la base...</div>
           )}
         </div>
+      </div>
+
+      {/* Cloudflare R2 Zero-Egress Storage & 1-Click Migration Card */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-orange-50 dark:bg-orange-950/50 flex items-center justify-center text-orange-600 dark:text-orange-400 border border-orange-200 dark:border-orange-800 shadow-2xs">
+              <Cloud className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Stockage Cloudflare R2 · Zéro Coût d'Egress sur le Chat & Médias
+                </h2>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Stockage S3 distribué sans frais de transfert : conversations compressées (.json.gz) et médias (audios vocaux, pièces jointes)
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {cfStatus?.activeDriver === 'cloudflare_r2' ? (
+              <span className="px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 flex items-center gap-1.5 shadow-2xs">
+                <Radio className="w-3.5 h-3.5 text-emerald-500 animate-pulse" />
+                Pilote Actif : Cloudflare R2 (0 $ Egress)
+              </span>
+            ) : cfStatus?.isConfigured ? (
+              <span className="px-3 py-1 rounded-full text-xs font-semibold bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800 flex items-center gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5 text-sky-500" />
+                Clés R2 Configuré (Prêt à migrer)
+              </span>
+            ) : (
+              <span className="px-3 py-1 rounded-full text-xs font-semibold bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 text-amber-500" />
+                Pilote : Supabase & Local (Clés R2 en attente)
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowCfForm(!showCfForm)}
+              className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 transition-colors"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-orange-500" />
+              {showCfForm ? 'Masquer identifiants' : 'Gérer les clés R2'}
+            </button>
+          </div>
+        </div>
+
+        {/* Feedback Message */}
+        {cfMessage && (
+          <div
+            className={`p-3.5 rounded-xl border text-xs flex items-center gap-2.5 ${
+              cfMessage.type === 'success'
+                ? 'bg-emerald-50/80 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                : 'bg-red-50/80 dark:bg-red-950/30 border-red-200 dark:border-red-800 text-red-800 dark:text-red-200'
+            }`}
+          >
+            {cfMessage.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+            )}
+            <span className="flex-1">{cfMessage.text}</span>
+            <button
+              type="button"
+              onClick={() => setCfMessage(null)}
+              className="text-slate-400 hover:text-slate-600 text-xs font-bold"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+
+        {/* Status & Migration Progress Showcase */}
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+          <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">Pilote de Stockage Actif</div>
+            <div className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-1 flex items-center gap-1.5">
+              {cfStatus?.activeDriver === 'cloudflare_r2' ? (
+                <>
+                  <Cloud className="w-4 h-4 text-orange-500" />
+                  Cloudflare R2
+                </>
+              ) : (
+                <>
+                  <Database className="w-4 h-4 text-sky-500" />
+                  Supabase & Local
+                </>
+              )}
+            </div>
+            <div className="text-[10px] text-slate-400 mt-0.5">
+              {cfStatus?.activeDriver === 'cloudflare_r2'
+                ? 'Zéro écriture chat sur Supabase'
+                : 'Bascule disponible en 1 clic'}
+            </div>
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">Bucket Cloudflare R2</div>
+            <div className="text-sm font-bold font-mono text-slate-900 dark:text-slate-100 mt-1 truncate">
+              {cfStatus?.bucketName || cfBucketName || 'Non défini'}
+            </div>
+            <div className="text-[10px] text-slate-400 mt-0.5 truncate">
+              Compte : {cfStatus?.accountIdMasked || 'En attente de clés'}
+            </div>
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">Conversations Migrées</div>
+            <div className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-1">
+              {cfStatus?.migrationStats?.threadsCount ?? (cfStatus?.migrationCompleted ? 'Actif' : 0)} fils
+            </div>
+            <div className="text-[10px] text-slate-400 mt-0.5">
+              {cfStatus?.migrationStats?.messagesCount ?? 0} messages compressés gzip
+            </div>
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">Médias & Économie Egress</div>
+            <div className="text-sm font-bold text-emerald-600 dark:text-emerald-400 mt-1">
+              0,00 $ / Go Egress
+            </div>
+            <div className="text-[10px] text-slate-400 mt-0.5">
+              {cfStatus?.migrationStats ? `${Math.round((cfStatus.migrationStats.totalBytes || 0) / 1024)} Ko transférés` : 'Élimine les quotas Supabase'}
+            </div>
+          </div>
+        </div>
+
+        {/* 1-Click Migration Action Box */}
+        <div className="p-4 rounded-xl border border-orange-200/80 dark:border-orange-950/60 bg-gradient-to-r from-orange-50/70 via-amber-50/40 to-orange-50/70 dark:from-orange-950/20 dark:via-amber-950/10 dark:to-orange-950/20 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="text-xs font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+              <CloudUpload className="w-4 h-4 text-orange-600 dark:text-orange-400" />
+              Migration 1-Clic vers Cloudflare R2 & Coupure Définitive de Supabase Egress
+            </div>
+            <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed max-w-2xl">
+              Cliquez dès que vos clés Cloudflare sont ajoutées. Toutes les conversations existantes sont immédiatement compressées (.json.gz) et transférées vers votre bucket R2 avec tous les enregistrements vocaux et pièces jointes. <strong>À partir de cet instant, tout le chat passe à 100% par Cloudflare et plus rien ne transite par Supabase.</strong>
+            </p>
+          </div>
+
+          <button
+            type="button"
+            disabled={cfMigrating || !cfStatus?.isConfigured}
+            onClick={handleMigrateToCloudflare}
+            className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-700 hover:to-amber-700 disabled:opacity-50 text-white text-xs font-semibold shadow-md hover:shadow-lg inline-flex items-center justify-center gap-2 transition-all duration-200 shrink-0 cursor-pointer disabled:cursor-not-allowed"
+          >
+            {cfMigrating ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Transfert Cloudflare en cours...
+              </>
+            ) : (
+              <>
+                <CloudUpload className="w-4 h-4" />
+                Transférer tous les chats & médias vers Cloudflare R2
+              </>
+            )}
+          </button>
+        </div>
+
+        {/* Cloudflare Credentials Form */}
+        {(showCfForm || !cfStatus?.isConfigured) && (
+          <form
+            onSubmit={handleSaveCloudflare}
+            className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-850/50 space-y-4 text-xs studio-enter"
+          >
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                <Lock className="w-3.5 h-3.5 text-orange-500" />
+                Identifiants & Bucket Cloudflare R2
+              </span>
+              <span className="text-[11px] text-slate-400">
+                Générables sur dash.cloudflare.com → R2 Object Storage → Manage R2 API Tokens
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-slate-700 dark:text-slate-300 font-medium mb-1">
+                  Cloudflare Account ID <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  placeholder="ex: 7a8b9c1d2e3f405162738495a6b7c8d9"
+                  value={cfAccountId}
+                  onChange={(e) => setCfAccountId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-mono text-[11px] focus:outline-none focus:ring-2 focus:ring-orange-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-700 dark:text-slate-300 font-medium mb-1">
+                  Nom du Bucket R2 <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  placeholder="ex: aiworkforce-media"
+                  value={cfBucketName}
+                  onChange={(e) => setCfBucketName(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-mono text-[11px] focus:outline-none focus:ring-2 focus:ring-orange-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-700 dark:text-slate-300 font-medium mb-1">
+                  R2 Access Key ID <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  placeholder="ex: 9c4b1a8d2e5f60718293a4b5c6d7e8f9"
+                  value={cfAccessKeyId}
+                  onChange={(e) => setCfAccessKeyId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-mono text-[11px] focus:outline-none focus:ring-2 focus:ring-orange-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-700 dark:text-slate-300 font-medium mb-1">
+                  R2 Secret Access Key <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="password"
+                  placeholder="ex: a1b2c3d4e5f6... (jamais affiché en clair)"
+                  value={cfSecretAccessKey}
+                  onChange={(e) => setCfSecretAccessKey(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-mono text-[11px] focus:outline-none focus:ring-2 focus:ring-orange-500"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-slate-700 dark:text-slate-300 font-medium mb-1">
+                  URL Publique du Bucket ou Cloudflare Worker (Optionnelle) :
+                </label>
+                <input
+                  type="url"
+                  placeholder="ex: https://pub-xxxxxxxx.r2.dev ou https://media.mon-domaine.com"
+                  value={cfPublicUrl}
+                  onChange={(e) => setCfPublicUrl(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-mono text-[11px] focus:outline-none focus:ring-2 focus:ring-orange-500"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowCfForm(false)}
+                className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-700"
+              >
+                Fermer
+              </button>
+              <button
+                type="submit"
+                disabled={cfSaving}
+                className="px-4 py-2 rounded-lg bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+              >
+                {cfSaving ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    Validation de l'accès R2...
+                  </>
+                ) : (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    Tester & Enregistrer les clés Cloudflare
+                  </>
+                )}
+              </button>
+            </div>
+          </form>
+        )}
       </div>
 
       {/* 7-Day Server Response Latency Telemetry */}

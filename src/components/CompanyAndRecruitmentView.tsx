@@ -115,6 +115,9 @@ import { RoleConfigFields } from './RoleConfigFields';
 import { CountrySelect } from './CountrySelect';
 import { useBodyScrollLock } from '../lib/scrollLock';
 
+import { confirmAndRunAction } from '../lib/actionConfirmBus';
+import type { CatalogRecruitIntent } from './AgentAndProfessionViews';
+
 interface CompanyAndRecruitmentProps {
   uiMode: UiMode;
   language: SupportedLanguage;
@@ -127,6 +130,9 @@ interface CompanyAndRecruitmentProps {
   missions: MissionRecord[];
   schedules?: AgentSchedule[];
   departmentFilter?: string | null;
+  isPlatformAdmin?: boolean;
+  preselectedRecruitIntent?: CatalogRecruitIntent | null;
+  onClearRecruitIntent?: () => void;
   onClearDepartmentFilter?: () => void;
   onRefreshWorkspace: () => Promise<void>;
   onNavigateToMissions?: () => void;
@@ -249,6 +255,9 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
   missions,
   schedules = [],
   departmentFilter = null,
+  isPlatformAdmin = false,
+  preselectedRecruitIntent = null,
+  onClearRecruitIntent,
   onClearDepartmentFilter,
   onRefreshWorkspace,
   onNavigateToMissions,
@@ -720,20 +729,26 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
     setArchivingAgentId(agentId);
     setError(null);
     try {
-      await apiFetch('/api/phase2/movements', {
-        method: 'POST',
-        body: JSON.stringify({
-          organizationId,
-          agentId,
-          movementType: 'archived',
-          reason: 'Libération d’emplacement pour recrutement de nouveau poste',
-        }),
-      });
-      setNotice('Agent archivé : 1 place de quota a été libérée immédiatement.');
+      await confirmAndRunAction(
+        {
+          title: 'Licencier cet agent et libérer son poste',
+          description:
+            'L’agent recruté et son poste déployé seront supprimés partout dans votre entreprise, libérant immédiatement 1 emplacement. Le métier reste intact dans le catalogue.',
+          confirmLabel: 'Confirmer le licenciement',
+          tone: 'danger',
+          successMessage: 'Agent licencié et emplacement libéré partout.',
+        },
+        async () => {
+          await apiFetch(`/api/agents/${encodeURIComponent(agentId)}?organizationId=${encodeURIComponent(organizationId)}`, {
+            method: 'DELETE',
+          });
+        },
+      );
+      setNotice('Agent licencié et supprimé partout : 1 emplacement a été libéré immédiatement.');
       await Promise.all([loadPhase2(), onRefreshWorkspace()]);
     } catch (err: any) {
       if (isActionCancelled(err)) return;
-      setError(err?.message || 'Erreur lors de l’archivage de l’agent.');
+      setError(err?.message || 'Erreur lors du licenciement de l’agent.');
     } finally {
       setArchivingAgentId(null);
     }
@@ -823,6 +838,48 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
     setShowTitleSuggestions(false);
     setShowCatalogModal(false);
   }
+
+  useEffect(() => {
+    if (!preselectedRecruitIntent) return;
+    setEntryMode('direct');
+    const exactMatch = WORLD_JOB_POSITIONS.find(
+      (p) => p.title.toLowerCase() === preselectedRecruitIntent.title.trim().toLowerCase(),
+    );
+    if (exactMatch) {
+      applyDirectTemplate(exactMatch);
+    } else {
+      const enrich = buildDefaultEnrichmentForJob({
+        title: preselectedRecruitIntent.title,
+        department: preselectedRecruitIntent.department,
+        responsibilities: preselectedRecruitIntent.responsibilities,
+        requiredSoftware: preselectedRecruitIntent.requiredSoftware,
+        requiresHumanEscalation: preselectedRecruitIntent.requiresHumanEscalation,
+      });
+      setDirectTitle(preselectedRecruitIntent.title);
+      setDirectDept(preselectedRecruitIntent.department);
+      setDirectTier(preselectedRecruitIntent.hierarchyTier || 2);
+      setDirectEscalation(preselectedRecruitIntent.requiresHumanEscalation);
+      setDirectResponsibilitiesText(enrich.responsibilities.join('\n'));
+      setDirectObjectivesText(enrich.performanceObjectives.join('\n'));
+      setDirectAvatarId(enrich.suggestedAvatar.id);
+      setDirectAgentName(
+        `${enrich.suggestedAvatar.name.split(' (')[0]} · ${preselectedRecruitIntent.title}`,
+      );
+      setDirectMissions(enrich.initialMissions);
+      setDirectRoleProfile(
+        buildDefaultRoleProfile({
+          title: preselectedRecruitIntent.title,
+          department: preselectedRecruitIntent.department,
+          responsibilities: enrich.responsibilities,
+          country: directRoleProfile.interventionCountry || country,
+        }),
+      );
+    }
+    setNotice(
+      `Poste « ${preselectedRecruitIntent.title} » pré-configuré (1 poste = 1 agent). Finalisez son recrutement ci-dessous.`,
+    );
+    if (onClearRecruitIntent) onClearRecruitIntent();
+  }, [preselectedRecruitIntent]);
 
   function handleDirectTitleInputChange(val: string) {
     setDirectTitle(val);
@@ -1022,18 +1079,43 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
 
   async function handleDeleteDeployedPosition(posId: string, title: string, linkedAgentId?: string) {
     setError(null);
-    try {
-      const qs = new URLSearchParams({ organizationId });
-      if (linkedAgentId) qs.set('linkedAgentId', linkedAgentId);
-      await apiFetch(`/api/phase2/positions/${posId}?${qs.toString()}`, {
-        method: 'DELETE',
-      });
-      setNotice(`Poste « ${title} » supprimé de la structure active.`);
-      await Promise.all([loadPhase2(), onRefreshWorkspace()]);
-    } catch (err: any) {
-      if (isActionCancelled(err)) return;
-      setError(err?.message || 'Erreur lors de la suppression du poste.');
+    const hasLinkedAgent = Boolean(linkedAgentId);
+    if (!hasLinkedAgent && !isPlatformAdmin) {
+      setError('Seul l’administrateur peut supprimer un poste structurel sans agent recruté.');
+      return;
     }
+    await confirmAndRunAction(
+      {
+        title: hasLinkedAgent
+          ? `Licencier l’agent du poste « ${title} »`
+          : `Supprimer le poste « ${title} » (Admin)`,
+        description: hasLinkedAgent
+          ? 'Licencier cet agent supprime son poste recruté et son agent de partout (organigramme, bureau IA, missions, horaires). Le modèle de poste reste disponible dans le catalogue.'
+          : 'Suppression administrative du poste structurel.',
+        confirmLabel: hasLinkedAgent ? 'Licencier définitivement' : 'Supprimer le poste',
+        tone: 'danger',
+        successMessage: hasLinkedAgent
+          ? `Agent du poste « ${title} » licencié et supprimé de tous les espaces.`
+          : `Poste « ${title} » supprimé.`,
+      },
+      async () => {
+        try {
+          const qs = new URLSearchParams({ organizationId });
+          if (linkedAgentId) qs.set('linkedAgentId', linkedAgentId);
+          await apiFetch(`/api/phase2/positions/${posId}?${qs.toString()}`, {
+            method: 'DELETE',
+          });
+          setNotice(
+            hasLinkedAgent
+              ? `Agent « ${title} » licencié et supprimé de partout (le poste reste dans le catalogue).`
+              : `Poste « ${title} » supprimé de la structure active.`,
+          );
+          await Promise.all([loadPhase2(), onRefreshWorkspace()]);
+        } catch (err: any) {
+          setError(err?.message || 'Erreur lors de la suppression.');
+        }
+      },
+    );
   }
 
   async function handleRunCommunicationAgencyScenario() {
@@ -2478,13 +2560,20 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
               (p) => p.managerPositionId && posIdSet.has(p.managerPositionId),
             );
 
+            const assignedAgentIdSet = new Set(
+              phase2.assignments.filter((a) => a.status === 'active').map((a) => a.agentId),
+            );
+            const activeOnlyAgents = agents.filter((x) => x.status !== 'archived');
+
             const renderTreeNode = (pos: JobPosition, depth = 0): React.ReactNode => {
               const activeAssign = phase2.assignments.find(
                 (a) => a.positionId === pos.id && a.status === 'active',
               );
               const linkedAgent = activeAssign
-                ? agents.find((x) => x.id === activeAssign.agentId)
-                : agents.find((x) => x.roleTitle === pos.title);
+                ? activeOnlyAgents.find((x) => x.id === activeAssign.agentId)
+                : activeOnlyAgents.find(
+                    (x) => !assignedAgentIdSet.has(x.id) && x.roleTitle === pos.title,
+                  );
               const linkedSchedule = linkedAgent
                 ? schedules.find((s) => s.agentId === linkedAgent.id)
                 : undefined;
@@ -2616,9 +2705,10 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
               const activeAssign = phase2.assignments.find(
                 (a) => a.positionId === pos.id && a.status === 'active',
               );
+              const activeOnlyAgents = agents.filter((x) => x.status !== 'archived');
               const linkedAgent = activeAssign
-                ? agents.find((x) => x.id === activeAssign.agentId)
-                : agents.find((x) => x.roleTitle === pos.title);
+                ? activeOnlyAgents.find((x) => x.id === activeAssign.agentId)
+                : activeOnlyAgents.find((x) => x.roleTitle === pos.title && !phase2.assignments.some((as) => as.status === 'active' && as.agentId === x.id));
               const linkedSchedule = linkedAgent
                 ? schedules.find((s) => s.agentId === linkedAgent.id)
                 : undefined;
@@ -2768,33 +2858,37 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0 self-end lg:self-start">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          isEditingThis
-                            ? setEditingPosId(null)
-                            : startEditingDeployedPosition(pos, linkedAgent, linkedSchedule)
-                        }
-                        className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                        {isEditingThis ? 'Fermer' : 'Éditer'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleDeleteDeployedPosition(pos.id, pos.title, linkedAgent?.id)
-                        }
-                        className="px-3 py-1.5 text-xs font-medium rounded-lg border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/30 inline-flex items-center gap-1.5"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        Supprimer
-                      </button>
+                      {isPlatformAdmin && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            isEditingThis
+                              ? setEditingPosId(null)
+                              : startEditingDeployedPosition(pos, linkedAgent, linkedSchedule)
+                          }
+                          className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          {isEditingThis ? 'Fermer' : 'Éditer (Admin)'}
+                        </button>
+                      )}
+                      {(linkedAgent || isPlatformAdmin) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleDeleteDeployedPosition(pos.id, pos.title, linkedAgent?.id)
+                          }
+                          className="px-3 py-1.5 text-xs font-medium rounded-lg border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/30 inline-flex items-center gap-1.5"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          {linkedAgent ? 'Licencier l’agent' : 'Supprimer poste'}
+                        </button>
+                      )}
                     </div>
                   </div>
 
-                  {/* Inline Position / Schedule / Avatar / Country / RoleProfile Editor */}
-                  {isEditingThis && (
+                  {/* Inline Position Editor (Admin only) */}
+                  {isPlatformAdmin && isEditingThis && (
                     <form
                       onSubmit={handleSavePositionEdit}
                       className="p-4 rounded-xl border border-sky-200 dark:border-sky-800 bg-white dark:bg-slate-900 space-y-4 text-xs studio-enter"

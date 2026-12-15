@@ -150,8 +150,8 @@ deviceAutopilotRouter.post('/devices/autopilot/pair/complete', (req, res) => {
     if (!pairToken) {
       return res.status(400).json({ error: 'pairToken requis.' });
     }
-    if (presentedSig && !verifyPairSignature(pairToken, presentedSig)) {
-      return res.status(403).json({ error: 'Signature cryptographique d’appairage invalide.' });
+    if (!presentedSig || !verifyPairSignature(pairToken, presentedSig)) {
+      return res.status(403).json({ error: 'Signature cryptographique d’appairage manquante ou invalide.' });
     }
     const rawPlatform = String(req.body?.platform || 'windows') as RuntimePlatform;
     const platform: RuntimePlatform = VALID_PLATFORMS.includes(rawPlatform) ? rawPlatform : 'windows';
@@ -179,25 +179,35 @@ deviceAutopilotRouter.post('/devices/autopilot/pair/complete', (req, res) => {
 
 /**
  * GET /api/devices/autopilot/pair/status
- * Polled by both the Web UI (to detect companion check-in) and the companion script (to receive its deviceToken)
+ * Polled by both the Web UI (to detect companion check-in) and the signed companion script (to claim its deviceToken)
  */
 deviceAutopilotRouter.get('/devices/autopilot/pair/status', (req, res) => {
   pruneClaimedCredentials();
   const pairToken = String(req.query.pairToken || '').trim();
+  const sig = String(req.query.sig || '').trim();
   if (!pairToken) {
     return res.status(400).json({ error: 'pairToken requis.' });
   }
 
   const claimed = claimedPairingCredentials.get(pairToken);
   if (claimed) {
-    claimedPairingCredentials.delete(pairToken);
+    if (sig && verifyPairSignature(pairToken, sig)) {
+      claimedPairingCredentials.delete(pairToken);
+      return res.json({
+        ok: true,
+        completed: true,
+        activated: true,
+        deviceId: claimed.deviceId,
+        deviceToken: claimed.deviceToken,
+        organizationId: claimed.organizationId,
+      });
+    }
     return res.json({
       ok: true,
+      expired: false,
       completed: true,
       activated: true,
       deviceId: claimed.deviceId,
-      deviceToken: claimed.deviceToken,
-      organizationId: claimed.organizationId,
     });
   }
 
@@ -718,11 +728,7 @@ deviceAutopilotRouter.post(
           ? true
           : device.autonomyMode === 'semi_autonomous' && planned.riskClass !== 'D' && planned.riskClass !== 'E');
 
-      const logStatus = !safety.allowedToQueue
-        ? 'blocked'
-        : isAutonomousExecution && device.scanSource === 'browser_os_profile'
-          ? 'verified_executed'
-          : 'awaiting_approval';
+      const logStatus = !safety.allowedToQueue ? 'blocked' : 'awaiting_approval';
 
       const action = await phase46Repo.createSoftwareAction({
         organizationId,
@@ -741,15 +747,12 @@ deviceAutopilotRouter.post(
         id: action.id,
         softwareName,
         actionSummary: planned.actionSummary,
-        status:
-          logStatus === 'blocked'
-            ? 'blocked'
-            : logStatus === 'verified_executed'
-              ? 'completed'
-              : 'awaiting_approval',
+        status: logStatus === 'blocked' ? 'blocked' : 'awaiting_approval',
         snapshotAvailable: safety.allowedToQueue,
         snapshotNote: safety.allowedToQueue
-          ? `Sauvegarde préalable prête dans ${(device.allowedFolders || [])[0] || 'Documents/AIWorkforce'}`
+          ? device.scanSource === 'live_companion'
+            ? `Sauvegarde préalable prête dans ${(device.allowedFolders || [])[0] || 'Documents/AIWorkforce'} (en file d’attente pour le Compagnon)`
+            : 'Planifié en mode profil navigateur : connectez l’agent Compagnon pour exécution locale vérifiée.'
           : null,
         duringAbsence: Boolean(device.delegationMandate?.active),
         createdAt: new Date().toISOString(),
@@ -758,6 +761,14 @@ deviceAutopilotRouter.post(
       const updatedDevice = await phase46Repo.updateDevice(organizationId, device.id, {
         actionTimeline: [timelineEntry, ...(device.actionTimeline || [])].slice(0, 50),
       });
+
+      await repository.meterCredits(
+        organizationId,
+        'ai_reasoning',
+        -0.35,
+        `Pilotage appareil : ${softwareName}`,
+        `devtask-${action.id}`,
+      );
 
       return res.status(201).json({
         ok: true,
@@ -793,12 +804,33 @@ deviceAutopilotRouter.post(
         return res.status(404).json({ error: 'Appareil introuvable.' });
       }
 
+      const targetEntry = (device.actionTimeline || []).find((e) => e.id === entryId);
+      if (!targetEntry) {
+        return res.status(404).json({ error: 'Entrée de chronologie introuvable sur cet appareil.' });
+      }
+
+      const rollbackAction = await phase46Repo.createSoftwareAction({
+        organizationId,
+        deviceId: device.id,
+        agentId: device.assignedAgentId || null,
+        softwareName: targetEntry.softwareName || 'Système Snapshot',
+        integrationLayer: 'controlled_script',
+        actionSummary: `Restauration snapshot pour : ${targetEntry.actionSummary}`,
+        proposedCommand: `aiworkforce-rollback --entry "${entryId.replace(/"/g, '')}" --restore-snapshot`,
+        riskClass: 'B',
+        status: 'awaiting_approval',
+        verificationNotes: 'Ordre de restauration snapshot transmis à la file d’exécution du poste.',
+      });
+
       const nextTimeline = (device.actionTimeline || []).map((entry) =>
         entry.id === entryId
           ? {
               ...entry,
               status: 'rolled_back' as const,
-              snapshotNote: 'Restauré à l’état précédent depuis la sauvegarde snapshot.',
+              snapshotNote:
+                device.scanSource === 'live_companion'
+                  ? `Restauration snapshot demandée au Compagnon (tâche ${rollbackAction.id.slice(0, 8)}).`
+                  : 'Action annulée et marquée restaurée dans la chronologie de sécurité.',
             }
           : entry,
       );
@@ -815,13 +847,14 @@ deviceAutopilotRouter.post(
         targetId: deviceId,
         riskClass: 'B',
         decision: 'approved',
-        metadata: { entryId },
+        metadata: { entryId, rollbackActionId: rollbackAction.id },
       });
 
       return res.json({
         ok: true,
         device: updated,
-        message: 'Action annulée et état restauré depuis le snapshot de sécurité.',
+        rollbackAction,
+        message: 'Action annulée et ordre de restauration snapshot enregistré.',
       });
     } catch (err: any) {
       return res.status(400).json({ error: err?.message || 'Impossible d’annuler cette action.' });
@@ -1056,6 +1089,13 @@ deviceAutopilotRouter.post(
         audioBase64 = wav.wavBuffer.toString('base64');
         audioMimeType = wav.mimeType;
         ttsMode = 'gemini_wav';
+        await repository.meterCredits(
+          organizationId,
+          'ai_reasoning',
+          -0.2,
+          `Relais vocal d’absence : ${device.deviceName}`,
+          `relay-${device.id}-${Date.now()}`,
+        );
       } catch {
         ttsMode = 'browser_speech';
       }
@@ -1094,3 +1134,179 @@ deviceAutopilotRouter.post(
     }
   },
 );
+
+export function buildDesktopInstallerPayload(
+  os: string,
+  baseUrl: string,
+  rawOrgId?: string,
+): {
+  filename: string;
+  contentType: string;
+  body: string;
+} {
+  const safeBaseUrl = /^https?:\/\/[a-zA-Z0-9.-]+(?::\d+)?(?:\/[^\s"']*)?$/i.test(baseUrl)
+    ? baseUrl.replace(/\/+$/, '')
+    : 'https://app.universal-ai-workforce.com';
+  const safeOrg = (rawOrgId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+  const targetUrl = safeOrg ? `${safeBaseUrl}/?org=${safeOrg}` : safeBaseUrl;
+
+  if (os === 'windows') {
+    const script = [
+      '@echo off',
+      'setlocal',
+      `set "APP_URL=${targetUrl}"`,
+      'set "APP_NAME=Universal AI Workforce"',
+      'echo Installation de %APP_NAME% sur votre Bureau Windows...',
+      'set "BROWSER="',
+      'if exist "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe" set "BROWSER=%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe"',
+      'if not defined BROWSER if exist "%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe" set "BROWSER=%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe"',
+      'if not defined BROWSER if exist "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe" set "BROWSER=%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe"',
+      'if not defined BROWSER if exist "%LocalAppData%\\Google\\Chrome\\Application\\chrome.exe" set "BROWSER=%LocalAppData%\\Google\\Chrome\\Application\\chrome.exe"',
+      'if defined BROWSER (',
+      '  powershell -NoProfile -ExecutionPolicy Bypass -Command "$s = New-Object -ComObject WScript.Shell; $d = [Environment]::GetFolderPath(\'Desktop\'); $sc = $s.CreateShortcut(\\"$d\\%APP_NAME%.lnk\\"); $sc.TargetPath = $env:BROWSER; $sc.Arguments = \'--app=\' + $env:APP_URL; $sc.Description = \'Universal AI Workforce Desktop\'; $sc.Save()"',
+      '  start "" "%BROWSER%" --app="%APP_URL%"',
+      ') else (',
+      '  powershell -NoProfile -ExecutionPolicy Bypass -Command "$s = New-Object -ComObject WScript.Shell; $d = [Environment]::GetFolderPath(\'Desktop\'); $sc = $s.CreateShortcut(\\"$d\\%APP_NAME%.url\\"); $sc.TargetPath = $env:APP_URL; $sc.Save()"',
+      '  start "" "%APP_URL%"',
+      ')',
+      'echo Termine ! Raccourci cree sur votre Bureau Windows.',
+      'pause',
+    ].join('\r\n');
+    return {
+      filename: 'AIWorkforce-Windows-Installer.cmd',
+      contentType: 'application/x-msdos-program; charset=utf-8',
+      body: script,
+    };
+  }
+
+  if (os === 'macos') {
+    const script = [
+      '#!/usr/bin/env bash',
+      'set -euo pipefail',
+      `APP_URL="${targetUrl}"`,
+      'APP_DIR="$HOME/Applications/Universal AI Workforce.app"',
+      'mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"',
+      'cat > "$APP_DIR/Contents/Info.plist" <<EOF',
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+      '<plist version="1.0"><dict>',
+      '<key>CFBundleName</key><string>Universal AI Workforce</string>',
+      '<key>CFBundleIdentifier</key><string>com.genuisbox.aiworkforce</string>',
+      '<key>CFBundleExecutable</key><string>launch</string>',
+      '<key>CFBundlePackageType</key><string>APPL</string>',
+      '<key>CFBundleVersion</key><string>1.0.0</string>',
+      '</dict></plist>',
+      'EOF',
+      'cat > "$APP_DIR/Contents/MacOS/launch" <<EOF',
+      '#!/usr/bin/env bash',
+      'if [ -d "/Applications/Google Chrome.app" ]; then',
+      `  open -na "Google Chrome" --args --app="${targetUrl}"`,
+      'elif [ -d "/Applications/Microsoft Edge.app" ]; then',
+      `  open -na "Microsoft Edge" --args --app="${targetUrl}"`,
+      'else',
+      `  open "${targetUrl}"`,
+      'fi',
+      'EOF',
+      'chmod +x "$APP_DIR/Contents/MacOS/launch"',
+      'echo "Application installee dans : $APP_DIR"',
+      'open "$APP_DIR"',
+    ].join('\n');
+    return {
+      filename: 'AIWorkforce-macOS-Installer.command',
+      contentType: 'application/x-shellscript; charset=utf-8',
+      body: script,
+    };
+  }
+
+  if (os === 'linux') {
+    const script = [
+      '#!/usr/bin/env bash',
+      'set -euo pipefail',
+      'DESKTOP_DIR="$HOME/.local/share/applications"',
+      'mkdir -p "$DESKTOP_DIR"',
+      'EXEC_CMD="xdg-open \\"' + targetUrl + '\\""',
+      'if command -v google-chrome >/dev/null 2>&1; then EXEC_CMD="google-chrome --app=' + targetUrl + '"; fi',
+      'if command -v chromium >/dev/null 2>&1; then EXEC_CMD="chromium --app=' + targetUrl + '"; fi',
+      'cat > "$DESKTOP_DIR/universal-ai-workforce.desktop" <<EOF',
+      '[Desktop Entry]',
+      'Type=Application',
+      'Name=Universal AI Workforce',
+      'Comment=Plateforme d\'agents IA autonomes',
+      'Exec=$EXEC_CMD',
+      'Terminal=false',
+      'Categories=Office;Utility;',
+      'EOF',
+      'chmod +x "$DESKTOP_DIR/universal-ai-workforce.desktop"',
+      'echo "Lanceur Linux cree dans $DESKTOP_DIR/universal-ai-workforce.desktop"',
+    ].join('\n');
+    return {
+      filename: 'aiworkforce-linux-installer.sh',
+      contentType: 'application/x-shellscript; charset=utf-8',
+      body: script,
+    };
+  }
+
+  if (os === 'tauri-config') {
+    const tauriConfig = {
+      productName: 'Universal AI Workforce',
+      version: '1.0.0',
+      identifier: 'com.genuisbox.aiworkforce',
+      build: {
+        frontendDist: '../dist',
+        devUrl: safeBaseUrl,
+      },
+      app: {
+        windows: [
+          {
+            title: 'Universal AI Workforce',
+            width: 1360,
+            height: 860,
+            resizable: true,
+            url: targetUrl,
+          },
+        ],
+      },
+      bundle: {
+        active: true,
+        targets: ['msi', 'nsis', 'dmg', 'app', 'deb', 'appimage'],
+      },
+    };
+    return {
+      filename: 'tauri.conf.json',
+      contentType: 'application/json; charset=utf-8',
+      body: JSON.stringify(tauriConfig, null, 2),
+    };
+  }
+
+  const capacitorConfig = {
+    appId: 'com.genuisbox.aiworkforce',
+    appName: 'Universal AI Workforce',
+    webDir: 'dist',
+    server: {
+      url: targetUrl,
+      cleartext: safeBaseUrl.startsWith('http://'),
+    },
+    ios: { contentInset: 'automatic' },
+    android: { allowMixedContent: false },
+  };
+  return {
+    filename: 'capacitor.config.json',
+    contentType: 'application/json; charset=utf-8',
+    body: JSON.stringify(capacitorConfig, null, 2),
+  };
+}
+
+/**
+ * GET /api/devices/autopilot/desktop-installer?os=windows|macos|linux|tauri-config|capacitor-config
+ * Public download helper for Windows / macOS / Linux / Mobile Store wrappers
+ */
+deviceAutopilotRouter.get('/devices/autopilot/desktop-installer', (req, res) => {
+  const os = String(req.query.os || 'windows').toLowerCase().trim();
+  const orgId = typeof req.query.organizationId === 'string' ? req.query.organizationId : undefined;
+  const payload = buildDesktopInstallerPayload(os, resolveRequestBaseUrl(req), orgId);
+  res.setHeader('Content-Type', payload.contentType);
+  res.setHeader('Content-Disposition', `attachment; filename="${payload.filename}"`);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  return res.send(payload.body);
+});
+

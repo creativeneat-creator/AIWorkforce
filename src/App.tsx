@@ -59,6 +59,8 @@ import { AdminSuperCenterView } from './components/AdminSuperCenterView';
 import { LocalSeoPageView } from './components/LocalSeoPageView';
 import { TeamAndAiWorkforceTab } from './components/TeamAndAiWorkforceTab';
 import { AgentDeskView } from './components/AgentDeskView';
+import { TrainAgentView } from './components/TrainAgentView';
+import { AppsDownloadModal, OfflineIndicator, PWAInstallButton } from './components/PWAInstallControls';
 
 interface BootstrapPayload {
   readiness: IntegrationReadiness;
@@ -125,6 +127,7 @@ export default function App() {
   const [selectedDepartmentFilter, setSelectedDepartmentFilter] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [uiMode, setUiMode] = useState<UiMode>('simple');
+  const [appsModalOpen, setAppsModalOpen] = useState(false);
 
   const [siteSettings, setSiteSettings] = useState<SitePublicSettings | null>(null);
   const [publicFaqs, setPublicFaqs] = useState<SiteFaqItem[]>([]);
@@ -753,6 +756,10 @@ export default function App() {
               </button>
             </div>
 
+            <div className="hidden md:block">
+              <PWAInstallButton compact onOpenAppsHub={() => setAppsModalOpen(true)} />
+            </div>
+
             <div className="hidden sm:block">
               <LocaleCurrencySelector
                 language={language}
@@ -853,6 +860,15 @@ export default function App() {
                       onClearInitialAgent={() => setDeskTargetAgentId(null)}
                       onNavigate={setActiveSection}
                       onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
+                    />
+                  )}
+                  {activeSection === 'agent_training' && (
+                    <TrainAgentView
+                      uiMode={uiMode}
+                      organizationId={data.activeOrganization.id}
+                      organizationName={data.activeOrganization.name}
+                      agents={data.agents}
+                      onOpenAgentDesk={handleOpenAgentDesk}
                     />
                   )}
                   {activeSection === 'workforce' && (
@@ -1032,6 +1048,7 @@ export default function App() {
                       currency={currency}
                       organizationId={data.activeOrganization.id}
                       wallet={data.wallet}
+                      isPlatformAdmin={Boolean(data.isPlatformAdmin)}
                       onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
                     />
                   )}
@@ -1122,6 +1139,12 @@ export default function App() {
       </div>
 
       <MobileBottomNav activeSection={activeSection} onSelect={setActiveSection} />
+      <AppsDownloadModal
+        open={appsModalOpen}
+        onClose={() => setAppsModalOpen(false)}
+        organizationId={data?.activeOrganization?.id}
+      />
+      <OfflineIndicator />
     </div>
   );
 }

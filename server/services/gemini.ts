@@ -291,7 +291,9 @@ async function fetchCountryDomainGroundingWithSearch(
 
 export async function planAndRunMissionWithUAIE(input: {
   organizationId?: string;
+  userId?: string;
   availableCredits?: number;
+  agentId?: string;
   title: string;
   objective: string;
   agentName: string;
@@ -415,14 +417,20 @@ export async function planAndRunMissionWithUAIE(input: {
     );
   }
 
+  const cleanCountry = countrySpec?.code || input.interventionCountry || 'FR';
   const aiResult = await generateUnifiedAiTextOrJson({
     organizationId: input.organizationId,
+    userId: input.userId,
     preference: input.aiModelPreference,
+    availableCredits: input.availableCredits,
     prompt: promptSections,
+    cachePrompt: `${input.title.trim()} | ${input.objective.trim()} | ${cleanCountry} | ${input.language}`,
     systemInstruction: jsonSchemaInstruction,
     jsonMode: true,
     includeOrgMemory: true,
+    agentId: input.agentId,
     agentName: input.agentName,
+    agentRole: input.agentRole,
     recordLedger: false, // missions log split accounting directly via repository / caller
     responseSchema: {
       type: Type.OBJECT,
@@ -509,6 +517,7 @@ export async function planAndRunMissionWithUAIE(input: {
     }),
     modelUsed: aiResult.modelDisplayName,
     creditsSpent: aiResult.creditsCharged,
+    cacheHit: Boolean(aiResult.cacheHit),
     splitAccounting: {
       provider: aiResult.provider,
       modelId: aiResult.modelId,

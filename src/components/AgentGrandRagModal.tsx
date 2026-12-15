@@ -11,6 +11,7 @@ import {
   Filter,
   Layers,
   Loader2,
+  Pencil,
   Plus,
   RefreshCw,
   Scale,
@@ -22,6 +23,8 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
+import { confirmAndRunAction } from '../lib/actionConfirmBus';
 import type {
   AgentIntelligenceCacheStats,
   AgentRecord,
@@ -82,8 +85,9 @@ export const AgentGrandRagModal: React.FC<AgentGrandRagModalProps> = ({
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // New clause form state
+  // New / Edit clause form state
   const [showAddForm, setShowAddForm] = useState(false);
+  const [editingClauseId, setEditingClauseId] = useState<string | null>(null);
   const [newTitle, setNewTitle] = useState('');
   const [newCategory, setNewCategory] = useState<EnterpriseClauseCategory>('directive_patron');
   const [newContent, setNewContent] = useState('');
@@ -99,27 +103,26 @@ export const AgentGrandRagModal: React.FC<AgentGrandRagModalProps> = ({
   // Manual gold standard ingestion state
   const [showIngestModal, setShowIngestModal] = useState(false);
   const [ingestTitle, setIngestTitle] = useState('');
-  const [ingestAgentId, setIngestAgentId] = useState(agents[0]?.id || '');
+  const [ingestAgentId, setIngestAgentId] = useState(agents[0]?.id || 'all');
   const [ingestContent, setIngestContent] = useState('');
 
   // Fetch clauses and cache telemetry
   async function loadData() {
     try {
       setError(null);
-      const [clausesRes, cacheRes] = await Promise.all([
-        fetch(`/desk/grand-rag/clauses?organizationId=${encodeURIComponent(organizationId)}`),
-        fetch(`/desk/cache/stats?organizationId=${encodeURIComponent(organizationId)}`),
+      const [clausesData, cacheData] = await Promise.all([
+        apiFetch<{ clauses: EnterpriseClause[] }>(
+          `/api/desk/grand-rag/clauses?organizationId=${encodeURIComponent(organizationId)}`,
+        ),
+        apiFetch<{ stats: AgentIntelligenceCacheStats }>(
+          `/api/desk/cache/stats?organizationId=${encodeURIComponent(organizationId)}`,
+        ),
       ]);
-
-      if (!clausesRes.ok) throw new Error('Impossible de charger les directives du Grand RAG');
-      if (!cacheRes.ok) throw new Error('Impossible de charger les statistiques du cache');
-
-      const clausesData = await clausesRes.json();
-      const cacheData = await cacheRes.json();
 
       setClauses(clausesData.clauses || []);
       setCacheStats(cacheData.stats || null);
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur de connexion au service Grand RAG.');
     } finally {
       setLoading(false);
@@ -131,13 +134,40 @@ export const AgentGrandRagModal: React.FC<AgentGrandRagModalProps> = ({
     loadData();
   }, [organizationId]);
 
-  // Create new directive
-  async function handleCreateClause(e: React.FormEvent) {
+  function openNewClauseForm() {
+    setEditingClauseId(null);
+    setNewTitle('');
+    setNewCategory('directive_patron');
+    setNewContent('');
+    setNewPriority(1);
+    setNewStrict(true);
+    setNewAgentTarget('all');
+    setShowAddForm(true);
+  }
+
+  function startEditClause(clause: EnterpriseClause) {
+    setEditingClauseId(clause.id);
+    setNewTitle(clause.title);
+    setNewCategory(clause.category);
+    setNewContent(clause.content);
+    setNewPriority(clause.priority);
+    setNewStrict(clause.isStrictEnforcement);
+    setNewAgentTarget(
+      clause.appliesToAllAgents || !clause.assignedAgentIds?.length
+        ? 'all'
+        : clause.assignedAgentIds[0],
+    );
+    setShowAddForm(true);
+  }
+
+  // Create or update directive
+  async function handleSaveClause(e: React.FormEvent) {
     e.preventDefault();
     if (!newTitle.trim() || !newContent.trim()) return;
 
     try {
       setSubmitting(true);
+      setError(null);
       const payload = {
         organizationId,
         title: newTitle.trim(),
@@ -149,23 +179,27 @@ export const AgentGrandRagModal: React.FC<AgentGrandRagModalProps> = ({
         assignedAgentIds: newAgentTarget === 'all' ? [] : [newAgentTarget],
       };
 
-      const res = await fetch('/desk/grand-rag/clauses', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-
-      if (!res.ok) {
-        const errJson = await res.json().catch(() => ({}));
-        throw new Error(errJson.error || 'Erreur lors de la création de la directive');
+      if (editingClauseId) {
+        await apiFetch(`/api/desk/grand-rag/clauses/${encodeURIComponent(editingClauseId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+        onNotice?.('Directive mise à jour et cache d’intelligence automatiquement rafraîchi.');
+      } else {
+        await apiFetch('/api/desk/grand-rag/clauses', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        onNotice?.('Directive patron enregistrée et propagée à l’ensemble des agents.');
       }
 
+      setEditingClauseId(null);
       setNewTitle('');
       setNewContent('');
       setShowAddForm(false);
-      onNotice?.('Directive patron enregistrée et propagée à l’ensemble des agents.');
       await loadData();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Échec de l’enregistrement de la directive.');
     } finally {
       setSubmitting(false);
@@ -173,20 +207,30 @@ export const AgentGrandRagModal: React.FC<AgentGrandRagModalProps> = ({
   }
 
   // Delete directive
-  async function handleDeleteClause(id: string) {
-    if (!window.confirm('Voulez-vous supprimer cette directive du Grand RAG ?')) return;
-
-    try {
-      const res = await fetch(`/desk/grand-rag/clauses/${encodeURIComponent(id)}?organizationId=${encodeURIComponent(organizationId)}`, {
-        method: 'DELETE',
-      });
-      if (!res.ok) throw new Error('Erreur lors de la suppression de la directive');
-
-      setClauses((prev) => prev.filter((c) => c.id !== id));
-      onNotice?.('Directive supprimée du Grand RAG.');
-    } catch (err: any) {
-      setError(err?.message || 'Erreur suppression directive.');
-    }
+  async function handleDeleteClause(id: string, titleLabel?: string) {
+    await confirmAndRunAction(
+      {
+        title: 'Supprimer cette directive du Grand RAG ?',
+        description: titleLabel
+          ? `La directive « ${titleLabel} » sera retirée du contexte des agents et le cache associé sera réinitialisé.`
+          : 'Cette directive sera retirée du contexte des agents et le cache associé sera réinitialisé.',
+        confirmLabel: 'Supprimer',
+        tone: 'danger',
+      },
+      async () => {
+        try {
+          await apiFetch(
+            `/api/desk/grand-rag/clauses/${encodeURIComponent(id)}?organizationId=${encodeURIComponent(organizationId)}`,
+            { method: 'DELETE' },
+          );
+          setClauses((prev) => prev.filter((c) => c.id !== id));
+          onNotice?.('Directive supprimée du Grand RAG.');
+        } catch (err: any) {
+          if (isActionCancelled(err)) return;
+          setError(err?.message || 'Erreur suppression directive.');
+        }
+      },
+    );
   }
 
   // Ingest manual gold standard
@@ -196,20 +240,18 @@ export const AgentGrandRagModal: React.FC<AgentGrandRagModalProps> = ({
 
     try {
       setSubmitting(true);
-      const targetAgent = agents.find((a) => a.id === ingestAgentId) || agents[0];
-      const res = await fetch('/desk/grand-rag/ingest-deliverable', {
+      setError(null);
+      const targetAgent = ingestAgentId === 'all' ? null : agents.find((a) => a.id === ingestAgentId) || null;
+      await apiFetch('/api/desk/grand-rag/ingest-deliverable', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           organizationId,
           deliverableTitle: ingestTitle.trim(),
           deliverableContent: ingestContent.trim(),
-          agentId: targetAgent?.id || 'all',
-          agentName: targetAgent?.name || 'Équipe IA',
+          agentId: targetAgent?.id || undefined,
+          agentName: targetAgent?.name || 'Équipe IA (Partagé)',
         }),
       });
-
-      if (!res.ok) throw new Error('Erreur lors de l’ingestion du livrable de référence');
 
       setIngestTitle('');
       setIngestContent('');
@@ -217,6 +259,7 @@ export const AgentGrandRagModal: React.FC<AgentGrandRagModalProps> = ({
       onNotice?.('Livrable de référence ingéré dans le Grand RAG (Gold Standard).');
       await loadData();
     } catch (err: any) {
+      if (isActionCancelled(err)) return;
       setError(err?.message || 'Échec de l’ingestion.');
     } finally {
       setSubmitting(false);
@@ -225,26 +268,34 @@ export const AgentGrandRagModal: React.FC<AgentGrandRagModalProps> = ({
 
   // Purge intelligence cache
   async function handlePurgeCache() {
-    if (!window.confirm('Vider le cache d’intelligence ? Les requêtes futures régénéreront les réponses au lieu d’utiliser le cache immédiat.')) {
-      return;
-    }
-
-    try {
-      setRefreshing(true);
-      const res = await fetch('/desk/cache/purge', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ organizationId }),
-      });
-
-      if (!res.ok) throw new Error('Erreur vidage cache');
-      const data = await res.json();
-      onNotice?.(`Cache d’intelligence vidé avec succès (${data.purgedCount || 0} entrées réinitialisées).`);
-      await loadData();
-    } catch (err: any) {
-      setError(err?.message || 'Erreur lors du vidage du cache.');
-      setRefreshing(false);
-    }
+    await confirmAndRunAction(
+      {
+        title: 'Vider le Cache d’Intelligence ?',
+        description:
+          'Les requêtes futures régénéreront de nouvelles réponses à partir des clauses Grand RAG actuelles au lieu d’utiliser les réponses mémorisées.',
+        confirmLabel: 'Vider le cache',
+        tone: 'danger',
+      },
+      async () => {
+        try {
+          setRefreshing(true);
+          const data = await apiFetch<{ success: boolean; purgedCount?: number }>(
+            '/api/desk/cache/purge',
+            {
+              method: 'POST',
+              body: JSON.stringify({ organizationId }),
+            },
+          );
+          const count = Number(data?.purgedCount || 0);
+          onNotice?.(`Cache d’intelligence vidé avec succès (${count} entrée(s) réinitialisée(s)).`);
+          await loadData();
+        } catch (err: any) {
+          if (isActionCancelled(err)) return;
+          setError(err?.message || 'Erreur lors du vidage du cache.');
+          setRefreshing(false);
+        }
+      },
+    );
   }
 
   const standardClauses = clauses.filter((c) => c.category !== 'livrable_reference');
@@ -375,7 +426,7 @@ export const AgentGrandRagModal: React.FC<AgentGrandRagModalProps> = ({
                   </p>
                 </div>
                 <button
-                  onClick={() => setShowAddForm(!showAddForm)}
+                  onClick={() => (showAddForm ? (setShowAddForm(false), setEditingClauseId(null)) : openNewClauseForm())}
                   className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow-sm transition shrink-0"
                 >
                   <Plus className="w-4 h-4" />
@@ -383,18 +434,52 @@ export const AgentGrandRagModal: React.FC<AgentGrandRagModalProps> = ({
                 </button>
               </div>
 
-              {/* Add Clause Form */}
+              {/* 3-Tier Pyramide Cognitive Summary */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50">
+                  <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                    Palier 1 · Socle Métier & Normes
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Règles réglementaires du pays, garde-fous déontologiques et posture métier de chaque poste.
+                  </p>
+                </div>
+                <div className="p-3 rounded-xl border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/40 dark:bg-indigo-950/20">
+                  <div className="text-[11px] font-bold text-indigo-800 dark:text-indigo-300">
+                    Palier 2 · Coffre Privé Entreprise
+                  </div>
+                  <p className="text-[11px] text-indigo-700/80 dark:text-indigo-300/80 mt-0.5">
+                    Vos clauses strictes, plafonds de remises, CGV, style maison et décisions de réunions.
+                  </p>
+                </div>
+                <div className="p-3 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/40 dark:bg-amber-950/20">
+                  <div className="text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                    Palier 3 · Mémoire Agent & Gold Standards
+                  </div>
+                  <p className="text-[11px] text-amber-700/80 dark:text-amber-300/80 mt-0.5">
+                    Vos livrables validés transformés en modèles d’excellence réutilisés automatiquement.
+                  </p>
+                </div>
+              </div>
+
+              {/* Add / Edit Clause Form */}
               {showAddForm && (
                 <form
-                  onSubmit={handleCreateClause}
+                  onSubmit={handleSaveClause}
                   className="p-5 border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-800/90 rounded-2xl shadow-lg space-y-4 animate-in fade-in slide-in-from-top-2 duration-150"
                 >
                   <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-700">
                     <h4 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                      <Plus className="w-4 h-4 text-indigo-600" />
-                      Nouvelle Directive Patronale ou Clause de Fonctionnement
+                      {editingClauseId ? (
+                        <Pencil className="w-4 h-4 text-indigo-600" />
+                      ) : (
+                        <Plus className="w-4 h-4 text-indigo-600" />
+                      )}
+                      {editingClauseId
+                        ? 'Modifier la Directive Patronale'
+                        : 'Nouvelle Directive Patronale ou Clause de Fonctionnement'}
                     </h4>
-                    <span className="text-xs text-slate-400">Application immédiate au prompt système</span>
+                    <span className="text-xs text-slate-400">Application immédiate & purge cache auto</span>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -630,13 +715,24 @@ export const AgentGrandRagModal: React.FC<AgentGrandRagModalProps> = ({
                             </div>
                           </div>
 
-                          <button
-                            onClick={() => handleDeleteClause(clause.id)}
-                            className="p-1.5 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-                            title="Supprimer cette directive"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => startEditClause(clause)}
+                              className="p-1.5 text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                              title="Modifier cette directive"
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteClause(clause.id, clause.title)}
+                              className="p-1.5 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                              title="Supprimer cette directive"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
                         </div>
 
                         <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 leading-relaxed font-sans whitespace-pre-wrap">
@@ -708,6 +804,7 @@ export const AgentGrandRagModal: React.FC<AgentGrandRagModalProps> = ({
                         onChange={(e) => setIngestAgentId(e.target.value)}
                         className="w-full text-xs px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
                       >
+                        <option value="all">Toute l’équipe IA (Référence partagée)</option>
                         {agents.map((ag) => (
                           <option key={ag.id} value={ag.id}>
                             {ag.name} ({ag.roleTitle})
@@ -796,7 +893,8 @@ export const AgentGrandRagModal: React.FC<AgentGrandRagModalProps> = ({
                           </div>
 
                           <button
-                            onClick={() => handleDeleteClause(gold.id)}
+                            type="button"
+                            onClick={() => handleDeleteClause(gold.id, gold.title)}
                             className="p-1.5 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 rounded-lg hover:bg-white dark:hover:bg-slate-800 transition"
                             title="Retirer ce livrable de référence"
                           >

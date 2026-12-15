@@ -440,9 +440,12 @@ export class WorkforceRepository {
         previewStore.organizations.find((o) => o.id === requestedOrgId) || org;
       const isNonAdminDemo =
         email === 'demo.entreprise@workforce.demo' || email === 'demo.particulier@workforce.demo';
+      const isPlatformAdminMem =
+        !isNonAdminDemo &&
+        (email === 'demo.admin@workforce.demo' || email === 'codjiabernadette@gmail.com');
       return {
         readiness,
-        isPlatformAdmin: !isNonAdminDemo,
+        isPlatformAdmin: isPlatformAdminMem,
         userOrgRole: isNonAdminDemo ? ('member' as const) : ('owner' as const),
         organizations: previewStore.organizations,
         activeOrganization: activeOrg,
@@ -589,9 +592,7 @@ export class WorkforceRepository {
     const isPlatformAdmin =
       email === 'demo.admin@workforce.demo' ||
       (!isNonAdminDemo &&
-        (Boolean(profileRes.data?.is_platform_admin) ||
-          activeOrganization.ownerUserId === userId ||
-          ['owner', 'admin'].includes(String(roleRes.data?.role || ''))));
+        (email === 'codjiabernadette@gmail.com' || Boolean(profileRes.data?.is_platform_admin)));
 
     const dbAgents = agentRes.error && this.isMissingTableErr(agentRes.error)
       ? []
@@ -791,6 +792,48 @@ export class WorkforceRepository {
       return previewStore.organizations.map((o) => ({ id: o.id, name: o.name }));
     }
     return data;
+  }
+
+  async getOrganizationSchedulerSnapshot(organizationId: string): Promise<{
+    agents: AgentRecord[];
+    schedules: AgentSchedule[];
+    missions: MissionRecord[];
+  } | null> {
+    const admin = getSupabaseAdmin();
+    if (!admin || organizationId === 'preview-org-default') {
+      return {
+        agents: previewStore.agents.filter((a) => a.organizationId === organizationId),
+        schedules: previewStore.schedules.filter((s) => s.organizationId === organizationId),
+        missions: previewStore.missions.filter((m) => m.organizationId === organizationId),
+      };
+    }
+
+    const [agentRes, schedRes, missRes] = await Promise.all([
+      admin.from('agents').select('*').eq('organization_id', organizationId),
+      admin.from('agent_schedules').select('*').eq('organization_id', organizationId),
+      admin.from('missions').select('*').eq('organization_id', organizationId).eq('status', 'running'),
+    ]);
+
+    const dbAgents =
+      agentRes.error && this.isMissingTableErr(agentRes.error)
+        ? []
+        : (agentRes.data || []).map((r) => this.mapAgent(r));
+    const dbSchedules =
+      schedRes.error && this.isMissingTableErr(schedRes.error)
+        ? []
+        : (schedRes.data || []).map((r) => this.mapSchedule(r));
+    const dbMissions =
+      missRes.error && this.isMissingTableErr(missRes.error)
+        ? []
+        : (missRes.data || []).map((r) => this.mapMission(r));
+
+    return {
+      agents: dbAgents.length > 0 ? dbAgents : previewStore.agents.filter((a) => a.organizationId === organizationId),
+      schedules:
+        dbSchedules.length > 0 ? dbSchedules : previewStore.schedules.filter((s) => s.organizationId === organizationId),
+      missions:
+        dbMissions.length > 0 ? dbMissions : previewStore.missions.filter((m) => m.organizationId === organizationId),
+    };
   }
 
   async updateOrganizationPlan(
@@ -1088,7 +1131,33 @@ export class WorkforceRepository {
 
   async assertAdminAuthority(userId: string, organizationId: string): Promise<void> {
     const admin = getSupabaseAdmin();
-    if (!admin || organizationId === 'preview-org-default') return;
+    if (!admin) return;
+    if (organizationId === 'preview-org-default' && userId === 'preview-user') return;
+    const { data: profile, error: profErr } = await admin
+      .from('user_profiles')
+      .select('is_platform_admin, email')
+      .eq('id', userId)
+      .maybeSingle();
+    if (this.isMissingTableErr(profErr)) {
+      return;
+    }
+    const profEmail = String(profile?.email || '').toLowerCase();
+    if (profEmail === 'demo.entreprise@workforce.demo' || profEmail === 'demo.particulier@workforce.demo') {
+      throw new Error('Espace réservé aux administrateurs de la plateforme.');
+    }
+    const isAdmin =
+      profEmail === 'demo.admin@workforce.demo' ||
+      profEmail === 'codjiabernadette@gmail.com' ||
+      Boolean(profile?.is_platform_admin);
+    if (!isAdmin) {
+      throw new Error('Droits administrateur plateforme requis pour cette opération.');
+    }
+  }
+
+  async assertOrgAdminAuthority(userId: string, organizationId: string): Promise<void> {
+    const admin = getSupabaseAdmin();
+    if (!admin) return;
+    if (organizationId === 'preview-org-default' && userId === 'preview-user') return;
     const [
       { data: profile, error: profErr },
       { data: org, error: orgErr },
@@ -1107,17 +1176,15 @@ export class WorkforceRepository {
       return;
     }
     const profEmail = String(profile?.email || '').toLowerCase();
-    if (profEmail === 'demo.entreprise@workforce.demo' || profEmail === 'demo.particulier@workforce.demo') {
-      throw new Error('Espace réservé aux administrateurs de la plateforme.');
-    }
-    const isAdmin =
+    const isAllowed =
       profEmail === 'demo.admin@workforce.demo' ||
+      profEmail === 'codjiabernadette@gmail.com' ||
       Boolean(profile?.is_platform_admin) ||
       org?.owner_user_id === userId ||
       member?.role === 'owner' ||
       member?.role === 'admin';
-    if (!isAdmin) {
-      throw new Error('Droits administrateur ou propriétaire requis pour cette opération.');
+    if (!isAllowed) {
+      throw new Error('Droits administrateur ou propriétaire d’organisation requis pour cette opération.');
     }
   }
 

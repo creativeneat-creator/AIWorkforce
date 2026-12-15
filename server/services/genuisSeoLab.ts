@@ -111,14 +111,15 @@ function scoreKeywordDeterministic(
     Math.max(40, Math.round(volumeScore * 0.65 + (100 - difficultyScore) * 0.35 + periodBoost)),
   );
   const delta = 11 + (h[2] % 34);
+  const prefix = source === 'serpapi' ? 'SerpApi' : 'Indice estimé';
   const trendLabel =
     periodWindow === 'forecast_30d'
-      ? `+${delta}% · Anticipation +30j`
+      ? `${prefix} +${delta}% · Anticipation +30j`
       : periodWindow === '90d_seasonal'
-        ? `+${delta}% · Saisonnalité 90j`
+        ? `${prefix} +${delta}% · Saisonnalité 90j`
         : periodWindow === '7d'
-          ? `+${delta}% · Pic 7 jours`
-          : `+${delta}% · Demande 30j`;
+          ? `${prefix} +${delta}% · Pic 7 jours`
+          : `${prefix} +${delta}% · Demande 30j`;
 
   const lower = kw.toLowerCase();
   const intent =
@@ -657,6 +658,7 @@ export function buildWarRoomDecisionsAndChecks(params: {
   keywords: SeoKeywordOpportunity[];
   ga4Snapshots: SeoGa4Snapshot[];
   behavior: SiteBehaviorSummary;
+  ttfbMs?: number;
 }): {
   checks: SeoWarRoomCheckStatus[];
   decisions: SeoStrategicDecision[];
@@ -667,7 +669,7 @@ export function buildWarRoomDecisionsAndChecks(params: {
     indexabilityScore: number;
   };
 } {
-  const { settings, faqs, localPages, keywords, ga4Snapshots, behavior } = params;
+  const { settings, faqs, localPages, keywords, ga4Snapshots, behavior, ttfbMs = 24 } = params;
   const metaTitleLen = settings.seoConfig.metaTitle.trim().length;
   const metaDescLen = settings.seoConfig.metaDescription.trim().length;
   const publishedFaqsCount = faqs.filter((f) => f.published).length;
@@ -736,10 +738,28 @@ export function buildWarRoomDecisionsAndChecks(params: {
   ];
 
   const passRatio = checks.filter((c) => c.ok).length / checks.length;
-  const techScore = Math.round(88 + (settings.seoConfig.schemaJsonLdEnabled ? 6 : 0) + (hasRobotsAndSitemap ? 6 : 0));
-  const indexabilityScore = Math.round(82 + Math.min(18, publishedFaqsCount * 2 + publishedPagesCount * 3));
-  const speedScore = 94;
-  const globalScore = Math.min(100, Math.round((techScore * 0.35 + speedScore * 0.25 + indexabilityScore * 0.3 + passRatio * 100 * 0.1)));
+  const techCheckIds = new Set(['meta_title', 'meta_desc', 'schema_jsonld', 'robots_sitemap', 'dual_analytics']);
+  const techChecks = checks.filter((c) => techCheckIds.has(c.id));
+  const techScore = Math.round(
+    (techChecks.filter((c) => c.ok).length / Math.max(1, techChecks.length)) * 100,
+  );
+  const indexabilityChecks = [
+    hasRobotsAndSitemap,
+    settings.seoConfig.schemaJsonLdEnabled,
+    publishedFaqsCount >= 1,
+    publishedPagesCount >= 1,
+    settings.seoConfig.targetKeywords.length >= 1,
+    behavior.recentBotLogs.length > 0,
+  ];
+  const indexabilityScore = Math.round(
+    (indexabilityChecks.filter(Boolean).length / indexabilityChecks.length) * 100,
+  );
+  const speedScore =
+    ttfbMs <= 60 ? 96 : ttfbMs <= 150 ? 88 : ttfbMs <= 350 ? 76 : ttfbMs <= 700 ? 62 : 45;
+  const globalScore = Math.min(
+    100,
+    Math.round(techScore * 0.35 + speedScore * 0.25 + indexabilityScore * 0.3 + passRatio * 100 * 0.1),
+  );
 
   const decisions: SeoStrategicDecision[] = [];
   const latestGa4 = ga4Snapshots[0];
@@ -850,6 +870,7 @@ export async function runFullWarRoomAudit(baseUrl: string): Promise<SeoAuditSnap
     keywords,
     ga4Snapshots,
     behavior,
+    ttfbMs,
   });
 
   let lcpMs: number | null = null;

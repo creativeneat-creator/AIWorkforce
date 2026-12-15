@@ -51,6 +51,7 @@ import type {
   AdminUserSummary,
   BillingIssuerSettings,
   CreditPackConfig,
+  GlobalRagRule,
   HelpArticleSpec,
   IntegrationLayer,
   InvoiceRecord,
@@ -85,6 +86,7 @@ export type AdminCenterSectionId =
   | 'ai_avatars'
   | 'security_oauth'
   | 'site_seo_mod'
+  | 'global_rag'
   | 'database_sync';
 
 interface AdminSuperCenterViewProps {
@@ -119,6 +121,7 @@ const ADMIN_NAV_ITEMS: {
   { id: 'extensions_software', label: 'Extensions & Logiciels', icon: Layers },
   { id: 'support_help', label: 'Support, Tickets & Aide', icon: LifeBuoy, badgeKey: 'openTicketsCount' },
   { id: 'ai_avatars', label: 'Modèles IA & Avatars 3D', icon: Cpu },
+  { id: 'global_rag', label: 'RAG Général · Palier 1', icon: Sparkles },
   { id: 'security_oauth', label: 'Sécurité, OAuth & Démos', icon: ShieldAlert },
   { id: 'site_seo_mod', label: 'Site, SEO & Modération', icon: Radar, badgeKey: 'pendingResourcesCount' },
   { id: 'database_sync', label: 'Base de données & SQL', icon: Database },
@@ -207,6 +210,11 @@ export const AdminSuperCenterView: React.FC<AdminSuperCenterViewProps> = ({
   const [avatarContinent, setAvatarContinent] = useState('ALL');
   const [avatarBatchCount, setAvatarBatchCount] = useState(3);
   const [generating3dBatch, setGenerating3dBatch] = useState(false);
+
+  // 8. Global Tier 1 RAG (Admin Entraînement Général)
+  const [globalRagRules, setGlobalRagRules] = useState<GlobalRagRule[]>([]);
+  const [editingGlobalRag, setEditingGlobalRag] = useState<Partial<GlobalRagRule> | null>(null);
+  const [globalRagDomainFilter, setGlobalRagDomainFilter] = useState('ALL');
 
   const loadOverview = useCallback(async () => {
     try {
@@ -301,6 +309,13 @@ export const AdminSuperCenterView: React.FC<AdminSuperCenterViewProps> = ({
     }
   }, []);
 
+  const loadGlobalRag = useCallback(async () => {
+    const res = await apiFetch<{ rules: GlobalRagRule[] }>(
+      `/api/admin/super/global-rag?organizationId=${encodeURIComponent(organizationId)}`,
+    );
+    setGlobalRagRules(res.rules || []);
+  }, [organizationId]);
+
   useEffect(() => {
     loadOverview();
   }, [loadOverview]);
@@ -314,6 +329,7 @@ export const AdminSuperCenterView: React.FC<AdminSuperCenterViewProps> = ({
     else if (section === 'extensions_software') void loadCatalog();
     else if (section === 'support_help') void loadSupport();
     else if (section === 'ai_avatars') void loadAvatarStats();
+    else if (section === 'global_rag') void loadGlobalRag();
     else if (section === 'site_seo_mod') void loadOverview();
   }, [
     section,
@@ -324,6 +340,7 @@ export const AdminSuperCenterView: React.FC<AdminSuperCenterViewProps> = ({
     loadCatalog,
     loadSupport,
     loadAvatarStats,
+    loadGlobalRag,
   ]);
 
   // ==================== HANDLERS ====================
@@ -872,6 +889,69 @@ table{width:100%;border-collapse:collapse;margin-top:24px}th,td{padding:10px;bor
       setError(err?.message);
     } finally {
       setGenerating3dBatch(false);
+    }
+  }
+
+  async function handleSaveGlobalRagRule(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingGlobalRag?.title || !editingGlobalRag?.content) return;
+    setBusy(true);
+    try {
+      await apiFetch('/api/admin/super/global-rag', {
+        method: 'POST',
+        body: JSON.stringify({ organizationId, ...editingGlobalRag }),
+        confirmTitle: 'Publier dans le RAG Général (Palier 1)',
+        confirmDescription: `Cette règle socle sera injectée dans tous les agents de la plateforme et invalidera les anciens caches.`,
+        successMessage: 'Directive RAG Général enregistrée.',
+      });
+      setEditingGlobalRag(null);
+      setNotice('Socle RAG Général (Palier 1) mis à jour pour toute la plateforme.');
+      await loadGlobalRag();
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Erreur sauvegarde RAG Général.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleToggleGlobalRagRule(rule: GlobalRagRule) {
+    setBusy(true);
+    try {
+      await apiFetch('/api/admin/super/global-rag', {
+        method: 'POST',
+        body: JSON.stringify({ organizationId, ...rule, isActive: !rule.isActive }),
+        confirmTitle: rule.isActive ? 'Désactiver cette règle socle' : 'Réactiver cette règle socle',
+        confirmDescription: rule.title,
+        successMessage: 'Statut mis à jour.',
+      });
+      await loadGlobalRag();
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Erreur mise à jour règle.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteGlobalRagRule(rule: GlobalRagRule) {
+    setBusy(true);
+    try {
+      await apiFetch(
+        `/api/admin/super/global-rag/${encodeURIComponent(rule.id)}?organizationId=${encodeURIComponent(organizationId)}`,
+        {
+          method: 'DELETE',
+          confirmTitle: `Supprimer « ${rule.title} »`,
+          confirmDescription: 'Retirer définitivement cette règle du socle RAG Général (Palier 1).',
+          successMessage: 'Règle supprimée.',
+        },
+      );
+      await loadGlobalRag();
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Erreur suppression règle.');
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -2113,6 +2193,171 @@ table{width:100%;border-collapse:collapse;margin-top:24px}th,td{padding:10px;bor
                   )}
                 </div>
               )}
+            </div>
+          )}
+
+          {/* 10b. GLOBAL ADMIN RAG (PALIER 1) */}
+          {section === 'global_rag' && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h1 className="font-display text-2xl font-bold">
+                    RAG Général Plateforme · Palier 1 (Entraînement Maître)
+                  </h1>
+                  <p className="text-sm text-slate-600 dark:text-slate-400">
+                    Définissez ici le socle universel de conformité, posture loyale et sécurité injecté dans tous les agents avant les clauses privées des clients (Palier 2 & 3).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEditingGlobalRag({
+                      title: '',
+                      domain: 'Tous secteurs',
+                      content: '',
+                      priority: 1,
+                      isActive: true,
+                    })
+                  }
+                  className="px-4 py-2 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <Plus className="w-4 h-4" /> Ajouter une règle socle
+                </button>
+              </div>
+
+              <div className="p-4 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                <strong>Architecture Hiérarchique en 3 Paliers :</strong> Le <strong>Palier 1 (Admin)</strong> fixe les invariants déontologiques, la matrice A–E et les standards omnicanaux ; le <strong>Palier 2 (Patron / Entreprise)</strong> impose les clauses, tarifs et chartes privées ; le <strong>Palier 3 (Agent)</strong> mémorise ses livrables d’excellence. Toute modification ici invalide automatiquement les caches obsolètes.
+              </div>
+
+              {editingGlobalRag && (
+                <form
+                  onSubmit={handleSaveGlobalRagRule}
+                  className="p-5 rounded-xl bg-white dark:bg-slate-900 border-2 border-sky-500/50 space-y-3 text-xs"
+                >
+                  <div className="flex items-center justify-between font-bold text-sm">
+                    <span>
+                      {editingGlobalRag.id ? `Modifier : ${editingGlobalRag.title}` : 'Nouvelle règle socle Palier 1'}
+                    </span>
+                    <button type="button" onClick={() => setEditingGlobalRag(null)} className="text-slate-500">
+                      Annuler
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <input
+                      type="text"
+                      required
+                      placeholder="Titre (ex. : Protocole Réponse WhatsApp)"
+                      value={editingGlobalRag.title || ''}
+                      onChange={(e) => setEditingGlobalRag({ ...editingGlobalRag, title: e.target.value })}
+                      className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Secteur / Domaine (ex. : Tous secteurs, Santé...)"
+                      value={editingGlobalRag.domain || ''}
+                      onChange={(e) => setEditingGlobalRag({ ...editingGlobalRag, domain: e.target.value })}
+                      className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                    <select
+                      value={editingGlobalRag.priority || 1}
+                      onChange={(e) =>
+                        setEditingGlobalRag({
+                          ...editingGlobalRag,
+                          priority: Number(e.target.value) as 1 | 2 | 3,
+                        })
+                      }
+                      className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    >
+                      <option value={1}>Priorité 1 · Critique</option>
+                      <option value={2}>Priorité 2 · Standard</option>
+                      <option value={3}>Priorité 3 · Complément</option>
+                    </select>
+                  </div>
+                  <textarea
+                    rows={3}
+                    required
+                    placeholder="Directive claire appliquée par tous les agents..."
+                    value={editingGlobalRag.content || ''}
+                    onChange={(e) => setEditingGlobalRag({ ...editingGlobalRag, content: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  />
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="px-4 py-2 rounded-lg bg-sky-700 hover:bg-sky-800 text-white font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <Save className="w-3.5 h-3.5" /> Enregistrer & propager
+                  </button>
+                </form>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-semibold text-slate-500">Filtrer par domaine :</span>
+                {['ALL', ...Array.from(new Set(globalRagRules.map((r) => r.domain)))].map((dom) => (
+                  <button
+                    key={dom}
+                    type="button"
+                    onClick={() => setGlobalRagDomainFilter(dom)}
+                    className={`px-3 py-1.5 rounded-lg border font-medium transition-colors ${
+                      globalRagDomainFilter === dom
+                        ? 'border-sky-600 bg-sky-50 dark:bg-sky-950/60 text-sky-800 dark:text-sky-200'
+                        : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {dom === 'ALL' ? `Tous (${globalRagRules.length})` : dom}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                {globalRagRules
+                  .filter((r) => globalRagDomainFilter === 'ALL' || r.domain === globalRagDomainFilter)
+                  .map((rule) => (
+                    <div
+                      key={rule.id}
+                      className={`p-4 rounded-xl border bg-white dark:bg-slate-900 space-y-2.5 ${
+                        rule.isActive
+                          ? 'border-slate-200 dark:border-slate-800'
+                          : 'border-slate-200/60 dark:border-slate-800/50 opacity-65'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="font-bold text-sm text-slate-900 dark:text-slate-100">{rule.title}</div>
+                          <div className="text-[11px] font-mono-tabular text-sky-700 dark:text-sky-400">
+                            {rule.domain} · Priorité {rule.priority} · {rule.isActive ? 'Actif' : 'Suspendu'}
+                          </div>
+                        </div>
+                        <div className="flex gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setEditingGlobalRag(rule)}
+                            className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                          >
+                            Éditer
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleToggleGlobalRagRule(rule)}
+                            className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                          >
+                            {rule.isActive ? 'Désactiver' : 'Activer'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleDeleteGlobalRagRule(rule)}
+                            className="px-2.5 py-1 rounded border border-red-200 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                          >
+                            Suppr.
+                          </button>
+                        </div>
+                      </div>
+                      <p className="text-slate-600 dark:text-slate-300 leading-relaxed">{rule.content}</p>
+                    </div>
+                  ))}
+              </div>
             </div>
           )}
 

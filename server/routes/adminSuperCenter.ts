@@ -3,6 +3,11 @@ import { getSupabaseAdmin, verifySupabaseAuth, type AuthenticatedRequest } from 
 import { repository } from '../services/repository.ts';
 import { adminPlatformStore } from '../services/adminPlatformStore.ts';
 import { phase711Repo } from '../services/repositoryPhase711.ts';
+import {
+  deleteGlobalTier1Rule,
+  listGlobalTier1Rules,
+  upsertGlobalTier1Rule,
+} from '../services/grandRagAndCacheService.ts';
 import type { AdminSuperOverviewStats } from '../../src/shared/types.ts';
 
 const router = express.Router();
@@ -555,4 +560,51 @@ router.post('/admin/super/moderation/:id', verifySupabaseAuth, async (req: Authe
   }
 });
 
+// ==================== GLOBAL ADMIN RAG (PALIER 1) ====================
+
+router.get('/admin/super/global-rag', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = typeof req.query.organizationId === 'string' ? req.query.organizationId : undefined;
+    await requireSuperAdmin(req, orgId);
+    const rules = await listGlobalTier1Rules(false);
+    res.json({ rules });
+  } catch (err: any) {
+    res.status(403).json({ error: err?.message || 'Accès refusé.' });
+  }
+});
+
+router.post('/admin/super/global-rag', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId, id, title, domain, content, priority, isActive } = req.body || {};
+    await requireSuperAdmin(req, organizationId);
+    if (!title || !String(title).trim() || !content || !String(content).trim()) {
+      res.status(400).json({ error: 'Titre et contenu de la directive globale requis.' });
+      return;
+    }
+    const rule = await upsertGlobalTier1Rule({
+      id: typeof id === 'string' ? id : undefined,
+      title: String(title),
+      domain: typeof domain === 'string' ? domain : 'Tous secteurs',
+      content: String(content),
+      priority: priority === 2 ? 2 : priority === 3 ? 3 : 1,
+      isActive: isActive !== undefined ? Boolean(isActive) : true,
+    });
+    res.status(201).json({ rule });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur sauvegarde règle RAG général.' });
+  }
+});
+
+router.delete('/admin/super/global-rag/:id', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = typeof req.query.organizationId === 'string' ? req.query.organizationId : undefined;
+    await requireSuperAdmin(req, orgId);
+    await deleteGlobalTier1Rule(req.params.id);
+    res.json({ deleted: true });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur suppression règle RAG général.' });
+  }
+});
+
 export default router;
+

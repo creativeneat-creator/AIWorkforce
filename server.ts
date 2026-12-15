@@ -31,7 +31,7 @@ import {
   planAndRunMissionWithUAIE,
 } from './server/services/gemini.ts';
 import { repository } from './server/services/repository.ts';
-import phase23Router from './server/routes/phase23.ts';
+import phase23Router, { buildOrganizationQuotaStatus } from './server/routes/phase23.ts';
 import phase46Router from './server/routes/phase46.ts';
 import phase711Router from './server/routes/phase711.ts';
 import { authOAuthCallbackRouter, authSecurityApiRouter } from './server/routes/authSecurity.ts';
@@ -48,18 +48,30 @@ import agentDeskRouter from './server/routes/agentDesk.ts';
 import adminSuperCenterRouter from './server/routes/adminSuperCenter.ts';
 import { siteAutopilotRouter } from './server/routes/siteAutopilot.ts';
 import { deviceAutopilotRouter } from './server/routes/deviceAutopilot.ts';
+import { omnichannelRouter } from './server/routes/omnichannel.ts';
 import { recordFinanceSplitEntry } from './server/services/adminAiCatalogStore.ts';
 import { detectBotName, injectSeoIntoHtml } from './server/services/htmlSeoInjector.ts';
 import { getAppBaseUrl } from './server/services/authSecurityStore.ts';
 import { siteSeoStore } from './server/services/siteSeoStore.ts';
 import { startWorkforceScheduler } from './server/services/schedulerEngine.ts';
+import {
+  ingestDeliverableAsGoldStandard,
+  purgeAgentIntelligenceCache,
+} from './server/services/grandRagAndCacheService.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '6mb' }));
+app.use(
+  express.json({
+    limit: '6mb',
+    verify: (req, _res, buf) => {
+      (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
+    },
+  }),
+);
 app.use(cookieParser());
 
 app.use((_req, res, next) => {
@@ -153,6 +165,7 @@ app.patch('/api/organizations/:id', verifySupabaseAuth, async (req: Authenticate
       currency: typeof currency === 'string' ? currency : undefined,
       timezone: typeof timezone === 'string' ? timezone : undefined,
     });
+    await purgeAgentIntelligenceCache(orgId).catch(() => undefined);
     res.json({ organization: org });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur mise à jour organisation.' });
@@ -227,6 +240,16 @@ app.post('/api/agents/design-and-create', verifySupabaseAuth, async (req: Authen
     }
 
     await requireOrgAccess(req, String(organizationId));
+    const quota = await buildOrganizationQuotaStatus(String(organizationId));
+    if (quota.remainingSlots < 1) {
+      res.status(402).json({
+        error: `Quota maximal d’agents atteint (${quota.activeAgentsCount}/${quota.totalMaxAgents} postes sur le plan ${quota.planName}). Ajoutez une place agent ou passez au forfait supérieur.`,
+        code: 'QUOTA_EXCEEDED',
+        quota,
+      });
+      return;
+    }
+
     const designed = await designAgentWithUAIE({
       organizationId: String(organizationId),
       prompt: prompt.trim(),
@@ -280,6 +303,15 @@ app.post('/api/agents', verifySupabaseAuth, async (req: AuthenticatedRequest, re
       return;
     }
     await requireOrgAccess(req, String(body.organizationId));
+    const quota = await buildOrganizationQuotaStatus(String(body.organizationId));
+    if (quota.remainingSlots < 1) {
+      res.status(402).json({
+        error: `Quota maximal d’agents atteint (${quota.activeAgentsCount}/${quota.totalMaxAgents} postes sur le plan ${quota.planName}). Ajoutez une place agent ou passez au forfait supérieur.`,
+        code: 'QUOTA_EXCEEDED',
+        quota,
+      });
+      return;
+    }
     const created = await repository.createAgent(userId, {
       organizationId: String(body.organizationId),
       professionId: body.professionId ? String(body.professionId) : null,
@@ -321,6 +353,7 @@ app.patch('/api/agents/:id', verifySupabaseAuth, async (req: AuthenticatedReques
       riskCeiling,
       agentOsMemory,
     });
+    await purgeAgentIntelligenceCache(String(organizationId), req.params.id).catch(() => undefined);
     res.json({ agent: updated });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur mise à jour agent.' });
@@ -504,7 +537,9 @@ app.post('/api/missions/run', verifySupabaseAuth, async (req: AuthenticatedReque
 
     const planned = await planAndRunMissionWithUAIE({
       organizationId: String(organizationId),
+      userId,
       availableCredits,
+      agentId: matchedAgent?.id || String(agentId),
       title: String(title).trim(),
       objective: String(objective).trim(),
       agentName: matchedAgent?.name || String(agentName || 'Agent'),
@@ -627,7 +662,9 @@ app.patch('/api/missions/:id', verifySupabaseAuth, async (req: AuthenticatedRequ
 
       const planned = await planAndRunMissionWithUAIE({
         organizationId: String(organizationId),
+        userId,
         availableCredits,
+        agentId: matchedAgent?.id || nextAgentId,
         title: nextTitle,
         objective: nextObjective,
         agentName: matchedAgent?.name || 'Agent',
@@ -725,7 +762,9 @@ app.post('/api/missions/:id/rerun', verifySupabaseAuth, async (req: Authenticate
 
     const planned = await planAndRunMissionWithUAIE({
       organizationId: String(organizationId),
+      userId,
       availableCredits,
+      agentId: matchedAgent?.id || existing.agentId,
       title: existing.title,
       objective: existing.objective,
       agentName: matchedAgent?.name || 'Agent',
@@ -811,6 +850,16 @@ app.post('/api/missions/:id/resolve', verifySupabaseAuth, async (req: Authentica
       req.params.id,
       decision,
     );
+    if (decision === 'approve' && mission && (mission.resultSummary || '').trim().length >= 30) {
+      void ingestDeliverableAsGoldStandard({
+        organizationId: String(organizationId),
+        agentId: mission.agentId,
+        agentName: 'Collaborateur IA',
+        deliverableTitle: mission.title,
+        deliverableContent: mission.resultSummary || '',
+        deliverableId: `mission-${mission.id}`,
+      }).catch(() => undefined);
+    }
     res.json({ mission });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur validation mission.' });
@@ -1018,6 +1067,7 @@ app.use('/api', agentDeskRouter);
 app.use('/api', adminSuperCenterRouter);
 app.use('/api', siteAutopilotRouter);
 app.use('/api', deviceAutopilotRouter);
+app.use('/api', omnichannelRouter);
 
 function isHtmlPageRequest(req: express.Request): boolean {
   if (req.method !== 'GET') return false;
@@ -1050,7 +1100,10 @@ async function startServer() {
   const PORT = 3000;
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+      },
       appType: 'spa',
     });
 

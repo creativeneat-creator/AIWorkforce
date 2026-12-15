@@ -38,7 +38,10 @@ import {
   updateMemoryAllowedAgents,
 } from './enterpriseMemory.ts';
 import { listByomConfigs } from './byomRouter.ts';
-import { ingestDeliverableAsGoldStandard } from './grandRagAndCacheService.ts';
+import {
+  ingestDeliverableAsGoldStandard,
+  purgeAgentIntelligenceCache,
+} from './grandRagAndCacheService.ts';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -1383,6 +1386,8 @@ export async function closeMeetingWithMinutes(input: {
   try {
     const aiMinutes = await generateUnifiedAiTextOrJson({
       organizationId: input.organizationId,
+      includeOrgMemory: true,
+      bypassCache: true,
       prompt: `Réunion : ${thread.title}\nSujet : ${thread.topic || 'Coordination'}\nParticipants : ${participants.map((p) => `${p.name} (${p.roleTitle})`).join(', ')}\nOrdre du jour : ${(thread.agendaItems || []).join(' | ') || 'Libre'}\nNote finale du patron : ${input.conclusionNote || 'Réunion terminée'}\n\nÉchanges de la réunion :\n${historyDigest}`,
       systemInstruction:
         'Tu es secrétaire de direction. Rédige un compte rendu officiel structuré, clair et immédiatement actionnable avec résumé exécutif, liste précise des décisions retenues (changements d’objectifs inclus), et plan d’actions. Réponds uniquement en JSON valide.',
@@ -1462,7 +1467,7 @@ export async function closeMeetingWithMinutes(input: {
 
   const minutesFiles = [pdfFile, docxFile].filter((f): f is DeskDeliverableFile => Boolean(f));
 
-  // Integrate conclusions automatically into active persistent agent memory
+  // Integrate conclusions automatically into active persistent agent memory & invalidate stale cache
   await recordEnterpriseMemoryEntry({
     organizationId: input.organizationId,
     sourceType: 'meeting_minutes',
@@ -1473,6 +1478,7 @@ export async function closeMeetingWithMinutes(input: {
     allowedAgentIds: readers,
     createdBy: 'Réunion Direction',
   });
+  await purgeAgentIntelligenceCache(input.organizationId).catch(() => undefined);
 
   // Resume all tasks previously paused for this meeting with updated decisions
   const orgThreads = await listThreadsForOrganization(input.organizationId, input.agents);
@@ -1652,6 +1658,9 @@ export async function reviseDeskTaskDeliverable(input: {
   const aiRevision = await generateUnifiedAiTextOrJson({
     organizationId: input.organizationId,
     agentId: agent?.id,
+    agentName: agent?.name,
+    agentRole: agent?.roleTitle,
+    includeOrgMemory: true,
     bypassCache: true,
     preference: agent?.roleProfile?.aiModelPreference,
     prompt: `Tâche originale #${targetTask.order} : ${targetTask.title}\nLivrable actuel :\n${targetTask.deliverable}\n\nCorrections demandées par le patron :\n${input.correctionRequest.trim()}`,
@@ -2248,6 +2257,7 @@ function isMeetingClosingCommand(text: string): boolean {
 
 export async function runAgentDeskMessageTurn(input: {
   organizationId: string;
+  userId?: string;
   thread: DeskChatThread;
   agents: AgentRecord[];
   schedules: AgentSchedule[];
@@ -2261,6 +2271,7 @@ export async function runAgentDeskMessageTurn(input: {
   agentMessages: DeskChatMessage[];
   createdTasks: DeskTaskStep[];
   updatedThread: DeskChatThread;
+  cacheHit?: boolean;
 }> {
   const { organizationId, thread, agents, schedules, uploads } = input;
   const participants = agents.filter((a) => thread.participantAgentIds.includes(a.id));
@@ -2527,9 +2538,28 @@ export async function runAgentDeskMessageTurn(input: {
     .filter(Boolean)
     .join('\n\n');
 
+  // Standalone direct questions without attachments or ambiguous follow-up pronouns benefit from 0-credit cache
+  const isAmbiguousFollowUp =
+    /^(et |mais |oui|non|ok|pourquoi|comment|precise|detaille|continue|recommence|celui|celle|ca|cela|\?)/i.test(
+      trimmedUserMsg,
+    );
+  const deskCachePrompt =
+    uploads.length === 0 &&
+    thread.type === 'direct' &&
+    trimmedUserMsg.length >= 14 &&
+    !isAmbiguousFollowUp
+      ? `${thread.interactionMode || 'direct'} | ${input.horizonHint || 'default'} | ${input.language || 'fr'} | ${trimmedUserMsg}`
+      : undefined;
+
   const aiResult = await generateUnifiedAiTextOrJson({
     organizationId,
+    userId: input.userId,
     agentId: participants[0]?.id,
+    agentName: participants[0]?.name,
+    agentRole: participants[0]?.roleTitle,
+    includeOrgMemory: true,
+    bypassCache: !deskCachePrompt,
+    cachePrompt: deskCachePrompt,
     preference: participants[0]?.roleProfile?.aiModelPreference,
     prompt: promptBody,
     contentsParts: [...attachmentParts, { text: promptBody }],
@@ -3014,6 +3044,7 @@ export async function runAgentDeskMessageTurn(input: {
     agentMessages,
     createdTasks,
     updatedThread: thread,
+    cacheHit: Boolean(aiResult.cacheHit),
   };
 }
 

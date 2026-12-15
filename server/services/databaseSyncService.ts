@@ -599,7 +599,7 @@ export async function executeDatabaseSync(params: SyncExecutionParams = {}): Pro
       await client.connect();
       logs.push('[PostgreSQL] Connexion établie avec succès au serveur de base de données.');
       await client.query(sqlScript);
-      logs.push('[PostgreSQL] Migration SQL exécutée avec succès (57 tables, index, RLS & triggers).');
+      logs.push('[PostgreSQL] Migration SQL exécutée avec succès (77 tables, index, RLS & triggers).');
       try {
         await client.query("NOTIFY pgrst, 'reload schema';");
         logs.push('[PostgreSQL] Signal PostgREST envoyé : NOTIFY pgrst, reload schema.');

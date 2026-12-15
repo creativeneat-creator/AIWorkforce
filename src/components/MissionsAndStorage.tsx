@@ -316,6 +316,33 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
     }
   }
 
+  async function handlePromoteGoldStandard(mission: MissionRecord) {
+    if (!mission.resultSummary?.trim()) return;
+    setBusyMissionId(mission.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const matchedAgent = agents.find((a) => a.id === mission.agentId);
+      await apiFetch('/api/desk/grand-rag/ingest-deliverable', {
+        method: 'POST',
+        body: JSON.stringify({
+          organizationId,
+          deliverableTitle: mission.title,
+          deliverableContent: mission.resultSummary,
+          agentId: matchedAgent?.id || undefined,
+          agentName: matchedAgent?.name || 'Équipe IA',
+          taskId: `mission-${mission.id}`,
+        }),
+      });
+      setNotice(`Livrable « ${mission.title} » promu en Modèle Référence (Gold Standard) dans le Grand RAG.`);
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Erreur lors de la promotion en Gold Standard.');
+    } finally {
+      setBusyMissionId(null);
+    }
+  }
+
   async function handleSaveMissionEdit(e: React.FormEvent) {
     e.preventDefault();
     if (!editingMission || !editTitle.trim() || !editObjective.trim()) return;
@@ -519,6 +546,18 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
               {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCw className="w-3.5 h-3.5" />}
               Relancer
             </button>
+
+            {mission.status === 'completed' && mission.resultSummary && mission.resultSummary.trim().length >= 30 && (
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => handlePromoteGoldStandard(mission)}
+                title="Promouvoir ce livrable comme Gold Standard dans le Grand RAG"
+                className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-amber-300 dark:border-amber-800 hover:bg-amber-50 dark:hover:bg-amber-950/30 text-amber-700 dark:text-amber-300 inline-flex items-center gap-1 whitespace-nowrap"
+              >
+                <Award className="w-3.5 h-3.5" /> Gold Standard
+              </button>
+            )}
 
             <button
               type="button"

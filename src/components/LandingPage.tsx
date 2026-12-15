@@ -34,6 +34,8 @@ import { LocaleCurrencySelector } from './LocaleCurrencySelector';
 import type { LegalDocTab } from './LegalPagesView';
 import { useBodyScrollLock } from '../lib/scrollLock';
 import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
+import { usePWAInstall } from '../hooks/usePWAInstall';
+import { AppsDownloadHubContent, OfflineIndicator, PWAInstallButton } from './PWAInstallControls';
 
 interface LandingPageProps {
   onOpenAuth: (mode: 'signup' | 'signin') => void;
@@ -390,6 +392,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     }
   };
 
+  const { platform: detectedClientOs, canInstallNatively, promptInstall } = usePWAInstall();
+
   const copyrightDisplay = (() => {
     const base = siteSettings?.renderedCopyright || `© ${new Date().getFullYear()} ${brandName}`;
     if (/genuis box/i.test(base)) return base;
@@ -463,6 +467,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <a href="#tarifs" className="hover:text-sky-600 dark:hover:text-sky-400 transition-colors whitespace-nowrap">
               Tarifs
             </a>
+            <a href="#applications" className="hover:text-sky-600 dark:hover:text-sky-400 transition-colors whitespace-nowrap">
+              Applications
+            </a>
             <a href="#faq" className="hover:text-sky-600 dark:hover:text-sky-400 transition-colors whitespace-nowrap">
               FAQ
             </a>
@@ -483,6 +490,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </nav>
 
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <div className="hidden md:block">
+              <PWAInstallButton
+                compact
+                onOpenAppsHub={() =>
+                  document.getElementById('applications')?.scrollIntoView({ behavior: 'smooth' })
+                }
+              />
+            </div>
+
             {/* Compact Header Language, Currency and Auto Reset controls */}
             <LocaleCurrencySelector
               language={language}
@@ -630,21 +646,21 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
 
             <div className="lg:col-span-5">
-              <div className="h-full min-h-[340px] lg:min-h-[460px] rounded-2xl overflow-hidden border border-slate-200/80 dark:border-slate-800 bg-slate-900 relative shadow-2xl group">
+              <div className="relative w-full h-[320px] sm:h-[380px] lg:h-[420px] rounded-2xl overflow-hidden border border-slate-200/80 dark:border-slate-800 bg-slate-900 shadow-2xl group">
                 <img
                   src="/src/assets/images/hero_ai_workforce_1797195324115.jpg"
                   alt="Équipe autonome d'agents et collaborateurs IA remplaçant les fonctions traditionnelles"
                   referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-700"
+                  className="absolute inset-0 w-full h-full object-cover object-center group-hover:scale-[1.02] transition-transform duration-700"
                 />
 
-                {/* Floating HUD Badges */}
+                {/* Floating HUD Badge */}
                 <div className="absolute top-4 right-4 px-3 py-1.5 rounded-lg bg-slate-950/80 backdrop-blur-md border border-sky-500/40 text-xs font-semibold text-sky-300 flex items-center gap-2 shadow-lg">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
                   Agents IA Opérationnels Actifs
                 </div>
 
-                <div className="absolute inset-x-0 bottom-0 p-6 bg-gradient-to-t from-slate-950/95 via-slate-950/60 to-transparent text-white">
+                <div className="absolute inset-x-0 bottom-0 p-6 bg-gradient-to-t from-slate-950/90 via-slate-950/50 to-transparent text-white">
                   <div className="text-xs font-semibold text-sky-400 mb-1 flex items-center gap-1.5">
                     <Check className="w-3.5 h-3.5 text-emerald-400" /> Remplacement & Automatisation Intelligente
                   </div>
@@ -1051,11 +1067,37 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </section>
 
-        {/* 05. FAQ */}
-        <section id="faq" className="border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
+        {/* 05. Applications Desktop (Windows / Mac / Linux) & Mobile (Android / iOS) */}
+        <section
+          id="applications"
+          className="border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/80"
+        >
+          <div className="max-w-[1240px] mx-auto px-6 py-16 space-y-8">
+            <div className="max-w-2xl">
+              <div className="text-xs font-semibold text-sky-700 dark:text-sky-400 mb-1">
+                05. Applications Desktop & Mobile
+              </div>
+              <h2 className="font-display text-2xl lg:text-3xl font-bold tracking-tight">
+                Installez vos agents sur Windows, Mac, Android & iPhone
+              </h2>
+              <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                Un accès direct depuis votre Bureau PC ou l’écran d’accueil mobile pour lancer vos agents, valider vos messages WhatsApp/E-mail et piloter vos logiciels sans ouvrir d’onglet navigateur.
+              </p>
+            </div>
+
+            <AppsDownloadHubContent
+              detectedPlatform={detectedClientOs}
+              canInstallNatively={canInstallNatively}
+              onPromptPwaInstall={promptInstall}
+            />
+          </div>
+        </section>
+
+        {/* 06. FAQ */}
+        <section id="faq" className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
           <div className="max-w-[900px] mx-auto px-6 py-16">
             <h2 className="font-display text-2xl font-bold tracking-tight mb-8">
-              05. {texts.faqTitle}
+              06. {texts.faqTitle}
             </h2>
             <div className="divide-y divide-slate-200 dark:divide-slate-800 border-y border-slate-200 dark:border-slate-800">
               {displayedFaqs.map((item, idx) => {
@@ -1390,6 +1432,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>,
           document.body,
         )}
+      <OfflineIndicator />
     </div>
   );
 };

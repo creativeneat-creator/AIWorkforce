@@ -30,6 +30,7 @@ import { listThreadsForOrganization } from '../services/agentDeskEngine.ts';
 import { reviewPerformanceWithUAIE, simulateDigitalTwinWithUAIE } from '../services/geminiPhase711.ts';
 import {
   CREDIT_PACKS,
+  computePackPriceInCurrency,
   getPaymentReadiness,
   getPublicTreasuryCoordinates,
   initiateFeexPayPayment,
@@ -332,8 +333,7 @@ router.post('/phase711/payments/create', verifySupabaseAuth, async (req: Authent
     }
 
     await ensureAccess(req, String(organizationId));
-    const safeCurrency = currency === 'EUR' ? 'EUR' : 'XOF';
-    const amount = safeCurrency === 'EUR' ? pack.amountEur : pack.amountXof;
+    const { currency: safeCurrency, amount } = computePackPriceInCurrency(pack, String(currency || 'XOF'));
     const referenceCode = `UWF-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
     const effectiveGateway = await adminPlatformStore.getEffectiveTreasuryAndReadiness();
     const readiness = effectiveGateway.readiness;
@@ -464,6 +464,10 @@ router.post(
         order.id,
         `Réception vérifiée par administrateur (${userId})`,
       );
+      if (!confirmed) {
+        res.json({ order, alreadyConfirmed: true });
+        return;
+      }
       if (order.creditsToGrant > 0 && !order.planOrPack.startsWith('plan_upgrade:')) {
         await repository.meterCredits(
           order.organizationId,
@@ -496,15 +500,17 @@ router.post(
         decision: 'approved',
         metadata: { rail: order.rail, credits: order.creditsToGrant, ref: order.referenceCode },
       });
+      const orgCtx = await adminPlatformStore.resolveOrganizationInvoiceContext(order.organizationId);
       const createdInvoice = await adminPlatformStore.createInvoice({
         organizationId: order.organizationId,
-        organizationName: order.organizationId,
-        customerEmail: req.authUser?.email || undefined,
+        organizationName: orgCtx.organizationName,
+        customerEmail: req.authUser?.email || orgCtx.ownerEmail || undefined,
         paymentOrderId: order.id,
         type: 'invoice',
         description: `${order.planOrPack} (${order.referenceCode})`,
         subtotal: order.amount,
-        taxRatePercent: 0,
+        taxRatePercent: orgCtx.taxRatePercent,
+        taxName: orgCtx.taxName,
         currency: order.currency,
         status: 'paid',
       });
@@ -518,7 +524,11 @@ router.post(
 );
 
 async function settleOrderFromVerifiedWebhook(order: any, railLabel: string) {
-  await phase711Repo.markPaymentConfirmed(order.id, `Confirmé par webhook ${railLabel} vérifié`);
+  const confirmed = await phase711Repo.markPaymentConfirmed(
+    order.id,
+    `Confirmé par webhook ${railLabel} vérifié`,
+  );
+  if (!confirmed) return;
   if (order.creditsToGrant > 0 && !order.planOrPack.startsWith('plan_upgrade:')) {
     await repository.meterCredits(
       order.organizationId,
@@ -541,14 +551,17 @@ async function settleOrderFromVerifiedWebhook(order: any, railLabel: string) {
       spec.monthlyIncludedCredits,
     );
   }
+  const orgCtx = await adminPlatformStore.resolveOrganizationInvoiceContext(order.organizationId);
   const createdInvoice = await adminPlatformStore.createInvoice({
     organizationId: order.organizationId,
-    organizationName: order.organizationId,
+    organizationName: orgCtx.organizationName,
+    customerEmail: orgCtx.ownerEmail || undefined,
     paymentOrderId: order.id,
     type: 'invoice',
     description: `${order.planOrPack} (${order.referenceCode})`,
     subtotal: order.amount,
-    taxRatePercent: 0,
+    taxRatePercent: orgCtx.taxRatePercent,
+    taxName: orgCtx.taxName,
     currency: order.currency,
     status: 'paid',
   });
@@ -557,7 +570,8 @@ async function settleOrderFromVerifiedWebhook(order: any, railLabel: string) {
 
 router.post('/phase711/payments/feexpay-webhook', async (req, res) => {
   try {
-    const rawBody = JSON.stringify(req.body || {});
+    const rawBuf = (req as express.Request & { rawBody?: Buffer }).rawBody;
+    const rawBody = rawBuf ? rawBuf.toString('utf8') : JSON.stringify(req.body || {});
     const sig = req.headers['x-feexpay-signature'] as string | undefined;
     if (!verifyFeexPayWebhookSignature(rawBody, sig)) {
       res.status(401).json({ error: 'Signature FeexPay invalide.' });
@@ -588,7 +602,8 @@ router.post('/phase711/payments/feexpay-webhook', async (req, res) => {
 router.post('/phase711/payments/webhook/:rail', async (req, res) => {
   try {
     const rail = String(req.params.rail || '').trim();
-    const rawBody = JSON.stringify(req.body || {});
+    const rawBuf = (req as express.Request & { rawBody?: Buffer }).rawBody;
+    const rawBody = rawBuf ? rawBuf.toString('utf8') : JSON.stringify(req.body || {});
     const sig =
       (req.headers['x-payment-signature'] as string | undefined) ||
       (req.headers['x-feexpay-signature'] as string | undefined) ||
@@ -1052,24 +1067,37 @@ router.post('/phase711/expansion/:id/resolve', verifySupabaseAuth, async (req: A
     }
 
     if (decision === 'approved') {
-      const domain = String(proposal.proposedPayload?.domain || 'Polyvalent');
-      const description = String(proposal.proposedPayload?.description || proposal.rationale);
+      const payload = (proposal.proposedPayload || {}) as Record<string, unknown>;
+      const domain = String(payload.domain || 'Polyvalent');
+      const description = String(payload.description || proposal.rationale);
+      const toList = (val: unknown, fallback: string[]): string[] =>
+        Array.isArray(val) && val.length > 0 ? val.map((x) => String(x)).filter(Boolean) : fallback;
       await repository.saveProfession(userId, String(organizationId), {
         organizationId: String(organizationId),
         title: proposal.title,
         domain,
         category: 'Auto-Expansion validée',
         description,
-        isRegulated: false,
-        guardrailPolicy: null,
-        responsibilities: [description],
-        tasks: [],
-        skillsRequired: [proposal.title],
-        toolsRequired: [],
-        softwareRequired: [],
-        defaultPermissions: ['Lecture & Brouillon (A/B)'],
-        expectedDeliverables: [],
-        workMethods: [],
+        isRegulated: Boolean(payload.isRegulated),
+        guardrailPolicy: typeof payload.guardrailPolicy === 'string' ? payload.guardrailPolicy : null,
+        responsibilities: toList(payload.responsibilities, [description]),
+        tasks: toList(payload.tasks, [
+          `Analyser le besoin métier sur ${domain}`,
+          `Produire et vérifier les livrables de ${proposal.title}`,
+          'Rendre compte au superviseur dans Agent Desk',
+        ]),
+        skillsRequired: toList(payload.skillsRequired, [proposal.title, domain]),
+        toolsRequired: toList(payload.toolsRequired, ['Agent Desk', 'Grand RAG Entreprise']),
+        softwareRequired: toList(payload.softwareRequired, ['Suite Bureautique', 'Connecteurs Métiers']),
+        defaultPermissions: toList(payload.defaultPermissions, ['Lecture & Brouillon (A/B)']),
+        expectedDeliverables: toList(payload.expectedDeliverables, [
+          `Rapport structuré ${proposal.title}`,
+          'Synthèse exécutive scellée PDF',
+        ]),
+        workMethods: toList(payload.workMethods, [
+          'Respect strict des clauses du Grand RAG',
+          'Validation humaine avant action critique',
+        ]),
         visibility: 'private',
       });
     }
@@ -1138,7 +1166,22 @@ router.post('/phase711/support/:id/user-reply', verifySupabaseAuth, async (req: 
       res.status(400).json({ error: 'Message requis.' });
       return;
     }
-    await ensureAccess(req, String(organizationId));
+    const orgId = String(organizationId);
+    await ensureAccess(req, orgId);
+
+    const admin = getSupabaseAdmin();
+    if (admin) {
+      const { data: ticketRow, error: ticketErr } = await admin
+        .from('support_tickets')
+        .select('id, organization_id')
+        .eq('id', req.params.id)
+        .maybeSingle();
+      if (!ticketErr && (!ticketRow || String(ticketRow.organization_id) !== orgId)) {
+        res.status(403).json({ error: 'Ticket introuvable ou accès non autorisé pour cette organisation.' });
+        return;
+      }
+    }
+
     const reply = await adminPlatformStore.addTicketReply({
       ticketId: req.params.id,
       authorName: req.authUser?.email || 'Client',

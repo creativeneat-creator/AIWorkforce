@@ -428,7 +428,6 @@ const COMMON_DOMAIN_TYPOS: Record<string, string> = {
   'gnail.com': 'gmail.com',
   'gmail.co': 'gmail.com',
   'gmail.con': 'gmail.com',
-  'gmail.fr': 'gmail.com',
   'hotmal.com': 'hotmail.com',
   'hotmial.com': 'hotmail.com',
   'hotmail.con': 'hotmail.com',
@@ -616,36 +615,49 @@ function isFakeOrTestLocalOrDomain(local: string, domain: string): boolean {
 
 export async function verifyDomainHasMailExchange(domain: string): Promise<boolean> {
   const timeoutMs = 3500;
+  let sawTransientError = false;
   const withTimeout = <T>(p: Promise<T>): Promise<T> =>
     Promise.race([
       p,
       new Promise<T>((_, reject) => setTimeout(() => reject(new Error('DNS_TIMEOUT')), timeoutMs)),
     ]);
 
+  const trackDnsErr = (err: any) => {
+    const code = String(err?.code || err?.message || '');
+    if (
+      code.includes('DNS_TIMEOUT') ||
+      code === 'ETIMEOUT' ||
+      code === 'EAI_AGAIN' ||
+      code === 'ECONNREFUSED'
+    ) {
+      sawTransientError = true;
+    }
+  };
+
   try {
     const mx = await withTimeout(dns.resolveMx(domain));
     if (Array.isArray(mx) && mx.some((r) => Boolean(r.exchange && r.exchange.trim()))) {
       return true;
     }
-  } catch {
-    // Fallback to A/AAAA check per RFC 5321
+  } catch (err) {
+    trackDnsErr(err);
   }
 
   try {
     const a = await withTimeout(dns.resolve4(domain));
     if (Array.isArray(a) && a.length > 0) return true;
-  } catch {
-    // ignore
+  } catch (err) {
+    trackDnsErr(err);
   }
 
   try {
     const aaaa = await withTimeout(dns.resolve6(domain));
     if (Array.isArray(aaaa) && aaaa.length > 0) return true;
-  } catch {
-    // ignore
+  } catch (err) {
+    trackDnsErr(err);
   }
 
-  return false;
+  return sawTransientError;
 }
 
 export interface EmailShieldOptions {

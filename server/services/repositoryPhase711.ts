@@ -335,22 +335,31 @@ export async function listAnnualRewardGrants(organizationId: string): Promise<An
 
 export class Phase711Repository {
   async getState(organizationId: string) {
+    const isPublicSharedDomain = (domain?: string | null) => {
+      const d = String(domain || '');
+      return !d.startsWith('memory:') && !d.startsWith('annual_reward:');
+    };
+
     const admin = getSupabaseAdmin();
     if (!admin) {
       return {
         sharedResources: preview711.sharedResources.filter(
-          (r) => r.moderationStatus === 'approved' || r.sourceOrganizationId === organizationId,
+          (r) =>
+            isPublicSharedDomain(r.domain) &&
+            (r.moderationStatus === 'approved' || r.sourceOrganizationId === organizationId),
         ),
         paymentOrders: preview711.paymentOrders.filter((o) => o.organizationId === organizationId),
         twinScenarios: preview711.twinScenarios.filter((s) => s.organizationId === organizationId),
       };
     }
 
-    const [resRes, payRes, twinRes] = await Promise.all([
+    const [resRes, payRes, twinRes, debateLogRes] = await Promise.all([
       admin
         .from('shared_workforce_resources')
         .select('*')
         .or(`moderation_status.eq.approved,source_organization_id.eq.${organizationId}`)
+        .not('domain', 'like', 'memory:%')
+        .not('domain', 'like', 'annual_reward:%')
         .order('created_at', { ascending: false }),
       admin
         .from('payment_orders')
@@ -363,10 +372,26 @@ export class Phase711Repository {
         .eq('organization_id', organizationId)
         .order('created_at', { ascending: false })
         .limit(20),
+      admin
+        .from('audit_logs')
+        .select('target_id, metadata')
+        .eq('organization_id', organizationId)
+        .eq('action', 'digital_twin.debate_saved')
+        .order('created_at', { ascending: false })
+        .limit(40),
     ]);
+    if (!debateLogRes.error && Array.isArray(debateLogRes.data)) {
+      for (const row of debateLogRes.data as any[]) {
+        if (row.target_id && Array.isArray(row.metadata?.directorDebate)) {
+          twinDebateCache.set(String(row.target_id), row.metadata.directorDebate);
+        }
+      }
+    }
 
     const memResources = preview711.sharedResources.filter(
-      (r) => r.moderationStatus === 'approved' || r.sourceOrganizationId === organizationId,
+      (r) =>
+        isPublicSharedDomain(r.domain) &&
+        (r.moderationStatus === 'approved' || r.sourceOrganizationId === organizationId),
     );
     const memPayments = preview711.paymentOrders.filter((o) => o.organizationId === organizationId);
     const memTwin = preview711.twinScenarios.filter((s) => s.organizationId === organizationId);
@@ -374,22 +399,24 @@ export class Phase711Repository {
     const dbResources =
       resRes.error && isMissingSchemaTableError(resRes.error)
         ? []
-        : (resRes.data || []).map((r) => ({
-            id: r.id,
-            sourceOrganizationId: r.source_organization_id,
-            creatorAttribution: r.creator_attribution,
-            resourceType: r.resource_type,
-            title: r.title,
-            domain: r.domain,
-            description: r.description,
-            payload: r.payload || {},
-            version: r.version,
-            licenseType: r.license_type,
-            moderationStatus: r.moderation_status,
-            moderationNotes: r.moderation_notes,
-            installCount: r.install_count,
-            createdAt: r.created_at,
-          }));
+        : (resRes.data || [])
+            .filter((r) => isPublicSharedDomain(r.domain))
+            .map((r) => ({
+              id: r.id,
+              sourceOrganizationId: r.source_organization_id,
+              creatorAttribution: r.creator_attribution,
+              resourceType: r.resource_type,
+              title: r.title,
+              domain: r.domain,
+              description: r.description,
+              payload: r.payload || {},
+              version: r.version,
+              licenseType: r.license_type,
+              moderationStatus: r.moderation_status,
+              moderationNotes: r.moderation_notes,
+              installCount: r.install_count,
+              createdAt: r.created_at,
+            }));
     const dbPayments =
       payRes.error && isMissingSchemaTableError(payRes.error)
         ? []
@@ -730,6 +757,7 @@ export class Phase711Repository {
     const confirmMem = (): PaymentOrder | null => {
       const idx = preview711.paymentOrders.findIndex((o) => o.id === orderId);
       if (idx === -1) return null;
+      if (preview711.paymentOrders[idx].status === 'confirmed') return null;
       preview711.paymentOrders[idx] = {
         ...preview711.paymentOrders[idx],
         status: 'confirmed',
@@ -745,9 +773,11 @@ export class Phase711Repository {
       .from('payment_orders')
       .update({ status: 'confirmed', status_notes: notes, verified_at: now })
       .eq('id', orderId)
+      .neq('status', 'confirmed')
       .select('*')
-      .single();
-    if ((error && isMissingSchemaTableError(error)) || !data) return confirmMem();
+      .maybeSingle();
+    if (error && isMissingSchemaTableError(error)) return confirmMem();
+    if (error || !data) return null;
     return {
       id: data.id,
       organizationId: data.organization_id,
@@ -827,6 +857,20 @@ export class Phase711Repository {
     if (error && isMissingSchemaTableError(error)) return createMem();
     if (error || !data) throw new Error(error?.message || 'Erreur sauvegarde Jumeau Numérique.');
     twinDebateCache.set(data.id, debate);
+    await admin
+      .from('audit_logs')
+      .insert({
+        organization_id: input.organizationId,
+        actor_type: 'system',
+        actor_id: 'digital-twin',
+        action: 'digital_twin.debate_saved',
+        target_type: 'digital_twin_scenario',
+        target_id: data.id,
+        risk_class: 'A',
+        decision: 'allowed',
+        metadata: { directorDebate: debate },
+      })
+      .then(() => undefined, () => undefined);
     return {
       id: data.id,
       organizationId: data.organization_id,

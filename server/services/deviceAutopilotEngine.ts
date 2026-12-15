@@ -21,12 +21,14 @@ import {
 import { postSiteAutopilotWelcomeToDesk } from './agentDeskEngine.ts';
 import { repository } from './repository.ts';
 
+const EPHEMERAL_PAIRING_SECRET = crypto.randomBytes(32).toString('hex');
+
 function getPairingSecret(): string {
   return (
     process.env.PAYMENT_WEBHOOK_SECRET ||
     process.env.COOKIE_SECRET ||
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    'aiworkforce-companion-hmac-2026'
+    EPHEMERAL_PAIRING_SECRET
   );
 }
 
@@ -644,6 +646,7 @@ import { execFileSync } from 'node:child_process';
 
 const BASE_URL = ${JSON.stringify(safeUrl)};
 const PAIR_TOKEN = ${JSON.stringify(input.pairToken)};
+const PAIR_SIGNATURE = ${JSON.stringify(signPairToken(input.pairToken))};
 const FALLBACK_PLATFORM = ${JSON.stringify(input.platform)};
 
 function detectPlatformKey() {
@@ -765,6 +768,7 @@ async function main() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       pairToken: PAIR_TOKEN,
+      signature: PAIR_SIGNATURE,
       deviceName,
       platform,
       osVersion,
@@ -787,7 +791,7 @@ async function main() {
 
   while (!deviceId) {
     await new Promise((r) => setTimeout(r, 2500));
-    const statusRes = await fetch(\`\${BASE_URL}/api/devices/autopilot/pair/status?pairToken=\${encodeURIComponent(PAIR_TOKEN)}\`);
+    const statusRes = await fetch(\`\${BASE_URL}/api/devices/autopilot/pair/status?pairToken=\${encodeURIComponent(PAIR_TOKEN)}&sig=\${encodeURIComponent(PAIR_SIGNATURE)}\`);
     const statusJson = await statusRes.json().catch(() => ({}));
     if (statusJson.deviceId && statusJson.deviceToken) {
       deviceId = statusJson.deviceId;

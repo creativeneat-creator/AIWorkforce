@@ -27,7 +27,7 @@ import {
   Terminal,
   Zap,
 } from 'lucide-react';
-import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
+import { apiFetch, downloadAuthenticatedBinary, isActionCancelled } from '../lib/supabaseClient';
 import { confirmAndRunAction } from '../lib/actionConfirmBus';
 
 interface ServerHealth {
@@ -193,7 +193,7 @@ export const AdminDatabaseView: React.FC<AdminDatabaseViewProps> = ({
     try {
       await confirmAndRunAction(
         {
-          title: `Copier le script SQL (${dbStatus?.totalExpectedTables || 75} tables)`,
+          title: `Copier le script SQL (${dbStatus?.totalExpectedTables || 77} tables)`,
           description: 'Confirmez la copie du script SQL de migration dans votre presse-papiers.',
           successMessage: 'Script SQL copié dans le presse-papiers.',
         },
@@ -205,7 +205,7 @@ export const AdminDatabaseView: React.FC<AdminDatabaseViewProps> = ({
             setSqlScript(textToCopy);
           }
           await navigator.clipboard.writeText(textToCopy);
-          setCopyFeedback(`Script SQL (${dbStatus?.totalExpectedTables || 75} tables) copié dans le presse-papier !`);
+          setCopyFeedback(`Script SQL (${dbStatus?.totalExpectedTables || 77} tables) copié dans le presse-papier !`);
           setTimeout(() => setCopyFeedback(null), 3500);
         },
       );
@@ -217,16 +217,13 @@ export const AdminDatabaseView: React.FC<AdminDatabaseViewProps> = ({
   };
 
   const handleDownloadSql = () => {
-    void confirmAndRunAction(
-      {
-        title: 'Télécharger le script SQL (.sql)',
-        description: `Confirmez le téléchargement complet du schéma Supabase (${dbStatus?.totalExpectedTables || 75} tables).`,
-        successMessage: 'Téléchargement du fichier SQL lancé.',
-      },
-      () => {
-        window.location.href = `/api/admin/database/sql-script?organizationId=${encodeURIComponent(organizationId)}&download=true`;
-      },
-    );
+    void downloadAuthenticatedBinary(
+      `/api/admin/database/sql-script?organizationId=${encodeURIComponent(organizationId)}&download=true`,
+      '000_all_in_one_supabase_setup.sql',
+    ).catch((err) => {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Impossible de télécharger le script SQL.');
+    });
   };
 
   const handleExecuteSync = async () => {

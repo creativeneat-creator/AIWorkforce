@@ -169,7 +169,7 @@ export const OverviewView: React.FC<OverviewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [organization.id, agents.length, missions.length]);
+  }, [organization.id]);
 
   const caps = useMemo(
     () => computeUnlockedRoleCapabilities(agents, isPlatformAdmin),
@@ -473,7 +473,49 @@ export const OverviewView: React.FC<OverviewProps> = ({
           <div className="flex flex-wrap items-center gap-3 shrink-0">
             <button
               type="button"
-              onClick={() => onNavigate('team')}
+              onClick={() => {
+                const perfMap = Object.fromEntries(perfList.map((p) => [p.agentId, p]));
+                const headers = [
+                  'Identifiant',
+                  'Collaborateur IA',
+                  'Poste',
+                  'Département',
+                  'Statut',
+                  'Missions Terminées',
+                  'Taux de Réussite %',
+                  'Score de Mérite /100',
+                  'Palier Prime Annuelle',
+                ];
+                const rows = agents.map((ag) => {
+                  const p = perfMap[ag.id];
+                  const agMissions = missions.filter((m) => m.agentId === ag.id);
+                  const completed = p?.completedMissions ?? agMissions.filter((m) => m.status === 'completed').length;
+                  const rate = p?.completionRatePercent ?? (agMissions.length > 0 ? Math.round((completed / agMissions.length) * 100) : 0);
+                  const score = p?.globalScore ?? 0;
+                  const reward = p?.grantedRewardLabel || p?.annualRewardTier || 'standard';
+                  return [
+                    ag.id,
+                    `"${ag.name.replace(/"/g, '""')}"`,
+                    `"${ag.roleTitle.replace(/"/g, '""')}"`,
+                    `"${(ag.department || 'Opérations').replace(/"/g, '""')}"`,
+                    ag.status,
+                    completed,
+                    `${rate}%`,
+                    `${score}/100`,
+                    `"${String(reward).replace(/"/g, '""')}"`,
+                  ];
+                });
+                const csv = '\uFEFF' + [headers.join(';'), ...rows.map((r) => r.join(';'))].join('\r\n');
+                const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `evaluations_rh_${organization.name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${new Date().toISOString().slice(0, 10)}.csv`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+              }}
               className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:underline inline-flex items-center gap-1"
             >
               <Download className="w-3.5 h-3.5" /> Exporter Évaluations RH

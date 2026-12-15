@@ -967,12 +967,23 @@ class AdminPlatformStore {
   async listInvoices(): Promise<InvoiceRecord[]> {
     const admin = getSupabaseAdmin();
     if (admin) {
-      const { data, error } = await admin
-        .from('platform_invoices')
-        .select('*')
-        .order('issued_at', { ascending: false })
-        .limit(200);
-      if (!error && data) return data.map(mapInvoiceRow);
+      const [invRes, logRes] = await Promise.all([
+        admin.from('platform_invoices').select('*').order('issued_at', { ascending: false }).limit(200),
+        admin
+          .from('audit_logs')
+          .select('target_id, metadata, created_at')
+          .eq('action', 'invoice.duplicate_emailed')
+          .order('created_at', { ascending: false })
+          .limit(200),
+      ]);
+      if (!logRes.error && Array.isArray(logRes.data)) {
+        for (const l of logRes.data as any[]) {
+          if (l.target_id && !invoiceEmailLog.has(String(l.target_id))) {
+            invoiceEmailLog.set(String(l.target_id), String(l.metadata?.sentAt || l.created_at));
+          }
+        }
+      }
+      if (!invRes.error && invRes.data) return invRes.data.map(mapInvoiceRow);
     }
     return [...this.memFallback.invoices]
       .map((inv) => ({
@@ -980,6 +991,50 @@ class AdminPlatformStore {
         duplicateEmailedAt: inv.duplicateEmailedAt || invoiceEmailLog.get(inv.id) || null,
       }))
       .sort((a, b) => b.issuedAt.localeCompare(a.issuedAt));
+  }
+
+  async resolveOrganizationInvoiceContext(organizationId: string): Promise<{
+    organizationName: string;
+    country: string;
+    taxRatePercent: number;
+    taxName: string;
+    ownerEmail?: string;
+  }> {
+    let organizationName = organizationId;
+    let country = 'FR';
+    let ownerEmail: string | undefined;
+
+    const admin = getSupabaseAdmin();
+    if (admin) {
+      const { data: org } = await admin
+        .from('organizations')
+        .select('id, name, country, owner_user_id')
+        .eq('id', organizationId)
+        .maybeSingle();
+      if (org) {
+        organizationName = org.name || organizationId;
+        country = String(org.country || 'FR').toUpperCase();
+        if (org.owner_user_id) {
+          const allOrgs = await this.listAllOrganizations().catch(() => []);
+          const matched = allOrgs.find((o) => o.id === organizationId);
+          ownerEmail = matched?.ownerEmail || undefined;
+        }
+      }
+    }
+
+    const rules = await this.listTaxRules().catch(() => []);
+    const activeRule =
+      rules.find((r) => r.isActive && r.countryCode.toUpperCase() === country) ||
+      rules.find((r) => r.isActive && ['ALL', 'DEFAULT', 'GLOBAL'].includes(r.countryCode.toUpperCase())) ||
+      rules.find((r) => r.isActive);
+
+    return {
+      organizationName,
+      country,
+      taxRatePercent: activeRule ? Number(activeRule.ratePercent || 0) : 0,
+      taxName: activeRule ? activeRule.taxName : 'Exonéré (0%)',
+      ownerEmail,
+    };
   }
 
   async createInvoice(input: {
@@ -1223,6 +1278,23 @@ class AdminPlatformStore {
     if (dispatchRes.dispatched) {
       const nowIso = new Date().toISOString();
       invoiceEmailLog.set(invoice.id, nowIso);
+      const admin = getSupabaseAdmin();
+      if (admin) {
+        await admin
+          .from('audit_logs')
+          .insert({
+            organization_id: invoice.organizationId,
+            actor_type: 'system',
+            actor_id: 'billing-mailer',
+            action: 'invoice.duplicate_emailed',
+            target_type: 'platform_invoice',
+            target_id: invoice.id,
+            risk_class: 'A',
+            decision: 'allowed',
+            metadata: { sentAt: nowIso, targetEmail, invoiceNumber: invoice.invoiceNumber },
+          })
+          .then(() => undefined, () => undefined);
+      }
       const idx = this.memFallback.invoices.findIndex((i) => i.id === invoice.id);
       if (idx >= 0) {
         this.memFallback.invoices[idx] = {
@@ -1463,6 +1535,8 @@ class AdminPlatformStore {
   // ==================== HELP ARTICLES & SUPPORT TICKETS ====================
 
   async listHelpArticles(onlyPublished = true): Promise<HelpArticleSpec[]> {
+    const isHelpArticle = (a: HelpArticleSpec) =>
+      !a.id.startsWith('grag-') && !String(a.category || '').startsWith('global_rag:');
     const admin = getSupabaseAdmin();
     if (admin) {
       await this.seedDefaultsToSupabaseIfEmpty();
@@ -1471,11 +1545,13 @@ class AdminPlatformStore {
         .select('*')
         .order('sort_order', { ascending: true });
       if (!error && data) {
-        const mapped = data.map(mapHelpRow);
+        const mapped = data.map(mapHelpRow).filter(isHelpArticle);
         return onlyPublished ? mapped.filter((a) => a.isPublished) : mapped;
       }
     }
-    const sorted = [...this.memFallback.helpArticles].sort((a, b) => a.sortOrder - b.sortOrder);
+    const sorted = [...this.memFallback.helpArticles]
+      .filter(isHelpArticle)
+      .sort((a, b) => a.sortOrder - b.sortOrder);
     return onlyPublished ? sorted.filter((a) => a.isPublished) : sorted;
   }
 

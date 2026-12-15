@@ -113,7 +113,7 @@ async function loadPlatform3dAvatarOverrides(): Promise<Record<string, string>> 
   return Object.fromEntries(avatar3dOverridesCache.entries());
 }
 
-async function buildOrganizationQuotaStatus(organizationId: string): Promise<OrganizationQuotaStatus> {
+export async function buildOrganizationQuotaStatus(organizationId: string): Promise<OrganizationQuotaStatus> {
   const [{ organization, activeAgentsCount, extraAgentSlots }, dynamicPlans] = await Promise.all([
     repository.getOrganizationQuotaSnapshot(organizationId),
     adminPlatformStore.listPlans(false),
@@ -227,7 +227,7 @@ router.post('/phase2/purchase-extra-agents', verifySupabaseAuth, async (req: Aut
         res.status(400).json({ error: 'Forfait cible requis pour la mise à niveau.' });
         return;
       }
-      await repository.assertAdminAuthority(userId, orgId);
+      await repository.assertOrgAdminAuthority(userId, orgId);
       const spec = await adminPlatformStore.getPlanById(String(targetPlanTier));
       if (!spec || spec.id !== String(targetPlanTier)) {
         res.status(400).json({ error: 'Forfait cible inconnu.' });
@@ -1407,6 +1407,8 @@ router.patch('/phase2/positions/:id', verifySupabaseAuth, async (req: Authentica
           : {}),
         ...(mergedMemory ? { agentOsMemory: mergedMemory } : {}),
       });
+      const { purgeAgentIntelligenceCache } = await import('../services/grandRagAndCacheService.ts');
+      await purgeAgentIntelligenceCache(orgId, agentId).catch(() => undefined);
 
       if (body.roleProfile?.platformAccessGrants) {
         await syncPlatformGrantsToPermissions(
@@ -1869,6 +1871,7 @@ router.post('/phase2/scenario-communication-agency', verifySupabaseAuth, async (
             },
           ],
           creditsSpent: 0.75,
+          cacheHit: false,
           splitAccounting: {
             provider: 'google' as const,
             modelId: 'workforce-planner-v1',
@@ -2096,6 +2099,14 @@ router.post(
         nextReviewDays: aiReply.suggestedNextReviewDays || 3,
       });
 
+      await repository.meterCredits(
+        String(organizationId),
+        'ai_reasoning',
+        -0.25,
+        `Séance répétiteur : ${subject || 'Général'} (${topic || 'Révision'})`,
+        `tutor-${session.id}`,
+      );
+
       res.json({ session, aiReply });
     } catch (err: any) {
       res.status(500).json({ error: err?.message || 'Erreur séance répétiteur.' });
@@ -2115,6 +2126,13 @@ router.post('/phase3/tutor/tts', verifySupabaseAuth, async (req: AuthenticatedRe
       text: String(text),
       voiceName: String(voiceName),
     });
+    await repository.meterCredits(
+      String(organizationId),
+      'ai_reasoning',
+      -0.15,
+      'Synthèse vocale répétiteur',
+      `tutor-tts-${crypto.randomUUID()}`,
+    );
     res.json({
       audioBase64: wavBuffer.toString('base64'),
       mimeType,
@@ -2140,6 +2158,13 @@ router.post(
         base64Audio: req.file.buffer.toString('base64'),
         mimeType: req.file.mimetype || 'audio/webm',
       });
+      await repository.meterCredits(
+        String(organizationId),
+        'ai_reasoning',
+        -0.2,
+        'Transcription vocale répétiteur',
+        `tutor-stt-${crypto.randomUUID()}`,
+      );
       res.json({ transcript });
     } catch (err: any) {
       res.status(500).json({ error: err?.message || 'Erreur transcription vocale.' });
@@ -2236,6 +2261,13 @@ router.post('/phase3/tutor/quiz', verifySupabaseAuth, async (req: AuthenticatedR
       topic: String(topic),
       language: language as SupportedLanguage,
     });
+    await repository.meterCredits(
+      String(organizationId),
+      'ai_reasoning',
+      -0.3,
+      `Quiz adaptatif : ${subject} (${topic})`,
+      `tutor-quiz-${crypto.randomUUID()}`,
+    );
     res.json({ questions });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur génération quiz.' });
@@ -2472,6 +2504,13 @@ router.post('/phase3/teacher/assessments', verifySupabaseAuth, async (req: Authe
       });
       lessonPlan = generated.lessonPlan;
       rubric = generated.rubric;
+      await repository.meterCredits(
+        String(organizationId),
+        'ai_reasoning',
+        -0.5,
+        `Préparation évaluation & barème : ${String(title).trim()}`,
+        `assess-${crypto.randomUUID()}`,
+      );
     }
 
     const assessment = await phase23Repo.createAssessment({
@@ -2587,6 +2626,14 @@ router.post(
         remediationPlan: aiEval.remediationPlan,
         r2AssetId,
       });
+
+      await repository.meterCredits(
+        String(organizationId),
+        'ai_reasoning',
+        -0.4,
+        `Correction copie : ${String(studentName).trim()}`,
+        `grade-${entry.id}`,
+      );
 
       res.status(201).json({ entry });
     } catch (err: any) {
@@ -2748,6 +2795,13 @@ router.post(
           remediationPlan: aiEval.remediationPlan,
           r2AssetId,
         });
+        await repository.meterCredits(
+          String(organizationId),
+          'ai_reasoning',
+          -0.4,
+          `Correction lot : ${derivedName}`,
+          `grade-${entry.id}`,
+        );
         entries.push(entry);
       }
       res.status(201).json({ count: entries.length, entries });

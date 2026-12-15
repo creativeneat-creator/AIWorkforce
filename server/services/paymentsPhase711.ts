@@ -15,6 +15,39 @@ export const CREDIT_PACKS: CreditPackSpec[] = [
   { id: 'pack_1000', label: 'Pack Entreprise · 1000 crédits permanents', credits: 1000, amountXof: 78000, amountEur: 120 },
 ];
 
+const EUR_FX_RATES: Record<string, number> = {
+  EUR: 1,
+  XOF: 655.957,
+  XAF: 655.957,
+  USD: 1.09,
+  GBP: 0.85,
+  CAD: 1.49,
+  CHF: 0.96,
+  MAD: 10.85,
+  AED: 4.0,
+};
+
+export function computePackPriceInCurrency(
+  pack: { amountEur: number; amountXof: number },
+  requestedCurrency?: string,
+): { currency: string; amount: number } {
+  const code = String(requestedCurrency || 'XOF').trim().toUpperCase();
+  if (code === 'EUR') {
+    return { currency: 'EUR', amount: Number(pack.amountEur || 0) };
+  }
+  if (code === 'XOF') {
+    return { currency: 'XOF', amount: Number(pack.amountXof || Math.round(pack.amountEur * 655.957)) };
+  }
+  const rate = EUR_FX_RATES[code];
+  if (!rate) {
+    return { currency: 'EUR', amount: Number(pack.amountEur || 0) };
+  }
+  const baseEur = Number(pack.amountEur || Math.round((pack.amountXof || 0) / 655.957));
+  const rawAmount = baseEur * rate;
+  const amount = code === 'XAF' ? Math.round(rawAmount / 50) * 50 : Math.round(rawAmount * 100) / 100;
+  return { currency: code, amount };
+}
+
 export function getPaymentReadiness(): PaymentGatewayReadiness {
   const feexpayKey = (process.env.FEEXPAY_API_KEY || '').trim();
   const feexpayShop = (process.env.FEEXPAY_SHOP_ID || '').trim();

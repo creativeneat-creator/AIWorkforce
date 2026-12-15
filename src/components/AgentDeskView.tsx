@@ -28,11 +28,13 @@ import {
   Loader2,
   Mail,
   Maximize2,
+  MessageCircle,
   MessagesSquare,
   Paperclip,
   PauseCircle,
   Plus,
   Presentation,
+  Radio,
   RotateCcw,
   Scale,
   Search,
@@ -65,6 +67,9 @@ import type {
   DeskDeliverableFile,
   DeskDeliverablePreviewPayload,
   DeskTaskStep,
+  OmnichannelChannel,
+  OmnichannelDispatchResult,
+  OmnichannelMessageRecord,
   SupportedLanguage,
   UiMode,
   WorkHorizon,
@@ -260,11 +265,41 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
   const [cmsConnections, setCmsConnections] = useState<CmsConnection[]>([]);
   const [linkedDevices, setLinkedDevices] = useState<CompanionDevice[]>([]);
 
+  // Omnichannel messaging & auto-actions state
+  const [omniInbox, setOmniInbox] = useState<OmnichannelMessageRecord[]>([]);
+  const [omniWhatsappReady, setOmniWhatsappReady] = useState(false);
+  const [omniEmailReady, setOmniEmailReady] = useState(false);
+  const [omniMode, setOmniMode] = useState<'dispatch' | 'simulate_inbound'>('dispatch');
+  const [omniChannel, setOmniChannel] = useState<OmnichannelChannel>('whatsapp');
+  const [omniTarget, setOmniTarget] = useState('');
+  const [omniSubject, setOmniSubject] = useState('');
+  const [omniMessage, setOmniMessage] = useState('');
+  const [omniAutoPolish, setOmniAutoPolish] = useState(true);
+  const [omniTargetSiteId, setOmniTargetSiteId] = useState('');
+  const [omniTargetDeviceId, setOmniTargetDeviceId] = useState('');
+  const [omniBusy, setOmniBusy] = useState(false);
+  const [omniLastResult, setOmniLastResult] = useState<OmnichannelDispatchResult | null>(null);
+
+  async function loadOmnichannelInbox() {
+    try {
+      const inboxRes = await apiFetch<{
+        records?: OmnichannelMessageRecord[];
+        whatsappReady?: boolean;
+        emailReady?: boolean;
+      }>(`/api/omnichannel/inbox?organizationId=${encodeURIComponent(organizationId)}`);
+      setOmniInbox(inboxRes.records || []);
+      setOmniWhatsappReady(Boolean(inboxRes.whatsappReady));
+      setOmniEmailReady(Boolean(inboxRes.emailReady));
+    } catch {
+      // non-blocking
+    }
+  }
+
   async function loadDeskState(preferredAgentId?: string | null) {
     setLoading(true);
     setError(null);
     try {
-      const [res, phase46Res] = await Promise.all([
+      const [res, phase46Res, omniRes] = await Promise.all([
         apiFetch<{ threads: DeskChatThread[]; goals: AgentWorkGoal[] }>(
           `/api/desk/state?organizationId=${encodeURIComponent(organizationId)}`,
         ),
@@ -274,12 +309,26 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
           cmsConnections: [] as CmsConnection[],
           devices: [] as CompanionDevice[],
         })),
+        apiFetch<{
+          records?: OmnichannelMessageRecord[];
+          whatsappReady?: boolean;
+          emailReady?: boolean;
+        }>(`/api/omnichannel/inbox?organizationId=${encodeURIComponent(organizationId)}`).catch(
+          () => ({
+            records: [] as OmnichannelMessageRecord[],
+            whatsappReady: false,
+            emailReady: false,
+          }),
+        ),
       ]);
       const nextThreads = res.threads || [];
       setThreads(nextThreads);
       setGoals(res.goals || []);
       setCmsConnections(phase46Res.cmsConnections || []);
       setLinkedDevices(phase46Res.devices || []);
+      setOmniInbox(omniRes.records || []);
+      setOmniWhatsappReady(Boolean(omniRes.whatsappReady));
+      setOmniEmailReady(Boolean(omniRes.emailReady));
 
       if (preferredAgentId) {
         const directMatch = nextThreads.find(
@@ -440,6 +489,77 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
         await loadDeskState(primaryAgent?.id || null);
       },
     );
+  }
+
+  async function handleOmnichannelSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const cleanTarget = omniTarget.trim();
+    const cleanContent = omniMessage.trim();
+    if (!cleanTarget || !cleanContent) {
+      setError('Veuillez indiquer le destinataire (ou expéditeur) et le message/consigne.');
+      return;
+    }
+    setOmniBusy(true);
+    setError(null);
+    try {
+      const endpoint =
+        omniMode === 'dispatch' ? '/api/omnichannel/reply-and-act' : '/api/omnichannel/simulate-inbound';
+      const bodyPayload =
+        omniMode === 'dispatch'
+          ? {
+              organizationId,
+              channel: omniChannel,
+              target: cleanTarget,
+              subject: omniSubject.trim() || undefined,
+              message: cleanContent,
+              agentId: primaryAgent?.id,
+              autoPolishWithAi: omniAutoPolish,
+              targetSiteConnectionId: omniTargetSiteId || undefined,
+              targetDeviceId: omniTargetDeviceId || undefined,
+            }
+          : {
+              organizationId,
+              channel: omniChannel,
+              sender: cleanTarget,
+              subject: omniSubject.trim() || undefined,
+              content: cleanContent,
+              agentId: primaryAgent?.id,
+              autoReply: true,
+              targetSiteConnectionId: omniTargetSiteId || undefined,
+              targetDeviceId: omniTargetDeviceId || undefined,
+            };
+
+      const result = await apiFetch<OmnichannelDispatchResult>(endpoint, {
+        method: 'POST',
+        body: JSON.stringify(bodyPayload),
+      });
+
+      setOmniLastResult(result);
+      setOmniMessage('');
+      setNotice(
+        `${result.deliveryNote}${result.siteActionOutcome ? ` · ${result.siteActionOutcome}` : ''}${
+          result.deviceActionOutcome ? ` · ${result.deviceActionOutcome}` : ''
+        }`,
+      );
+      await loadOmnichannelInbox();
+    } catch (err: any) {
+      if (!isActionCancelled(err)) {
+        setError(err?.message || 'Erreur lors du traitement omnicanal.');
+      }
+    } finally {
+      setOmniBusy(false);
+    }
+  }
+
+  function handleReplyFromInboxItem(rec: OmnichannelMessageRecord) {
+    setOmniMode('dispatch');
+    setOmniChannel(rec.channel);
+    setOmniTarget(rec.senderOrTarget);
+    if (rec.subject) {
+      setOmniSubject(rec.subject.startsWith('Re:') ? rec.subject : `Re: ${rec.subject}`);
+    }
+    setRightTab('connections');
+    setMobilePane('board');
   }
 
   useEffect(() => {
@@ -944,7 +1064,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
         method: 'POST',
         body: JSON.stringify({
           organizationId,
-          recipients,
+          emails: recipients,
         }),
       });
       setNotice(
@@ -2041,6 +2161,22 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                         <option value="month">Objectif Mois</option>
                         <option value="year">Objectif Année</option>
                       </select>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (draftText.trim() && !omniMessage.trim()) {
+                            setOmniMessage(draftText.trim());
+                          }
+                          setRightTab('connections');
+                          setMobilePane('board');
+                        }}
+                        title="Répondre sur WhatsApp, E-mail, Réseaux ou Connecteurs et piloter un site/PC"
+                        className="px-2.5 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 text-xs font-medium text-emerald-800 dark:text-emerald-200 inline-flex items-center gap-1.5 whitespace-nowrap"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                        Omnicanal
+                      </button>
                     </div>
 
                     <button
@@ -2734,6 +2870,286 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                       <BookOpen className="w-4 h-4" /> Ouvrir l’Espace Classe
                     </button>
                   )}
+                </div>
+
+                {/* Omnichannel Messaging, Emails, Socials & Auto-Actions */}
+                <div className="p-3.5 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-white dark:bg-slate-900/80 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                        <Radio className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        Messagerie &amp; Actions Omnicanales
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
+                        Répondez aux messages WhatsApp, e-mails, réseaux et connecteurs tout en mettant à jour vos sites ou PC reliés.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void loadOmnichannelInbox()}
+                      title="Actualiser la boîte omnicanale"
+                      className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 shrink-0"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {/* Clean readiness strip */}
+                  <div className="grid grid-cols-2 gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 border-y border-slate-100 dark:border-slate-800 py-2">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          omniWhatsappReady ? 'bg-emerald-500' : 'bg-amber-500'
+                        }`}
+                      />
+                      <span>WhatsApp {omniWhatsappReady ? 'connecté' : 'sandbox prêt'}</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          omniEmailReady ? 'bg-emerald-500' : 'bg-amber-500'
+                        }`}
+                      />
+                      <span>E-mail {omniEmailReady ? 'SMTP actif' : 'sandbox prêt'}</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 font-mono-tabular">
+                      <Globe className="w-3 h-3 text-sky-600 dark:text-sky-400 shrink-0" />
+                      <span>{cmsConnections.length} site(s) disponible(s)</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 font-mono-tabular">
+                      <Laptop className="w-3 h-3 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                      <span>{linkedDevices.length} appareil(s) relié(s)</span>
+                    </div>
+                  </div>
+
+                  {/* Mode Switcher */}
+                  <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-950">
+                    <button
+                      type="button"
+                      onClick={() => setOmniMode('dispatch')}
+                      className={`py-1.5 px-2 rounded-md text-[11px] font-semibold transition-colors ${
+                        omniMode === 'dispatch'
+                          ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                      }`}
+                    >
+                      Envoyer / Agir
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOmniMode('simulate_inbound')}
+                      className={`py-1.5 px-2 rounded-md text-[11px] font-semibold transition-colors ${
+                        omniMode === 'simulate_inbound'
+                          ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                      }`}
+                    >
+                      Simuler message reçu
+                    </button>
+                  </div>
+
+                  <form onSubmit={handleOmnichannelSubmit} className="space-y-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <select
+                        aria-label="Canal omnicanal"
+                        value={omniChannel}
+                        onChange={(e) => setOmniChannel(e.target.value as OmnichannelChannel)}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-100"
+                      >
+                        <option value="whatsapp">WhatsApp</option>
+                        <option value="email">E-mail</option>
+                        <option value="slack">Slack</option>
+                        <option value="telegram">Telegram</option>
+                        <option value="instagram">Instagram DM</option>
+                        <option value="facebook">Facebook Messenger</option>
+                        <option value="linkedin">LinkedIn</option>
+                        <option value="x_twitter">X / Twitter</option>
+                        <option value="wordpress">WordPress</option>
+                        <option value="shopify">Shopify</option>
+                        <option value="prestashop">PrestaShop</option>
+                        <option value="custom_connector">Connecteur Webhook</option>
+                      </select>
+
+                      <input
+                        type="text"
+                        value={omniTarget}
+                        onChange={(e) => setOmniTarget(e.target.value)}
+                        placeholder={
+                          omniChannel === 'whatsapp'
+                            ? '+229... ou +33...'
+                            : omniChannel === 'email'
+                              ? 'client@entreprise.com'
+                              : '@compte ou https://webhook...'
+                        }
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-100"
+                      />
+                    </div>
+
+                    {omniChannel === 'email' && (
+                      <input
+                        type="text"
+                        value={omniSubject}
+                        onChange={(e) => setOmniSubject(e.target.value)}
+                        placeholder="Objet de l’e-mail"
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-100"
+                      />
+                    )}
+
+                    <textarea
+                      rows={3}
+                      value={omniMessage}
+                      onChange={(e) => setOmniMessage(e.target.value)}
+                      placeholder={
+                        omniMode === 'dispatch'
+                          ? 'Consigne ou réponse à envoyer (ex. Confirmer la commande et mettre à jour le stock sur le site)...'
+                          : 'Message client simulé reçu sur ce canal (ex. Bonjour, quel est le délai pour 50 licences ?)...'
+                      }
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-100 resize-none"
+                    />
+
+                    {/* Optional simultaneous Site & PC Auto-Actions */}
+                    {(cmsConnections.length > 0 || linkedDevices.length > 0) && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {cmsConnections.length > 0 && (
+                          <select
+                            aria-label="Site web à mettre à jour"
+                            value={omniTargetSiteId}
+                            onChange={(e) => setOmniTargetSiteId(e.target.value)}
+                            className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-[11px] text-slate-700 dark:text-slate-200"
+                          >
+                            <option value="">Site web : Aucune action</option>
+                            {cmsConnections.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                Mettre à jour · {c.label}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        {linkedDevices.length > 0 && (
+                          <select
+                            aria-label="PC ou appareil à piloter"
+                            value={omniTargetDeviceId}
+                            onChange={(e) => setOmniTargetDeviceId(e.target.value)}
+                            className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-[11px] text-slate-700 dark:text-slate-200"
+                          >
+                            <option value="">PC / Tél : Aucune action</option>
+                            {linkedDevices.map((d) => (
+                              <option key={d.id} value={d.id}>
+                                Piloter · {d.deviceName}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      {omniMode === 'dispatch' ? (
+                        <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={omniAutoPolish}
+                            onChange={(e) => setOmniAutoPolish(e.target.checked)}
+                            className="rounded border-slate-300 text-emerald-600"
+                          />
+                          Polir avec Grand RAG
+                        </label>
+                      ) : (
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Réponse auto + cache sémantique
+                        </span>
+                      )}
+
+                      <button
+                        type="submit"
+                        disabled={omniBusy || !omniTarget.trim() || !omniMessage.trim()}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 shrink-0"
+                      >
+                        {omniBusy ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Send className="w-3.5 h-3.5" />
+                        )}
+                        {omniMode === 'dispatch' ? 'Diffuser & Exécuter' : 'Tester réception'}
+                      </button>
+                    </div>
+                  </form>
+
+                  {omniLastResult && (
+                    <div className="p-2.5 rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 space-y-1 text-[11px]">
+                      <div className="flex items-center justify-between gap-2 font-semibold text-emerald-900 dark:text-emerald-200">
+                        <span>{omniLastResult.deliveryNote}</span>
+                        {omniLastResult.cacheHit && (
+                          <span className="font-mono-tabular text-[10px] text-sky-700 dark:text-sky-300">
+                            Cache RAG actif
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-slate-700 dark:text-slate-200 whitespace-pre-wrap leading-relaxed">
+                        {omniLastResult.replyText}
+                      </p>
+                      {omniLastResult.siteActionOutcome && (
+                        <div className="text-sky-800 dark:text-sky-300 font-medium">
+                          Site : {omniLastResult.siteActionOutcome}
+                        </div>
+                      )}
+                      {omniLastResult.deviceActionOutcome && (
+                        <div className="text-indigo-800 dark:text-indigo-300 font-medium">
+                          Appareil : {omniLastResult.deviceActionOutcome}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Recent Omnichannel History */}
+                  <div className="space-y-1.5 pt-1 border-t border-slate-100 dark:border-slate-800">
+                    <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                      <span>Historique récent ({omniInbox.length})</span>
+                    </div>
+                    {omniInbox.length === 0 ? (
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Aucun échange omnicanal enregistré pour cette organisation.
+                      </p>
+                    ) : (
+                      <div className="space-y-1.5 max-h-52 overflow-y-auto pr-0.5">
+                        {omniInbox.slice(0, 8).map((rec) => (
+                          <div
+                            key={rec.id}
+                            className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-1"
+                          >
+                            <div className="flex items-center justify-between gap-2 text-[11px]">
+                              <div className="font-semibold text-slate-800 dark:text-slate-100 truncate">
+                                <span className="uppercase font-mono-tabular text-emerald-700 dark:text-emerald-400 mr-1.5">
+                                  {rec.channel}
+                                </span>
+                                {rec.direction === 'inbound' ? '←' : '→'} {rec.senderOrTarget}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleReplyFromInboxItem(rec)}
+                                className="text-[10px] font-semibold text-sky-700 dark:text-sky-400 hover:underline shrink-0"
+                              >
+                                Répondre
+                              </button>
+                            </div>
+                            <p className="text-[11px] text-slate-600 dark:text-slate-300 line-clamp-2">
+                              {rec.content}
+                            </p>
+                            {rec.replySentText && rec.direction === 'inbound' && (
+                              <p className="text-[10px] text-emerald-700 dark:text-emerald-300 line-clamp-2 border-l-2 border-emerald-400 pl-1.5">
+                                Réponse agent : {rec.replySentText}
+                              </p>
+                            )}
+                            {rec.actionTriggeredSummary && (
+                              <div className="text-[10px] text-indigo-700 dark:text-indigo-300">
+                                Action : {rec.actionTriggeredSummary}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {/* Linked Sites */}

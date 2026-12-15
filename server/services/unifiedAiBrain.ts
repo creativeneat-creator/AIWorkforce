@@ -16,12 +16,16 @@ import {
   buildGrandRagContext,
   lookupAgentIntelligenceCache,
   recordAgentIntelligenceCache,
+  resolveGrandRagSignature,
 } from './grandRagAndCacheService.ts';
 
 export interface UnifiedAiRequest {
   organizationId?: string;
+  userId?: string;
   preference?: AgentAiModelPreference;
   prompt: string;
+  /** Optional clean question/instruction key used for exact + semantic cache matching (ideal when `prompt` wraps dynamic history/metadata). */
+  cachePrompt?: string;
   contentsParts?: Array<
     | { text: string }
     | { inlineData: { mimeType: string; data: string } }
@@ -34,11 +38,14 @@ export interface UnifiedAiRequest {
   fallbackGeminiModel?: 'gemini-4-hydrogen' | 'gemini-3.5-flash-lite';
   includeOrgMemory?: boolean;
   bypassCache?: boolean;
+  cacheTtlDays?: number;
   missionId?: string | null;
   agentName?: string | null;
   agentId?: string | null;
+  agentRole?: string | null;
   operationLabel?: string;
   recordLedger?: boolean;
+  availableCredits?: number;
 }
 
 export interface UnifiedAiResponse {
@@ -52,6 +59,8 @@ export interface UnifiedAiResponse {
   creditsCharged: number;
   grossClientAmountEur: number;
   supplierReserveEur: number;
+  cacheHit?: boolean;
+  cacheMatchType?: 'exact' | 'semantic';
 }
 
 export function parseJsonSafely<T>(rawText: string | undefined | null, fallback: T): T {
@@ -133,13 +142,16 @@ export async function generateUnifiedAiTextOrJson(
     req.contentsParts?.some((p) => 'inlineData' in p && p.inlineData?.data),
   );
 
+  const cacheablePromptBase = (req.cachePrompt ?? req.prompt).trim();
+
   let effectiveSystem = req.systemInstruction || '';
   if (req.includeOrgMemory && req.organizationId) {
-    const ragContext = await buildGrandRagContext(
-      req.organizationId,
-      req.agentId || undefined,
-      req.prompt,
-    );
+    const ragContext = await buildGrandRagContext({
+      organizationId: req.organizationId,
+      agentId: req.agentId || undefined,
+      agentRole: req.agentRole || undefined,
+      queryText: cacheablePromptBase,
+    });
     if (ragContext) {
       effectiveSystem = `${effectiveSystem}\n\n${ragContext}`.trim();
     } else {
@@ -158,18 +170,43 @@ export async function generateUnifiedAiTextOrJson(
         ? 'byom'
         : req.fallbackGeminiModel || 'gemini-4-hydrogen';
 
-  if (!hasBinaryAttachment && req.organizationId && !req.bypassCache) {
+  const ragSig =
+    req.organizationId && req.includeOrgMemory
+      ? await resolveGrandRagSignature(req.organizationId)
+      : '';
+
+  if (!hasBinaryAttachment && req.organizationId && !req.bypassCache && cacheablePromptBase.length >= 6) {
     try {
       const cached = await lookupAgentIntelligenceCache({
         organizationId: req.organizationId,
         agentId: req.agentId || req.agentName,
+        userId: req.userId,
+        ragSignature: ragSig,
         modelId: requestedModel,
-        prompt: req.prompt,
+        prompt: cacheablePromptBase,
+        ttlDays: req.cacheTtlDays,
       });
       if (cached.hit && cached.entry) {
+        const cachedModelLower = String(cached.entry.modelId || '').toLowerCase();
+        const inferredProvider: DirectAiProvider | 'byom' =
+          req.preference?.mode === 'user_byom'
+            ? 'byom'
+            : cachedModelLower.includes('gpt') || cachedModelLower.startsWith('o1') || cachedModelLower.startsWith('o3')
+              ? 'openai'
+              : cachedModelLower.includes('claude')
+                ? 'anthropic'
+                : cachedModelLower.includes('grok')
+                  ? 'byom'
+                  : cachedModelLower.includes('mistral') || cachedModelLower.includes('codestral')
+                    ? 'mistral'
+                    : cachedModelLower.includes('deepseek')
+                      ? 'deepseek'
+                      : cachedModelLower.includes('gemini')
+                        ? 'google'
+                        : 'google';
         return {
           text: cached.entry.responseText,
-          provider: 'byom',
+          provider: inferredProvider,
           modelId: cached.entry.modelId,
           modelUsed: cached.entry.modelId,
           modelDisplayName: `${cached.entry.modelId} · ⚡ ${cached.matchType === 'semantic' ? 'Cache Sémantique' : 'Cache Exact'} (0 crédit)`,
@@ -178,6 +215,8 @@ export async function generateUnifiedAiTextOrJson(
           creditsCharged: 0,
           grossClientAmountEur: 0,
           supplierReserveEur: 0,
+          cacheHit: true,
+          cacheMatchType: cached.matchType,
         };
       }
     } catch {
@@ -192,12 +231,14 @@ export async function generateUnifiedAiTextOrJson(
     tokensOut: number,
     credits: number,
   ) => {
-    if (!hasBinaryAttachment && req.organizationId && text) {
+    if (!hasBinaryAttachment && req.organizationId && text && !req.bypassCache && cacheablePromptBase.length >= 6) {
       void recordAgentIntelligenceCache({
         organizationId: req.organizationId,
         agentId: req.agentId || req.agentName,
+        userId: req.userId,
+        ragSignature: ragSig,
         modelId,
-        prompt: req.prompt,
+        prompt: cacheablePromptBase,
         responseText: text,
         tokensInput: tokensIn,
         tokensOutput: tokensOut,
@@ -269,6 +310,17 @@ export async function generateUnifiedAiTextOrJson(
     } catch (err: any) {
       errors.push(`BYOM: ${err?.message || 'error'}`);
     }
+  }
+
+  // 1b) Enforce pre-flight credit balance when caller provides availableCredits (unless user BYOM succeeded above)
+  if (
+    typeof req.availableCredits === 'number' &&
+    req.availableCredits <= 0 &&
+    req.preference?.mode !== 'user_byom'
+  ) {
+    throw new Error(
+      `Crédits insuffisants (${req.availableCredits} cr. disponibles). Rechargez votre portefeuille ou activez un connecteur BYOM.`,
+    );
   }
 
   // 2) Admin Catalog configured models (sorted by requested -> default -> priorityRank)

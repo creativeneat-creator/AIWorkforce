@@ -81,6 +81,9 @@ async function ensureAuthAdminUser(params: {
   const admin = getSupabaseAdmin();
 
   if (!admin) {
+    if (params.password) {
+      authSecurityStore.setLocalPreviewPassword(cleanEmail, params.password);
+    }
     const deterministicUuid = crypto
       .createHash('sha256')
       .update(`uaw-preview-user:${cleanEmail}`)
@@ -633,6 +636,13 @@ authSecurityApiRouter.post('/auth/login', async (req, res) => {
       userId = data.user.id;
       fullName = String(data.user.user_metadata?.full_name || '');
     } else {
+      const validLocal = authSecurityStore.verifyLocalPreviewPassword(cleanEmail, String(password));
+      if (!validLocal) {
+        res.status(401).json({
+          error: 'Identifiants incorrects ou compte non enregistré localement (utilisez l’inscription ou la connexion démo).',
+        });
+        return;
+      }
       const user = await ensureAuthAdminUser({ email: cleanEmail });
       userId = user.userId;
       fullName = user.fullName;
@@ -1210,17 +1220,41 @@ authSecurityApiRouter.post('/auth/2fa/disable', verifySupabaseAuth, async (req: 
     }
 
     const code = String(req.body?.code || '').trim();
-    if (cfg.method === 'totp' && cfg.totpSecret && code) {
+    const challengeId = String(req.body?.challengeId || '').trim();
+    if (!code) {
+      res.status(400).json({ error: 'Code de sécurité ou code de secours requis pour désactiver la 2FA.' });
+      return;
+    }
+
+    const rec = consumeRecoveryCode(cfg.recoveryCodesHashes, code);
+    let verified = rec.matched;
+
+    if (!verified && cfg.method === 'totp' && cfg.totpSecret) {
       const check = verifyTotpWithReplayProtection({
         secretBase32: cfg.totpSecret,
         code,
         lastUsedStep: cfg.lastUsedTotpStep,
       });
-      const rec = consumeRecoveryCode(cfg.recoveryCodesHashes, code);
-      if (!check.valid && !rec.matched) {
-        res.status(400).json({ error: 'Code de sécurité ou code de secours invalide.' });
-        return;
-      }
+      verified = check.valid;
+    } else if (!verified && cfg.method === 'email_otp' && challengeId) {
+      await verifyOtpChallengeCode({
+        challengeId,
+        code,
+        purpose: 'login_2fa',
+        requesterIp: getClientIp(req),
+      }).then(
+        () => {
+          verified = true;
+        },
+        () => {
+          verified = false;
+        },
+      );
+    }
+
+    if (!verified) {
+      res.status(400).json({ error: 'Code de sécurité, code e-mail ou code de secours invalide.' });
+      return;
     }
 
     await authSecurityStore.saveUser2faConfig({
@@ -1806,6 +1840,13 @@ authSecurityApiRouter.post('/user/change-password', verifySupabaseAuth, async (r
       if (error) {
         throw new Error(error.message);
       }
+    } else if (!admin && email && !req.isPreviewSession) {
+      authSecurityStore.setLocalPreviewPassword(email, newPassword);
+    } else {
+      res.status(400).json({
+        error: 'Modification de mot de passe indisponible en session temporaire sans compte persistant.',
+      });
+      return;
     }
     await authSecurityStore.logSecurityEvent({
       eventType: 'password_changed',
@@ -1846,7 +1887,7 @@ authSecurityApiRouter.post('/organizations/:id/members', verifySupabaseAuth, asy
     }
     if (!req.isPreviewSession && req.authUser) {
       await repository.assertOrganizationAccess(req.authUser.id, orgId);
-      await repository.assertAdminAuthority(req.authUser.id, orgId);
+      await repository.assertOrgAdminAuthority(req.authUser.id, orgId);
     }
     const { email, fullName, role, department } = req.body || {};
     if (!email || !fullName) {
@@ -1880,7 +1921,7 @@ authSecurityApiRouter.patch('/organizations/:id/members/:memberId', verifySupaba
     }
     if (!req.isPreviewSession && req.authUser) {
       await repository.assertOrganizationAccess(req.authUser.id, orgId);
-      await repository.assertAdminAuthority(req.authUser.id, orgId);
+      await repository.assertOrgAdminAuthority(req.authUser.id, orgId);
     }
     const { role } = req.body || {};
     if (!['admin', 'manager', 'viewer'].includes(String(role))) {
@@ -1905,7 +1946,7 @@ authSecurityApiRouter.delete('/organizations/:id/members/:memberId', verifySupab
     }
     if (!req.isPreviewSession && req.authUser) {
       await repository.assertOrganizationAccess(req.authUser.id, orgId);
-      await repository.assertAdminAuthority(req.authUser.id, orgId);
+      await repository.assertOrgAdminAuthority(req.authUser.id, orgId);
     }
     await authSecurityStore.removeOrganizationMember(orgId, memberId);
     const members = await authSecurityStore.getOrganizationMembers(orgId);

@@ -132,6 +132,7 @@ const FR_TEXTS: UiTextBundle = {
   nav: {
     overview: { simple: 'Tableau de bord', expert: 'Console de pilotage' },
     agent_desk: { simple: 'Bureau & Chat IA', expert: 'Bureau Agents, Réunions & Suivi' },
+    agent_training: { simple: 'Entraîner votre Agent', expert: 'Grand RAG & Entraînement Agents' },
     workforce: { simple: 'Entreprises, Postes & Agents', expert: 'Entreprises, Postes, Agents & Droits' },
     team: { simple: 'Équipe & Personnel IA', expert: 'Collaborateurs Humains & Personnel IA' },
     missions: { simple: 'Missions & validations', expert: 'Missions, File & Approbations' },
@@ -186,6 +187,7 @@ const EN_TEXTS: UiTextBundle = {
   nav: {
     overview: { simple: 'Dashboard', expert: 'Command Console' },
     agent_desk: { simple: 'Agent Desk & Chat', expert: 'Live Agent Chat, Meetings & Tasks' },
+    agent_training: { simple: 'Train Your Agent', expert: 'Grand RAG & Agent Training Studio' },
     workforce: { simple: 'Companies, Positions & Agents', expert: 'Companies, Positions & Rules' },
     team: { simple: 'Team & AI Workforce', expert: 'Human Team & AI Personnel' },
     missions: { simple: 'Missions & Approvals', expert: 'Missions & Approval Queue' },
@@ -238,6 +240,7 @@ const TEXTS: Partial<Record<SupportedLanguage, UiTextBundle>> = {
     nav: {
       overview: { simple: 'Panel principal', expert: 'Consola de control' },
       agent_desk: { simple: 'Oficina y Chat IA', expert: 'Chat Directo, Reuniones y Tareas' },
+      agent_training: { simple: 'Entrenar Agente', expert: 'Grand RAG y Entrenamiento' },
       workforce: { simple: 'Estudio de Agentes y Equipos', expert: 'Agentes, Oficios y Reglas' },
       team: { simple: 'Equipo y Personal IA', expert: 'Colaboradores Humanos y Personal IA' },
       missions: { simple: 'Misiones y aprobaciones', expert: 'Misiones y Cola de Aprobación' },
@@ -364,6 +367,7 @@ const TEXTS: Partial<Record<SupportedLanguage, UiTextBundle>> = {
     nav: {
       overview: { simple: 'لوحة التحكم', expert: 'وحدة القيادة' },
       agent_desk: { simple: 'مكتب المحادثة والمهام', expert: 'محادثة الوكلاء والاجتماعات والأهداف' },
+      agent_training: { simple: 'تدريب الوكيل', expert: 'تدريب الوكلاء والقواعد الذكية' },
       workforce: { simple: 'استوديو الوكلاء والفرق', expert: 'الوكلاء والمهن والصلاحيات' },
       team: { simple: 'الفريق والموظفون الذكيون', expert: 'فريق العمل والموظفون الذكيون' },
       missions: { simple: 'المهام والموافقات', expert: 'سجل المهام والاعتماد' },

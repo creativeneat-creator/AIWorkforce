@@ -618,5 +618,149 @@ test('Organization extra-agent slot purchase increments available agent quota in
   assert.equal(after.extraAgentSlots, before.extraAgentSlots + 2);
 });
 
+test('Audit hardening: strict platform admin RBAC, gmail.fr accepted, multi-currency packs, and clean zero-state SEO analytics', async () => {
+  const { authSecurityStore } = await import('../server/services/authSecurityStore.ts');
+  const { computePackPriceInCurrency, CREDIT_PACKS } = await import('../server/services/paymentsPhase711.ts');
+
+  const spoofedAdmin = await authSecurityStore.getUserProfile('u-spoof', 'fake.admin@example.com');
+  assert.equal(spoofedAdmin.isPlatformAdmin, false);
+
+  const realAdmin = await authSecurityStore.getUserProfile('u-real-admin', 'demo.admin@workforce.demo');
+  assert.equal(realAdmin.isPlatformAdmin, true);
+
+  const gmailFrCheck = await validateEmailWithShield('jean.martin@gmail.fr', {
+    blockDisposableEmails: true,
+    blockFakeAndTestEmails: true,
+    blockDuplicateCanonicalEmails: true,
+    verifyMxRecords: false,
+    skipMxCheck: true,
+  });
+  assert.equal(gmailFrCheck.valid, true);
+
+  const usdPrice = computePackPriceInCurrency(CREDIT_PACKS[0], 'USD');
+  assert.equal(usdPrice.currency, 'USD');
+  assert.ok(usdPrice.amount > 0);
+  const cadPrice = computePackPriceInCurrency(CREDIT_PACKS[1], 'CAD');
+  assert.equal(cadPrice.currency, 'CAD');
+  assert.ok(cadPrice.amount > CREDIT_PACKS[1].amountEur);
+
+  const summary = await siteSeoStore.getBehaviorSummary();
+  assert.equal(summary.sessions7d, 0);
+  assert.equal(summary.recentBotLogs.length, 0);
+});
+
+test('Grand RAG Tier 1 Global Admin rules bust cache signatures and inject into 3-tier hierarchy', async () => {
+  const {
+    listGlobalTier1Rules,
+    upsertGlobalTier1Rule,
+    deleteGlobalTier1Rule,
+    createEnterpriseClause,
+    deleteEnterpriseClause,
+    getGrandRagSignature,
+    buildGrandRagContext,
+  } = await import('../server/services/grandRagAndCacheService.ts');
+
+  const seeded = await listGlobalTier1Rules(true);
+  assert.ok(seeded.length >= 4, 'Should seed Tier 1 Global Admin RAG rules');
+
+  const sigBefore = getGrandRagSignature('org-rag-test');
+  const createdGlobal = await upsertGlobalTier1Rule({
+    title: 'Norme Test Souveraine',
+    domain: 'Conformité',
+    content: 'Toujours vérifier la confidentialité avant export.',
+    priority: 1,
+    isActive: true,
+  });
+  const sigAfterGlobal = getGrandRagSignature('org-rag-test');
+  assert.notEqual(sigAfterGlobal, sigBefore, 'Global RAG mutation must bust org cache signature');
+
+  const clause = await createEnterpriseClause({
+    organizationId: 'org-rag-test',
+    title: 'Clause Patron Test',
+    category: 'directive_patron',
+    content: 'Ne jamais accorder plus de 10 % de remise sans validation.',
+    priority: 1,
+    appliesToAllAgents: true,
+    isStrictEnforcement: true,
+  });
+
+  const ctx = await buildGrandRagContext({
+    organizationId: 'org-rag-test',
+    agentRole: 'Directeur Commercial',
+    queryText: 'remise client',
+  });
+  assert.ok(ctx.includes('PALIER 1 (RÈGLES GÉNÉRALES PLATEFORME)'), 'Context must include Tier 1 global rules');
+  assert.ok(ctx.includes('Norme Test Souveraine'), 'Context must include custom Tier 1 rule');
+  assert.ok(ctx.includes('Clause Patron Test'), 'Context must include Tier 2 enterprise clause');
+
+  await deleteEnterpriseClause('org-rag-test', clause.id);
+  await deleteGlobalTier1Rule(createdGlobal.id);
+});
+
+test('buildDesktopInstallerPayload produces sanitized Windows, macOS, Linux, Tauri, and Capacitor packages', async () => {
+  const { buildDesktopInstallerPayload } = await import('../server/routes/deviceAutopilot.ts');
+
+  const win = buildDesktopInstallerPayload('windows', 'https://workforce.example.com', 'org_123;rm -rf');
+  assert.equal(win.filename, 'AIWorkforce-Windows-Installer.cmd');
+  assert.ok(win.body.includes('https://workforce.example.com/?org=org_123rm-rf'));
+  assert.ok(!win.body.includes(';rm -rf'));
+
+  const mac = buildDesktopInstallerPayload('macos', 'https://workforce.example.com', 'org-abc');
+  assert.equal(mac.filename, 'AIWorkforce-macOS-Installer.command');
+  assert.ok(mac.body.includes('Universal AI Workforce.app'));
+  assert.ok(mac.body.includes('https://workforce.example.com/?org=org-abc'));
+
+  const linux = buildDesktopInstallerPayload('linux', 'https://workforce.example.com');
+  assert.equal(linux.filename, 'aiworkforce-linux-installer.sh');
+  assert.ok(linux.body.includes('[Desktop Entry]'));
+
+  const tauri = buildDesktopInstallerPayload('tauri-config', 'https://workforce.example.com', 'org-1');
+  assert.equal(tauri.filename, 'tauri.conf.json');
+  const parsedTauri = JSON.parse(tauri.body);
+  assert.equal(parsedTauri.productName, 'Universal AI Workforce');
+  assert.equal(parsedTauri.app.windows[0].url, 'https://workforce.example.com/?org=org-1');
+
+  const cap = buildDesktopInstallerPayload('capacitor-config', 'https://workforce.example.com', 'org-1');
+  assert.equal(cap.filename, 'capacitor.config.json');
+  const parsedCap = JSON.parse(cap.body);
+  assert.equal(parsedCap.appId, 'com.genuisbox.aiworkforce');
+});
+
+test('Omnichannel engine verifies HMAC-SHA256 webhooks, Meta WhatsApp challenge, and normalizes channels', async () => {
+  const crypto = await import('node:crypto');
+  const {
+    normalizeOmnichannelChannel,
+    verifyHmacSha256Signature,
+    verifyWhatsAppChallenge,
+  } = await import('../server/services/omnichannelEngine.ts');
+
+  assert.equal(normalizeOmnichannelChannel('WHATSAPP'), 'whatsapp');
+  assert.equal(normalizeOmnichannelChannel('Email'), 'email');
+  assert.equal(normalizeOmnichannelChannel('unknown_bus'), 'custom_connector');
+
+  const payload = JSON.stringify({ event: 'message', text: 'Bonjour' });
+  const secret = 'test-webhook-secret-42';
+  const hmacHex = crypto.createHmac('sha256', secret).update(payload).digest('hex');
+
+  assert.equal(verifyHmacSha256Signature(payload, `sha256=${hmacHex}`, secret), true);
+  assert.equal(verifyHmacSha256Signature(payload, hmacHex, secret), true);
+  assert.equal(verifyHmacSha256Signature(payload, 'sha256=deadbeef', secret), false);
+  assert.equal(verifyHmacSha256Signature(payload, undefined, secret), false);
+
+  const prevToken = process.env.WHATSAPP_VERIFY_TOKEN;
+  try {
+    process.env.WHATSAPP_VERIFY_TOKEN = 'verify-token-demo-99';
+    const ok = verifyWhatsAppChallenge('subscribe', 'verify-token-demo-99', '123456789');
+    assert.deepEqual(ok, { ok: true, challenge: '123456789' });
+
+    const bad = verifyWhatsAppChallenge('subscribe', 'wrong-token', '123456789');
+    assert.equal(bad.ok, false);
+  } finally {
+    if (prevToken === undefined) delete process.env.WHATSAPP_VERIFY_TOKEN;
+    else process.env.WHATSAPP_VERIFY_TOKEN = prevToken;
+  }
+});
+
+
 
 

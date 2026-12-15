@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import type { AssetCategory, DeskDeliverablePreviewPayload } from '../../src/shared/types.ts';
 import {
   createSignedReadUrlR2,
@@ -17,12 +19,14 @@ const previewSidecarMem = new Map<string, {
   payload: DeskDeliverablePreviewPayload;
 }>();
 
+const EPHEMERAL_DESK_SIGNING_KEY = crypto.randomBytes(32).toString('hex');
+
 function getDeskFileSigningKey(): Buffer {
   const seed = (
     process.env.VAULT_ENCRYPTION_KEY ||
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
     process.env.GEMINI_API_KEY ||
-    'uaw-desk-files-local-signing-key'
+    EPHEMERAL_DESK_SIGNING_KEY
   ).trim();
   return crypto.createHash('sha256').update(`desk-file-hmac:${seed}`).digest();
 }
@@ -97,19 +101,52 @@ export function extractReadableTextFromBuffer(
 
   if (lowerMime.includes('pdf') || lowerName.endsWith('.pdf')) {
     const latin = buffer.toString('latin1');
+    const streamChunks: string[] = [latin];
+
+    // Inflate FlateDecode compressed streams (e.g. PDFKit output)
+    const streamRegex = /stream\r?\n([\s\S]*?)\r?\n?endstream/g;
+    let sMatch: RegExpExecArray | null;
+    while ((sMatch = streamRegex.exec(latin)) !== null && streamChunks.length < 120) {
+      const rawBytes = Buffer.from(sMatch[1], 'latin1');
+      try {
+        const inflated = zlib.inflateSync(rawBytes);
+        streamChunks.push(inflated.toString('latin1'));
+      } catch {
+        try {
+          const inflatedRaw = zlib.inflateRawSync(rawBytes);
+          streamChunks.push(inflatedRaw.toString('latin1'));
+        } catch {
+          // Not a zlib stream
+        }
+      }
+    }
+
+    const combinedTextSource = streamChunks.join('\n');
     const extractedParts: string[] = [];
-    // Extract PDF Tj / TJ literal string runs
-    const literalRegex = /\(([^()\\]{2,180})\)\s*(?:Tj|'|")/g;
+    // Extract PDF Tj / TJ literal string runs across both uncompressed & inflated streams
+    const literalRegex = /\(([^()\\]{2,220})\)\s*(?:Tj|'|")/g;
     let match: RegExpExecArray | null;
-    while ((match = literalRegex.exec(latin)) !== null && extractedParts.length < 400) {
+    while ((match = literalRegex.exec(combinedTextSource)) !== null && extractedParts.length < 600) {
       const cleaned = match[1].replace(/[^\x20-\x7E\xA0-\xFF]/g, ' ').trim();
       if (cleaned.length >= 2) extractedParts.push(cleaned);
+    }
+    const tjArrayRegex = /\[([^\]]{2,800})\]\s*TJ/g;
+    let arrMatch: RegExpExecArray | null;
+    while ((arrMatch = tjArrayRegex.exec(combinedTextSource)) !== null && extractedParts.length < 800) {
+      const innerLit = /\(([^()\\]{1,120})\)/g;
+      let lit: RegExpExecArray | null;
+      const words: string[] = [];
+      while ((lit = innerLit.exec(arrMatch[1])) !== null) {
+        words.push(lit[1].replace(/[^\x20-\x7E\xA0-\xFF]/g, ''));
+      }
+      const joined = words.join('').trim();
+      if (joined.length >= 2) extractedParts.push(joined);
     }
     if (extractedParts.length > 0) {
       return extractedParts.join(' ').replace(/\s+/g, ' ').trim().slice(0, 32000);
     }
     // Fallback readable printable runs
-    const readableRuns = latin.match(/[A-Za-zÀ-ÖØ-öø-ÿ0-9.,;:'"!?€$%()\-\/\s]{6,}/g) || [];
+    const readableRuns = combinedTextSource.match(/[A-Za-zÀ-ÖØ-öø-ÿ0-9.,;:'"!?€$%()\-\/\s]{6,}/g) || [];
     return readableRuns
       .filter((r) => !/^(?:obj|endobj|stream|endstream|xref|trailer|startxref|\d+\s+\d+\s+obj)$/i.test(r.trim()))
       .join(' ')
@@ -121,8 +158,44 @@ export function extractReadableTextFromBuffer(
   return '';
 }
 
+function getSearchIndexSidecarPath(organizationId: string): string {
+  const safeOrg = organizationId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  return path.join(DESK_UPLOAD_DIR, `search-index-${safeOrg}.json`);
+}
+
+function hydrateOrgSearchIndexFromDisk(organizationId: string): void {
+  const markerKey = `__hydrated:${organizationId}`;
+  if ((fullTextSearchIndex as any)[markerKey]) return;
+  (fullTextSearchIndex as any)[markerKey] = true;
+  try {
+    const filePath = getSearchIndexSidecarPath(organizationId);
+    if (!fsSync.existsSync(filePath)) return;
+    const raw = fsSync.readFileSync(filePath, 'utf8');
+    const docs = JSON.parse(raw) as DeskSearchDocument[];
+    if (Array.isArray(docs)) {
+      for (const doc of docs) {
+        if (doc && doc.id && doc.organizationId === organizationId) {
+          fullTextSearchIndex.set(`${doc.organizationId}:${doc.id}`, doc);
+        }
+      }
+    }
+  } catch {
+    // non-blocking
+  }
+}
+
 export function indexAssetFullText(doc: DeskSearchDocument): void {
+  hydrateOrgSearchIndexFromDisk(doc.organizationId);
   fullTextSearchIndex.set(`${doc.organizationId}:${doc.id}`, doc);
+  const orgDocs = Array.from(fullTextSearchIndex.values())
+    .filter((d) => d.organizationId === doc.organizationId)
+    .slice(0, 400);
+  void fs
+    .mkdir(DESK_UPLOAD_DIR, { recursive: true })
+    .then(() =>
+      fs.writeFile(getSearchIndexSidecarPath(doc.organizationId), JSON.stringify(orgDocs), 'utf8'),
+    )
+    .catch(() => undefined);
 }
 
 export function searchIndexedFullText(organizationId: string, query: string): {
@@ -136,6 +209,7 @@ export function searchIndexedFullText(organizationId: string, query: string): {
   source: 'vault_asset' | 'desk_deliverable';
   createdAt: string;
 }[] {
+  hydrateOrgSearchIndexFromDisk(organizationId);
   const q = query.trim().toLowerCase();
   if (!q) return [];
   const results: {

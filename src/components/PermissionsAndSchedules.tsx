@@ -231,6 +231,7 @@ export const SchedulesView: React.FC<SchedulesViewProps> = ({
   const [machineBudget, setMachineBudget] = useState<number>(current?.machineExecBudgetMin || 120);
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!agentId && agents[0]) setAgentId(agents[0].id);
@@ -259,6 +260,7 @@ export const SchedulesView: React.FC<SchedulesViewProps> = ({
     if (!agentId) return;
     setSaving(true);
     setSavedMsg(null);
+    setSaveError(null);
     try {
       await apiFetch(`/api/schedules/${agentId}`, {
         method: 'PUT',
@@ -276,6 +278,7 @@ export const SchedulesView: React.FC<SchedulesViewProps> = ({
       setSavedMsg('Horaire enregistré.');
     } catch (err: any) {
       if (isActionCancelled(err)) return;
+      setSaveError(err?.message || 'Impossible d’enregistrer les horaires de cet agent.');
     } finally {
       setSaving(false);
     }
@@ -293,6 +296,12 @@ export const SchedulesView: React.FC<SchedulesViewProps> = ({
           Distingue clairement les plages de disponibilité professionnelle (fuseau, jours, pauses) du temps maximal d’exécution machine quotidien.
         </p>
       </div>
+
+      {saveError && (
+        <div className="p-3 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-700 dark:text-rose-300">
+          {saveError}
+        </div>
+      )}
 
       {agents.length === 0 ? (
         <div className="p-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-center text-sm text-slate-500 dark:text-slate-400">

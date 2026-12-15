@@ -4,6 +4,7 @@ import PDFDocument from 'pdfkit';
 import { Document, HeadingLevel, Packer, Paragraph, TextRun } from 'docx';
 import ExcelJS from 'exceljs';
 import PptxGenJS from 'pptxgenjs';
+import { getSupabaseAdmin } from './supabase.ts';
 
 export interface ExportSection {
   heading?: string;
@@ -30,11 +31,14 @@ function getSealRegistry(): Map<string, DocumentSealRecord> {
   return gSeal.__uawPdfSealRegistry;
 }
 
+const EPHEMERAL_PDF_SEAL_KEY = crypto.randomBytes(32).toString('hex');
+
 function getPdfSealSigningKey(): string {
   return (
+    (process.env.PDF_SEAL_SECRET || '').trim() ||
     (process.env.VAULT_ENCRYPTION_KEY || '').trim() ||
     (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim() ||
-    'uaw-official-pdf-seal-key-v1'
+    EPHEMERAL_PDF_SEAL_KEY
   );
 }
 
@@ -68,6 +72,25 @@ export function computeDocumentSeal(input: {
     issuedAt,
   };
   getSealRegistry().set(sealId, record);
+
+  // Persist seal asynchronously to Supabase audit_logs so verification survives server restarts
+  const admin = getSupabaseAdmin();
+  if (admin) {
+    void Promise.resolve(
+      admin.from('audit_logs').insert({
+        organization_id: '00000000-0000-0000-0000-000000000000',
+        actor_type: 'system',
+        actor_id: 'document-exporter',
+        action: 'document.pdf_sealed',
+        target_type: 'pdf_seal',
+        target_id: sealId,
+        risk_class: 'A',
+        decision: 'approved',
+        metadata: record,
+      }),
+    ).catch(() => undefined);
+  }
+
   return record;
 }
 
@@ -78,9 +101,13 @@ export function verifyDocumentSeal(params: {
 }): { valid: boolean; seal: DocumentSealRecord | null; reason: string } {
   const registry = getSealRegistry();
   const cleanId = String(params.sealId || '').trim().toUpperCase();
+  const cleanHmac = String(params.hmacSha256 || '').trim().toLowerCase();
+  const hmacMatches = (presented: string, expected: string) =>
+    presented === expected.toLowerCase() || (presented.length >= 32 && expected.toLowerCase().startsWith(presented));
+
   if (cleanId && registry.has(cleanId)) {
     const rec = registry.get(cleanId)!;
-    if (params.hmacSha256 && params.hmacSha256.trim().toLowerCase() !== rec.hmacSha256.toLowerCase()) {
+    if (cleanHmac && !hmacMatches(cleanHmac, rec.hmacSha256)) {
       return {
         valid: false,
         seal: null,
@@ -110,6 +137,89 @@ export function verifyDocumentSeal(params: {
     seal: null,
     reason: 'Aucun sceau correspondant enregistré sur cette instance serveur.',
   };
+}
+
+export async function verifyDocumentSealPersistent(params: {
+  sealId?: string;
+  contentSha256?: string;
+  hmacSha256?: string;
+}): Promise<{ valid: boolean; seal: DocumentSealRecord | null; reason: string }> {
+  const memResult = verifyDocumentSeal(params);
+  if (memResult.valid || memResult.reason.includes('non concordante')) {
+    return memResult;
+  }
+
+  const cleanId = String(params.sealId || '').trim().toUpperCase();
+  const cleanSha = String(params.contentSha256 || '').trim().toLowerCase();
+  const cleanHmac = String(params.hmacSha256 || '').trim().toLowerCase();
+  const hmacMatches = (presented: string, expected: string) =>
+    presented === expected.toLowerCase() || (presented.length >= 32 && expected.toLowerCase().startsWith(presented));
+
+  const admin = getSupabaseAdmin();
+  if (admin && (cleanId || cleanSha)) {
+    try {
+      let query = admin
+        .from('audit_logs')
+        .select('metadata')
+        .eq('action', 'document.pdf_sealed')
+        .order('created_at', { ascending: false })
+        .limit(20);
+      if (cleanId) {
+        query = query.eq('target_id', cleanId);
+      }
+      const { data, error } = await query;
+      if (!error && Array.isArray(data)) {
+        for (const row of data) {
+          const rec = row.metadata as DocumentSealRecord | undefined;
+          if (!rec || !rec.sealId) continue;
+          const idMatch = cleanId && rec.sealId.toUpperCase() === cleanId;
+          const shaMatch = cleanSha && rec.contentSha256?.toLowerCase() === cleanSha;
+          if (idMatch || shaMatch) {
+            getSealRegistry().set(rec.sealId, rec);
+            if (cleanHmac && !hmacMatches(cleanHmac, rec.hmacSha256)) {
+              return {
+                valid: false,
+                seal: null,
+                reason: 'Empreinte HMAC non concordante : le document a peut-être été modifié.',
+              };
+            }
+            return {
+              valid: true,
+              seal: rec,
+              reason: `Sceau cryptographique valide (${rec.sealId}) vérifié en base persistante.`,
+            };
+          }
+        }
+      }
+    } catch {
+      // fall through to stateless HMAC verification
+    }
+  }
+
+  // Stateless cryptographic HMAC check if caller supplies sealId + contentSha256 + hmacSha256
+  if (cleanId && cleanSha && cleanHmac) {
+    const issuer = 'Universal AI Workforce Platform';
+    const expectedHmac = crypto
+      .createHmac('sha256', getPdfSealSigningKey())
+      .update(`${cleanId}:${cleanSha}:${issuer}`, 'utf8')
+      .digest('hex');
+    if (hmacMatches(cleanHmac, expectedHmac)) {
+      return {
+        valid: true,
+        seal: {
+          sealId: cleanId,
+          title: 'Document PDF scellé',
+          issuer,
+          contentSha256: cleanSha,
+          hmacSha256: expectedHmac,
+          issuedAt: new Date().toISOString(),
+        },
+        reason: `Sceau cryptographique vérifié par signature HMAC (${cleanId}).`,
+      };
+    }
+  }
+
+  return memResult;
 }
 
 export async function exportToPdfBuffer(input: {
@@ -168,7 +278,7 @@ export async function exportToPdfBuffer(input: {
       doc
         .fontSize(7.5)
         .fillColor('#475569')
-        .text(`SHA-256: ${seal.contentSha256} | HMAC: ${seal.hmacSha256.slice(0, 32)}...`);
+        .text(`SHA-256: ${seal.contentSha256} | HMAC: ${seal.hmacSha256}`);
     }
 
     doc.end();

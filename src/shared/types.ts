@@ -71,6 +71,7 @@ export type PlanTier = 'free' | 'starter' | 'pro' | 'business' | 'business_plus'
 export type NavSectionId =
   | 'overview'
   | 'agent_desk'
+  | 'agent_training'
   | 'workforce'
   | 'team'
   | 'missions'
@@ -2167,4 +2168,60 @@ export interface AgentIntelligenceCacheStats {
   avgLatencySavedMs: number;
   recentEntries: AgentIntelligenceCacheEntry[];
 }
+
+export interface GlobalRagRule {
+  id: string;
+  title: string;
+  domain: string;
+  content: string;
+  priority: 1 | 2 | 3;
+  isActive: boolean;
+  updatedAt: string;
+}
+
+export type OmnichannelChannel =
+  | 'whatsapp'
+  | 'email'
+  | 'slack'
+  | 'telegram'
+  | 'instagram'
+  | 'facebook'
+  | 'linkedin'
+  | 'x_twitter'
+  | 'wordpress'
+  | 'shopify'
+  | 'prestashop'
+  | 'custom_connector';
+
+export interface OmnichannelMessageRecord {
+  id: string;
+  organizationId: string;
+  channel: OmnichannelChannel;
+  direction: 'inbound' | 'outbound';
+  senderOrTarget: string;
+  subject?: string | null;
+  content: string;
+  agentId?: string | null;
+  agentName?: string | null;
+  threadId?: string | null;
+  replySentText?: string | null;
+  deliveryMode: 'live_api' | 'smtp_live' | 'connector_webhook' | 'sandbox_preview';
+  riskClass: RiskClass;
+  actionTriggeredSummary?: string | null;
+  siteActionApplied?: boolean;
+  deviceActionQueued?: boolean;
+  requiresApproval?: boolean;
+  createdAt: string;
+}
+
+export interface OmnichannelDispatchResult {
+  record: OmnichannelMessageRecord;
+  replyText: string;
+  deliveredExternally: boolean;
+  deliveryNote: string;
+  siteActionOutcome?: string | null;
+  deviceActionOutcome?: string | null;
+  cacheHit?: boolean;
+}
+
 

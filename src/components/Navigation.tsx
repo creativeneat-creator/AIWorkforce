@@ -22,6 +22,7 @@ import {
   Settings,
   Share2,
   ShieldCheck,
+  Sparkles,
   Users,
 } from 'lucide-react';
 import type { AgentRecord, SupportedLanguage, UiMode } from '../shared/types';
@@ -58,6 +59,7 @@ const CORE_GROUPS: { groupTitle: string; items: NavItemSpec[] }[] = [
     items: [
       { id: 'overview', icon: LayoutDashboard },
       { id: 'agent_desk', icon: MessagesSquare },
+      { id: 'agent_training', icon: Sparkles },
       { id: 'missions', icon: Play },
       { id: 'control', icon: Activity },
     ],

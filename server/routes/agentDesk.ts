@@ -33,18 +33,21 @@ import {
   resolveDeskStoredFile,
   verifyDeskFileSignature,
 } from '../services/deskFileStorage.ts';
-import { verifyDocumentSeal } from '../services/documentExporter.ts';
+import { verifyDocumentSealPersistent } from '../services/documentExporter.ts';
 import { authSecurityStore } from '../services/authSecurityStore.ts';
 import { dispatchTransactionalEmail } from '../services/otpEngine.ts';
 import { validateEmailWithShield } from '../services/emailShield.ts';
 import {
   listEnterpriseClauses,
   createEnterpriseClause,
+  updateEnterpriseClause,
   deleteEnterpriseClause,
   ingestDeliverableAsGoldStandard,
   getAgentIntelligenceCacheStats,
   purgeAgentIntelligenceCache,
+  listGlobalTier1Rules,
 } from '../services/grandRagAndCacheService.ts';
+import { generateUnifiedAiTextOrJson } from '../services/unifiedAiBrain.ts';
 
 function formatIcsDateUtc(isoOrDate: Date | string): string {
   const d = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate;
@@ -374,9 +377,10 @@ agentDeskRouter.post('/desk/threads/:id/send-invitations', verifySupabaseAuth, a
   try {
     const orgId = String(req.body?.organizationId || '').trim();
     const threadId = String(req.params.id || '').trim();
-    const rawEmails: string[] = Array.isArray(req.body?.emails)
-      ? req.body.emails.map((e: unknown) => String(e || '').trim()).filter(Boolean)
-      : String(req.body?.emails || '')
+    const rawInput = req.body?.emails ?? req.body?.recipients ?? '';
+    const rawEmails: string[] = Array.isArray(rawInput)
+      ? rawInput.map((e: unknown) => String(e || '').trim()).filter(Boolean)
+      : String(rawInput)
           .split(/[,;\n]/)
           .map((e) => e.trim())
           .filter(Boolean);
@@ -485,8 +489,17 @@ agentDeskRouter.post('/desk/threads/:id/send-invitations', verifySupabaseAuth, a
     const anyDispatched = dispatchResults.some((d) => d.dispatched);
     const previewMode = dispatchResults.every((d) => d.previewMode);
 
+    const sentCount = dispatchResults.filter((d) => d.dispatched).length;
     res.json({
       ok: true,
+      sentCount,
+      totalRecipients: validEmails.length,
+      results: dispatchResults.map((d) => ({
+        email: d.email,
+        sent: Boolean(d.dispatched),
+        previewMode: Boolean(d.previewMode),
+        error: d.error,
+      })),
       sentTo: validEmails,
       rejectedEmails,
       dispatched: anyDispatched,
@@ -511,7 +524,7 @@ agentDeskRouter.post('/desk/verify-seal', verifySupabaseAuth, async (req: Authen
     if (organizationId) {
       await resolveOrgData(req, String(organizationId));
     }
-    const result = verifyDocumentSeal({
+    const result = await verifyDocumentSealPersistent({
       sealId: typeof sealId === 'string' ? sealId : undefined,
       contentSha256: typeof contentSha256 === 'string' ? contentSha256 : undefined,
       hmacSha256: typeof hmacSha256 === 'string' ? hmacSha256 : undefined,
@@ -597,6 +610,7 @@ agentDeskRouter.post(
 
       const result = await runAgentDeskMessageTurn({
         organizationId: orgId,
+        userId: getActor(req).userId,
         thread,
         agents: boot.agents,
         schedules: boot.schedules,
@@ -608,7 +622,7 @@ agentDeskRouter.post(
       });
 
       const wasCreditBlocked = result.createdTasks.some((t) => t.blockerCategory === 'credit_exhausted');
-      if (!wasCreditBlocked) {
+      if (!wasCreditBlocked && !result.cacheHit) {
         await repository
           .meterCredits(
             orgId,
@@ -627,6 +641,7 @@ agentDeskRouter.post(
         createdTasks: result.createdTasks,
         thread: result.updatedThread,
         goals,
+        cacheHit: Boolean(result.cacheHit),
       });
     } catch (err: any) {
       console.error('Desk chat turn error:', err);
@@ -787,7 +802,18 @@ agentDeskRouter.post('/desk/grand-rag/clauses', verifySupabaseAuth, async (req: 
     const title = String(req.body?.title || '').trim();
     const content = String(req.body?.content || '').trim();
     const category = String(req.body?.category || 'directive_patron').trim();
-    const agentId = req.body?.agentId ? String(req.body.agentId).trim() : undefined;
+    const rawAssigned = Array.isArray(req.body?.assignedAgentIds)
+      ? req.body.assignedAgentIds.map((x: any) => String(x || '').trim()).filter((x: string) => x && x !== 'all')
+      : [];
+    const legacyAgentId =
+      req.body?.agentId && String(req.body.agentId).trim() !== 'all'
+        ? String(req.body.agentId).trim()
+        : undefined;
+    const assignedAgentIds = rawAssigned.length > 0 ? rawAssigned : legacyAgentId ? [legacyAgentId] : [];
+    const appliesToAllAgents =
+      req.body?.appliesToAllAgents !== undefined
+        ? Boolean(req.body.appliesToAllAgents) && assignedAgentIds.length === 0
+        : assignedAgentIds.length === 0;
     const strictEnforcement = req.body?.strictEnforcement !== false;
     const priority: 1 | 2 | 3 = req.body?.priority === 2 ? 2 : req.body?.priority === 3 ? 3 : 1;
 
@@ -802,8 +828,8 @@ agentDeskRouter.post('/desk/grand-rag/clauses', verifySupabaseAuth, async (req: 
       title,
       content,
       category: category as any,
-      appliesToAllAgents: !agentId,
-      assignedAgentIds: agentId ? [agentId] : [],
+      appliesToAllAgents,
+      assignedAgentIds,
       isStrictEnforcement: strictEnforcement,
       priority,
     });
@@ -813,14 +839,52 @@ agentDeskRouter.post('/desk/grand-rag/clauses', verifySupabaseAuth, async (req: 
   }
 });
 
+// Update an enterprise clause & automatically invalidate stale cache
+agentDeskRouter.patch('/desk/grand-rag/clauses/:clauseId', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.body?.organizationId || '').trim();
+    const clauseId = String(req.params.clauseId || '').trim();
+    await resolveOrgData(req, orgId);
+
+    const rawAssigned = Array.isArray(req.body?.assignedAgentIds)
+      ? req.body.assignedAgentIds.map((x: any) => String(x || '').trim()).filter((x: string) => x && x !== 'all')
+      : undefined;
+    const patch: any = {};
+    if (typeof req.body?.title === 'string' && req.body.title.trim()) patch.title = req.body.title.trim();
+    if (typeof req.body?.content === 'string' && req.body.content.trim()) patch.content = req.body.content.trim();
+    if (typeof req.body?.category === 'string') patch.category = req.body.category.trim();
+    if (req.body?.priority === 1 || req.body?.priority === 2 || req.body?.priority === 3) {
+      patch.priority = req.body.priority;
+    }
+    if (typeof req.body?.strictEnforcement === 'boolean') {
+      patch.isStrictEnforcement = req.body.strictEnforcement;
+    }
+    if (rawAssigned !== undefined) {
+      patch.assignedAgentIds = rawAssigned;
+      patch.appliesToAllAgents = req.body?.appliesToAllAgents !== false && rawAssigned.length === 0;
+    } else if (typeof req.body?.appliesToAllAgents === 'boolean') {
+      patch.appliesToAllAgents = req.body.appliesToAllAgents;
+    }
+
+    const updated = await updateEnterpriseClause(orgId, clauseId, patch);
+    if (!updated) {
+      res.status(404).json({ error: 'Directive introuvable.' });
+      return;
+    }
+    res.json({ clause: updated });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur mise à jour de la directive.' });
+  }
+});
+
 // Delete an enterprise clause
 agentDeskRouter.delete('/desk/grand-rag/clauses/:clauseId', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const orgId = String(req.query.organizationId || req.body?.organizationId || '').trim();
     const clauseId = String(req.params.clauseId || '').trim();
     await resolveOrgData(req, orgId);
-    const ok = await deleteEnterpriseClause(orgId, clauseId);
-    res.json({ success: ok });
+    const out = await deleteEnterpriseClause(orgId, clauseId);
+    res.json({ success: out.success });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || 'Erreur suppression de la directive.' });
   }
@@ -832,7 +896,8 @@ agentDeskRouter.post('/desk/grand-rag/ingest-deliverable', verifySupabaseAuth, a
     const orgId = String(req.body?.organizationId || '').trim();
     const deliverableTitle = String(req.body?.deliverableTitle || '').trim();
     const deliverableContent = String(req.body?.deliverableContent || '').trim();
-    const agentId = String(req.body?.agentId || '').trim();
+    const rawAgentId = String(req.body?.agentId || '').trim();
+    const agentId = rawAgentId === 'all' ? '' : rawAgentId;
     const agentName = String(req.body?.agentName || '').trim();
     const taskId = req.body?.taskId ? String(req.body.taskId).trim() : undefined;
 
@@ -846,8 +911,8 @@ agentDeskRouter.post('/desk/grand-rag/ingest-deliverable', verifySupabaseAuth, a
       organizationId: orgId,
       deliverableTitle,
       deliverableContent,
-      agentId,
-      agentName,
+      agentId: agentId || undefined,
+      agentName: agentName || undefined,
       taskId,
     });
     res.status(201).json({ clause });
@@ -879,12 +944,104 @@ agentDeskRouter.post('/desk/cache/purge', verifySupabaseAuth, async (req: Authen
     const orgId = String(req.body?.organizationId || '').trim();
     const agentId = req.body?.agentId ? String(req.body.agentId).trim() : undefined;
     await resolveOrgData(req, orgId);
-    const purgedCount = await purgeAgentIntelligenceCache(orgId, agentId);
-    res.json({ success: true, purgedCount });
+    const { deletedCount } = await purgeAgentIntelligenceCache(orgId, agentId);
+    res.json({ success: true, purgedCount: deletedCount });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || 'Erreur vidage du cache.' });
   }
 });
 
+// Unified Grand RAG overview for "Entraîner votre Agent" (Tier 1 Global read-only + Tier 2/3 Clauses + Cache Telemetry)
+agentDeskRouter.get('/desk/grand-rag/overview', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.query.organizationId || '').trim();
+    const agentId = req.query.agentId ? String(req.query.agentId).trim() : undefined;
+    await resolveOrgData(req, orgId);
+    const [tier1Rules, clauses, cacheStats] = await Promise.all([
+      listGlobalTier1Rules(true),
+      listEnterpriseClauses(orgId, { agentId }),
+      getAgentIntelligenceCacheStats(orgId, agentId),
+    ]);
+
+    const strictCount = clauses.filter((c) => c.isStrictEnforcement).length;
+    const goldCount = clauses.filter((c) => c.category === 'livrable_reference').length;
+    const rawScore =
+      Math.min(25, tier1Rules.length * 6) +
+      Math.min(45, clauses.length * 9 + strictCount * 4) +
+      Math.min(20, goldCount * 10) +
+      Math.min(10, cacheStats.totalEntries * 2);
+    const maturityScore = Math.max(0, Math.min(100, rawScore));
+
+    res.json({
+      tier1Rules,
+      clauses,
+      cacheStats,
+      maturityScore,
+    });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur chargement Vue Entraînement Grand RAG.' });
+  }
+});
+
+// Live Simulator to test how an agent answers under Tier 1 + Tier 2/3 + Semantic Cache
+agentDeskRouter.post('/desk/grand-rag/simulate', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.body?.organizationId || '').trim();
+    const agentId = req.body?.agentId ? String(req.body.agentId).trim() : undefined;
+    const queryText = String(req.body?.queryText || '').trim();
+    if (!queryText) {
+      res.status(400).json({ error: 'Saisissez une question test pour simuler votre agent.' });
+      return;
+    }
+
+    const orgData = await resolveOrgData(req, orgId);
+    const agent = agentId
+      ? orgData.agents.find((a) => a.id === agentId)
+      : orgData.agents.find((a) => a.status === 'active') || orgData.agents[0];
+    const [tier1Rules, clauses] = await Promise.all([
+      listGlobalTier1Rules(true),
+      listEnterpriseClauses(orgId, { agentId: agent?.id }),
+    ]);
+
+    const aiRes = await generateUnifiedAiTextOrJson({
+      organizationId: orgId,
+      userId: req.authUser?.id,
+      preference:
+        agent?.roleProfile?.aiModelPreference ||
+        agent?.agentOsMemory?.roleProfile?.aiModelPreference,
+      agentId: agent?.id || undefined,
+      agentName: agent?.name || 'Agent Entreprise',
+      agentRole: agent?.roleTitle || agent?.department || 'Collaborateur IA',
+      includeOrgMemory: true,
+      cachePrompt: queryText,
+      prompt: [
+        `Simulation d'entraînement client / interne :`,
+        `Question posée à l'agent : « ${queryText} »`,
+        `Réponds exactement comme le collaborateur interne de « ${orgData.activeOrganization.name} » en appliquant strictement les clauses patronales (Palier 2/3) et le socle plateforme (Palier 1).`,
+        `Sois concret, clair et directement utilisable.`,
+      ].join('\n\n'),
+      systemInstruction: `Tu es ${agent?.name || 'le collaborateur interne'} (${agent?.roleTitle || agent?.department || 'Assistant Entreprise'}) de ${orgData.activeOrganization.name}.`,
+      operationLabel: 'Simulation Grand RAG',
+      availableCredits: orgData.wallet
+        ? orgData.wallet.monthlyIncludedCredits + orgData.wallet.purchasedCredits
+        : undefined,
+    });
+
+    res.json({
+      reply: aiRes.text,
+      cacheHit: Boolean(aiRes.cacheHit),
+      cacheMatchType: aiRes.cacheMatchType || null,
+      modelUsed: aiRes.modelUsed || aiRes.modelId,
+      modelDisplayName: aiRes.modelDisplayName,
+      creditsCharged: aiRes.creditsCharged,
+      appliedTier1Rules: tier1Rules.slice(0, 6).map((r) => ({ id: r.id, title: r.title, domain: r.domain })),
+      appliedTier2Clauses: clauses.slice(0, 8).map((c) => ({ id: c.id, title: c.title, category: c.category })),
+    });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur lors de la simulation.' });
+  }
+});
+
 export default agentDeskRouter;
+
 

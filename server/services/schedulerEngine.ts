@@ -171,36 +171,58 @@ export async function runSchedulerTick(): Promise<{
 
     for (const org of activeOrgs) {
       const orgId = org.id;
-      const boot = await repository.getBootstrapData('system-scheduler', 'scheduler@internal', orgId).catch(() => null);
-      if (!boot || !Array.isArray(boot.agents)) continue;
+      const snapshot = await repository.getOrganizationSchedulerSnapshot(orgId).catch(() => null);
+      if (!snapshot || !Array.isArray(snapshot.agents)) continue;
 
       // Activate scheduled meetings whose start time has arrived & pause participant tasks automatically
-      await activateDueScheduledMeetings(orgId, boot.agents).catch(() => 0);
+      await activateDueScheduledMeetings(orgId, snapshot.agents).catch(() => 0);
       // Auto-resume temporarily paused tasks whose resumeAt timestamp has elapsed
-      await autoResumeDueDeskTasks(orgId, boot.agents).catch(() => 0);
+      await autoResumeDueDeskTasks(orgId, snapshot.agents).catch(() => 0);
 
-      const dayIdx = new Date().getDay();
+      const getDatePartsInTz = (tz?: string) => {
+        try {
+          const safeTz = tz || 'Europe/Paris';
+          const parts = new Intl.DateTimeFormat('en-US', {
+            timeZone: safeTz,
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            weekday: 'short',
+          }).formatToParts(new Date());
+          const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+          const wd = String(map.weekday || '').toLowerCase().slice(0, 3);
+          const idxMap: Record<string, number> = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
+          return {
+            dateStr: `${map.year}-${map.month}-${map.day}`,
+            dayIdx: idxMap[wd] ?? new Date().getDay(),
+          };
+        } catch {
+          return { dateStr: todayStr, dayIdx: new Date().getDay() };
+        }
+      };
+
       const frenchDays = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
       const frenchShort = ['dim', 'lun', 'mar', 'mer', 'jeu', 'ven', 'sam'];
       const englishShort = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
       const englishDays = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 
-      const matchesToday = (dStr: string) => {
-        const clean = dStr.trim().toLowerCase();
-        return (
-          clean === frenchDays[dayIdx] ||
-          clean === frenchShort[dayIdx] ||
-          clean === englishShort[dayIdx] ||
-          clean === englishDays[dayIdx]
-        );
-      };
-
-      for (const agent of boot.agents) {
+      for (const agent of snapshot.agents) {
         if (agent.status === 'archived') continue;
-        const briefingKey = `${orgId}:${agent.id}:${todayStr}`;
+        const sched = (snapshot.schedules || []).find((s) => s.agentId === agent.id);
+        const tzParts = getDatePartsInTz(sched?.timezone);
+        const briefingKey = `${orgId}:${agent.id}:${tzParts.dateStr}`;
         if (dailyBriefingKeys.has(briefingKey)) continue;
 
-        const sched = (boot.schedules || []).find((s) => s.agentId === agent.id);
+        const matchesToday = (dStr: string) => {
+          const clean = dStr.trim().toLowerCase();
+          return (
+            clean === frenchDays[tzParts.dayIdx] ||
+            clean === frenchShort[tzParts.dayIdx] ||
+            clean === englishShort[tzParts.dayIdx] ||
+            clean === englishDays[tzParts.dayIdx]
+          );
+        };
+
         const isScheduledToday =
           !sched || sched.workDays.length === 0 || sched.workDays.some(matchesToday);
 
@@ -221,7 +243,7 @@ export async function runSchedulerTick(): Promise<{
       }
 
       // Check active missions
-      const missions = (boot.missions || []).filter((m) => m.status === 'running');
+      const missions = (snapshot.missions || []).filter((m) => m.status === 'running');
       missionsEvaluated += missions.length;
       state.scheduledMissionsCount = missionsEvaluated;
     }

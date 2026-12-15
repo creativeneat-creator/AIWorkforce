@@ -504,6 +504,14 @@ router.post('/phase46/software/plan-action', verifySupabaseAuth, async (req: Aut
       verificationNotes: `${safety.reason} | ${planned.verificationNotes}`,
     });
 
+    await repository.meterCredits(
+      String(organizationId),
+      'ai_reasoning',
+      -0.35,
+      `Planification action logicielle : ${String(softwareName).trim()}`,
+      `sw-${log.id}`,
+    );
+
     res.status(201).json({ action: log });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur planification action logicielle.' });
@@ -591,6 +599,13 @@ router.get('/phase46/creative/:id/export-binary', verifySupabaseAuth, async (req
 
     if (format === 'wav') {
       const { wavBuffer } = await generateSpeechWavWithGemini({ text: plainBody || artifact.title });
+      await repository.meterCredits(
+        orgId,
+        'ai_reasoning',
+        -0.25,
+        `Synthèse audio WAV : ${artifact.title}`,
+        `wav-${artifact.id}`,
+      );
       res.setHeader('Content-Type', 'audio/wav');
       res.setHeader('Content-Disposition', `attachment; filename="${safeName}.wav"`);
       res.send(wavBuffer);
@@ -716,6 +731,13 @@ router.post('/phase46/seo/audit', verifySupabaseAuth, async (req: AuthenticatedR
       targetUrl: String(targetUrl),
       language: (SUPPORTED_LANGUAGES.includes(language) ? language : 'fr') as SupportedLanguage,
     });
+    await repository.meterCredits(
+      String(organizationId),
+      'browsing',
+      -0.6,
+      `Audit SEO 32 points : ${String(targetUrl)}`,
+      `seo-${report.id}`,
+    );
     res.status(201).json({ audit: report });
   } catch (err: any) {
     const status = err instanceof StudioAccessError ? 403 : 400;
@@ -786,6 +808,13 @@ router.post('/phase46/dev/propose-patch', verifySupabaseAuth, async (req: Authen
       instruction: String(instruction).trim(),
       language: (SUPPORTED_LANGUAGES.includes(language) ? language : 'fr') as SupportedLanguage,
     });
+    await repository.meterCredits(
+      String(organizationId),
+      'ai_reasoning',
+      -0.5,
+      `Proposition correctif code : ${String(filePath).trim()}`,
+      `patch-${patch.id}`,
+    );
     res.status(201).json({ patch });
   } catch (err: any) {
     const status = err instanceof StudioAccessError ? 403 : 500;
@@ -1120,6 +1149,14 @@ router.post('/phase46/workstyle/learn', verifySupabaseAuth, async (req: Authenti
       previewWorkstyles.unshift(workflow);
     }
 
+    await repository.meterCredits(
+      String(organizationId),
+      'ai_reasoning',
+      -0.45,
+      `Apprentissage Workstyle : ${workflow.title}`,
+      `workstyle-${workflow.id}`,
+    );
+
     res.status(201).json({ workflow });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur apprentissage Workstyle.' });
@@ -1303,10 +1340,15 @@ router.get('/phase46/scheduler/status', verifySupabaseAuth, async (_req: Authent
 
 router.post('/phase46/scheduler/run-now', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
+    const userId = getActorId(req);
+    const orgId = String(req.body?.organizationId || req.query.organizationId || 'preview-org-default');
+    if (!req.isPreviewSession) {
+      await repository.assertAdminAuthority(userId, orgId);
+    }
     const result = await runSchedulerTickManually();
     res.json(result);
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Erreur exécution ordonnanceur.' });
+    res.status(403).json({ error: err?.message || 'Droits administrateur requis pour exécuter l’ordonnanceur.' });
   }
 });
 

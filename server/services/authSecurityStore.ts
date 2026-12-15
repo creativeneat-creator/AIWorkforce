@@ -145,6 +145,7 @@ interface AuthSecMemStore {
   events: AuthSecurityEventRecord[];
   userProfiles: Map<string, UserProfileDetails>;
   teamMembers: Map<string, TeamMemberRecord[]>;
+  localPasswords: Map<string, string>;
 }
 
 const g = globalThis as typeof globalThis & {
@@ -167,7 +168,11 @@ function getMemStore(): AuthSecMemStore {
       events: [],
       userProfiles: new Map<string, UserProfileDetails>(),
       teamMembers: new Map<string, TeamMemberRecord[]>(),
+      localPasswords: new Map<string, string>(),
     };
+  }
+  if (!g.__authSecStore.localPasswords) {
+    g.__authSecStore.localPasswords = new Map<string, string>();
   }
   return g.__authSecStore;
 }
@@ -1156,7 +1161,9 @@ export class AuthSecurityStore {
       notifyMissions: true,
       notifySecurity: true,
       notifyApprovals: true,
-      isPlatformAdmin: email === 'codjiabernadette@gmail.com' || email.includes('admin'),
+      isPlatformAdmin: ['codjiabernadette@gmail.com', 'demo.admin@workforce.demo'].includes(
+        email.trim().toLowerCase(),
+      ),
       updatedAt: new Date().toISOString(),
     };
     mem.userProfiles.set(userId, fallback);
@@ -1211,50 +1218,24 @@ export class AuthSecurityStore {
     return updated;
   }
 
-  // ==================== ORGANIZATION HUMAN TEAM MEMBERS (SUPABASE POSTGRES) ====================
+  setLocalPreviewPassword(email: string, password: string): void {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !password) return;
+    const salt = crypto.randomBytes(16).toString('hex');
+    const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+    getMemStore().localPasswords.set(cleanEmail, `${salt}:${derived}`);
+  }
 
-  private getDefaultTeamMembers(organizationId: string): TeamMemberRecord[] {
-    return [
-      {
-        id: `mem-${organizationId}-owner`,
-        organizationId,
-        fullName: 'Bernadette Codjia',
-        email: 'codjiabernadette@gmail.com',
-        role: 'owner',
-        department: 'Direction Générale',
-        avatarUrl:
-          '/src/assets/images/avatar_africa_executive_1797195324855.jpg',
-        status: 'active',
-        invitedAt: new Date(Date.now() - 30 * 86400000).toISOString(),
-        lastActiveAt: new Date().toISOString(),
-      },
-      {
-        id: `mem-${organizationId}-admin`,
-        organizationId,
-        fullName: 'Alexandre Martin',
-        email: 'alex.martin@workforce.pro',
-        role: 'admin',
-        department: 'Opérations & Projets',
-        avatarUrl:
-          '/src/assets/images/avatar_exec_classic_1797192275768.jpg',
-        status: 'active',
-        invitedAt: new Date(Date.now() - 14 * 86400000).toISOString(),
-        lastActiveAt: new Date(Date.now() - 3600000).toISOString(),
-      },
-      {
-        id: `mem-${organizationId}-manager`,
-        organizationId,
-        fullName: 'Sophie Chen',
-        email: 'sophie.chen@workforce.pro',
-        role: 'manager',
-        department: 'Finance & Comptabilité',
-        avatarUrl:
-          '/src/assets/images/avatar_asia_engineer_1797195323665.jpg',
-        status: 'active',
-        invitedAt: new Date(Date.now() - 7 * 86400000).toISOString(),
-        lastActiveAt: new Date(Date.now() - 7200000).toISOString(),
-      },
-    ];
+  verifyLocalPreviewPassword(email: string, password: string): boolean {
+    const cleanEmail = email.trim().toLowerCase();
+    const stored = getMemStore().localPasswords.get(cleanEmail);
+    if (!stored || !password) return false;
+    const [salt, hashHex] = stored.split(':');
+    if (!salt || !hashHex) return false;
+    const derived = crypto.scryptSync(password, salt, 64);
+    const expected = Buffer.from(hashHex, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
   }
 
   async getOrganizationMembers(organizationId: string): Promise<TeamMemberRecord[]> {
@@ -1288,23 +1269,51 @@ export class AuthSecurityStore {
         }
 
         if (!error && (!data || data.length === 0)) {
-          const defaults = this.getDefaultTeamMembers(organizationId);
-          await admin.from('organization_team_members').insert(
-            defaults.map((m) => ({
-              id: m.id,
-              organization_id: m.organizationId,
-              full_name: m.fullName,
-              email: m.email,
-              role: m.role,
-              department: m.department || 'Général',
-              avatar_url: m.avatarUrl || '',
-              status: m.status,
-              invited_at: m.invitedAt,
-              last_active_at: m.lastActiveAt,
-            })),
-          );
-          getMemStore().teamMembers.set(organizationId, defaults);
-          return defaults;
+          // Seed ONLY the real authenticated owner of this organization (never fake colleagues)
+          const { data: orgRow } = await admin
+            .from('organizations')
+            .select('owner_user_id')
+            .eq('id', organizationId)
+            .maybeSingle();
+          if (orgRow?.owner_user_id) {
+            const { data: ownerProf } = await admin
+              .from('user_profiles')
+              .select('id, email, full_name, job_title, avatar_url')
+              .eq('id', orgRow.owner_user_id)
+              .maybeSingle();
+            if (ownerProf?.email) {
+              const ownerMember: TeamMemberRecord = {
+                id: `mem-${organizationId}-owner`,
+                organizationId,
+                userId: ownerProf.id,
+                fullName: ownerProf.full_name || String(ownerProf.email).split('@')[0],
+                email: String(ownerProf.email).toLowerCase(),
+                role: 'owner',
+                department: ownerProf.job_title || 'Direction Générale',
+                avatarUrl: ownerProf.avatar_url || '',
+                status: 'active',
+                invitedAt: new Date().toISOString(),
+                lastActiveAt: new Date().toISOString(),
+              };
+              await admin.from('organization_team_members').insert({
+                id: ownerMember.id,
+                organization_id: ownerMember.organizationId,
+                user_id: ownerMember.userId,
+                full_name: ownerMember.fullName,
+                email: ownerMember.email,
+                role: ownerMember.role,
+                department: ownerMember.department,
+                avatar_url: ownerMember.avatarUrl,
+                status: ownerMember.status,
+                invited_at: ownerMember.invitedAt,
+                last_active_at: ownerMember.lastActiveAt,
+              });
+              getMemStore().teamMembers.set(organizationId, [ownerMember]);
+              return [ownerMember];
+            }
+          }
+          getMemStore().teamMembers.set(organizationId, []);
+          return [];
         }
       } catch {
         // fallback to memory
@@ -1312,12 +1321,7 @@ export class AuthSecurityStore {
     }
 
     const mem = getMemStore();
-    let list = mem.teamMembers.get(organizationId);
-    if (!list || list.length === 0) {
-      list = this.getDefaultTeamMembers(organizationId);
-      mem.teamMembers.set(organizationId, list);
-    }
-    return list;
+    return mem.teamMembers.get(organizationId) || [];
   }
 
   async addOrganizationMember(input: {

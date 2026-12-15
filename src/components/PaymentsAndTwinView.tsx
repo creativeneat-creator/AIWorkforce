@@ -38,6 +38,7 @@ interface PaymentsAndTwinProps {
   currency?: SupportedCurrency;
   organizationId: string;
   wallet: CreditWallet;
+  isPlatformAdmin?: boolean;
   onRefreshWorkspace: () => Promise<void>;
 }
 
@@ -71,6 +72,7 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
   currency: globalCurrency = 'EUR',
   organizationId,
   wallet,
+  isPlatformAdmin = false,
   onRefreshWorkspace,
 }) => {
   const [tab, setTab] = useState<'payments' | 'plans' | 'twin'>('payments');
@@ -494,8 +496,9 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
                             />
                           </label>
                         )}
-                        {(ord.status === 'pending_admin_verification' ||
-                          ord.status === 'awaiting_verification') && (
+                        {isPlatformAdmin &&
+                          (ord.status === 'pending_admin_verification' ||
+                            ord.status === 'awaiting_verification') && (
                           <button
                             type="button"
                             disabled={busy}

@@ -27,7 +27,41 @@ interface ProviderRuntimeMeta {
   lastTestedAt?: string | null;
   lastError?: string | null;
   autoReserveEnabled: boolean;
+  prepaidBalanceEur: number;
+  lowBalanceThresholdEur: number;
   notes?: string;
+}
+
+const META_NOTES_MARKER = '\n__BALANCE_META__:';
+
+function decodeNotesAndBalance(rawNotes?: string | null): {
+  notes: string;
+  prepaidBalanceEur?: number;
+  lowBalanceThresholdEur?: number;
+} {
+  const txt = String(rawNotes || '');
+  const idx = txt.indexOf(META_NOTES_MARKER);
+  if (idx === -1) return { notes: txt };
+  const cleanNotes = txt.slice(0, idx);
+  try {
+    const parsed = JSON.parse(txt.slice(idx + META_NOTES_MARKER.length));
+    return {
+      notes: cleanNotes,
+      prepaidBalanceEur: typeof parsed?.prepaidBalanceEur === 'number' ? parsed.prepaidBalanceEur : undefined,
+      lowBalanceThresholdEur:
+        typeof parsed?.lowBalanceThresholdEur === 'number' ? parsed.lowBalanceThresholdEur : undefined,
+    };
+  } catch {
+    return { notes: cleanNotes };
+  }
+}
+
+function encodeNotesWithBalance(
+  cleanNotes: string,
+  prepaidBalanceEur: number,
+  lowBalanceThresholdEur: number,
+): string {
+  return `${cleanNotes}${META_NOTES_MARKER}${JSON.stringify({ prepaidBalanceEur, lowBalanceThresholdEur })}`;
 }
 
 const ENV_VAR_BY_PROVIDER: Record<DirectAiProvider, string> = {
@@ -315,12 +349,30 @@ export async function listAdminProviderConnections(): Promise<AdminProviderConne
       )
       .reduce((acc, e) => acc + e.supplierReserveEur, 0);
 
+    const decoded = decodeNotesAndBalance(saved?.notes);
+    const prepaidBalanceEur = Number(
+      (
+        (saved as any)?.prepaidBalanceEur ??
+        decoded.prepaidBalanceEur ??
+        25
+      ).toFixed(2),
+    );
+    const lowBalanceThresholdEur = Number(
+      (
+        (saved as any)?.lowBalanceThresholdEur ??
+        decoded.lowBalanceThresholdEur ??
+        5
+      ).toFixed(2),
+    );
+    const remainingBalanceEur = Number(Math.max(0, prepaidBalanceEur - pendingReserve).toFixed(2));
+    const hasKey = Boolean(secret.apiKey);
+
     results.push({
       provider: meta.provider,
       label: meta.label,
       directApiBaseUrl: meta.directApiBaseUrl,
       billingDashboardUrl: meta.billingDashboardUrl,
-      hasKey: Boolean(secret.apiKey),
+      hasKey,
       keyMasked: secret.apiKey ? maskSecret(secret.apiKey) : saved?.key_masked || saved?.keyMasked || '',
       keySource: secret.source,
       status:
@@ -330,7 +382,11 @@ export async function listAdminProviderConnections(): Promise<AdminProviderConne
       lastError: saved?.last_error || saved?.lastError || null,
       autoReserveEnabled: saved?.auto_reserve_enabled ?? saved?.autoReserveEnabled ?? true,
       providerReserveBalanceEur: Number(pendingReserve.toFixed(4)),
-      notes: saved?.notes || meta.competitivenessNote,
+      prepaidBalanceEur,
+      lowBalanceThresholdEur,
+      remainingBalanceEur,
+      isLowBalanceAlert: hasKey && remainingBalanceEur <= lowBalanceThresholdEur,
+      notes: decoded.notes || meta.competitivenessNote,
     });
   }
   return results;
@@ -343,6 +399,8 @@ export async function saveAdminProviderConnection(
     apiKey?: string;
     clearKey?: boolean;
     autoReserveEnabled?: boolean;
+    prepaidBalanceEur?: number;
+    lowBalanceThresholdEur?: number;
     notes?: string;
   },
 ): Promise<AdminProviderConnectionPublic[]> {
@@ -367,17 +425,33 @@ export async function saveAdminProviderConnection(
     status = 'configured';
   }
 
+  const prev = memoryProvidersMeta[input.provider];
+  const prepaidBalanceEur =
+    typeof input.prepaidBalanceEur === 'number' && Number.isFinite(input.prepaidBalanceEur)
+      ? Math.max(0, Number(input.prepaidBalanceEur))
+      : prev?.prepaidBalanceEur ?? 25;
+  const lowBalanceThresholdEur =
+    typeof input.lowBalanceThresholdEur === 'number' && Number.isFinite(input.lowBalanceThresholdEur)
+      ? Math.max(0, Number(input.lowBalanceThresholdEur))
+      : prev?.lowBalanceThresholdEur ?? 5;
+  const cleanNotes =
+    input.notes !== undefined
+      ? decodeNotesAndBalance(input.notes).notes
+      : decodeNotesAndBalance(prev?.notes).notes;
+
   const metaObj: ProviderRuntimeMeta = {
     provider: input.provider,
     keyMasked,
     status,
-    lastTestedAt: memoryProvidersMeta[input.provider]?.lastTestedAt || null,
+    lastTestedAt: prev?.lastTestedAt || null,
     lastError: null,
     autoReserveEnabled:
       input.autoReserveEnabled !== undefined
         ? Boolean(input.autoReserveEnabled)
-        : memoryProvidersMeta[input.provider]?.autoReserveEnabled ?? true,
-    notes: input.notes ?? memoryProvidersMeta[input.provider]?.notes,
+        : prev?.autoReserveEnabled ?? true,
+    prepaidBalanceEur,
+    lowBalanceThresholdEur,
+    notes: cleanNotes,
   };
   memoryProvidersMeta[input.provider] = metaObj;
 
@@ -391,7 +465,7 @@ export async function saveAdminProviderConnection(
         last_tested_at: metaObj.lastTestedAt,
         last_error: metaObj.lastError,
         auto_reserve_enabled: metaObj.autoReserveEnabled,
-        notes: metaObj.notes || '',
+        notes: encodeNotesWithBalance(cleanNotes, prepaidBalanceEur, lowBalanceThresholdEur),
         updated_at: new Date().toISOString(),
       },
       { onConflict: 'provider' },
@@ -447,6 +521,8 @@ export async function testAdminProviderConnection(
         provider,
         keyMasked: maskSecret(secret.apiKey),
         autoReserveEnabled: true,
+        prepaidBalanceEur: 0,
+        lowBalanceThresholdEur: 10,
       }),
       status: 'verified',
       lastTestedAt: now,
@@ -479,6 +555,8 @@ export async function testAdminProviderConnection(
         provider,
         keyMasked: maskSecret(secret.apiKey),
         autoReserveEnabled: true,
+        prepaidBalanceEur: 0,
+        lowBalanceThresholdEur: 10,
       }),
       status: 'error',
       lastTestedAt: now,

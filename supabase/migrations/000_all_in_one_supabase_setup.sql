@@ -1405,6 +1405,48 @@ CREATE TABLE IF NOT EXISTS public.agent_desk_goals (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS public.agent_intelligence_cache (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  agent_id TEXT,
+  model_id TEXT NOT NULL,
+  prompt_hash TEXT NOT NULL,
+  normalized_prompt TEXT NOT NULL,
+  response_text TEXT NOT NULL,
+  tokens_input INTEGER NOT NULL DEFAULT 0,
+  tokens_output INTEGER NOT NULL DEFAULT 0,
+  credits_saved NUMERIC(10, 4) NOT NULL DEFAULT 0,
+  hit_count INTEGER NOT NULL DEFAULT 1,
+  similarity_keywords TEXT[] NOT NULL DEFAULT '{}'::TEXT[],
+  scope TEXT NOT NULL DEFAULT 'agent' CHECK (scope IN ('agent', 'organization', 'global')),
+  last_hit_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (organization_id, agent_id, model_id, prompt_hash)
+);
+
+CREATE TABLE IF NOT EXISTS public.enterprise_clauses_and_norms (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  category TEXT NOT NULL CHECK (category IN (
+    'directive_patron',
+    'charte_ethique',
+    'tarification_cgv',
+    'process_metier',
+    'style_communication',
+    'livrable_reference'
+  )),
+  content TEXT NOT NULL,
+  priority INTEGER NOT NULL DEFAULT 1 CHECK (priority BETWEEN 1 AND 3),
+  applies_to_all_agents BOOLEAN NOT NULL DEFAULT TRUE,
+  assigned_agent_ids TEXT[] NOT NULL DEFAULT '{}'::TEXT[],
+  is_strict_enforcement BOOLEAN NOT NULL DEFAULT TRUE,
+  reference_deliverable_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE INDEX IF NOT EXISTS idx_org_team_members_org ON public.organization_team_members(organization_id);
 CREATE INDEX IF NOT EXISTS idx_ticket_replies_ticket ON public.support_ticket_replies(ticket_id, created_at ASC);
 CREATE INDEX IF NOT EXISTS idx_desk_threads_org ON public.agent_desk_threads(organization_id, updated_at DESC);
@@ -1412,6 +1454,8 @@ CREATE INDEX IF NOT EXISTS idx_desk_messages_thread ON public.agent_desk_message
 CREATE INDEX IF NOT EXISTS idx_desk_tasks_thread ON public.agent_desk_tasks(thread_id, task_order ASC);
 CREATE INDEX IF NOT EXISTS idx_desk_goals_org_agent ON public.agent_desk_goals(organization_id, agent_id);
 CREATE INDEX IF NOT EXISTS idx_ai_ledger_created ON public.platform_ai_finance_ledger(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ai_cache_lookup ON public.agent_intelligence_cache(organization_id, agent_id, model_id, prompt_hash);
+CREATE INDEX IF NOT EXISTS idx_enterprise_clauses_org ON public.enterprise_clauses_and_norms(organization_id, priority ASC);
 
 ALTER TABLE public.organization_team_members ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.platform_plans ENABLE ROW LEVEL SECURITY;
@@ -1431,6 +1475,8 @@ ALTER TABLE public.agent_desk_threads ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.agent_desk_messages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.agent_desk_tasks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.agent_desk_goals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.agent_intelligence_cache ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.enterprise_clauses_and_norms ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "team_members_org_member" ON public.organization_team_members;
 CREATE POLICY "team_members_org_member" ON public.organization_team_members FOR ALL USING (public.is_org_member(organization_id));
@@ -1446,6 +1492,12 @@ CREATE POLICY "desk_tasks_org_member" ON public.agent_desk_tasks FOR ALL USING (
 
 DROP POLICY IF EXISTS "desk_goals_org_member" ON public.agent_desk_goals;
 CREATE POLICY "desk_goals_org_member" ON public.agent_desk_goals FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "cache_org_member" ON public.agent_intelligence_cache;
+CREATE POLICY "cache_org_member" ON public.agent_intelligence_cache FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "clauses_org_member" ON public.enterprise_clauses_and_norms;
+CREATE POLICY "clauses_org_member" ON public.enterprise_clauses_and_norms FOR ALL USING (public.is_org_member(organization_id));
 
 DROP POLICY IF EXISTS "Public read active platform plans" ON public.platform_plans;
 CREATE POLICY "Public read active platform plans" ON public.platform_plans FOR SELECT USING (is_active = TRUE);

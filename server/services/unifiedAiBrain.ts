@@ -12,6 +12,11 @@ import {
 } from './byomRouter.ts';
 import { readVaultSecret } from './vault.ts';
 import { fetchOrganizationMemoryDigest } from './enterpriseMemory.ts';
+import {
+  buildGrandRagContext,
+  lookupAgentIntelligenceCache,
+  recordAgentIntelligenceCache,
+} from './grandRagAndCacheService.ts';
 
 export interface UnifiedAiRequest {
   organizationId?: string;
@@ -28,8 +33,10 @@ export interface UnifiedAiRequest {
   maxTokens?: number;
   fallbackGeminiModel?: 'gemini-4-hydrogen' | 'gemini-3.5-flash-lite';
   includeOrgMemory?: boolean;
+  bypassCache?: boolean;
   missionId?: string | null;
   agentName?: string | null;
+  agentId?: string | null;
   operationLabel?: string;
   recordLedger?: boolean;
 }
@@ -128,11 +135,76 @@ export async function generateUnifiedAiTextOrJson(
 
   let effectiveSystem = req.systemInstruction || '';
   if (req.includeOrgMemory && req.organizationId) {
-    const digest = await fetchOrganizationMemoryDigest(req.organizationId);
-    if (digest) {
-      effectiveSystem = `${effectiveSystem}\n\nMémoire partagée de l'organisation :\n${digest}`.trim();
+    const ragContext = await buildGrandRagContext(
+      req.organizationId,
+      req.agentId || undefined,
+      req.prompt,
+    );
+    if (ragContext) {
+      effectiveSystem = `${effectiveSystem}\n\n${ragContext}`.trim();
+    } else {
+      const digest = await fetchOrganizationMemoryDigest(req.organizationId);
+      if (digest) {
+        effectiveSystem = `${effectiveSystem}\n\nMémoire partagée de l'organisation :\n${digest}`.trim();
+      }
     }
   }
+
+  // 0) Persistent & Semantic Cache Check: zero-credit instant response if already answered
+  const requestedModel =
+    req.preference?.mode === 'admin_catalog'
+      ? req.preference.catalogModelId
+      : req.preference?.mode === 'user_byom'
+        ? 'byom'
+        : req.fallbackGeminiModel || 'gemini-4-hydrogen';
+
+  if (!hasBinaryAttachment && req.organizationId && !req.bypassCache) {
+    try {
+      const cached = await lookupAgentIntelligenceCache({
+        organizationId: req.organizationId,
+        agentId: req.agentId || req.agentName,
+        modelId: requestedModel,
+        prompt: req.prompt,
+      });
+      if (cached.hit && cached.entry) {
+        return {
+          text: cached.entry.responseText,
+          provider: 'byom',
+          modelId: cached.entry.modelId,
+          modelUsed: cached.entry.modelId,
+          modelDisplayName: `${cached.entry.modelId} · ⚡ ${cached.matchType === 'semantic' ? 'Cache Sémantique' : 'Cache Exact'} (0 crédit)`,
+          tokensInput: 0,
+          tokensOutput: 0,
+          creditsCharged: 0,
+          grossClientAmountEur: 0,
+          supplierReserveEur: 0,
+        };
+      }
+    } catch {
+      // non-blocking cache lookup error
+    }
+  }
+
+  const cacheSuccessResponse = (
+    text: string,
+    modelId: string,
+    tokensIn: number,
+    tokensOut: number,
+    credits: number,
+  ) => {
+    if (!hasBinaryAttachment && req.organizationId && text) {
+      void recordAgentIntelligenceCache({
+        organizationId: req.organizationId,
+        agentId: req.agentId || req.agentName,
+        modelId,
+        prompt: req.prompt,
+        responseText: text,
+        tokensInput: tokensIn,
+        tokensOutput: tokensOut,
+        creditsCharged: credits,
+      });
+    }
+  };
 
   const errors: string[] = [];
 
@@ -180,6 +252,7 @@ export async function generateUnifiedAiTextOrJson(
               supplierReserveEur: 0,
             });
           }
+          cacheSuccessResponse(out.text, chosenByom.modelName, out.tokensInput, out.tokensOutput, 0);
           return {
             text: out.text,
             provider: 'byom',
@@ -264,6 +337,14 @@ export async function generateUnifiedAiTextOrJson(
           });
         }
 
+        cacheSuccessResponse(
+          completion.text,
+          modelSpec.modelId,
+          completion.tokensInput,
+          completion.tokensOutput,
+          economics.creditsPerMission,
+        );
+
         return {
           text: completion.text,
           provider: modelSpec.provider,
@@ -324,6 +405,8 @@ export async function generateUnifiedAiTextOrJson(
       supplierReserveEur,
     });
   }
+
+  cacheSuccessResponse(out.text, fallbackModel, out.tokensInput, out.tokensOutput, 1);
 
   return {
     text: out.text,

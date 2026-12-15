@@ -496,9 +496,10 @@ router.post(
         decision: 'approved',
         metadata: { rail: order.rail, credits: order.creditsToGrant, ref: order.referenceCode },
       });
-      await adminPlatformStore.createInvoice({
+      const createdInvoice = await adminPlatformStore.createInvoice({
         organizationId: order.organizationId,
         organizationName: order.organizationId,
+        customerEmail: req.authUser?.email || undefined,
         paymentOrderId: order.id,
         type: 'invoice',
         description: `${order.planOrPack} (${order.referenceCode})`,
@@ -507,8 +508,9 @@ router.post(
         currency: order.currency,
         status: 'paid',
       });
+      void adminPlatformStore.sendInvoiceDuplicatePdfEmail(createdInvoice).catch(() => undefined);
 
-      res.json({ order: confirmed });
+      res.json({ order: confirmed, invoice: createdInvoice });
     } catch (err: any) {
       res.status(500).json({ error: err?.message || 'Erreur validation paiement.' });
     }
@@ -539,7 +541,7 @@ async function settleOrderFromVerifiedWebhook(order: any, railLabel: string) {
       spec.monthlyIncludedCredits,
     );
   }
-  await adminPlatformStore.createInvoice({
+  const createdInvoice = await adminPlatformStore.createInvoice({
     organizationId: order.organizationId,
     organizationName: order.organizationId,
     paymentOrderId: order.id,
@@ -550,6 +552,7 @@ async function settleOrderFromVerifiedWebhook(order: any, railLabel: string) {
     currency: order.currency,
     status: 'paid',
   });
+  void adminPlatformStore.sendInvoiceDuplicatePdfEmail(createdInvoice).catch(() => undefined);
 }
 
 router.post('/phase711/payments/feexpay-webhook', async (req, res) => {
@@ -677,11 +680,58 @@ router.post('/phase711/twin/simulate', verifySupabaseAuth, async (req: Authentic
       projectedMonthlyCredits,
       advisorSummary: aiAdvice.advisorSummary,
       bottlenecks: aiAdvice.bottlenecks,
+      directorDebate: aiAdvice.directorDebate,
     });
 
     res.status(201).json({ scenario });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur simulation Jumeau Numérique.' });
+  }
+});
+
+// ==================== CUSTOMER INVOICES & SEALED PDF ====================
+
+router.get('/phase711/invoices', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.query.organizationId || '').trim();
+    if (!orgId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await ensureAccess(req, orgId);
+    const all = await adminPlatformStore.listInvoices();
+    res.json({ invoices: all.filter((inv) => inv.organizationId === orgId) });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur chargement factures.' });
+  }
+});
+
+router.get('/phase711/invoices/:id/pdf', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.query.organizationId || '').trim();
+    if (!orgId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await ensureAccess(req, orgId);
+    const all = await adminPlatformStore.listInvoices();
+    const invoice = all.find((inv) => inv.id === req.params.id);
+    if (!invoice) {
+      res.status(404).json({ error: 'Facture introuvable.' });
+      return;
+    }
+    if (invoice.organizationId !== orgId) {
+      await repository.assertAdminAuthority(getActorId(req), orgId);
+    }
+    const pdfBuffer = await adminPlatformStore.buildInvoicePdfBuffer(invoice);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="facture-${invoice.invoiceNumber.replace(/[^a-zA-Z0-9._-]/g, '_')}.pdf"`,
+    );
+    res.send(pdfBuffer);
+  } catch (err: any) {
+    res.status(403).json({ error: err?.message || 'Impossible de générer le PDF de facture.' });
   }
 });
 

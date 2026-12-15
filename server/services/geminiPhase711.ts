@@ -65,20 +65,78 @@ Simulation souhaitée :
 - Variation d'effectif testée : ${input.simulatedHeadcountDelta >= 0 ? '+' : ''}${input.simulatedHeadcountDelta} agents
 - Coût estimé en crédits (1.25/mission) : ${input.projectedMonthlyCredits.toFixed(2)} crédits`,
     systemInstruction:
-      "Tu es le moteur Jumeau Numérique d'Entreprise (Digital Twin). Analyse la capacité opérationnelle et financière en utilisant uniquement les chiffres réels ci-dessus. Identifie les goulots d'étranglement concrets (validations humaines, solde crédits, charge) et donne un avis de pilotage clair. Réponds uniquement en JSON valide.",
+      "Tu es le moteur Jumeau Numérique d'Entreprise (Digital Twin). Analyse la capacité opérationnelle et financière en utilisant uniquement les chiffres réels ci-dessus. Génère aussi un débat simulé entre 3 Directeurs IA : Directeur Financier (rentabilité & crédits), Directeur Marketing & Croissance (volume & cadence commerciale) et Directeur Technique & Opérations (charge horaire & goulots). Réponds uniquement en JSON valide.",
     jsonMode: true,
     responseSchema: {
       type: Type.OBJECT,
       properties: {
         advisorSummary: { type: Type.STRING },
         bottlenecks: { type: Type.ARRAY, items: { type: Type.STRING } },
+        directorDebate: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              role: { type: Type.STRING },
+              directorName: { type: Type.STRING },
+              stance: { type: Type.STRING },
+              keyMetric: { type: Type.STRING },
+            },
+            required: ['role', 'directorName', 'stance', 'keyMetric'],
+          },
+        },
       },
-      required: ['advisorSummary', 'bottlenecks'],
+      required: ['advisorSummary', 'bottlenecks', 'directorDebate'],
     },
   });
 
-  return parseJsonSafely(res.text, {
+  const creditDelta = input.walletCredits - input.projectedMonthlyCredits;
+  const fallbackDebate = [
+    {
+      role: 'Directeur Financier (CFO IA)',
+      directorName: 'Claire Moreau · Finance',
+      stance:
+        creditDelta >= 0
+          ? `Le budget crédits couvre l’objectif de ${input.targetMissionVolume} missions avec une réserve de ${creditDelta.toFixed(1)} crédits.`
+          : `Alerte trésorerie crédits : déficit estimé de ${Math.abs(creditDelta).toFixed(1)} crédits sur le mois. Recommandation : activer une clé BYOM ou recharger avant déploiement.`,
+      keyMetric: `${input.projectedMonthlyCredits.toFixed(1)} cr. estimés / ${input.walletCredits.toFixed(1)} cr. dispo`,
+    },
+    {
+      role: 'Directeur Marketing & Croissance (CMO IA)',
+      directorName: 'Mehdi Benali · Croissance',
+      stance:
+        input.targetMissionVolume >= 50
+          ? `Cadence ambitieuse (${input.targetMissionVolume} missions/mois) favorable à l’acquisition continue si les validations humaines suivent.`
+          : `Volume maîtrisé (${input.targetMissionVolume} missions/mois) : idéal pour concentrer les campagnes sur les canaux à meilleur ROI.`,
+      keyMetric: `${input.targetMissionVolume} missions/mois`,
+    },
+    {
+      role: 'Directeur Technique & Opérations (CTO IA)',
+      directorName: 'Nadia Okafor · Opérations',
+      stance:
+        input.weeklyCapacityHours > 0
+          ? `Capacité projetée de ${input.weeklyCapacityHours.toFixed(0)} h/semaine avec ${input.activeAgentsCount} collaborateurs IA (${input.currentPendingMissions} validation(s) en attente).`
+          : `Capacité horaire nulle : recrutez ou activez au moins un collaborateur IA avant d’exécuter ce scénario.`,
+      keyMetric: `${input.weeklyCapacityHours.toFixed(0)} h/sem · ${input.activeAgentsCount} agents`,
+    },
+  ];
+
+  const parsed = parseJsonSafely<{
+    advisorSummary: string;
+    bottlenecks: string[];
+    directorDebate?: { role: string; directorName: string; stance: string; keyMetric: string }[];
+  }>(res.text, {
     advisorSummary: 'Simulation enregistrée.',
-    bottlenecks: [] as string[],
+    bottlenecks: [],
+    directorDebate: fallbackDebate,
   });
+
+  return {
+    advisorSummary: parsed.advisorSummary || 'Simulation enregistrée.',
+    bottlenecks: Array.isArray(parsed.bottlenecks) ? parsed.bottlenecks : [],
+    directorDebate:
+      Array.isArray(parsed.directorDebate) && parsed.directorDebate.length >= 2
+        ? parsed.directorDebate
+        : fallbackDebate,
+  };
 }

@@ -14,6 +14,7 @@ import {
   verifyPairSignature,
 } from '../services/deviceAutopilotEngine.ts';
 import { planSoftwareControlWithUAIE } from '../services/geminiPhase46.ts';
+import { generateSpeechWavWithGemini } from '../services/byomRouter.ts';
 import {
   SUPPORTED_LANGUAGES,
   type AgentDevicePermissionItem,
@@ -975,3 +976,121 @@ deviceAutopilotRouter.post('/devices/autopilot/companion/report-task', async (re
     return res.status(400).json({ error: err?.message || 'Erreur rapport tâche compagnon.' });
   }
 });
+
+/**
+ * POST /api/devices/autopilot/:id/absence-relay
+ * Generates a concise ~60s executive return briefing (+ optional Gemini TTS WAV audio)
+ * summarizing all delegated actions carried out or pending while away.
+ */
+deviceAutopilotRouter.post(
+  '/devices/autopilot/:id/absence-relay',
+  verifySupabaseAuth,
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const organizationId = String(req.body?.organizationId || '').trim();
+      const deviceId = String(req.params.id || '').trim();
+      if (!organizationId || !deviceId) {
+        return res.status(400).json({ error: 'organizationId et appareil requis.' });
+      }
+      await ensureOrgAccess(req, organizationId);
+
+      const device = await phase46Repo.findDevice(organizationId, deviceId);
+      if (!device) {
+        return res.status(404).json({ error: 'Appareil compagnon introuvable.' });
+      }
+
+      const state = await phase46Repo.getState(organizationId);
+      const deviceActions = state.softwareActions.filter((a) => a.deviceId === deviceId);
+      const timeline = device.actionTimeline || [];
+      const completed =
+        deviceActions.filter((a) => a.status === 'verified_executed').length +
+        timeline.filter((t) => t.status === 'completed').length;
+      const rolledBack = timeline.filter((t) => t.status === 'rolled_back').length;
+      const pending = deviceActions.filter((a) => a.status === 'awaiting_approval').length;
+
+      const recentHighlights =
+        deviceActions.length > 0
+          ? deviceActions.slice(0, 4).map((a) => {
+              const statusFr =
+                a.status === 'verified_executed'
+                  ? 'terminée'
+                  : a.status === 'blocked'
+                    ? 'bloquée par sécurité'
+                    : a.status === 'awaiting_approval'
+                      ? 'en attente de votre accord'
+                      : 'annulée';
+              return `${a.softwareName} (${a.actionSummary}) : ${statusFr}`;
+            })
+          : timeline.slice(0, 4).map((t) => {
+              const statusFr =
+                t.status === 'completed'
+                  ? 'terminée'
+                  : t.status === 'rolled_back'
+                    ? 'annulée par rollback'
+                    : t.status === 'awaiting_approval'
+                      ? 'en attente'
+                      : 'bloquée';
+              return `${t.softwareName} (${t.actionSummary}) : ${statusFr}`;
+            });
+
+      const briefingScript = [
+        `Bonjour, voici votre relais de retour d’absence sur l’appareil ${device.deviceName}.`,
+        device.delegationMandate?.reason
+          ? `Le mandat confié portait sur : ${device.delegationMandate.reason}.`
+          : `Synthèse des opérations suivies sur cet appareil.`,
+        `Au total, ${completed} action${completed > 1 ? 's ont été exécutées' : ' a été exécutée'} avec succès, ${pending} reste${pending > 1 ? 'nt' : ''} en attente de validation humaine et ${rolledBack} a été restaurée par rollback.`,
+        recentHighlights.length > 0
+          ? `Points clés : ${recentHighlights.join(' ; ')}.`
+          : `Aucune action critique en suspens : votre poste est prêt pour votre reprise en main.`,
+      ].join(' ');
+
+      let audioBase64: string | null = null;
+      let audioMimeType: string | null = null;
+      let ttsMode: 'gemini_wav' | 'browser_speech' = 'browser_speech';
+
+      try {
+        const wav = await generateSpeechWavWithGemini({
+          text: briefingScript,
+          voiceName: String(req.body?.voiceName || 'Kore'),
+        });
+        audioBase64 = wav.wavBuffer.toString('base64');
+        audioMimeType = wav.mimeType;
+        ttsMode = 'gemini_wav';
+      } catch {
+        ttsMode = 'browser_speech';
+      }
+
+      await repository.recordAudit(organizationId, {
+        actorType: 'human',
+        actorId: getActorId(req),
+        action: 'device.autopilot.absence_relay_played',
+        targetType: 'companion_device',
+        targetId: deviceId,
+        riskClass: 'A',
+        decision: 'allowed',
+        metadata: {
+          ttsMode,
+          completedCount: completed,
+          pendingCount: pending,
+        },
+      });
+
+      return res.json({
+        deviceId,
+        deviceName: device.deviceName,
+        actionsCount: Math.max(deviceActions.length, timeline.length),
+        completedCount: completed,
+        rolledBackCount: rolledBack,
+        pendingCount: pending,
+        estimatedDurationSec: 60,
+        briefingScript,
+        actionsHighlight: recentHighlights,
+        audioBase64,
+        audioMimeType,
+        ttsMode,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erreur génération relais d’absence.' });
+    }
+  },
+);

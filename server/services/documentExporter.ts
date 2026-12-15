@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import PDFDocument from 'pdfkit';
 import { Document, HeadingLevel, Packer, Paragraph, TextRun } from 'docx';
@@ -9,11 +10,128 @@ export interface ExportSection {
   body: string;
 }
 
+export interface DocumentSealRecord {
+  sealId: string;
+  title: string;
+  issuer: string;
+  contentSha256: string;
+  hmacSha256: string;
+  issuedAt: string;
+}
+
+const gSeal = globalThis as typeof globalThis & {
+  __uawPdfSealRegistry?: Map<string, DocumentSealRecord>;
+};
+
+function getSealRegistry(): Map<string, DocumentSealRecord> {
+  if (!gSeal.__uawPdfSealRegistry) {
+    gSeal.__uawPdfSealRegistry = new Map<string, DocumentSealRecord>();
+  }
+  return gSeal.__uawPdfSealRegistry;
+}
+
+function getPdfSealSigningKey(): string {
+  return (
+    (process.env.VAULT_ENCRYPTION_KEY || '').trim() ||
+    (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim() ||
+    'uaw-official-pdf-seal-key-v1'
+  );
+}
+
+export function computeDocumentSeal(input: {
+  title: string;
+  subtitle?: string;
+  sections: ExportSection[];
+  issuer?: string;
+  sealId?: string;
+}): DocumentSealRecord {
+  const canonicalPayload = JSON.stringify({
+    title: input.title,
+    subtitle: input.subtitle || '',
+    sections: input.sections.map((s) => ({ heading: s.heading || '', body: s.body || '' })),
+  });
+  const contentSha256 = crypto.createHash('sha256').update(canonicalPayload, 'utf8').digest('hex');
+  const sealId = input.sealId || `SEAL-${contentSha256.slice(0, 12).toUpperCase()}`;
+  const issuedAt = new Date().toISOString();
+  const issuer = input.issuer || 'Universal AI Workforce Platform';
+  const hmacSha256 = crypto
+    .createHmac('sha256', getPdfSealSigningKey())
+    .update(`${sealId}:${contentSha256}:${issuer}`, 'utf8')
+    .digest('hex');
+
+  const record: DocumentSealRecord = {
+    sealId,
+    title: input.title,
+    issuer,
+    contentSha256,
+    hmacSha256,
+    issuedAt,
+  };
+  getSealRegistry().set(sealId, record);
+  return record;
+}
+
+export function verifyDocumentSeal(params: {
+  sealId?: string;
+  contentSha256?: string;
+  hmacSha256?: string;
+}): { valid: boolean; seal: DocumentSealRecord | null; reason: string } {
+  const registry = getSealRegistry();
+  const cleanId = String(params.sealId || '').trim().toUpperCase();
+  if (cleanId && registry.has(cleanId)) {
+    const rec = registry.get(cleanId)!;
+    if (params.hmacSha256 && params.hmacSha256.trim().toLowerCase() !== rec.hmacSha256.toLowerCase()) {
+      return {
+        valid: false,
+        seal: null,
+        reason: 'Empreinte HMAC non concordante : le document a peut-être été modifié.',
+      };
+    }
+    return {
+      valid: true,
+      seal: rec,
+      reason: `Sceau cryptographique valide (${rec.sealId}) émis le ${new Date(rec.issuedAt).toLocaleString('fr-FR')}.`,
+    };
+  }
+  if (params.contentSha256) {
+    const match = Array.from(registry.values()).find(
+      (r) => r.contentSha256.toLowerCase() === params.contentSha256!.trim().toLowerCase(),
+    );
+    if (match) {
+      return {
+        valid: true,
+        seal: match,
+        reason: `Document authentifié par empreinte SHA-256 (${match.sealId}).`,
+      };
+    }
+  }
+  return {
+    valid: false,
+    seal: null,
+    reason: 'Aucun sceau correspondant enregistré sur cette instance serveur.',
+  };
+}
+
 export async function exportToPdfBuffer(input: {
   title: string;
   subtitle?: string;
   sections: ExportSection[];
+  sealMetadata?: {
+    sealId?: string;
+    issuer?: string;
+    skipSeal?: boolean;
+  };
 }): Promise<Buffer> {
+  const seal = input.sealMetadata?.skipSeal
+    ? null
+    : computeDocumentSeal({
+        title: input.title,
+        subtitle: input.subtitle,
+        sections: input.sections,
+        issuer: input.sealMetadata?.issuer,
+        sealId: input.sealMetadata?.sealId,
+      });
+
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({ margin: 52, size: 'A4' });
     const chunks: Buffer[] = [];
@@ -37,6 +155,20 @@ export async function exportToPdfBuffer(input: {
         lineGap: 3,
       });
       doc.moveDown(0.8);
+    }
+
+    if (seal) {
+      doc.moveDown(0.6);
+      doc
+        .fontSize(8.5)
+        .fillColor('#0F766E')
+        .text(
+          `Sceau Cryptographique PDF · ID: ${seal.sealId} · Emis le ${new Date(seal.issuedAt).toLocaleString('fr-FR')}`,
+        );
+      doc
+        .fontSize(7.5)
+        .fillColor('#475569')
+        .text(`SHA-256: ${seal.contentSha256} | HMAC: ${seal.hmacSha256.slice(0, 32)}...`);
     }
 
     doc.end();

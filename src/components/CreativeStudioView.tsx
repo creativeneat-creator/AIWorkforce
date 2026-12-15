@@ -13,8 +13,10 @@ import {
   Megaphone,
   Mic,
   Palette,
+  Play,
   Presentation,
   Sparkles,
+  Volume2,
 } from 'lucide-react';
 import type {
   AgentRecord,
@@ -72,6 +74,13 @@ export const CreativeStudioView: React.FC<CreativeStudioProps> = ({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [auditionVoice, setAuditionVoice] = useState<'Kore' | 'Aoede' | 'Charon' | 'Fenrir' | 'Puck'>('Kore');
+  const [auditionText, setAuditionText] = useState(
+    'Bonjour, voici un test d’intonation et de rythme pour votre production audiovisuelle.',
+  );
+  const [auditionLoading, setAuditionLoading] = useState(false);
+  const [auditionAudioSrc, setAuditionAudioSrc] = useState<string | null>(null);
+  const [auditionModeNote, setAuditionModeNote] = useState<string | null>(null);
 
   async function loadArtifacts() {
     try {
@@ -200,6 +209,51 @@ export const CreativeStudioView: React.FC<CreativeStudioProps> = ({
     }
   }
 
+  async function handleVoiceAudition() {
+    const sample = auditionText.trim();
+    if (!sample) return;
+    setAuditionLoading(true);
+    setError(null);
+    setAuditionAudioSrc(null);
+    setAuditionModeNote(null);
+    try {
+      const res = await apiFetch<{ audioBase64: string; mimeType: string }>(
+        '/api/phase3/tutor/tts',
+        {
+          method: 'POST',
+          skipConfirm: true,
+          body: JSON.stringify({
+            organizationId,
+            text: sample,
+            voiceName: auditionVoice,
+          }),
+        },
+      );
+      if (res.audioBase64) {
+        setAuditionAudioSrc(`data:${res.mimeType || 'audio/wav'};base64,${res.audioBase64}`);
+        setAuditionModeNote(`Aperçu studio généré avec la voix ${auditionVoice} (WAV).`);
+      }
+    } catch {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(sample);
+        utter.lang = language === 'en' ? 'en-US' : 'fr-FR';
+        utter.pitch =
+          auditionVoice === 'Charon' || auditionVoice === 'Fenrir' ? 0.85 : auditionVoice === 'Aoede' ? 1.1 : 1;
+        window.speechSynthesis.speak(utter);
+        setAuditionModeNote(
+          `Clé Gemini TTS absente : lecture de test jouée via la synthèse vocale locale du navigateur (Voix ${auditionVoice}).`,
+        );
+      } else {
+        setAuditionModeNote(
+          'Synthèse vocale studio indisponible sans clé Gemini API sur cet appareil.',
+        );
+      }
+    } finally {
+      setAuditionLoading(false);
+    }
+  }
+
   return (
     <div className="space-y-8 studio-enter">
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
@@ -303,6 +357,68 @@ export const CreativeStudioView: React.FC<CreativeStudioProps> = ({
           </button>
         </div>
       </form>
+
+      {/* Voice Audition & Pre-Shoot Test */}
+      <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Volume2 className="w-4 h-4 text-sky-700 dark:text-sky-400" />
+            <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Audition & Test de Voix avant tournage (Studio Audio / Vidéo)
+            </h2>
+          </div>
+          {activeArtifact && (
+            <button
+              type="button"
+              onClick={() =>
+                setAuditionText(
+                  activeArtifact.exportContent
+                    .replace(/<[^>]+>/g, ' ')
+                    .replace(/\s+/g, ' ')
+                    .trim()
+                    .slice(0, 320),
+                )
+              }
+              className="text-xs px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              Charger l’extrait du livrable sélectionné
+            </button>
+          )}
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+          <select
+            value={auditionVoice}
+            onChange={(e) => setAuditionVoice(e.target.value as any)}
+            className="md:col-span-3 px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+          >
+            <option value="Kore">Kore (Claire & Posée)</option>
+            <option value="Aoede">Aoede (Dynamique Studio)</option>
+            <option value="Charon">Charon (Grave & Institutionnelle)</option>
+            <option value="Fenrir">Fenrir (Narrative / Cinéma)</option>
+            <option value="Puck">Puck (Vif & Publicitaire)</option>
+          </select>
+          <input
+            type="text"
+            value={auditionText}
+            onChange={(e) => setAuditionText(e.target.value)}
+            placeholder="Réplique test pour auditionner le timbre..."
+            className="md:col-span-6 px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+          />
+          <button
+            type="button"
+            disabled={auditionLoading || !auditionText.trim()}
+            onClick={() => void handleVoiceAudition()}
+            className="md:col-span-3 px-3.5 py-2 text-xs font-semibold rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+          >
+            {auditionLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
+            Tester la voix
+          </button>
+        </div>
+        {auditionModeNote && (
+          <p className="text-xs text-slate-600 dark:text-slate-400">{auditionModeNote}</p>
+        )}
+        {auditionAudioSrc && <audio controls className="w-full h-9" src={auditionAudioSrc} />}
+      </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-4 p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">

@@ -343,9 +343,31 @@ router.patch('/admin/super/invoices/:id', verifySupabaseAuth, async (req: Authen
     const { organizationId, status, notes } = req.body || {};
     await requireSuperAdmin(req, organizationId);
     const invoice = await adminPlatformStore.updateInvoiceStatus(req.params.id, status, notes);
-    res.json({ invoice });
+    let emailResult: any = null;
+    if (status === 'paid') {
+      emailResult = await adminPlatformStore.sendInvoiceDuplicatePdfEmail(invoice).catch(() => null);
+    }
+    res.json({ invoice, emailResult });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || 'Erreur mise à jour facture.' });
+  }
+});
+
+router.post('/admin/super/invoices/:id/send-duplicate', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId, targetEmail } = req.body || {};
+    await requireSuperAdmin(req, organizationId);
+    const invoices = await adminPlatformStore.listInvoices();
+    const invoice = invoices.find((inv) => inv.id === req.params.id);
+    if (!invoice) {
+      res.status(404).json({ error: 'Facture introuvable.' });
+      return;
+    }
+    const emailResult = await adminPlatformStore.sendInvoiceDuplicatePdfEmail(invoice, targetEmail);
+    const updated = (await adminPlatformStore.listInvoices()).find((inv) => inv.id === invoice.id) || invoice;
+    res.json({ invoice: updated, emailResult });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur envoi duplicata facture.' });
   }
 });
 

@@ -271,6 +271,112 @@ export async function createWordPressDraftOrPost(input: {
   }
 }
 
+export interface WooStockProductItem {
+  id: number;
+  name: string;
+  sku: string;
+  stockQuantity: number | null;
+  stockStatus: 'instock' | 'outofstock' | 'onbackorder' | string;
+  manageStock: boolean;
+  price: string;
+  lowStockAlert: boolean;
+}
+
+export async function syncWooCommerceStock(input: {
+  siteUrl: string;
+  username?: string | null;
+  secretToken?: string | null;
+}): Promise<{
+  ok: boolean;
+  liveSynced: boolean;
+  productsCount: number;
+  lowStockCount: number;
+  outOfStockCount: number;
+  products: WooStockProductItem[];
+  syncedAt: string;
+  message: string;
+}> {
+  const safeUrl = assertSafeExternalHttpsUrl(input.siteUrl);
+  const endpoint = new URL('/wp-json/wc/v3/products?per_page=50', safeUrl.origin).toString();
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'User-Agent': 'UniversalAIWorkforce-WooSync/1.0',
+  };
+  const secret = (input.secretToken || '').trim();
+  const user = (input.username || '').trim();
+  if (secret) {
+    if (user) {
+      headers.Authorization = `Basic ${Buffer.from(`${user}:${secret}`).toString('base64')}`;
+    } else {
+      headers.Authorization = `Bearer ${secret}`;
+    }
+  }
+
+  const syncedAt = new Date().toISOString();
+  try {
+    const res = await fetch(endpoint, {
+      method: 'GET',
+      headers,
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        liveSynced: false,
+        productsCount: 0,
+        lowStockCount: 0,
+        outOfStockCount: 0,
+        products: [],
+        syncedAt,
+        message:
+          res.status === 401 || res.status === 403
+            ? `Authentification WooCommerce REST API requise (HTTP ${res.status}). Vérifiez vos clés ck_/cs_ dans la fiche connexion.`
+            : `Réponse WooCommerce HTTP ${res.status} sur ${safeUrl.origin}.`,
+      };
+    }
+    const rawList: any = await res.json().catch(() => []);
+    const arr = Array.isArray(rawList) ? rawList : [];
+    const products: WooStockProductItem[] = arr.map((p: any) => {
+      const qty = typeof p.stock_quantity === 'number' ? p.stock_quantity : null;
+      const status = String(p.stock_status || 'instock');
+      const low = status === 'outofstock' || (qty !== null && qty <= 5);
+      return {
+        id: Number(p.id || 0),
+        name: String(p.name || 'Produit sans nom'),
+        sku: String(p.sku || `WC-${p.id || 0}`),
+        stockQuantity: qty,
+        stockStatus: status,
+        manageStock: Boolean(p.manage_stock),
+        price: String(p.price || p.regular_price || '0'),
+        lowStockAlert: low,
+      };
+    });
+    const lowStockCount = products.filter((p) => p.lowStockAlert).length;
+    const outOfStockCount = products.filter((p) => p.stockStatus === 'outofstock' || p.stockQuantity === 0).length;
+    return {
+      ok: true,
+      liveSynced: true,
+      productsCount: products.length,
+      lowStockCount,
+      outOfStockCount,
+      products,
+      syncedAt,
+      message: `Synchronisation WooCommerce réussie : ${products.length} produits lus (${lowStockCount} alerte(s) de stock).`,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      liveSynced: false,
+      productsCount: 0,
+      lowStockCount: 0,
+      outOfStockCount: 0,
+      products: [],
+      syncedAt,
+      message: err?.message || `Impossible de joindre l'API WooCommerce de ${safeUrl.origin}.`,
+    };
+  }
+}
+
 export async function inspectWebPageSnapshot(rawUrl: string): Promise<{
   url: string;
   httpStatus: number;

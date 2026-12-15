@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   BookOpen,
+  Brain,
   Calendar,
+  CalendarClock,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -24,6 +26,7 @@ import {
   Laptop,
   Layers,
   Loader2,
+  Mail,
   Maximize2,
   MessagesSquare,
   Paperclip,
@@ -48,6 +51,7 @@ import {
 } from 'lucide-react';
 import { AgentSiteAutopilotModal } from './AgentSiteAutopilotModal';
 import { AgentDeviceAutopilotModal } from './AgentDeviceAutopilotModal';
+import { AgentGrandRagModal } from './AgentGrandRagModal';
 import type {
   AgentInteractionMode,
   AgentRecord,
@@ -66,7 +70,7 @@ import type {
   WorkHorizon,
 } from '../shared/types';
 import type { NavSectionId } from '../lib/i18n';
-import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
+import { apiFetch, downloadAuthenticatedBinary, isActionCancelled } from '../lib/supabaseClient';
 import { confirmAndRunAction } from '../lib/actionConfirmBus';
 
 interface AgentDeskViewProps {
@@ -234,11 +238,25 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
   const [readersModalOpen, setReadersModalOpen] = useState(false);
   const [readersDraftIds, setReadersDraftIds] = useState<string[]>([]);
   const [readersBusy, setReadersBusy] = useState(false);
+  const [inviteModalOpen, setInviteModalOpen] = useState(false);
+  const [inviteEmailsText, setInviteEmailsText] = useState('');
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [sealModalOpen, setSealModalOpen] = useState(false);
+  const [sealIdInput, setSealIdInput] = useState('');
+  const [sealHashInput, setSealHashInput] = useState('');
+  const [sealTargetFilename, setSealTargetFilename] = useState('');
+  const [sealVerifyBusy, setSealVerifyBusy] = useState(false);
+  const [sealVerifyResult, setSealVerifyResult] = useState<{
+    valid: boolean;
+    reason: string;
+    seal?: { sealId: string; title: string; issuer: string; contentSha256: string; issuedAt: string } | null;
+  } | null>(null);
 
   const [siteAutopilotOpen, setSiteAutopilotOpen] = useState(false);
   const [siteAutopilotAgentId, setSiteAutopilotAgentId] = useState<string | null>(null);
   const [deviceAutopilotOpen, setDeviceAutopilotOpen] = useState(false);
   const [deviceAutopilotAgentId, setDeviceAutopilotAgentId] = useState<string | null>(null);
+  const [grandRagModalOpen, setGrandRagModalOpen] = useState(false);
   const [cmsConnections, setCmsConnections] = useState<CmsConnection[]>([]);
   const [linkedDevices, setLinkedDevices] = useState<CompanionDevice[]>([]);
 
@@ -891,6 +909,98 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
     }
   }
 
+  async function handleDownloadMeetingIcs(thread: DeskChatThread) {
+    try {
+      await downloadAuthenticatedBinary(
+        `/api/desk/threads/${encodeURIComponent(thread.id)}/meeting.ics?organizationId=${encodeURIComponent(organizationId)}`,
+        `reunion-${thread.id.slice(0, 8)}.ics`,
+      );
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Impossible de générer le fichier calendrier .ics.');
+    }
+  }
+
+  async function handleSendMeetingInvitations(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeThread || activeThread.type !== 'meeting' || inviteBusy) return;
+    const recipients = inviteEmailsText
+      .split(/[\s,;]+/)
+      .map((s) => s.trim())
+      .filter((s) => s.includes('@'));
+    if (recipients.length === 0) {
+      setError('Indiquez au moins une adresse e-mail valide.');
+      return;
+    }
+    setInviteBusy(true);
+    setError(null);
+    try {
+      const res = await apiFetch<{
+        sentCount: number;
+        totalRecipients: number;
+        message: string;
+        results: { email: string; sent: boolean; previewMode: boolean; error?: string }[];
+      }>(`/api/desk/threads/${encodeURIComponent(activeThread.id)}/send-invitations`, {
+        method: 'POST',
+        body: JSON.stringify({
+          organizationId,
+          recipients,
+        }),
+      });
+      setNotice(
+        res.sentCount > 0
+          ? res.message
+          : `${res.message} Vous pouvez aussi télécharger le fichier .ics directement ci-dessous.`,
+      );
+      setInviteModalOpen(false);
+      setInviteEmailsText('');
+      await loadDeskState();
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Impossible d’envoyer les invitations calendrier.');
+    } finally {
+      setInviteBusy(false);
+    }
+  }
+
+  function openSealModalForFile(df?: DeskDeliverableFile) {
+    setSealTargetFilename(df?.filename || '');
+    setSealIdInput('');
+    setSealHashInput('');
+    setSealVerifyResult(null);
+    setSealModalOpen(true);
+  }
+
+  async function handleVerifyPdfSeal(e: React.FormEvent) {
+    e.preventDefault();
+    if (!sealIdInput.trim() && !sealHashInput.trim()) return;
+    setSealVerifyBusy(true);
+    setSealVerifyResult(null);
+    try {
+      const res = await apiFetch<{
+        valid: boolean;
+        reason: string;
+        seal?: { sealId: string; title: string; issuer: string; contentSha256: string; issuedAt: string } | null;
+      }>('/api/desk/verify-seal', {
+        method: 'POST',
+        body: JSON.stringify({
+          organizationId,
+          sealId: sealIdInput.trim() || undefined,
+          contentSha256: sealHashInput.trim() || undefined,
+        }),
+      });
+      setSealVerifyResult(res);
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setSealVerifyResult({
+        valid: false,
+        reason: err?.message || 'Erreur lors de la vérification du sceau PDF.',
+      });
+    } finally {
+      setSealVerifyBusy(false);
+    }
+  }
+
   function renderDeliverableFileChips(
     files?: DeskDeliverableFile[],
     taskId?: string | null,
@@ -902,7 +1012,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
         {files.map((df) => (
           <div
             key={df.id}
-            className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] max-w-full"
+            className="flex flex-wrap items-center gap-2 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] max-w-full"
           >
             <span className="font-mono-tabular font-bold uppercase text-sky-700 dark:text-sky-400 shrink-0">
               {df.format}
@@ -913,6 +1023,17 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
             <span className="font-mono-tabular text-slate-400 shrink-0">
               {formatBytes(df.sizeBytes)}
             </span>
+            {df.format === 'pdf' && (
+              <button
+                type="button"
+                onClick={() => openSealModalForFile(df)}
+                className="px-2 py-0.5 rounded border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-semibold inline-flex items-center gap-1 shrink-0"
+                title="Document scellé par HMAC-SHA256 — vérifier le sceau"
+              >
+                <ShieldCheck className="w-3 h-3" />
+                Sceau PDF
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void openDeliverablePreview(df, taskId, taskTitle)}
@@ -1031,6 +1152,15 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setGrandRagModalOpen(true)}
+            className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm whitespace-nowrap shrink-0 transition"
+            title="Gérer les directives du patron, clauses de l'entreprise, livrables de référence et cache d'intelligence"
+          >
+            <Brain className="w-4 h-4" />
+            Grand RAG & Directives Patron
+          </button>
           <button
             type="button"
             onClick={openNewMeetingModal}
@@ -1323,6 +1453,24 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
 
                     {activeThread.type === 'meeting' && (
                       <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                        <button
+                          type="button"
+                          onClick={() => void handleDownloadMeetingIcs(activeThread)}
+                          className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1 whitespace-nowrap"
+                          title="Télécharger l’événement calendrier RFC 5545 (.ics)"
+                        >
+                          <CalendarClock className="w-3 h-3 text-sky-600 dark:text-sky-400" />
+                          Agenda .ics
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setInviteModalOpen(true)}
+                          className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-sky-800 dark:text-sky-200 hover:bg-sky-100 inline-flex items-center gap-1 whitespace-nowrap"
+                          title="Envoyer une invitation calendrier .ics par e-mail"
+                        >
+                          <Mail className="w-3 h-3" />
+                          Inviter e-mail
+                        </button>
                         <button
                           type="button"
                           onClick={() => openEditMeetingModal(activeThread)}
@@ -2790,25 +2938,100 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                   </table>
                 </div>
               ) : previewLoadedPayload?.slides && previewLoadedPayload.slides.length > 0 ? (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {previewLoadedPayload.slides.map((sl, sIdx) => (
-                    <div
-                      key={sIdx}
-                      className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2 shadow-2xs"
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                      {previewLoadedPayload.slides.length} diapositives prêtes — cliquez sur une diapositive ou lancez le diaporama
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setFullscreenSlideIndex(0)}
+                      className="px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold inline-flex items-center gap-1.5"
                     >
-                      <div className="text-[11px] font-mono-tabular font-bold text-sky-700 dark:text-sky-400">
-                        SLIDE {String(sIdx + 1).padStart(2, '0')}
+                      <ExternalLink className="w-3.5 h-3.5" /> Mode Diaporama plein écran
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {previewLoadedPayload.slides.map((sl, sIdx) => (
+                      <div
+                        key={sIdx}
+                        onClick={() => setFullscreenSlideIndex(sIdx)}
+                        className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2 shadow-2xs cursor-pointer hover:border-sky-500 transition-colors"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-mono-tabular font-bold text-sky-700 dark:text-sky-400">
+                            SLIDE {String(sIdx + 1).padStart(2, '0')}
+                          </span>
+                          <span className="text-[10px] text-slate-400">Agrandir ↗</span>
+                        </div>
+                        <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                          {sl.title}
+                        </div>
+                        <ul className="list-disc pl-4 space-y-1 text-slate-600 dark:text-slate-300">
+                          {sl.bullets.map((b, bIdx) => (
+                            <li key={bIdx}>{b}</li>
+                          ))}
+                        </ul>
                       </div>
-                      <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                        {sl.title}
+                    ))}
+                  </div>
+                  {fullscreenSlideIndex !== null && previewLoadedPayload.slides[fullscreenSlideIndex] && (
+                    <div
+                      className="fixed inset-0 z-[140] bg-slate-950/95 text-white flex flex-col justify-between p-6 sm:p-12"
+                      onClick={() => setFullscreenSlideIndex(null)}
+                    >
+                      <div className="flex items-center justify-between" onClick={(e) => e.stopPropagation()}>
+                        <div className="text-xs font-mono-tabular text-sky-300">
+                          {previewState.file.filename} · Diapositive {fullscreenSlideIndex + 1} / {previewLoadedPayload.slides.length}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setFullscreenSlideIndex(null)}
+                          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold inline-flex items-center gap-1.5"
+                        >
+                          <X className="w-4 h-4" /> Quitter le diaporama
+                        </button>
                       </div>
-                      <ul className="list-disc pl-4 space-y-1 text-slate-600 dark:text-slate-300">
-                        {sl.bullets.map((b, bIdx) => (
-                          <li key={bIdx}>{b}</li>
-                        ))}
-                      </ul>
+                      <div
+                        className="max-w-4xl mx-auto w-full my-auto p-8 sm:p-12 rounded-2xl bg-slate-900/90 border border-slate-700/80 shadow-2xl space-y-6"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="text-xs font-mono-tabular uppercase tracking-widest text-sky-400">
+                          SLIDE {String(fullscreenSlideIndex + 1).padStart(2, '0')}
+                        </div>
+                        <h3 className="font-display text-2xl sm:text-4xl font-bold text-white leading-tight">
+                          {previewLoadedPayload.slides[fullscreenSlideIndex].title}
+                        </h3>
+                        <ul className="space-y-3 text-base sm:text-xl text-slate-200 list-disc pl-6">
+                          {previewLoadedPayload.slides[fullscreenSlideIndex].bullets.map((b, bIdx) => (
+                            <li key={bIdx}>{b}</li>
+                          ))}
+                        </ul>
+                      </div>
+                      <div className="flex items-center justify-center gap-4" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          disabled={fullscreenSlideIndex <= 0}
+                          onClick={() => setFullscreenSlideIndex((idx) => (idx !== null && idx > 0 ? idx - 1 : 0))}
+                          className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-30 text-xs font-semibold"
+                        >
+                          ← Précédent
+                        </button>
+                        <button
+                          type="button"
+                          disabled={fullscreenSlideIndex >= previewLoadedPayload.slides.length - 1}
+                          onClick={() =>
+                            setFullscreenSlideIndex((idx) =>
+                              idx !== null && idx < previewLoadedPayload.slides!.length - 1 ? idx + 1 : idx,
+                            )
+                          }
+                          className="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-30 text-xs font-semibold"
+                        >
+                          Suivant →
+                        </button>
+                      </div>
                     </div>
-                  ))}
+                  )}
                 </div>
               ) : previewLoadedPayload?.codeFiles && previewLoadedPayload.codeFiles.length > 0 ? (
                 <div className="space-y-3">
@@ -3128,6 +3351,166 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
         </div>
       )}
 
+      {/* ================= CALENDAR EMAIL INVITATION MODAL ================= */}
+      {inviteModalOpen && activeThread && (
+        <div
+          className="fixed inset-0 z-[115] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs"
+          onClick={() => setInviteModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-5 space-y-4 text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+              <div className="flex items-center gap-2 font-display text-sm font-bold text-slate-900 dark:text-slate-100">
+                <Mail className="w-4 h-4 text-sky-700 dark:text-sky-400" />
+                Inviter des participants par e-mail (.ics)
+              </div>
+              <button
+                type="button"
+                onClick={() => setInviteModalOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-slate-600 dark:text-slate-400">
+              Envoie l’invitation calendrier iCalendar (.ics) pour « {activeThread.title} » (séparées par virgules ou sauts de ligne).
+            </p>
+            <form onSubmit={handleSendMeetingInvitations} className="space-y-3">
+              <textarea
+                rows={3}
+                value={inviteEmailsText}
+                onChange={(e) => setInviteEmailsText(e.target.value)}
+                placeholder="direction@entreprise.com, finance@entreprise.com"
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono-tabular"
+              />
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadMeetingIcs(activeThread)}
+                  className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 inline-flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Télécharger .ics
+                </button>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setInviteModalOpen(false)}
+                    className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300"
+                  >
+                    Annuler
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={inviteBusy || !inviteEmailsText.trim()}
+                    className="px-4 py-2 rounded-lg bg-sky-700 hover:bg-sky-800 text-white font-semibold disabled:opacity-50"
+                  >
+                    {inviteBusy ? 'Envoi...' : 'Envoyer invitations'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ================= CRYPTOGRAPHIC PDF SEAL VERIFICATION MODAL ================= */}
+      {sealModalOpen && (
+        <div
+          className="fixed inset-0 z-[115] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs"
+          onClick={() => setSealModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-5 space-y-4 text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+              <div className="flex items-center gap-2 font-display text-sm font-bold text-slate-900 dark:text-slate-100">
+                <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                Vérifier un sceau cryptographique PDF
+              </div>
+              <button
+                type="button"
+                onClick={() => setSealModalOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-slate-600 dark:text-slate-400">
+              {sealTargetFilename
+                ? `Chaque PDF généré (${sealTargetFilename}) porte en pied de page un identifiant SEAL-... et son empreinte SHA-256.`
+                : 'Saisissez l’identifiant SEAL-... ou l’empreinte SHA-256 figurant au bas du PDF.'}
+            </p>
+            <form onSubmit={handleVerifyPdfSeal} className="space-y-3">
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Identifiant du sceau (ex. SEAL-A1B2C3D4E5F6)
+                </label>
+                <input
+                  type="text"
+                  value={sealIdInput}
+                  onChange={(e) => setSealIdInput(e.target.value)}
+                  placeholder="SEAL-..."
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono-tabular"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Ou empreinte SHA-256 du document
+                </label>
+                <input
+                  type="text"
+                  value={sealHashInput}
+                  onChange={(e) => setSealHashInput(e.target.value)}
+                  placeholder="Empreinte hexadécimale 64 caractères"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono-tabular"
+                />
+              </div>
+
+              {sealVerifyResult && (
+                <div
+                  className={`p-3 rounded-xl border space-y-1 ${
+                    sealVerifyResult.valid
+                      ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-200'
+                      : 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200'
+                  }`}
+                >
+                  <div className="font-semibold">
+                    {sealVerifyResult.valid ? 'Document authentifié' : 'Non vérifié'}
+                  </div>
+                  <p>{sealVerifyResult.reason}</p>
+                  {sealVerifyResult.seal && (
+                    <div className="font-mono-tabular text-[11px] pt-1 opacity-90">
+                      Émetteur : {sealVerifyResult.seal.issuer} · Titre : {sealVerifyResult.seal.title}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setSealModalOpen(false)}
+                  className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300"
+                >
+                  Fermer
+                </button>
+                <button
+                  type="submit"
+                  disabled={sealVerifyBusy || (!sealIdInput.trim() && !sealHashInput.trim())}
+                  className="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold disabled:opacity-50"
+                >
+                  {sealVerifyBusy ? 'Vérification...' : 'Vérifier l’authenticité'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       <AgentSiteAutopilotModal
         isOpen={siteAutopilotOpen}
         onClose={() => setSiteAutopilotOpen(false)}
@@ -3153,6 +3536,15 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
           );
         }}
       />
+
+      {grandRagModalOpen && (
+        <AgentGrandRagModal
+          organizationId={organizationId}
+          agents={agents}
+          onClose={() => setGrandRagModalOpen(false)}
+          onNotice={(msg) => setNotice(msg)}
+        />
+      )}
     </div>
   );
 };

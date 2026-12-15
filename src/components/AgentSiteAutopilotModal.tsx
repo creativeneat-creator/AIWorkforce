@@ -12,6 +12,7 @@ import {
   Key,
   Layers,
   Lock,
+  Package,
   Radio,
   RefreshCw,
   Search,
@@ -75,6 +76,8 @@ export const AgentSiteAutopilotModal: React.FC<AgentSiteAutopilotModalProps> = (
   const [dryRun, setDryRun] = useState<SiteDryRunResult | null>(null);
   const [createdConnection, setCreatedConnection] = useState<CmsConnection | null>(null);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
+  const [wooSyncing, setWooSyncing] = useState(false);
+  const [wooSyncSummary, setWooSyncSummary] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -90,6 +93,7 @@ export const AgentSiteAutopilotModal: React.FC<AgentSiteAutopilotModalProps> = (
     setDryRun(null);
     setCreatedConnection(null);
     setCopiedWebhook(false);
+    setWooSyncSummary(null);
   }, [isOpen, initialAgentId]);
 
   if (!isOpen) return null;
@@ -859,6 +863,36 @@ export const AgentSiteAutopilotModal: React.FC<AgentSiteAutopilotModalProps> = (
                   </div>
 
                   <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                    {(createdConnection.provider === 'woocommerce' ||
+                      createdConnection.provider === 'wordpress' ||
+                      analysis.stack.detectedCms === 'woocommerce') && (
+                      <button
+                        type="button"
+                        disabled={wooSyncing}
+                        onClick={async () => {
+                          setWooSyncing(true);
+                          try {
+                            const r = await apiFetch<{ message: string }>(
+                              `/api/agents/site-autopilot/connections/${createdConnection.id}/woocommerce/sync-stock`,
+                              {
+                                method: 'POST',
+                                skipConfirm: true,
+                                body: JSON.stringify({ organizationId }),
+                              },
+                            );
+                            setWooSyncSummary(r.message);
+                          } catch (err: any) {
+                            setWooSyncSummary(err?.message || 'Échec sync WooCommerce.');
+                          } finally {
+                            setWooSyncing(false);
+                          }
+                        }}
+                        className="px-4 py-2.5 text-xs font-semibold rounded-xl border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 flex items-center gap-2 disabled:opacity-50"
+                      >
+                        <Package className="w-4 h-4" />
+                        {wooSyncing ? 'Sync stocks...' : 'Synchroniser Stocks WooCommerce'}
+                      </button>
+                    )}
                     {onOpenAgentDesk && (
                       <button
                         type="button"
@@ -880,6 +914,9 @@ export const AgentSiteAutopilotModal: React.FC<AgentSiteAutopilotModalProps> = (
                       Terminer
                     </button>
                   </div>
+                  {wooSyncSummary && (
+                    <p className="text-xs text-slate-700 dark:text-slate-300 pt-1">{wooSyncSummary}</p>
+                  )}
                 </div>
               ) : (
                 /* Dry-run validation summary */

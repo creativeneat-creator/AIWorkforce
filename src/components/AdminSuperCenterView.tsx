@@ -66,7 +66,7 @@ import type {
   ThemeMode,
 } from '../shared/types';
 import type { SupportedCurrency } from '../lib/localeCurrency';
-import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
+import { apiFetch, downloadAuthenticatedBinary, isActionCancelled } from '../lib/supabaseClient';
 import { confirmAndRunAction } from '../lib/actionConfirmBus';
 import { AdminAiCatalogPanel } from './AdminAiCatalogPanel';
 import { AdminSecurityConsole } from './AdminSecurityConsole';
@@ -668,6 +668,41 @@ export const AdminSuperCenterView: React.FC<AdminSuperCenterViewProps> = ({
       setError(err?.message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleSendInvoiceDuplicate(inv: InvoiceRecord) {
+    setBusy(true);
+    try {
+      const res = await apiFetch<{ message?: string; emailed?: boolean }>(
+        `/api/admin/super/invoices/${encodeURIComponent(inv.id)}/send-duplicate`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ organizationId: inv.organizationId || organizationId }),
+          confirmTitle: `Envoyer le duplicata PDF (${inv.invoiceNumber})`,
+          confirmDescription: `Expédier la facture PDF scellée par e-mail à ${inv.customerEmail || inv.organizationName}.`,
+        },
+      );
+      setNotice(res.message || `Duplicata PDF traité pour ${inv.invoiceNumber}.`);
+      await loadBilling();
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDownloadInvoicePdf(inv: InvoiceRecord) {
+    try {
+      const orgParam = encodeURIComponent(inv.organizationId || organizationId);
+      await downloadAuthenticatedBinary(
+        `/api/phase711/invoices/${encodeURIComponent(inv.id)}/pdf?organizationId=${orgParam}`,
+        `${inv.invoiceNumber}.pdf`,
+      );
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Erreur téléchargement facture PDF.');
     }
   }
 
@@ -1650,11 +1685,24 @@ table{width:100%;border-collapse:collapse;margin-top:24px}th,td{padding:10px;bor
                       <div key={inv.id} className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <div className="font-semibold font-mono">{inv.invoiceNumber} · {inv.organizationName} · {inv.totalAmount} {inv.currency} TTC</div>
-                          <div className="text-slate-500">{inv.description} (HT {inv.subtotal} + TVA {inv.taxRatePercent}%) · Statut : <strong>{inv.status}</strong></div>
+                          <div className="text-slate-500">
+                            {inv.description} (HT {inv.subtotal} + TVA {inv.taxRatePercent}%) · Statut : <strong>{inv.status}</strong>
+                            {inv.duplicateEmailedAt && (
+                              <span className="ml-2 text-emerald-700 dark:text-emerald-400">
+                                · Duplicata envoyé le {new Date(inv.duplicateEmailedAt).toLocaleDateString('fr-FR')}
+                              </span>
+                            )}
+                          </div>
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button type="button" onClick={() => void handleDownloadInvoicePdf(inv)} className="px-2.5 py-1 rounded border border-sky-300 dark:border-sky-700 text-sky-700 dark:text-sky-300 inline-flex items-center gap-1 font-medium">
+                            <FileText className="w-3.5 h-3.5" /> PDF Scellé
+                          </button>
                           <button type="button" onClick={() => handleDownloadInvoiceText(inv)} className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 inline-flex items-center gap-1">
                             <Printer className="w-3.5 h-3.5" /> Reçu HTML
+                          </button>
+                          <button type="button" disabled={busy} onClick={() => void handleSendInvoiceDuplicate(inv)} className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 inline-flex items-center gap-1">
+                            <Mail className="w-3.5 h-3.5" /> Duplicata Email
                           </button>
                           {inv.status !== 'paid' && (
                             <button type="button" onClick={() => handleUpdateInvoiceStatus(inv.id, 'paid')} className="px-2.5 py-1 rounded bg-emerald-700 text-white">Marquer payée</button>

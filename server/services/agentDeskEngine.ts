@@ -38,6 +38,7 @@ import {
   updateMemoryAllowedAgents,
 } from './enterpriseMemory.ts';
 import { listByomConfigs } from './byomRouter.ts';
+import { ingestDeliverableAsGoldStandard } from './grandRagAndCacheService.ts';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -1650,6 +1651,8 @@ export async function reviseDeskTaskDeliverable(input: {
 
   const aiRevision = await generateUnifiedAiTextOrJson({
     organizationId: input.organizationId,
+    agentId: agent?.id,
+    bypassCache: true,
     preference: agent?.roleProfile?.aiModelPreference,
     prompt: `Tâche originale #${targetTask.order} : ${targetTask.title}\nLivrable actuel :\n${targetTask.deliverable}\n\nCorrections demandées par le patron :\n${input.correctionRequest.trim()}`,
     systemInstruction:
@@ -2526,6 +2529,7 @@ export async function runAgentDeskMessageTurn(input: {
 
   const aiResult = await generateUnifiedAiTextOrJson({
     organizationId,
+    agentId: participants[0]?.id,
     preference: participants[0]?.roleProfile?.aiModelPreference,
     prompt: promptBody,
     contentsParts: [...attachmentParts, { text: promptBody }],
@@ -3130,6 +3134,22 @@ export async function decideOnDeskTask(input: {
       if (updErr) throw new Error(updErr.message);
       const foundTask = mapTaskRow(updatedRow);
 
+      if (verifiedByBoss && foundTask.deliverable && foundTask.deliverable.trim().length >= 30) {
+        ingestDeliverableAsGoldStandard({
+          organizationId: input.organizationId,
+          deliverableTitle: foundTask.title,
+          deliverableContent: foundTask.deliverable,
+          agentId: foundTask.agentId,
+          agentName: foundTask.agentName,
+          taskId: foundTask.id,
+          metadata: {
+            tags: ['auto_approved_boss'],
+            verifiedAt: now,
+            bossFeedback: bossFeedback || null,
+          },
+        }).catch((err) => console.error('Grand RAG Gold Standard auto-ingest error:', err));
+      }
+
       const actionLabel =
         input.decision === 'verify'
           ? `Livrable vérifié et validé par la direction pour la tâche #${foundTask.order} « ${foundTask.title} ».`
@@ -3215,6 +3235,22 @@ export async function decideOnDeskTask(input: {
     foundTask.bossFeedback = input.feedback.trim();
   }
   foundTask.updatedAt = now;
+
+  if ((input.decision === 'verify' || input.decision === 'approve') && foundTask.deliverable && foundTask.deliverable.trim().length >= 30) {
+    ingestDeliverableAsGoldStandard({
+      organizationId: input.organizationId,
+      deliverableTitle: foundTask.title,
+      deliverableContent: foundTask.deliverable,
+      agentId: foundTask.agentId,
+      agentName: foundTask.agentName,
+      taskId: foundTask.id,
+      metadata: {
+        tags: ['auto_approved_boss'],
+        verifiedAt: now,
+        bossFeedback: foundTask.bossFeedback || null,
+      },
+    }).catch((err) => console.error('Grand RAG Gold Standard auto-ingest error:', err));
+  }
 
   const actionLabel =
     input.decision === 'verify'

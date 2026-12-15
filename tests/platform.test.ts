@@ -506,18 +506,21 @@ test('World Avatars Catalog contains over 500 avatars across all continents with
   assert.ok(searchResults.length > 50, 'Search should return African avatars');
 });
 
-test('Supabase All-in-One SQL setup file covers all 57 platform tables and schema notification', async () => {
+test('Supabase All-in-One SQL setup file covers all 77 platform tables and schema notification', async () => {
   const { ALL_PLATFORM_TABLES, getAllInOneSqlScript } = await import(
     '../server/services/databaseSyncService.ts'
   );
 
-  assert.equal(ALL_PLATFORM_TABLES.length, 57, 'Platform tables list must define 57 tables');
+  assert.equal(ALL_PLATFORM_TABLES.length, 77, 'Platform tables list must define 77 tables');
   assert.ok(ALL_PLATFORM_TABLES.includes('job_positions'), 'Must include job_positions');
   assert.ok(ALL_PLATFORM_TABLES.includes('organizations'), 'Must include organizations');
-  assert.ok(ALL_PLATFORM_TABLES.includes('site_global_settings'), 'Must include site_global_settings');
+  assert.ok(ALL_PLATFORM_TABLES.includes('agent_intelligence_cache'), 'Must include agent_intelligence_cache');
+  assert.ok(ALL_PLATFORM_TABLES.includes('enterprise_clauses_and_norms'), 'Must include enterprise_clauses_and_norms');
 
   const sql = await getAllInOneSqlScript();
   assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.job_positions'), 'SQL script must define job_positions');
+  assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.agent_intelligence_cache'), 'SQL script must define agent_intelligence_cache');
+  assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.enterprise_clauses_and_norms'), 'SQL script must define enterprise_clauses_and_norms');
   assert.ok(sql.includes("NOTIFY pgrst, 'reload schema'"), 'SQL script must reload PostgREST schema cache');
   assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.organizations'), 'SQL script must define organizations');
 });

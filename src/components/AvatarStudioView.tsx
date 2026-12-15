@@ -129,7 +129,9 @@ export const AvatarStudioView: React.FC<AvatarStudioProps> = ({
     worldPage * WORLD_PAGE_SIZE,
   );
 
-  function refreshLiveCartoonUrl(overrides?: Partial<AgentAvatarCustomization>) {
+  function refreshLiveCartoonUrl(
+    overrides?: Partial<AgentAvatarCustomization> & { forceMode?: AvatarRenderMode; forceVisualStyle?: AvatarProfile['visualStyle'] },
+  ) {
     const nextCust: AgentAvatarCustomization = {
       skinTone: overrides?.skinTone ?? skinTone,
       attireType: overrides?.attireType ?? attireType,
@@ -139,14 +141,21 @@ export const AvatarStudioView: React.FC<AvatarStudioProps> = ({
       paletteAccent: overrides?.paletteAccent ?? paletteAccent,
       culturalAttire: overrides?.culturalAttire ?? culturalAttire,
     };
+    const nextStyle = overrides?.forceVisualStyle ?? visualStyle;
     const effectiveMode: AvatarRenderMode =
-      avatarRenderMode === 'realistic_3d' || visualStyle === '3D' ? 'realistic_3d' : 'cartoon';
+      overrides?.forceMode ??
+      (nextStyle === '2D'
+        ? 'cartoon'
+        : nextStyle === '3D' || nextStyle === 'professional'
+          ? 'realistic_3d'
+          : avatarRenderMode);
     const nextUrl = getWorldAvatarDataUrl(
       selectedBaseAvatar,
       effectiveMode,
       custom3dOverrides,
       nextCust,
     );
+    setAvatarRenderMode(effectiveMode);
     setVisualStyle(effectiveMode === 'realistic_3d' ? '3D' : '2D');
     setImageUrl(nextUrl);
   }
@@ -549,7 +558,15 @@ export const AvatarStudioView: React.FC<AvatarStudioProps> = ({
               </label>
               <select
                 value={visualStyle}
-                onChange={(e) => setVisualStyle(e.target.value as AvatarProfile['visualStyle'])}
+                onChange={(e) => {
+                  const nextStyle = e.target.value as AvatarProfile['visualStyle'];
+                  setVisualStyle(nextStyle);
+                  if (nextStyle === '2D') {
+                    refreshLiveCartoonUrl({ forceMode: 'cartoon', forceVisualStyle: '2D' });
+                  } else if (nextStyle === '3D' || nextStyle === 'professional') {
+                    refreshLiveCartoonUrl({ forceMode: 'realistic_3d', forceVisualStyle: nextStyle });
+                  }
+                }}
                 className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
               >
                 <option value="professional">Portrait professionnel</option>

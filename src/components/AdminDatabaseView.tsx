@@ -56,6 +56,13 @@ interface ServerHealth {
     hasR2Storage: boolean;
     supabaseProjectRef: string | null;
   };
+  responseTimes7d?: {
+    date: string;
+    requestCount: number;
+    avgMs: number;
+    p95Ms: number;
+    errorCount: number;
+  }[];
 }
 
 interface PgTestResult {
@@ -853,6 +860,74 @@ export const AdminDatabaseView: React.FC<AdminDatabaseViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* 7-Day Server Response Latency Telemetry */}
+      {serverHealth?.responseTimes7d && (
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 flex items-center justify-center text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
+                <Activity className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Temps de réponse moyens du serveur (7 derniers jours)
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Latence HTTP réelle mesurée sur les requêtes API (moyenne, P95 et volume quotidien)
+                </p>
+              </div>
+            </div>
+            <span className="text-xs font-mono text-slate-500">
+              {serverHealth.responseTimes7d.reduce((acc, d) => acc + d.requestCount, 0)} requêtes mesurées
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+            {(() => {
+              const rows = serverHealth.responseTimes7d || [];
+              const maxAvg = Math.max(10, ...rows.map((r) => r.p95Ms || r.avgMs || 0));
+              return rows.map((day) => {
+                const heightPct = day.requestCount > 0 ? Math.max(12, Math.round((day.avgMs / maxAvg) * 100)) : 6;
+                return (
+                  <div
+                    key={day.date}
+                    className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/40 flex flex-col justify-between gap-2 text-xs"
+                  >
+                    <div className="font-mono text-[11px] text-slate-500">{day.date.slice(5)}</div>
+                    <div className="h-16 flex items-end gap-1.5 pt-1">
+                      <div
+                        className={`w-full rounded-t transition-all ${
+                          day.avgMs > 600
+                            ? 'bg-amber-500'
+                            : day.requestCount > 0
+                              ? 'bg-emerald-500'
+                              : 'bg-slate-200 dark:bg-slate-800'
+                        }`}
+                        style={{ height: `${heightPct}%` }}
+                        title={`Moyenne ${day.avgMs} ms · P95 ${day.p95Ms} ms`}
+                      />
+                    </div>
+                    <div className="space-y-0.5">
+                      <div className="font-mono font-bold text-slate-900 dark:text-slate-100">
+                        {day.requestCount > 0 ? `${day.avgMs} ms` : '—'}
+                      </div>
+                      <div className="text-[10px] text-slate-500 font-mono">
+                        P95: {day.requestCount > 0 ? `${day.p95Ms}ms` : '—'} · {day.requestCount} req
+                      </div>
+                      {day.errorCount > 0 && (
+                        <div className="text-[10px] text-red-600 dark:text-red-400 font-mono">
+                          {day.errorCount} err 5xx
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              });
+            })()}
+          </div>
+        </div>
+      )}
 
       {/* SQL Migration Script Hub Card */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm space-y-4">

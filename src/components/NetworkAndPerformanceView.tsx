@@ -427,7 +427,76 @@ export const NetworkAndPerformanceView: React.FC<NetworkAndPerfProps> = ({
             </button>
           </form>
 
-          <div className="lg:col-span-7 space-y-4">
+          <div className="lg:col-span-7 space-y-5">
+            {(() => {
+              const approved = state.sharedResources.filter((r) => r.moderationStatus === 'approved');
+              const bySector = new Map<string, SharedWorkforceResource[]>();
+              for (const r of approved) {
+                const dom = r.domain || 'Général';
+                const arr = bySector.get(dom) || [];
+                arr.push(r);
+                bySector.set(dom, arr);
+              }
+              const rankedSectors = Array.from(bySector.entries())
+                .map(([domain, items]) => ({
+                  domain,
+                  totalInstalls: items.reduce((sum, i) => sum + (i.installCount || 0), 0),
+                  topItems: [...items].sort((a, b) => (b.installCount || 0) - (a.installCount || 0)).slice(0, 3),
+                }))
+                .sort((a, b) => b.totalInstalls - a.totalInstalls)
+                .slice(0, 4);
+
+              if (rankedSectors.length === 0) return null;
+              return (
+                <div className="p-5 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/40 dark:bg-amber-950/20 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100 inline-flex items-center gap-2">
+                      <Award className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                      Palmarès des Meilleures Pratiques par Secteur
+                    </h2>
+                    <span className="text-[11px] font-mono-tabular text-slate-500">
+                      Classé par installations réelles
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {rankedSectors.map((sec, idx) => (
+                      <div
+                        key={sec.domain}
+                        className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2 text-xs"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-slate-900 dark:text-slate-100">
+                            #{idx + 1} · {sec.domain}
+                          </span>
+                          <span className="font-mono-tabular text-[11px] text-amber-700 dark:text-amber-400 font-semibold">
+                            {sec.totalInstalls} inst.
+                          </span>
+                        </div>
+                        <div className="space-y-1.5">
+                          {sec.topItems.map((item) => (
+                            <div
+                              key={item.id}
+                              className="flex items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300"
+                            >
+                              <span className="truncate">{item.title}</span>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleInstall(item.id)}
+                                className="px-2 py-0.5 rounded border border-sky-600 text-sky-700 dark:text-sky-300 hover:bg-sky-50 dark:hover:bg-sky-950/30 shrink-0 font-medium"
+                              >
+                                Installer ({item.installCount})
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
               Ressources partagées & modération ({state.sharedResources.length})
             </h2>

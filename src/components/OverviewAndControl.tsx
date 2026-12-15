@@ -473,7 +473,7 @@ export const OverviewView: React.FC<OverviewProps> = ({
           <div className="flex flex-wrap items-center gap-3 shrink-0">
             <button
               type="button"
-              onClick={() => onNavigate('personnel')}
+              onClick={() => onNavigate('team')}
               className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:underline inline-flex items-center gap-1"
             >
               <Download className="w-3.5 h-3.5" /> Exporter Évaluations RH

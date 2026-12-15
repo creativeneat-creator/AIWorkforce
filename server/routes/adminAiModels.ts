@@ -192,7 +192,16 @@ router.get('/admin/ai-providers', verifySupabaseAuth, async (req: AuthenticatedR
 
 router.post('/admin/ai-providers', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
-    const { organizationId, provider, apiKey, clearKey, autoReserveEnabled, notes } = req.body || {};
+    const {
+      organizationId,
+      provider,
+      apiKey,
+      clearKey,
+      autoReserveEnabled,
+      prepaidBalanceEur,
+      lowBalanceThresholdEur,
+      notes,
+    } = req.body || {};
     if (!organizationId || !provider) {
       res.status(400).json({ error: 'organizationId et provider requis.' });
       return;
@@ -205,6 +214,9 @@ router.post('/admin/ai-providers', verifySupabaseAuth, async (req: Authenticated
       apiKey,
       clearKey,
       autoReserveEnabled,
+      prepaidBalanceEur: prepaidBalanceEur !== undefined ? Number(prepaidBalanceEur) : undefined,
+      lowBalanceThresholdEur:
+        lowBalanceThresholdEur !== undefined ? Number(lowBalanceThresholdEur) : undefined,
       notes,
     });
     res.json({ providers });

@@ -1007,6 +1007,7 @@ export default function App() {
                       uiMode={uiMode}
                       language={language}
                       organizationId={data.activeOrganization.id}
+                      organizations={data.organizations}
                       agents={data.agents}
                       missions={data.missions}
                       onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}

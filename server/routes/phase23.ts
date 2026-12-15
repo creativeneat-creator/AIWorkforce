@@ -2242,6 +2242,176 @@ router.post('/phase3/tutor/quiz', verifySupabaseAuth, async (req: AuthenticatedR
   }
 });
 
+async function buildStudentEducativePassport(orgId: string, studentId: string) {
+  const state = await phase23Repo.getPhase3State(orgId);
+  const student = state.students.find((s) => s.id === studentId);
+  if (!student) return null;
+
+  const studentSessions = state.tutorSessions.filter((s) => s.studentId === studentId);
+  const subjectMap = new Map<
+    string,
+    {
+      subject: string;
+      sessionsCount: number;
+      topics: Set<string>;
+      masteryHighlights: string[];
+      lastSessionAt: string;
+    }
+  >();
+
+  for (const sess of studentSessions) {
+    const key = sess.subject || 'Général';
+    const existing = subjectMap.get(key) || {
+      subject: key,
+      sessionsCount: 0,
+      topics: new Set<string>(),
+      masteryHighlights: [] as string[],
+      lastSessionAt: sess.createdAt,
+    };
+    existing.sessionsCount += 1;
+    if (sess.topic) existing.topics.add(sess.topic);
+    for (const rawNote of (sess.masteryNotes || []) as unknown[]) {
+      const note = typeof rawNote === 'string' ? rawNote.trim() : String(rawNote || '').trim();
+      if (note && existing.masteryHighlights.length < 4 && !existing.masteryHighlights.includes(note)) {
+        existing.masteryHighlights.push(note);
+      }
+    }
+    if (sess.createdAt > existing.lastSessionAt) {
+      existing.lastSessionAt = sess.createdAt;
+    }
+    subjectMap.set(key, existing);
+  }
+
+  for (const subj of student.targetSubjects || []) {
+    if (subj && !subjectMap.has(subj)) {
+      subjectMap.set(subj, {
+        subject: subj,
+        sessionsCount: 0,
+        topics: new Set<string>(),
+        masteryHighlights: [] as string[],
+        lastSessionAt: student.createdAt,
+      });
+    }
+  }
+
+  const subjects = Array.from(subjectMap.values()).map((entry) => {
+    const masteryPercent =
+      entry.sessionsCount === 0
+        ? 15
+        : Math.min(98, 40 + entry.sessionsCount * 14 + entry.masteryHighlights.length * 6);
+    const badge =
+      masteryPercent >= 80
+        ? 'Expert'
+        : masteryPercent >= 55
+          ? 'Confirmé'
+          : 'En progression';
+    return {
+      subject: entry.subject,
+      sessionsCount: entry.sessionsCount,
+      topicsCovered: Array.from(entry.topics).slice(0, 8),
+      masteryHighlights: entry.masteryHighlights,
+      masteryPercent,
+      badge,
+      lastSessionAt: entry.lastSessionAt,
+    };
+  });
+
+  const verificationHash = crypto
+    .createHash('sha256')
+    .update(`${student.id}:${student.fullName}:${studentSessions.length}:${subjects.map((s) => `${s.subject}:${s.masteryPercent}`).join('|')}`)
+    .digest('hex');
+
+  return {
+    studentId: student.id,
+    studentName: student.fullName,
+    gradeLevel: student.gradeLevel,
+    curriculum: student.curriculum,
+    country: student.country,
+    totalSessions: studentSessions.length,
+    averageMasteryPercent:
+      subjects.length > 0
+        ? Math.round(subjects.reduce((acc, s) => acc + s.masteryPercent, 0) / subjects.length)
+        : 0,
+    subjects,
+    verificationCode: `PASS-${verificationHash.slice(0, 10).toUpperCase()}`,
+    issuedAt: new Date().toISOString(),
+  };
+}
+
+router.get('/phase3/tutor/students/:id/passport', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.query.organizationId || '').trim();
+    if (!orgId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await ensureAccess(req, orgId);
+    const passport = await buildStudentEducativePassport(orgId, req.params.id);
+    if (!passport) {
+      res.status(404).json({ error: 'Profil élève introuvable.' });
+      return;
+    }
+    res.json({ passport });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur génération passeport éducatif.' });
+  }
+});
+
+router.get('/phase3/tutor/students/:id/passport.pdf', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.query.organizationId || '').trim();
+    if (!orgId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await ensureAccess(req, orgId);
+    const passport = await buildStudentEducativePassport(orgId, req.params.id);
+    if (!passport) {
+      res.status(404).json({ error: 'Profil élève introuvable.' });
+      return;
+    }
+    const buf = await exportToPdfBuffer({
+      title: `Passeport Éducatif Vérifiable — ${passport.studentName}`,
+      subtitle: `${passport.gradeLevel} · ${passport.curriculum} (${passport.country}) · Code : ${passport.verificationCode}`,
+      sections: [
+        {
+          heading: 'Synthèse Globale de Progression',
+          body: [
+            `Nombre total de séances guidées : ${passport.totalSessions}`,
+            `Maîtrise moyenne validée : ${passport.averageMasteryPercent}%`,
+            `Code d’authenticité : ${passport.verificationCode}`,
+            `Note éthique : ce passeport atteste des compétences travaillées en méthode socratique (sans publication de corrigés bruts).`,
+          ].join('\n'),
+        },
+        ...passport.subjects.map((sub) => ({
+          heading: `${sub.subject} — Niveau ${sub.badge} (${sub.masteryPercent}%)`,
+          body: [
+            `Séances suivies : ${sub.sessionsCount}`,
+            sub.topicsCovered.length > 0 ? `Notions abordées : ${sub.topicsCovered.join(', ')}` : 'Notions initialisées',
+            sub.masteryHighlights.length > 0
+              ? `Observations de maîtrise :\n- ${sub.masteryHighlights.join('\n- ')}`
+              : '',
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        })),
+      ],
+      sealMetadata: {
+        sealId: passport.verificationCode,
+        issuer: 'Universal AI Workforce · Pôle Pédagogique Socratique',
+      },
+    });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="passeport-educatif-${passport.studentId.slice(0, 8)}.pdf"`,
+    );
+    res.send(buf);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur export PDF passeport éducatif.' });
+  }
+});
+
 router.post('/phase3/teacher/classes', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const body = req.body || {};

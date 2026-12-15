@@ -221,7 +221,6 @@ export const UserProfileSettingsTab: React.FC<UserProfileSettingsTabProps> = ({
             { type: 'public-key', alg: -257 },
           ],
           authenticatorSelection: {
-            authenticatorAttachment: 'cross-platform',
             userVerification: 'preferred',
           },
           timeout: 60000,

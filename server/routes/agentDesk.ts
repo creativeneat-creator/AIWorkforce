@@ -33,6 +33,76 @@ import {
   resolveDeskStoredFile,
   verifyDeskFileSignature,
 } from '../services/deskFileStorage.ts';
+import { verifyDocumentSeal } from '../services/documentExporter.ts';
+import { authSecurityStore } from '../services/authSecurityStore.ts';
+import { dispatchTransactionalEmail } from '../services/otpEngine.ts';
+import { validateEmailWithShield } from '../services/emailShield.ts';
+import {
+  listEnterpriseClauses,
+  createEnterpriseClause,
+  deleteEnterpriseClause,
+  ingestDeliverableAsGoldStandard,
+  getAgentIntelligenceCacheStats,
+  purgeAgentIntelligenceCache,
+} from '../services/grandRagAndCacheService.ts';
+
+function formatIcsDateUtc(isoOrDate: Date | string): string {
+  const d = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate;
+  const safe = Number.isNaN(d.getTime()) ? new Date() : d;
+  return safe.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+}
+
+function escapeIcsText(value: string): string {
+  return String(value || '')
+    .replace(/\\/g, '\\\\')
+    .replace(/\r?\n/g, '\\n')
+    .replace(/,/g, '\\,')
+    .replace(/;/g, '\\;');
+}
+
+function buildMeetingIcsContent(params: {
+  threadId: string;
+  title: string;
+  topic?: string;
+  scheduledAt?: string | null;
+  createdAt: string;
+  agendaItems?: string[];
+  participants: string[];
+  organizerEmail?: string;
+}): string {
+  const startDate = params.scheduledAt && !Number.isNaN(Date.parse(params.scheduledAt))
+    ? new Date(params.scheduledAt)
+    : new Date(params.createdAt || Date.now());
+  const endDate = new Date(startDate.getTime() + 60 * 60 * 1000);
+  const descLines = [
+    params.topic ? `Objet : ${params.topic}` : '',
+    params.participants.length > 0 ? `Collaborateurs IA présents : ${params.participants.join(', ')}` : '',
+    params.agendaItems && params.agendaItems.length > 0
+      ? `Ordre du jour : ${params.agendaItems.map((a, i) => `${i + 1}. ${a}`).join(' | ')}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  return [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Universal AI Workforce Platform//Meeting Desk//FR',
+    'CALSCALE:GREGORIAN',
+    'METHOD:REQUEST',
+    'BEGIN:VEVENT',
+    `UID:uaw-meeting-${params.threadId}@aiworkforce.local`,
+    `DTSTAMP:${formatIcsDateUtc(new Date())}`,
+    `DTSTART:${formatIcsDateUtc(startDate)}`,
+    `DTEND:${formatIcsDateUtc(endDate)}`,
+    `SUMMARY:${escapeIcsText(params.title)}`,
+    `DESCRIPTION:${escapeIcsText(descLines || 'Réunion de travail orchestrée depuis le Bureau des Agents.')}`,
+    `ORGANIZER;CN="Universal AI Workforce":MAILTO:${params.organizerEmail || 'noreply@aiworkforce.local'}`,
+    'STATUS:CONFIRMED',
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ].join('\r\n');
+}
 
 const agentDeskRouter = express.Router();
 
@@ -263,6 +333,192 @@ agentDeskRouter.post('/desk/threads/:id/report-readers', verifySupabaseAuth, asy
     res.json({ thread });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || 'Impossible de mettre à jour les droits de lecture.' });
+  }
+});
+
+// Download RFC 5545 (.ics) calendar invite for a meeting thread
+agentDeskRouter.get('/desk/threads/:id/meeting.ics', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.query.organizationId || '').trim();
+    const threadId = String(req.params.id || '').trim();
+    const boot = await resolveOrgData(req, orgId);
+    const threads = await listThreadsForOrganization(orgId, boot.agents);
+    const thread = (await getThreadById(orgId, threadId)) || threads.find((t) => t.id === threadId);
+    if (!thread) {
+      res.status(404).json({ error: 'Réunion introuvable.' });
+      return;
+    }
+    const participantNames = thread.participantAgentIds
+      .map((id) => boot.agents.find((a) => a.id === id)?.name)
+      .filter((n): n is string => Boolean(n));
+    const ics = buildMeetingIcsContent({
+      threadId: thread.id,
+      title: thread.title,
+      topic: thread.topic,
+      scheduledAt: thread.scheduledAt,
+      createdAt: thread.createdAt,
+      agendaItems: thread.agendaItems,
+      participants: participantNames,
+      organizerEmail: req.authUser?.email || 'bureau@aiworkforce.local',
+    });
+    res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="reunion-${thread.id.slice(0, 8)}.ics"`);
+    res.send(ics);
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Impossible de générer le fichier calendrier .ics.' });
+  }
+});
+
+// Send email invitations with RFC 5545 .ics calendar attachment
+agentDeskRouter.post('/desk/threads/:id/send-invitations', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.body?.organizationId || '').trim();
+    const threadId = String(req.params.id || '').trim();
+    const rawEmails: string[] = Array.isArray(req.body?.emails)
+      ? req.body.emails.map((e: unknown) => String(e || '').trim()).filter(Boolean)
+      : String(req.body?.emails || '')
+          .split(/[,;\n]/)
+          .map((e) => e.trim())
+          .filter(Boolean);
+
+    if (rawEmails.length === 0) {
+      res.status(400).json({ error: 'Indiquez au moins une adresse e-mail destinataire.' });
+      return;
+    }
+
+    const boot = await resolveOrgData(req, orgId);
+    const threads = await listThreadsForOrganization(orgId, boot.agents);
+    const thread = (await getThreadById(orgId, threadId)) || threads.find((t) => t.id === threadId);
+    if (!thread) {
+      res.status(404).json({ error: 'Réunion introuvable.' });
+      return;
+    }
+
+    const validEmails: string[] = [];
+    const rejectedEmails: { email: string; reason: string }[] = [];
+    for (const candidate of rawEmails.slice(0, 20)) {
+      const check = await validateEmailWithShield(candidate, {
+        blockDisposableEmails: true,
+        blockFakeAndTestEmails: false,
+        blockDuplicateCanonicalEmails: false,
+        verifyMxRecords: false,
+        skipMxCheck: true,
+      });
+      if (check.valid) {
+        validEmails.push(check.normalizedEmail);
+      } else {
+        rejectedEmails.push({ email: candidate, reason: check.message });
+      }
+    }
+
+    if (validEmails.length === 0) {
+      res.status(400).json({
+        error: rejectedEmails[0]?.reason || 'Aucune adresse e-mail valide détectée.',
+        rejectedEmails,
+      });
+      return;
+    }
+
+    const participantNames = thread.participantAgentIds
+      .map((id) => boot.agents.find((a) => a.id === id)?.name)
+      .filter((n): n is string => Boolean(n));
+    const icsContent = buildMeetingIcsContent({
+      threadId: thread.id,
+      title: thread.title,
+      topic: thread.topic,
+      scheduledAt: thread.scheduledAt,
+      createdAt: thread.createdAt,
+      agendaItems: thread.agendaItems,
+      participants: participantNames,
+      organizerEmail: req.authUser?.email || 'bureau@aiworkforce.local',
+    });
+
+    const provider = await authSecurityStore.getActiveEmailProviderRuntime();
+    const whenStr = thread.scheduledAt
+      ? new Date(thread.scheduledAt).toLocaleString('fr-FR')
+      : new Date(thread.createdAt).toLocaleString('fr-FR');
+    const agendaHtml = (thread.agendaItems || []).length > 0
+      ? `<ul>${(thread.agendaItems || []).map((a) => `<li>${a}</li>`).join('')}</ul>`
+      : '<p>Session collaborative du Bureau IA.</p>';
+
+    const dispatchResults = [];
+    for (const recipient of validEmails) {
+      const r = await dispatchTransactionalEmail(provider, {
+        to: recipient,
+        subject: `Invitation Réunion : ${thread.title} (${whenStr})`,
+        text: `Vous êtes invité(e) à la réunion "${thread.title}" prévue le ${whenStr}.\nParticipants IA : ${participantNames.join(', ') || 'Équipe IA'}\n\nFichier calendrier .ics joint.`,
+        html: `<div style="font-family:sans-serif;max-width:560px;padding:20px;border:1px solid #e2e8f0;border-radius:12px;">
+          <h2 style="margin:0 0 8px;color:#0f172a;">Invitation : ${thread.title}</h2>
+          <p style="color:#475569;font-size:14px;">Date : <strong>${whenStr}</strong></p>
+          ${thread.topic ? `<p style="color:#334155;font-size:14px;">Objet : ${thread.topic}</p>` : ''}
+          <p style="color:#334155;font-size:13px;">Participants IA : ${participantNames.join(', ') || 'Équipe IA'}</p>
+          <div style="margin-top:12px;font-size:13px;color:#1e293b;"><strong>Ordre du jour :</strong>${agendaHtml}</div>
+          <p style="margin-top:16px;font-size:12px;color:#64748b;">Pièce jointe : invitation calendrier standard (.ics).</p>
+        </div>`,
+        purpose: 'meeting_invite_ics',
+        attachments: [
+          {
+            filename: `reunion-${thread.id.slice(0, 8)}.ics`,
+            content: icsContent,
+            contentType: 'text/calendar; charset=utf-8; method=REQUEST',
+          },
+        ],
+      });
+      dispatchResults.push({ email: recipient, ...r });
+    }
+
+    await repository.recordAudit(orgId, {
+      actorType: 'human',
+      actorId: getActor(req).userId,
+      action: 'meeting.ics_invitations_sent',
+      targetType: 'desk_thread',
+      targetId: thread.id,
+      riskClass: 'B',
+      decision: 'approved',
+      metadata: {
+        sentTo: validEmails,
+        dispatchedCount: dispatchResults.filter((d) => d.dispatched).length,
+        previewMode: dispatchResults.some((d) => d.previewMode),
+      },
+    });
+
+    const anyDispatched = dispatchResults.some((d) => d.dispatched);
+    const previewMode = dispatchResults.every((d) => d.previewMode);
+
+    res.json({
+      ok: true,
+      sentTo: validEmails,
+      rejectedEmails,
+      dispatched: anyDispatched,
+      previewMode,
+      providerLabel: dispatchResults[0]?.providerLabel || 'Non configuré',
+      icsContent,
+      message: anyDispatched
+        ? `Invitations calendrier (.ics) envoyées à ${validEmails.length} destinataire(s).`
+        : previewMode
+          ? `Invitation .ics générée pour ${validEmails.length} destinataire(s). Configurez un fournisseur e-mail SMTP/Resend dans Sécurité Admin pour l'envoi automatique.`
+          : `Invitation .ics préparée (erreur transport : ${dispatchResults[0]?.error || 'inconnue'}).`,
+    });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur lors de l’envoi des invitations.' });
+  }
+});
+
+// Verify cryptographic PDF deliverable seal
+agentDeskRouter.post('/desk/verify-seal', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId, sealId, contentSha256, hmacSha256 } = req.body || {};
+    if (organizationId) {
+      await resolveOrgData(req, String(organizationId));
+    }
+    const result = verifyDocumentSeal({
+      sealId: typeof sealId === 'string' ? sealId : undefined,
+      contentSha256: typeof contentSha256 === 'string' ? contentSha256 : undefined,
+      hmacSha256: typeof hmacSha256 === 'string' ? hmacSha256 : undefined,
+    });
+    res.json(result);
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur vérification sceau PDF.' });
   }
 });
 
@@ -506,4 +762,129 @@ agentDeskRouter.delete('/desk/goals/:goalId', verifySupabaseAuth, async (req: Au
   }
 });
 
+// ==========================================
+// GRAND RAG & ENTERPRISE CLAUSES
+// ==========================================
+
+// List enterprise clauses and Gold Standards
+agentDeskRouter.get('/desk/grand-rag/clauses', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.query.organizationId || '').trim();
+    const category = req.query.category ? String(req.query.category).trim() : undefined;
+    const agentId = req.query.agentId ? String(req.query.agentId).trim() : undefined;
+    await resolveOrgData(req, orgId);
+    const clauses = await listEnterpriseClauses(orgId, { category: category as any, agentId });
+    res.json({ clauses });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur chargement des clauses Grand RAG.' });
+  }
+});
+
+// Create a new enterprise directive, clause or ethic rule
+agentDeskRouter.post('/desk/grand-rag/clauses', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.body?.organizationId || '').trim();
+    const title = String(req.body?.title || '').trim();
+    const content = String(req.body?.content || '').trim();
+    const category = String(req.body?.category || 'directive_patron').trim();
+    const agentId = req.body?.agentId ? String(req.body.agentId).trim() : undefined;
+    const strictEnforcement = req.body?.strictEnforcement !== false;
+    const priority: 1 | 2 | 3 = req.body?.priority === 2 ? 2 : req.body?.priority === 3 ? 3 : 1;
+
+    if (!title || !content) {
+      res.status(400).json({ error: 'Titre et contenu de la directive requis.' });
+      return;
+    }
+
+    await resolveOrgData(req, orgId);
+    const clause = await createEnterpriseClause({
+      organizationId: orgId,
+      title,
+      content,
+      category: category as any,
+      appliesToAllAgents: !agentId,
+      assignedAgentIds: agentId ? [agentId] : [],
+      isStrictEnforcement: strictEnforcement,
+      priority,
+    });
+    res.status(201).json({ clause });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur création de la directive.' });
+  }
+});
+
+// Delete an enterprise clause
+agentDeskRouter.delete('/desk/grand-rag/clauses/:clauseId', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.query.organizationId || req.body?.organizationId || '').trim();
+    const clauseId = String(req.params.clauseId || '').trim();
+    await resolveOrgData(req, orgId);
+    const ok = await deleteEnterpriseClause(orgId, clauseId);
+    res.json({ success: ok });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur suppression de la directive.' });
+  }
+});
+
+// Ingest an approved agent report or deliverable as a Gold Standard reference model
+agentDeskRouter.post('/desk/grand-rag/ingest-deliverable', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.body?.organizationId || '').trim();
+    const deliverableTitle = String(req.body?.deliverableTitle || '').trim();
+    const deliverableContent = String(req.body?.deliverableContent || '').trim();
+    const agentId = String(req.body?.agentId || '').trim();
+    const agentName = String(req.body?.agentName || '').trim();
+    const taskId = req.body?.taskId ? String(req.body.taskId).trim() : undefined;
+
+    if (!deliverableTitle || !deliverableContent) {
+      res.status(400).json({ error: 'Titre et contenu du livrable requis pour ingestion.' });
+      return;
+    }
+
+    await resolveOrgData(req, orgId);
+    const clause = await ingestDeliverableAsGoldStandard({
+      organizationId: orgId,
+      deliverableTitle,
+      deliverableContent,
+      agentId,
+      agentName,
+      taskId,
+    });
+    res.status(201).json({ clause });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur ingestion livrable de référence.' });
+  }
+});
+
+// ==========================================
+// AGENT INTELLIGENCE CACHE
+// ==========================================
+
+// Get cache telemetry (hits, credit savings, token savings)
+agentDeskRouter.get('/desk/cache/stats', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.query.organizationId || '').trim();
+    const agentId = req.query.agentId ? String(req.query.agentId).trim() : undefined;
+    await resolveOrgData(req, orgId);
+    const stats = await getAgentIntelligenceCacheStats(orgId, agentId);
+    res.json({ stats });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur lecture statistiques cache.' });
+  }
+});
+
+// Purge cache entries for organization or agent
+agentDeskRouter.post('/desk/cache/purge', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.body?.organizationId || '').trim();
+    const agentId = req.body?.agentId ? String(req.body.agentId).trim() : undefined;
+    await resolveOrgData(req, orgId);
+    const purgedCount = await purgeAgentIntelligenceCache(orgId, agentId);
+    res.json({ success: true, purgedCount });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur vidage du cache.' });
+  }
+});
+
 export default agentDeskRouter;
+

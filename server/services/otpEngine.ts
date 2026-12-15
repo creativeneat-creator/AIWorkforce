@@ -59,6 +59,246 @@ export interface DispatchEmailResult {
   error?: string;
 }
 
+export interface EmailAttachmentPayload {
+  filename: string;
+  content: Buffer | string;
+  contentType: string;
+}
+
+export async function dispatchTransactionalEmail(
+  provider: EmailProviderRuntimeConfig | null,
+  params: {
+    to: string;
+    subject: string;
+    text: string;
+    html: string;
+    purpose?: string;
+    attachments?: EmailAttachmentPayload[];
+  },
+): Promise<DispatchEmailResult> {
+  if (!provider) {
+    return {
+      dispatched: false,
+      previewMode: true,
+      providerLabel: 'Aucun fournisseur e-mail configuré',
+    };
+  }
+
+  const normalizedAttachments = (params.attachments || []).map((a) => ({
+    filename: a.filename,
+    contentType: a.contentType,
+    buffer: Buffer.isBuffer(a.content) ? a.content : Buffer.from(a.content, 'utf8'),
+  }));
+
+  try {
+    if (provider.providerType === 'smtp') {
+      if (!provider.smtpHost || !provider.smtpUser || !provider.secretValue) {
+        return {
+          dispatched: false,
+          previewMode: false,
+          providerLabel: provider.label,
+          error: 'Configuration SMTP incomplète (hôte, utilisateur ou mot de passe manquant).',
+        };
+      }
+      const transporter = nodemailer.createTransport({
+        host: provider.smtpHost,
+        port: Number(provider.smtpPort || 587),
+        secure: Boolean(provider.smtpSecure),
+        auth: {
+          user: provider.smtpUser,
+          pass: provider.secretValue,
+        },
+        connectionTimeout: 8000,
+        greetingTimeout: 8000,
+      });
+      await transporter.sendMail({
+        from: `"${provider.fromName || 'Universal AI Workforce'}" <${provider.fromEmail}>`,
+        to: params.to,
+        subject: params.subject,
+        text: params.text,
+        html: params.html,
+        attachments: normalizedAttachments.map((a) => ({
+          filename: a.filename,
+          content: a.buffer,
+          contentType: a.contentType,
+        })),
+      });
+      return { dispatched: true, previewMode: false, providerLabel: provider.label };
+    }
+
+    if (provider.providerType === 'resend') {
+      if (!provider.secretValue) {
+        return {
+          dispatched: false,
+          previewMode: false,
+          providerLabel: provider.label,
+          error: 'Clé API Resend manquante.',
+        };
+      }
+      const resp = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${provider.secretValue}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: `${provider.fromName || 'Universal AI Workforce'} <${provider.fromEmail}>`,
+          to: [params.to],
+          subject: params.subject,
+          html: params.html,
+          text: params.text,
+          ...(normalizedAttachments.length > 0
+            ? {
+                attachments: normalizedAttachments.map((a) => ({
+                  filename: a.filename,
+                  content: a.buffer.toString('base64'),
+                })),
+              }
+            : {}),
+        }),
+      });
+      if (!resp.ok) {
+        const errBody = await resp.text().catch(() => '');
+        throw new Error(`Resend HTTP ${resp.status}: ${errBody.slice(0, 180)}`);
+      }
+      return { dispatched: true, previewMode: false, providerLabel: provider.label };
+    }
+
+    if (provider.providerType === 'brevo') {
+      if (!provider.secretValue) {
+        return {
+          dispatched: false,
+          previewMode: false,
+          providerLabel: provider.label,
+          error: 'Clé API Brevo manquante.',
+        };
+      }
+      const resp = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'api-key': provider.secretValue,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          sender: { name: provider.fromName || 'Universal AI Workforce', email: provider.fromEmail },
+          to: [{ email: params.to }],
+          subject: params.subject,
+          htmlContent: params.html,
+          textContent: params.text,
+          ...(normalizedAttachments.length > 0
+            ? {
+                attachment: normalizedAttachments.map((a) => ({
+                  name: a.filename,
+                  content: a.buffer.toString('base64'),
+                })),
+              }
+            : {}),
+        }),
+      });
+      if (!resp.ok) {
+        const errBody = await resp.text().catch(() => '');
+        throw new Error(`Brevo HTTP ${resp.status}: ${errBody.slice(0, 180)}`);
+      }
+      return { dispatched: true, previewMode: false, providerLabel: provider.label };
+    }
+
+    if (provider.providerType === 'sendgrid') {
+      if (!provider.secretValue) {
+        return {
+          dispatched: false,
+          previewMode: false,
+          providerLabel: provider.label,
+          error: 'Clé API SendGrid manquante.',
+        };
+      }
+      const resp = await fetch('https://api.sendgrid.com/v3/mail/send', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${provider.secretValue}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          personalizations: [{ to: [{ email: params.to }] }],
+          from: { email: provider.fromEmail, name: provider.fromName || 'Universal AI Workforce' },
+          subject: params.subject,
+          content: [
+            { type: 'text/plain', value: params.text },
+            { type: 'text/html', value: params.html },
+          ],
+          ...(normalizedAttachments.length > 0
+            ? {
+                attachments: normalizedAttachments.map((a) => ({
+                  content: a.buffer.toString('base64'),
+                  filename: a.filename,
+                  type: a.contentType,
+                  disposition: 'attachment',
+                })),
+              }
+            : {}),
+        }),
+      });
+      if (!resp.ok) {
+        const errBody = await resp.text().catch(() => '');
+        throw new Error(`SendGrid HTTP ${resp.status}: ${errBody.slice(0, 180)}`);
+      }
+      return { dispatched: true, previewMode: false, providerLabel: provider.label };
+    }
+
+    if (provider.providerType === 'custom_http') {
+      if (!provider.endpointUrl) {
+        return {
+          dispatched: false,
+          previewMode: false,
+          providerLabel: provider.label,
+          error: 'URL du webhook e-mail personnalisé manquante.',
+        };
+      }
+      await assertSafeExternalHttpsUrl(provider.endpointUrl);
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (provider.secretValue) {
+        headers.Authorization = `Bearer ${provider.secretValue}`;
+      }
+      const resp = await fetch(provider.endpointUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          fromEmail: provider.fromEmail,
+          fromName: provider.fromName,
+          to: params.to,
+          subject: params.subject,
+          text: params.text,
+          html: params.html,
+          purpose: params.purpose || 'transactional',
+          attachments: normalizedAttachments.map((a) => ({
+            filename: a.filename,
+            contentType: a.contentType,
+            contentBase64: a.buffer.toString('base64'),
+          })),
+        }),
+      });
+      if (!resp.ok) {
+        const errBody = await resp.text().catch(() => '');
+        throw new Error(`Custom HTTP ${resp.status}: ${errBody.slice(0, 180)}`);
+      }
+      return { dispatched: true, previewMode: false, providerLabel: provider.label };
+    }
+
+    return {
+      dispatched: false,
+      previewMode: false,
+      providerLabel: provider.label,
+      error: 'Type de fournisseur e-mail non supporté.',
+    };
+  } catch (err: any) {
+    return {
+      dispatched: false,
+      previewMode: false,
+      providerLabel: provider.label,
+      error: err?.message || 'Erreur lors de l’envoi de l’e-mail.',
+    };
+  }
+}
+
 export async function dispatchOtpEmail(
   provider: EmailProviderRuntimeConfig | null,
   params: {
@@ -98,183 +338,11 @@ export async function dispatchOtpEmail(
     <p style="font-size: 12px; color: #64748b; line-height: 1.4;">Si vous n’êtes pas à l’origine de cette demande, ignorez simplement ce message : aucune action ne sera effectuée sans ce code.</p>
   </div>`;
 
-  if (!provider) {
-    return {
-      dispatched: false,
-      previewMode: true,
-      providerLabel: 'Aucun fournisseur e-mail configuré',
-    };
-  }
-
-  try {
-    if (provider.providerType === 'smtp') {
-      if (!provider.smtpHost || !provider.smtpUser || !provider.secretValue) {
-        return {
-          dispatched: false,
-          previewMode: false,
-          providerLabel: provider.label,
-          error: 'Configuration SMTP incomplète (hôte, utilisateur ou mot de passe manquant).',
-        };
-      }
-      const transporter = nodemailer.createTransport({
-        host: provider.smtpHost,
-        port: Number(provider.smtpPort || 587),
-        secure: Boolean(provider.smtpSecure),
-        auth: {
-          user: provider.smtpUser,
-          pass: provider.secretValue,
-        },
-        connectionTimeout: 8000,
-        greetingTimeout: 8000,
-      });
-      await transporter.sendMail({
-        from: `"${provider.fromName || 'Universal AI Workforce'}" <${provider.fromEmail}>`,
-        to: params.to,
-        subject,
-        text,
-        html,
-      });
-      return { dispatched: true, previewMode: false, providerLabel: provider.label };
-    }
-
-    if (provider.providerType === 'resend') {
-      if (!provider.secretValue) {
-        return {
-          dispatched: false,
-          previewMode: false,
-          providerLabel: provider.label,
-          error: 'Clé API Resend manquante.',
-        };
-      }
-      const resp = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${provider.secretValue}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from: `${provider.fromName || 'Universal AI Workforce'} <${provider.fromEmail}>`,
-          to: [params.to],
-          subject,
-          html,
-          text,
-        }),
-      });
-      if (!resp.ok) {
-        const errBody = await resp.text().catch(() => '');
-        throw new Error(`Resend HTTP ${resp.status}: ${errBody.slice(0, 180)}`);
-      }
-      return { dispatched: true, previewMode: false, providerLabel: provider.label };
-    }
-
-    if (provider.providerType === 'brevo') {
-      if (!provider.secretValue) {
-        return {
-          dispatched: false,
-          previewMode: false,
-          providerLabel: provider.label,
-          error: 'Clé API Brevo manquante.',
-        };
-      }
-      const resp = await fetch('https://api.brevo.com/v3/smtp/email', {
-        method: 'POST',
-        headers: {
-          'api-key': provider.secretValue,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          sender: { name: provider.fromName || 'Universal AI Workforce', email: provider.fromEmail },
-          to: [{ email: params.to }],
-          subject,
-          htmlContent: html,
-          textContent: text,
-        }),
-      });
-      if (!resp.ok) {
-        const errBody = await resp.text().catch(() => '');
-        throw new Error(`Brevo HTTP ${resp.status}: ${errBody.slice(0, 180)}`);
-      }
-      return { dispatched: true, previewMode: false, providerLabel: provider.label };
-    }
-
-    if (provider.providerType === 'sendgrid') {
-      if (!provider.secretValue) {
-        return {
-          dispatched: false,
-          previewMode: false,
-          providerLabel: provider.label,
-          error: 'Clé API SendGrid manquante.',
-        };
-      }
-      const resp = await fetch('https://api.sendgrid.com/v3/mail/send', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${provider.secretValue}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          personalizations: [{ to: [{ email: params.to }] }],
-          from: { email: provider.fromEmail, name: provider.fromName || 'Universal AI Workforce' },
-          subject,
-          content: [
-            { type: 'text/plain', value: text },
-            { type: 'text/html', value: html },
-          ],
-        }),
-      });
-      if (!resp.ok) {
-        const errBody = await resp.text().catch(() => '');
-        throw new Error(`SendGrid HTTP ${resp.status}: ${errBody.slice(0, 180)}`);
-      }
-      return { dispatched: true, previewMode: false, providerLabel: provider.label };
-    }
-
-    if (provider.providerType === 'custom_http') {
-      if (!provider.endpointUrl) {
-        return {
-          dispatched: false,
-          previewMode: false,
-          providerLabel: provider.label,
-          error: 'URL du webhook e-mail personnalisé manquante.',
-        };
-      }
-      await assertSafeExternalHttpsUrl(provider.endpointUrl);
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (provider.secretValue) {
-        headers.Authorization = `Bearer ${provider.secretValue}`;
-      }
-      const resp = await fetch(provider.endpointUrl, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          fromEmail: provider.fromEmail,
-          fromName: provider.fromName,
-          to: params.to,
-          subject,
-          text,
-          html,
-          purpose: params.purpose,
-        }),
-      });
-      if (!resp.ok) {
-        const errBody = await resp.text().catch(() => '');
-        throw new Error(`Custom HTTP ${resp.status}: ${errBody.slice(0, 180)}`);
-      }
-      return { dispatched: true, previewMode: false, providerLabel: provider.label };
-    }
-
-    return {
-      dispatched: false,
-      previewMode: false,
-      providerLabel: provider.label,
-      error: 'Type de fournisseur e-mail non supporté.',
-    };
-  } catch (err: any) {
-    return {
-      dispatched: false,
-      previewMode: false,
-      providerLabel: provider.label,
-      error: err?.message || 'Erreur lors de l’envoi de l’e-mail OTP.',
-    };
-  }
+  return dispatchTransactionalEmail(provider, {
+    to: params.to,
+    subject,
+    text,
+    html,
+    purpose: params.purpose,
+  });
 }

@@ -8,8 +8,10 @@ import {
   KeyRound,
   Laptop,
   Loader2,
+  Package,
   Play,
   RotateCcw,
+  Share2,
   ShieldAlert,
   ShieldBan,
   ShieldCheck,
@@ -18,6 +20,7 @@ import {
   Timer,
   Trash2,
   Unlink,
+  Volume2,
   XCircle,
 } from 'lucide-react';
 import type {
@@ -28,6 +31,7 @@ import type {
   ManagedExtensionSpec,
   MissionHandoff,
   MissionRecord,
+  Organization,
   RuntimePlatform,
   SoftwareActionLog,
   SupportedLanguage,
@@ -51,6 +55,7 @@ interface SoftwareAndRuntimeProps {
   uiMode: UiMode;
   language: SupportedLanguage;
   organizationId: string;
+  organizations?: Organization[];
   agents: AgentRecord[];
   missions: MissionRecord[];
   onRefreshWorkspace: () => Promise<void>;
@@ -83,6 +88,7 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
   uiMode,
   language,
   organizationId,
+  organizations = [],
   agents,
   missions,
   onRefreshWorkspace,
@@ -97,6 +103,45 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
   const [quickTaskObjective, setQuickTaskObjective] = useState('');
   const [absenceDurationMins, setAbsenceDurationMins] = useState<number>(240);
   const [absenceScope, setAbsenceScope] = useState<'selected_apps' | 'full_workspace'>('selected_apps');
+  const [wooSyncingId, setWooSyncingId] = useState<string | null>(null);
+  const [wooSyncResults, setWooSyncResults] = useState<
+    Record<
+      string,
+      {
+        ok: boolean;
+        productsCount: number;
+        lowStockCount: number;
+        outOfStockCount: number;
+        message: string;
+        products: {
+          id: number;
+          name: string;
+          sku: string;
+          stockQuantity: number | null;
+          stockStatus: string;
+          lowStockAlert: boolean;
+        }[];
+      }
+    >
+  >({});
+  const [relayLoadingDeviceId, setRelayLoadingDeviceId] = useState<string | null>(null);
+  const [absenceRelayByDevice, setAbsenceRelayByDevice] = useState<
+    Record<
+      string,
+      {
+        briefingScript: string;
+        completedCount: number;
+        pendingCount: number;
+        rolledBackCount: number;
+        ttsMode: 'gemini_wav' | 'browser_speech';
+        audioBase64?: string | null;
+        audioMimeType?: string | null;
+        actionsHighlight: string[];
+      }
+    >
+  >({});
+  const [shareTargetOrgByWf, setShareTargetOrgByWf] = useState<Record<string, string>>({});
+  const [sharingWfId, setSharingWfId] = useState<string | null>(null);
   const [data, setData] = useState<Phase46StatePayload>({
     cmsConnections: [],
     devices: [],
@@ -257,6 +302,112 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
       setError(err?.message || 'Erreur validation Workstyle.');
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleShareWorkstyleGroup(wfId: string) {
+    const otherOrgs = organizations.filter((o) => o.id !== organizationId);
+    const targetOrganizationId = (shareTargetOrgByWf[wfId] || otherOrgs[0]?.id || '').trim();
+    if (!targetOrganizationId) {
+      setError('Sélectionnez une organisation cible du groupe (créez-en une seconde si besoin).');
+      return;
+    }
+    setSharingWfId(wfId);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiFetch<{ message: string }>(`/api/phase46/workstyle/${wfId}/share-group`, {
+        method: 'POST',
+        body: JSON.stringify({ organizationId, targetOrganizationId }),
+        confirmTitle: 'Partager cette méthode 11 étapes au groupe',
+        confirmDescription: 'Dupliquer cette procédure validée dans l’entreprise cible du groupe.',
+      });
+      setNotice(res.message || 'Procédure partagée au groupe.');
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Impossible de partager cette méthode.');
+    } finally {
+      setSharingWfId(null);
+    }
+  }
+
+  async function handleSyncWooStock(connectionId: string, label: string) {
+    setWooSyncingId(connectionId);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiFetch<{
+        ok: boolean;
+        productsCount: number;
+        lowStockCount: number;
+        outOfStockCount: number;
+        message: string;
+        products: {
+          id: number;
+          name: string;
+          sku: string;
+          stockQuantity: number | null;
+          stockStatus: string;
+          lowStockAlert: boolean;
+        }[];
+      }>(`/api/agents/site-autopilot/connections/${connectionId}/woocommerce/sync-stock`, {
+        method: 'POST',
+        body: JSON.stringify({ organizationId }),
+      });
+      setWooSyncResults((prev) => ({ ...prev, [connectionId]: res }));
+      if (res.ok) {
+        setNotice(`${label} : ${res.message}`);
+      } else {
+        setError(res.message);
+      }
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Erreur lors de la synchronisation des stocks WooCommerce.');
+    } finally {
+      setWooSyncingId(null);
+    }
+  }
+
+  function speakBriefingInBrowser(text: string) {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = language === 'en' ? 'en-US' : 'fr-FR';
+    utter.rate = 1.02;
+    window.speechSynthesis.speak(utter);
+  }
+
+  async function handleAbsenceRelay(device: CompanionDevice) {
+    setRelayLoadingDeviceId(device.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiFetch<{
+        briefingScript: string;
+        completedCount: number;
+        pendingCount: number;
+        rolledBackCount: number;
+        ttsMode: 'gemini_wav' | 'browser_speech';
+        audioBase64?: string | null;
+        audioMimeType?: string | null;
+        actionsHighlight: string[];
+      }>(`/api/devices/autopilot/${device.id}/absence-relay`, {
+        method: 'POST',
+        body: JSON.stringify({ organizationId, voiceName: 'Kore' }),
+      });
+      setAbsenceRelayByDevice((prev) => ({ ...prev, [device.id]: res }));
+      if (res.ttsMode === 'gemini_wav' && res.audioBase64) {
+        const audio = new Audio(`data:${res.audioMimeType || 'audio/wav'};base64,${res.audioBase64}`);
+        void audio.play().catch(() => speakBriefingInBrowser(res.briefingScript));
+      } else {
+        speakBriefingInBrowser(res.briefingScript);
+      }
+      setNotice(`Relais vocal de retour généré pour « ${device.deviceName} ».`);
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Erreur lors de la génération du relais d’absence.');
+    } finally {
+      setRelayLoadingDeviceId(null);
     }
   }
 
@@ -902,70 +1053,130 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
                               ? 'Assistant & Brouillons'
                               : null;
 
+                      const wooSync = wooSyncResults[c.id];
+                      const isWooEligible =
+                        c.provider === 'woocommerce' ||
+                        c.provider === 'wordpress' ||
+                        c.detectedStack?.detectedCms === 'woocommerce';
+
                       return (
-                        <div
-                          key={c.id}
-                          className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
-                        >
-                          <div className="min-w-0 space-y-1">
-                            <div className="font-semibold text-slate-900 dark:text-slate-100 flex flex-wrap items-center gap-2">
-                              <span>{c.label}</span>
-                              <span className="font-normal text-slate-500 dark:text-slate-400">
-                                · {c.detectedStack?.cmsLabel || spec.label}
-                              </span>
-                              {autonomyBadge && (
-                                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-100 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300">
-                                  {autonomyBadge}
+                        <div key={c.id} className="py-3.5 space-y-2.5 text-xs">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div className="min-w-0 space-y-1">
+                              <div className="font-semibold text-slate-900 dark:text-slate-100 flex flex-wrap items-center gap-2">
+                                <span>{c.label}</span>
+                                <span className="font-normal text-slate-500 dark:text-slate-400">
+                                  · {c.detectedStack?.cmsLabel || spec.label}
                                 </span>
+                                {autonomyBadge && (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-100 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300">
+                                    {autonomyBadge}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-slate-500 dark:text-slate-400 font-mono-tabular truncate">
+                                {c.siteUrl} · Statut : {c.status}
+                              </div>
+                              <div className="text-[11px] text-sky-800 dark:text-sky-300">
+                                {assignedAgent || c.assignedAgentName
+                                  ? `Agent Autopilot : ${assignedAgent?.name || c.assignedAgentName}${
+                                      allowedPermsCount > 0 || forbiddenPermsCount > 0
+                                        ? ` · Passeport (${allowedPermsCount} autorisés · ${forbiddenPermsCount} interdits)`
+                                        : ''
+                                    }`
+                                  : grantedAgents.length > 0
+                                    ? `Agents autorisés : ${grantedAgents.map((a) => a.name).join(', ')}`
+                                    : 'Aucun agent encore autorisé — activez l’accès dans « Entreprises, Postes & Agents ».'}
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleTestCms(c.id)}
+                                disabled={busy}
+                                className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium whitespace-nowrap"
+                              >
+                                Tester connexion
+                              </button>
+                              {isWooEligible && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleSyncWooStock(c.id, c.label)}
+                                  disabled={wooSyncingId === c.id}
+                                  className="px-3 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 font-medium inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                                >
+                                  {wooSyncingId === c.id ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <Package className="w-3.5 h-3.5" />
+                                  )}
+                                  Sync Stocks Woo
+                                </button>
+                              )}
+                              {c.assignedAgentId ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDisconnectAutopilot(c.id, c.label)}
+                                  disabled={busy}
+                                  className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shadow-2xs transition-colors"
+                                  title="Révoquer immédiatement tous les accès de l’agent au site"
+                                >
+                                  <Unlink className="w-3.5 h-3.5" />
+                                  Couper la liaison
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteCms(c.id, c.label)}
+                                  disabled={busy}
+                                  title="Supprimer ce connecteur"
+                                  className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
                               )}
                             </div>
-                            <div className="text-slate-500 dark:text-slate-400 font-mono-tabular truncate">
-                              {c.siteUrl} · Statut : {c.status}
-                            </div>
-                            <div className="text-[11px] text-sky-800 dark:text-sky-300">
-                              {assignedAgent || c.assignedAgentName
-                                ? `Agent Autopilot : ${assignedAgent?.name || c.assignedAgentName}${
-                                    allowedPermsCount > 0 || forbiddenPermsCount > 0
-                                      ? ` · Passeport (${allowedPermsCount} autorisés · ${forbiddenPermsCount} interdits)`
-                                      : ''
-                                  }`
-                                : grantedAgents.length > 0
-                                  ? `Agents autorisés : ${grantedAgents.map((a) => a.name).join(', ')}`
-                                  : 'Aucun agent encore autorisé — activez l’accès dans « Entreprises, Postes & Agents ».'}
-                            </div>
                           </div>
-                          <div className="flex flex-wrap items-center gap-2 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => handleTestCms(c.id)}
-                              disabled={busy}
-                              className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium whitespace-nowrap"
+
+                          {wooSync && (
+                            <div
+                              className={`p-3 rounded-lg border text-[11px] space-y-2 ${
+                                wooSync.ok
+                                  ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/20'
+                                  : 'border-amber-200 dark:border-amber-800 bg-amber-50/50 dark:bg-amber-950/20'
+                              }`}
                             >
-                              Tester connexion
-                            </button>
-                            {c.assignedAgentId ? (
-                              <button
-                                type="button"
-                                onClick={() => handleDisconnectAutopilot(c.id, c.label)}
-                                disabled={busy}
-                                className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shadow-2xs transition-colors"
-                                title="Révoquer immédiatement tous les accès de l’agent au site"
-                              >
-                                <Unlink className="w-3.5 h-3.5" />
-                                Couper la liaison
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteCms(c.id, c.label)}
-                                disabled={busy}
-                                title="Supprimer ce connecteur"
-                                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            )}
-                          </div>
+                              <div className="flex flex-wrap items-center justify-between gap-2 font-semibold text-slate-900 dark:text-slate-100">
+                                <span>{wooSync.message}</span>
+                                <span className="font-mono-tabular">
+                                  {wooSync.productsCount} produits · {wooSync.lowStockCount} alerte(s) · {wooSync.outOfStockCount} rupture(s)
+                                </span>
+                              </div>
+                              {wooSync.products.length > 0 && (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-36 overflow-y-auto">
+                                  {wooSync.products.slice(0, 8).map((p) => (
+                                    <div
+                                      key={p.id}
+                                      className="px-2 py-1 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2"
+                                    >
+                                      <span className="truncate font-medium">
+                                        {p.name} ({p.sku})
+                                      </span>
+                                      <span
+                                        className={`font-mono-tabular shrink-0 font-semibold ${
+                                          p.lowStockAlert
+                                            ? 'text-red-600 dark:text-red-400'
+                                            : 'text-emerald-700 dark:text-emerald-400'
+                                        }`}
+                                      >
+                                        {p.stockQuantity !== null ? `${p.stockQuantity} u.` : p.stockStatus}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </div>
                       );
                     })}
@@ -1431,6 +1642,21 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
 
                           <button
                             type="button"
+                            disabled={relayLoadingDeviceId === d.id}
+                            onClick={() => void handleAbsenceRelay(d)}
+                            className="px-2.5 py-1.5 rounded-lg border border-sky-300 dark:border-sky-700 bg-sky-50/70 dark:bg-sky-950/30 text-sky-800 dark:text-sky-300 hover:bg-sky-100 font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                            title="Générer et écouter le relais vocal de retour (60s)"
+                          >
+                            {relayLoadingDeviceId === d.id ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <Volume2 className="w-3 h-3" />
+                            )}
+                            Relais Absence 60s
+                          </button>
+
+                          <button
+                            type="button"
                             disabled={busy}
                             onClick={() => void handleDisconnectDevice(d.id, d.deviceName)}
                             className="px-2.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-semibold inline-flex items-center gap-1"
@@ -1440,6 +1666,42 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
                             Couper la liaison
                           </button>
                         </div>
+
+                        {/* Absence Relay Briefing Panel */}
+                        {absenceRelayByDevice[d.id] && (
+                          <div className="p-3 rounded-lg border border-sky-200 dark:border-sky-800 bg-sky-50/60 dark:bg-sky-950/20 space-y-2 text-[11px]">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-semibold text-sky-900 dark:text-sky-200 inline-flex items-center gap-1.5">
+                                <Volume2 className="w-3.5 h-3.5 text-sky-600" />
+                                Relais de retour exécutif (~60s) ·{' '}
+                                {absenceRelayByDevice[d.id].ttsMode === 'gemini_wav'
+                                  ? 'Audio HD Gemini'
+                                  : 'Synthèse locale navigateur'}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  speakBriefingInBrowser(absenceRelayByDevice[d.id].briefingScript)
+                                }
+                                className="px-2 py-0.5 rounded border border-sky-300 dark:border-sky-700 bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-300 font-medium"
+                              >
+                                Réécouter
+                              </button>
+                            </div>
+                            <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
+                              {absenceRelayByDevice[d.id].briefingScript}
+                            </p>
+                            {absenceRelayByDevice[d.id].audioBase64 && (
+                              <audio
+                                controls
+                                className="w-full h-8"
+                                src={`data:${
+                                  absenceRelayByDevice[d.id].audioMimeType || 'audio/wav'
+                                };base64,${absenceRelayByDevice[d.id].audioBase64}`}
+                              />
+                            )}
+                          </div>
+                        )}
 
                         {/* Quick A-to-Z Task Launcher */}
                         {isQuickTaskOpen && (
@@ -1767,6 +2029,65 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
                       </li>
                     ))}
                   </ol>
+                  {wf.status !== 'draft' && (
+                    <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                        Partager cette méthode validée avec une entreprise du groupe :
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {organizations.filter((o) => o.id !== organizationId).length > 0 ? (
+                          <select
+                            value={
+                              shareTargetOrgByWf[wf.id] ||
+                              organizations.find((o) => o.id !== organizationId)?.id ||
+                              ''
+                            }
+                            onChange={(e) =>
+                              setShareTargetOrgByWf((prev) => ({
+                                ...prev,
+                                [wf.id]: e.target.value,
+                              }))
+                            }
+                            className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px]"
+                          >
+                            {organizations
+                              .filter((o) => o.id !== organizationId)
+                              .map((o) => (
+                                <option key={o.id} value={o.id}>
+                                  {o.name} ({o.country})
+                                </option>
+                              ))}
+                          </select>
+                        ) : (
+                          <input
+                            type="text"
+                            value={shareTargetOrgByWf[wf.id] || ''}
+                            onChange={(e) =>
+                              setShareTargetOrgByWf((prev) => ({
+                                ...prev,
+                                [wf.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="ID entreprise du groupe"
+                            className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px] font-mono"
+                          />
+                        )}
+                        <button
+                          type="button"
+                          disabled={sharingWfId === wf.id}
+                          onClick={() => void handleShareWorkstyleGroup(wf.id)}
+                          className="px-3 py-1 rounded bg-sky-700 hover:bg-sky-800 text-white font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                        >
+                          {sharingWfId === wf.id ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Share2 className="w-3 h-3" />
+                          )}
+                          Partager au groupe
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               ))
             )}

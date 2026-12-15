@@ -149,6 +149,13 @@ export const PLATFORM_TABLE_CATEGORIES: TableCategoryInfo[] = [
       'agent_desk_goals',
     ],
   },
+  {
+    category: 'Grand RAG, Clauses & Cache IA (2 tables)',
+    tables: [
+      'agent_intelligence_cache',
+      'enterprise_clauses_and_norms',
+    ],
+  },
 ];
 
 export const ALL_PLATFORM_TABLES: string[] = PLATFORM_TABLE_CATEGORIES.flatMap((c) => c.tables);
@@ -159,6 +166,15 @@ export interface TableStatusItem {
   status: 'present' | 'missing' | 'error';
   rowCount?: number;
   error?: string;
+}
+
+export interface ServerResponseTimeDay {
+  date: string;
+  label: string;
+  requestsCount: number;
+  avgResponseMs: number;
+  p95ResponseMs: number;
+  errorCount: number;
 }
 
 export interface ServerHealthSummary {
@@ -174,6 +190,7 @@ export interface ServerHealthSummary {
     external: number;
   };
   serverTime: string;
+  responseTimes7d: ServerResponseTimeDay[];
   environment: {
     nodeEnv: string;
     hasSupabaseUrl: boolean;
@@ -187,6 +204,73 @@ export interface ServerHealthSummary {
     hasR2Storage: boolean;
     supabaseProjectRef: string | null;
   };
+}
+
+const gMetrics = globalThis as typeof globalThis & {
+  __uawResponseBuckets?: Map<string, { latencies: number[]; errorCount: number }>;
+};
+
+function getResponseBuckets(): Map<string, { latencies: number[]; errorCount: number }> {
+  if (!gMetrics.__uawResponseBuckets) {
+    gMetrics.__uawResponseBuckets = new Map();
+  }
+  return gMetrics.__uawResponseBuckets;
+}
+
+export function recordServerHttpLatency(durationMs: number, isError = false): void {
+  const dayKey = new Date().toISOString().slice(0, 10);
+  const map = getResponseBuckets();
+  let bucket = map.get(dayKey);
+  if (!bucket) {
+    bucket = { latencies: [], errorCount: 0 };
+    map.set(dayKey, bucket);
+  }
+  bucket.latencies.push(Math.max(1, Math.round(durationMs)));
+  if (bucket.latencies.length > 2000) {
+    bucket.latencies.shift();
+  }
+  if (isError) {
+    bucket.errorCount += 1;
+  }
+  if (map.size > 14) {
+    const oldest = Array.from(map.keys()).sort()[0];
+    if (oldest) map.delete(oldest);
+  }
+}
+
+export function getServerResponseTimes7d(): ServerResponseTimeDay[] {
+  const map = getResponseBuckets();
+  const out: ServerResponseTimeDay[] = [];
+  const today = new Date();
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(today.getTime() - i * 86_400_000);
+    const key = d.toISOString().slice(0, 10);
+    const label = d.toLocaleDateString('fr-FR', { weekday: 'short', day: '2-digit', month: '2-digit' });
+    const bucket = map.get(key);
+    if (!bucket || bucket.latencies.length === 0) {
+      out.push({
+        date: key,
+        label,
+        requestsCount: 0,
+        avgResponseMs: 0,
+        p95ResponseMs: 0,
+        errorCount: 0,
+      });
+    } else {
+      const sorted = [...bucket.latencies].sort((a, b) => a - b);
+      const avg = Math.round(sorted.reduce((acc, v) => acc + v, 0) / sorted.length);
+      const p95 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] || avg;
+      out.push({
+        date: key,
+        label,
+        requestsCount: sorted.length,
+        avgResponseMs: avg,
+        p95ResponseMs: p95,
+        errorCount: bucket.errorCount,
+      });
+    }
+  }
+  return out;
 }
 
 export interface DatabaseStatusSummary {
@@ -234,6 +318,7 @@ export async function getServerHealth(): Promise<ServerHealthSummary> {
       external: Math.round(mem.external / (1024 * 1024)),
     },
     serverTime: new Date().toISOString(),
+    responseTimes7d: getServerResponseTimes7d(),
     environment: {
       nodeEnv: process.env.NODE_ENV || 'development',
       hasSupabaseUrl: Boolean(supa.url),

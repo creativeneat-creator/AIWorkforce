@@ -26,6 +26,11 @@ import { EXTENSIBLE_SOFTWARE_CATALOG } from './cmsAndRuntime.ts';
 import { getSupabaseAdmin, isMissingSchemaTableError } from './supabase.ts';
 import { readVaultSecret, storeVaultSecret } from './vault.ts';
 import { repository } from './repository.ts';
+import { exportToPdfBuffer } from './documentExporter.ts';
+import { authSecurityStore } from './authSecurityStore.ts';
+import { dispatchTransactionalEmail } from './otpEngine.ts';
+
+const invoiceEmailLog = new Map<string, string>();
 
 interface PersistedAdminPlatformState {
   plans: AdminPlanSpec[];
@@ -386,6 +391,7 @@ function mapInvoiceRow(r: any): InvoiceRecord {
     status: r.status || 'issued',
     issuedAt: r.issued_at,
     paidAt: r.paid_at || null,
+    duplicateEmailedAt: invoiceEmailLog.get(r.id) || null,
     notes: r.notes || undefined,
   };
 }
@@ -968,7 +974,12 @@ class AdminPlatformStore {
         .limit(200);
       if (!error && data) return data.map(mapInvoiceRow);
     }
-    return [...this.memFallback.invoices].sort((a, b) => b.issuedAt.localeCompare(a.issuedAt));
+    return [...this.memFallback.invoices]
+      .map((inv) => ({
+        ...inv,
+        duplicateEmailedAt: inv.duplicateEmailedAt || invoiceEmailLog.get(inv.id) || null,
+      }))
+      .sort((a, b) => b.issuedAt.localeCompare(a.issuedAt));
   }
 
   async createInvoice(input: {
@@ -1015,6 +1026,7 @@ class AdminPlatformStore {
       status: input.status || 'issued',
       issuedAt: now,
       paidAt: input.status === 'paid' ? now : null,
+      duplicateEmailedAt: null,
       notes: input.notes,
     };
 
@@ -1080,9 +1092,162 @@ class AdminPlatformStore {
       ...this.memFallback.invoices[idx],
       status,
       paidAt: status === 'paid' ? new Date().toISOString() : this.memFallback.invoices[idx].paidAt,
+      duplicateEmailedAt:
+        this.memFallback.invoices[idx].duplicateEmailedAt || invoiceEmailLog.get(id) || null,
       notes: notes !== undefined ? notes : this.memFallback.invoices[idx].notes,
     };
     return this.memFallback.invoices[idx];
+  }
+
+  async buildInvoicePdfBuffer(invoice: InvoiceRecord): Promise<Buffer> {
+    const settings = await this.readBillingSettingsFromDb();
+    const issuer = settings.billingIssuer;
+    const statusLabel =
+      invoice.status === 'paid'
+        ? 'ACQUITTÉE / PAYÉE'
+        : invoice.status === 'cancelled'
+          ? 'ANNULÉE'
+          : invoice.status === 'refunded'
+            ? 'REMBOURSÉE'
+            : 'ÉMISE (EN ATTENTE DE RÈGLEMENT)';
+
+    return exportToPdfBuffer({
+      title: `${invoice.type === 'credit_note' ? 'Avoir Officiel' : 'Facture Officielle'} ${invoice.invoiceNumber}`,
+      subtitle: `Émis par ${issuer.companyName} · Statut : ${statusLabel}`,
+      sections: [
+        {
+          heading: 'Émetteur & Informations Fiscales',
+          body: [
+            issuer.companyName,
+            issuer.taxId,
+            issuer.address,
+            `Pays : ${issuer.country} | Contact : ${issuer.email}`,
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        },
+        {
+          heading: 'Client Facturé',
+          body: [
+            `Organisation : ${invoice.organizationName} (${invoice.organizationId})`,
+            invoice.customerEmail ? `E-mail de facturation : ${invoice.customerEmail}` : '',
+            `Date d’émission : ${new Date(invoice.issuedAt).toLocaleString('fr-FR')}`,
+            invoice.paidAt ? `Date d’acquittement : ${new Date(invoice.paidAt).toLocaleString('fr-FR')}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        },
+        {
+          heading: 'Détail des Prestations & Montants',
+          body: [
+            `Prestation : ${invoice.description}`,
+            `Sous-total HT : ${invoice.subtotal.toFixed(2)} ${invoice.currency}`,
+            `${invoice.taxName} (${invoice.taxRatePercent}%) : ${invoice.taxAmount.toFixed(2)} ${invoice.currency}`,
+            `Total TTC : ${invoice.totalAmount.toFixed(2)} ${invoice.currency}`,
+            invoice.notes ? `Notes : ${invoice.notes}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        },
+        {
+          heading: 'Mentions Légales',
+          body: issuer.legalFooter,
+        },
+      ],
+      sealMetadata: {
+        issuer: issuer.companyName,
+      },
+    });
+  }
+
+  async sendInvoiceDuplicatePdfEmail(
+    invoice: InvoiceRecord,
+    overrideEmail?: string,
+  ): Promise<{
+    sent: boolean;
+    previewMode: boolean;
+    targetEmail: string | null;
+    reason?: string;
+    duplicateEmailedAt?: string | null;
+  }> {
+    let targetEmail = (overrideEmail || invoice.customerEmail || '').trim();
+    if (!targetEmail) {
+      const orgs = await this.listAllOrganizations().catch(() => []);
+      const org = orgs.find((o) => o.id === invoice.organizationId);
+      targetEmail = (org?.ownerEmail || '').trim();
+    }
+    if (!targetEmail || !targetEmail.includes('@')) {
+      return {
+        sent: false,
+        previewMode: true,
+        targetEmail: null,
+        reason: 'Aucune adresse e-mail client renseignée sur cette organisation.',
+      };
+    }
+
+    const pdfBuffer = await this.buildInvoicePdfBuffer(invoice);
+    const provider = await authSecurityStore.getActiveEmailProviderRuntime();
+    const subject = `Duplicata officiel — Facture ${invoice.invoiceNumber} (${invoice.totalAmount.toFixed(2)} ${invoice.currency})`;
+    const text = [
+      `Bonjour,`,
+      ``,
+      `Veuillez trouver ci-joint votre duplicata officiel scellé PDF pour la facture ${invoice.invoiceNumber}.`,
+      `Prestation : ${invoice.description}`,
+      `Montant TTC : ${invoice.totalAmount.toFixed(2)} ${invoice.currency}`,
+      `Statut : ${invoice.status}`,
+      ``,
+      `Cordialement,`,
+      `Service Facturation — Universal AI Workforce Platform`,
+    ].join('\n');
+    const html = `<div style="font-family:sans-serif;max-width:560px;margin:0 auto;padding:20px;border:1px solid #e2e8f0;border-radius:12px;">
+      <h2 style="color:#0f172a;margin:0 0 8px;">Facture ${invoice.invoiceNumber}</h2>
+      <p style="color:#334155;font-size:14px;">Veuillez trouver en pièce jointe le duplicata PDF scellé de votre facture.</p>
+      <p style="color:#0f172a;font-size:14px;"><strong>Prestation :</strong> ${invoice.description}<br/><strong>Total TTC :</strong> ${invoice.totalAmount.toFixed(2)} ${invoice.currency}</p>
+    </div>`;
+
+    const dispatchRes = await dispatchTransactionalEmail(provider, {
+      to: targetEmail,
+      subject,
+      text,
+      html,
+      purpose: 'invoice_duplicate',
+      attachments: [
+        {
+          filename: `facture-${invoice.invoiceNumber}.pdf`,
+          content: pdfBuffer,
+          contentType: 'application/pdf',
+        },
+      ],
+    });
+
+    if (dispatchRes.dispatched) {
+      const nowIso = new Date().toISOString();
+      invoiceEmailLog.set(invoice.id, nowIso);
+      const idx = this.memFallback.invoices.findIndex((i) => i.id === invoice.id);
+      if (idx >= 0) {
+        this.memFallback.invoices[idx] = {
+          ...this.memFallback.invoices[idx],
+          duplicateEmailedAt: nowIso,
+        };
+      }
+      return {
+        sent: true,
+        previewMode: false,
+        targetEmail,
+        duplicateEmailedAt: nowIso,
+      };
+    }
+
+    return {
+      sent: false,
+      previewMode: dispatchRes.previewMode,
+      targetEmail,
+      reason:
+        dispatchRes.error ||
+        (dispatchRes.previewMode
+          ? 'Aucun fournisseur SMTP/Resend/Brevo actif : le PDF scellé reste téléchargeable directement.'
+          : 'Échec de l’envoi e-mail.'),
+    };
   }
 
   async listAllPaymentOrders(localPreviewOrders: PaymentOrder[] = []): Promise<PaymentOrder[]> {

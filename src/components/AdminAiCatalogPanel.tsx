@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   Coins,
   Cpu,
@@ -101,6 +102,9 @@ export const AdminAiCatalogPanel: React.FC<AdminAiCatalogPanelProps> = ({
   const [models, setModels] = useState<AdminAiModelSpec[]>([]);
   const [finance, setFinance] = useState<AdminFinanceSummary | null>(null);
   const [providerKeyInputs, setProviderKeyInputs] = useState<Record<string, string>>({});
+  const [providerBalances, setProviderBalances] = useState<
+    Record<string, { prepaidBalanceEur: string; lowBalanceThresholdEur: string }>
+  >({});
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -112,6 +116,17 @@ export const AdminAiCatalogPanel: React.FC<AdminAiCatalogPanelProps> = ({
   );
   const [skillDomain, setSkillDomain] = useState<AiRoleDomain>('coding');
   const [skillText, setSkillText] = useState('');
+
+  function syncProviderBalanceInputs(list: AdminProviderConnectionPublic[]) {
+    const next: Record<string, { prepaidBalanceEur: string; lowBalanceThresholdEur: string }> = {};
+    for (const p of list) {
+      next[p.provider] = {
+        prepaidBalanceEur: String(p.prepaidBalanceEur ?? 0),
+        lowBalanceThresholdEur: String(p.lowBalanceThresholdEur ?? 5),
+      };
+    }
+    setProviderBalances(next);
+  }
 
   async function loadAll() {
     setError(null);
@@ -127,7 +142,9 @@ export const AdminAiCatalogPanel: React.FC<AdminAiCatalogPanelProps> = ({
           `/api/admin/ai-finance-ledger?organizationId=${encodeURIComponent(organizationId)}`,
         ),
       ]);
-      setProviders(provRes.providers || []);
+      const provs = provRes.providers || [];
+      setProviders(provs);
+      syncProviderBalanceInputs(provs);
       setModels(modRes.models || []);
       setFinance(finRes);
     } catch (err: any) {
@@ -158,6 +175,16 @@ export const AdminAiCatalogPanel: React.FC<AdminAiCatalogPanelProps> = ({
     setError(null);
     setNotice(null);
     try {
+      const balInput = providerBalances[provider];
+      const prepaidBalanceEur =
+        balInput && balInput.prepaidBalanceEur !== ''
+          ? Math.max(0, Number(balInput.prepaidBalanceEur) || 0)
+          : undefined;
+      const lowBalanceThresholdEur =
+        balInput && balInput.lowBalanceThresholdEur !== ''
+          ? Math.max(0, Number(balInput.lowBalanceThresholdEur) || 0)
+          : undefined;
+
       const res = await apiFetch<{ providers: AdminProviderConnectionPublic[] }>(
         '/api/admin/ai-providers',
         {
@@ -168,19 +195,23 @@ export const AdminAiCatalogPanel: React.FC<AdminAiCatalogPanelProps> = ({
             apiKey: clearKey ? undefined : (providerKeyInputs[provider] || '').trim() || undefined,
             clearKey,
             autoReserveEnabled,
+            prepaidBalanceEur,
+            lowBalanceThresholdEur,
           }),
         },
       );
-      setProviders(res.providers || []);
+      const nextProviders = res.providers || [];
+      setProviders(nextProviders);
+      syncProviderBalanceInputs(nextProviders);
       setProviderKeyInputs((prev) => ({ ...prev, [provider]: '' }));
       setNotice(
         clearKey
           ? `Clé API retirée pour ${provider}.`
-          : `Paramètres ${provider} chiffrés et enregistrés dans le coffre Admin.`,
+          : `Paramètres & seuils ${provider} enregistrés dans le coffre Admin.`,
       );
     } catch (err: any) {
       if (isActionCancelled(err)) return;
-      setError(err?.message || 'Erreur sauvegarde clé fournisseur.');
+      setError(err?.message || 'Erreur sauvegarde paramètres fournisseur.');
     } finally {
       setBusy(false);
     }
@@ -390,6 +421,44 @@ export const AdminAiCatalogPanel: React.FC<AdminAiCatalogPanelProps> = ({
         </div>
       </div>
 
+      {providers.some((p) => p.isLowBalanceAlert) && (
+        <div className="p-3.5 rounded-xl border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/35 text-xs text-red-900 dark:text-red-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
+            <div>
+              <div className="font-bold">
+                Alerte Seuil Critique de Solde Prépayé IA
+              </div>
+              <div className="text-[11px] opacity-90 mt-0.5">
+                Fournisseur(s) sous le seuil critique :{' '}
+                {providers
+                  .filter((p) => p.isLowBalanceAlert)
+                  .map(
+                    (p) =>
+                      `${p.label} (solde est. ${formatMicroCurrencyAmount(
+                        p.remainingBalanceEur ?? 0,
+                        currency,
+                        language,
+                      )} ≤ seuil ${formatMicroCurrencyAmount(
+                        p.lowBalanceThresholdEur ?? 5,
+                        currency,
+                        language,
+                      )})`,
+                  )
+                  .join(' · ')}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveTab('providers')}
+            className="px-3 py-1.5 rounded-lg bg-red-700 hover:bg-red-800 text-white font-semibold text-[11px] shrink-0"
+          >
+            Gérer les soldes
+          </button>
+        </div>
+      )}
+
       {notice && <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">{notice}</p>}
       {error && <p className="text-xs font-medium text-red-600 dark:text-red-400">{error}</p>}
 
@@ -515,6 +584,80 @@ export const AdminAiCatalogPanel: React.FC<AdminAiCatalogPanelProps> = ({
                   />
                   Ventilation automatique Just-in-Time du coût fournisseur vers sa réserve dédiée
                 </label>
+
+                <div className="pt-2.5 border-t border-slate-200/80 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
+                  <div>
+                    <label className="block text-[10px] font-medium text-slate-500 mb-0.5">
+                      Solde prépayé déclaré (€)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      value={providerBalances[prov.provider]?.prepaidBalanceEur ?? String(prov.prepaidBalanceEur ?? 0)}
+                      onChange={(e) =>
+                        setProviderBalances((prev) => ({
+                          ...prev,
+                          [prov.provider]: {
+                            prepaidBalanceEur: e.target.value,
+                            lowBalanceThresholdEur:
+                              prev[prov.provider]?.lowBalanceThresholdEur ??
+                              String(prov.lowBalanceThresholdEur ?? 5),
+                          },
+                        }))
+                      }
+                      className="w-full px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-tabular"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-medium text-slate-500 mb-0.5">
+                      Seuil d’alerte critique (€)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      value={
+                        providerBalances[prov.provider]?.lowBalanceThresholdEur ??
+                        String(prov.lowBalanceThresholdEur ?? 5)
+                      }
+                      onChange={(e) =>
+                        setProviderBalances((prev) => ({
+                          ...prev,
+                          [prov.provider]: {
+                            prepaidBalanceEur:
+                              prev[prov.provider]?.prepaidBalanceEur ??
+                              String(prov.prepaidBalanceEur ?? 0),
+                            lowBalanceThresholdEur: e.target.value,
+                          },
+                        }))
+                      }
+                      className="w-full px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-tabular"
+                    />
+                  </div>
+                  <div className="flex flex-col items-stretch gap-1">
+                    <div className="text-[10px] font-mono-tabular text-slate-500 flex items-center justify-between">
+                      <span>Solde restant :</span>
+                      <strong
+                        className={
+                          prov.isLowBalanceAlert
+                            ? 'text-red-600 dark:text-red-400'
+                            : 'text-emerald-700 dark:text-emerald-400'
+                        }
+                      >
+                        {formatMicroCurrencyAmount(prov.remainingBalanceEur ?? 0, currency, language)}
+                      </strong>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleSaveProviderKey(prov.provider)}
+                      className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium text-[11px]"
+                    >
+                      Enregistrer solde & seuil
+                    </button>
+                  </div>
+                </div>
               </div>
             );
           })}

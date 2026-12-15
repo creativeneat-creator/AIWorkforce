@@ -37,7 +37,12 @@ import phase711Router from './server/routes/phase711.ts';
 import { authOAuthCallbackRouter, authSecurityApiRouter } from './server/routes/authSecurity.ts';
 import { siteAndSeoApiRouter, sitePublicRouter } from './server/routes/siteAndSeo.ts';
 import adminDatabaseRouter from './server/routes/adminDatabase.ts';
-import { ensureSupabaseSchemaBootstrapped } from './server/services/databaseSyncService.ts';
+import { ensureSupabaseSchemaBootstrapped, recordServerHttpLatency } from './server/services/databaseSyncService.ts';
+import {
+  extractReadableTextFromBuffer,
+  indexAssetFullText,
+  searchIndexedFullText,
+} from './server/services/deskFileStorage.ts';
 import { adminAiModelsRouter } from './server/routes/adminAiModels.ts';
 import agentDeskRouter from './server/routes/agentDesk.ts';
 import adminSuperCenterRouter from './server/routes/adminSuperCenter.ts';
@@ -56,6 +61,14 @@ const app = express();
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '6mb' }));
 app.use(cookieParser());
+
+app.use((_req, res, next) => {
+  const startedAt = Date.now();
+  res.on('finish', () => {
+    recordServerHttpLatency(Date.now() - startedAt, res.statusCode >= 500);
+  });
+  next();
+});
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -859,6 +872,26 @@ app.post(
           : 'private',
       });
 
+      const extractedText = extractReadableTextFromBuffer(
+        file.buffer,
+        file.mimetype,
+        file.originalname,
+      );
+      if (extractedText) {
+        indexAssetFullText({
+          id: saved.id,
+          organizationId: String(organizationId),
+          filename: saved.filename,
+          category: validCategory,
+          mimeType: file.mimetype,
+          extractedText,
+          viewUrl: uploaded.signedUrl,
+          downloadUrl: uploaded.signedUrl,
+          source: 'vault_asset',
+          createdAt: saved.createdAt,
+        });
+      }
+
       await repository.meterCredits(
         String(organizationId),
         'storage_r2',
@@ -874,6 +907,54 @@ app.post(
     }
   },
 );
+
+app.get('/api/assets/search', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.query.organizationId || '').trim();
+    const q = String(req.query.q || '').trim();
+    if (!orgId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await requireOrgAccess(req, orgId);
+    if (!q) {
+      res.json({ query: '', count: 0, results: [] });
+      return;
+    }
+
+    const indexedMatches = searchIndexedFullText(orgId, q);
+    const { userId, email } = getActor(req);
+    const boot = await repository.getBootstrapData(userId, email, orgId);
+    const lowerQ = q.toLowerCase();
+
+    const merged = [...indexedMatches];
+    for (const asset of boot.assets) {
+      if (merged.some((m) => m.id === asset.id)) continue;
+      const hay = `${asset.filename} ${asset.category} ${asset.mimeType}`.toLowerCase();
+      if (hay.includes(lowerQ)) {
+        let signedUrl = asset.signedUrl;
+        if (!signedUrl && isR2Configured() && asset.r2ObjectKey) {
+          signedUrl = await createSignedReadUrlR2(asset.r2ObjectKey, 1800).catch(() => undefined);
+        }
+        merged.push({
+          id: asset.id,
+          filename: asset.filename,
+          category: asset.category,
+          mimeType: asset.mimeType,
+          snippet: `Fichier indexé dans le coffre (${asset.category}) · ${asset.filename}`,
+          viewUrl: signedUrl,
+          downloadUrl: signedUrl,
+          source: 'vault_asset',
+          createdAt: asset.createdAt,
+        });
+      }
+    }
+
+    res.json({ query: q, count: merged.length, results: merged.slice(0, 40) });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur lors de la recherche documentaire.' });
+  }
+});
 
 app.get('/api/assets/:id/signed-url', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {

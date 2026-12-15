@@ -1,0 +1,236 @@
+j'ai demandé à un agent ceci: "j'ai constaté que dans le chat en haut sur l'entête, les options de liermo site et lier pc sont affiché pour tous
+les postes. No iuls doivent s'activer pour les postes dont la taches est de lier un site,
+une aplication, un pc. Si dans la taches il st demandé à l'agtn de lier quelques choses le bouton apparait dans la discussion.
+Aussi, les bouton à l'entête là empêche le titre et le nom d el'agent de s'afficher. don ses boutons seront affiché dans le chat au besoin et il aura une option dans
+les ongles de la rubrique qui est à droite. voir capture.
+Sur la vue d'ensembles des tableau de bord, etdans la section missions et validation et dans la section de chaque Agent, nous devons voir sur la carte
+aegnt ou oste, du poste crée la tache qui est encours et l'heure de
+de services, état des tâches, retard dans les taches, combien de tâches encore et non terminé.
+tout ça permet d'évaluer les compétences, la capacité et la rapidité de l'agent et d ele recompenser à la fin d'année.
+donc ça doit se comporter comme une vrai entreprise ou un vrai monde.
+Aussi, si l'utilisateur a programmé une réunon un jour ou une heure, les agtn concerné par la réunion, doivent se rendre immadaitement disponible à la réunion et la la réunion
+poryte sur la taches encours, il doit mettre pause à latache
+car il se peut qu'il y ai des changement dans les objectifs.
+Les conclusions issuent des réunions doibent être automatiquement
+intgéré et prie en compte dans la mémoire des agents afin qu'au moement ou il faut travailler sur ce qui concerne ne besoin il tiendra compte des décisions
+don l'agent doit avoit une aprtie mémoire qui enrégistre tous les ordres, le staches et les conclusions des reunions et cette mémoire sera utilisé chaque seconde pour
+réaliser es tâhes si le ou le stahes ont rapport avec ça.
+donc nous devons permettre aux utiulsiateur de créer de programmer des réunions dans des groupes, d'envoier l'ordre du jour, et de faire des conclusion finale (rapport et conpte rendu des réunions).
+donc dès que l'utilsiayteur ecrit r"unio terminé, un rapport de compte rendu automatique du réunion sera céer et chaque agent de l'utilsiateur lié à cette réunion ou ui ont un raport avec les décisions et même absent
+auront acces. donc c'est à l'utilisateur de définir les agents qui auront accès au rapprt de réunion. selon les roles des agents, il aura une hérarchie dans l'entreprise et chaque agent respectera les
+ordres de sa hiérarchie. Donc tu vas programmer ainsi en sorte que si les agents sous ordre d'un hiérarchie doivent rendre compte à son hiérarchier et ce dernier rend compte au directeur et lui à son à l'utiulsiateur.
+Quoi qu'il en ai l'utilsiateur voit tout mais s'est que directement qui ou aller.
+Tout doit focntionner comme une vrai amdinistration pour les entreprise, comme une vrai association comme dans la vrai vies, comme une vrai églsie comme dans la vrai vie, chaque type de 'entrperise doit focntionner comme dans la vrai vie
+sauf que ici il n'aura pas de salle coup comme le font les humains.
+Aussi, si les agentrs finissent une tâche, ils peuvent les afficher les documents, ou imags ou la taches comme fichier à télécharger ou Rapport finale de la tache colle liste d etâche terminé et encour et l'heure à la quelle il va reprendre ou de quoi il a besoin pour continuer.
+ça doit pêtre un vrai interaction humaine et moderne et super intélligent
+à l'heure de reprise l'agent commencera sa tâche automatiquement sans attendre le feu vert de l'utilsiateur
+Donc tu dois adapter chaque psote, agent de métier à sa réalité
+Aussi au niveau des avatars, il y a un mélage. des avatars européen se trouve dans les africains et vice versa pour le sautres contients. les vatars doivent
+être bien classé par contient selon les peaux, les teints et les noms.
+j'ai aussi constaé que quand on chnage les teintes de peaux ou habit d'un avatar 3D, il passe passe au cartoon automatiquement.
+Et même si on le ramene sur 3D ça ne répond plus. il bloque sur la 2D. pouruqoi ses bugs?
+donc tu dois être très créartif et très innovant.
+Analyse tout et fait de vrai proposition de ouf.
+Ne code pas encore"
+
+Voici sa réponse: "Voici l’audit complet ligne par ligne de l’architecture actuelle suivi de propositions créatives, concrètes et de niveau entreprise réelle sur les 7 axes que vous avez relevés. (Aucune ligne de code n’a été modifiée pour l’instant, conformément à votre consigne.)
+1. En-tête du Chat encombré & Boutons de liaison (Lier mon site web, Lier PC / Tél, Quiz & Leçons)
+Diagnostic exact dans le code actuel
+Affichage permanent et aveugle : Dans src/components/AgentDeskView.tsx, les boutons Lier mon site web, Lier PC / Tél et Quiz & Leçons sont rendus inconditionnellement dans la barre supérieure pour absolument tous les postes (y compris pour Amina · Répétiteur, comme on le voit sur votre capture).
+Écrasement du titre et du nom : Comme ces boutons ont une largeur incompressible (shrink-0) dans une ligne flex justify-between, le bloc de gauche est comprimé au point de tronquer l’identité de l’employé ("Rép... E...").
+Panneau de droite incomplet : Le panneau de droite ne possède actuellement que 2 onglets (Suivi & Livrables et Objectifs J/S/M/A). Aucun onglet dédié aux connexions n’y figure.
+Côté moteur IA (agentDeskEngine.ts) : Le moteur connaît déjà les sites CMS connectés (orgCmsConnections), mais n’injecte pas les appareils liés (linkedDevices), ni de structure d’invitation contextuelle quand une tâche exige une connexion.
+Propositions innovantes
+En-tête « Identité Pure » (Zéro encombrement) :
+L’en-tête gauche affiche en pleine largeur l’avatar, le nom complet, l’intitulé exact du poste, le supérieur hiérarchique direct (ex. Rattaché à : Nadia · Directrice Marketing) et le statut temps réel (En service, En réunion, En pause tâche, Hors horaire).
+L’en-tête droite ne garde que l’essentiel : statut horaire / bouton discret de profil et menu contextuel.
+Détecteur Contextuel de Liaison (Déclenchement intelligent dans la discussion) :
+Création d’une matrice de besoin technique par poste et par mission (needsWebLink, needsDeviceLink, isTutorRole) + analyse sémantique des messages/tâches en cours (ex. si vous dites à un développeur, SEO ou community manager « publie sur mon WordPress » ou à un comptable « ouvre mon logiciel Sage sur mon PC »).
+Dans la discussion : Dès qu’une tâche ou directive nécessite un site, une app ou un PC/téléphone, l’agent émet une Carte d’Action Contextuelle interactive directement dans le fil de discussion ([Lancer l’analyse de mon site & Passeport d’autorisations] ou [Connecter ce PC / Téléphone]), avec le résumé des droits exacts requis pour cette tâche uniquement.
+Nouvel onglet « Connexions & Accès » dans le panneau de droite :
+À côté de Suivi & Livrables et Objectifs J/S/M/A, ajout d’un 3ᵉ onglet Connexions & Outils (qui affiche uniquement les connecteurs pertinents pour le métier de l’agent actif : Sites web / CMS / Réseaux / Appareils PC-Mobile / Passeport d’autorisations et bouton de révocation en 1 clic). Pour un répétiteur scolaire, Quiz & Leçons migre lui aussi proprement dans le panneau droit ou sous-barre pédagogique, sans jamais mutiler le titre.
+2. Suivi des performances, Heures de service, Retards & Récompenses de fin d’année
+Diagnostic exact dans le code actuel
+Cartes trop pauvres :
+Dans OverviewAndControl.tsx (Tableau de bord), la carte agent n’affiche que {linkedMissions.length} mission(s) et {pendingForAgent} validation(s).
+Dans MissionsAndStorage.tsx, seuls département · nb missions apparaissent. Il n’y a ni échéance (deadlineAt), ni temps de traitement, ni indicateur de retard, ni compteur de tâches restantes.
+Dans TeamAndAiWorkforceTab.tsx, seule la plage théorique (09:00–18:00) est affichée, pas les heures réellement prestées.
+Calculateur trop basique : Dans server/services/repositoryPhase711.ts, computeRealPerformance() ne calcule que des compteurs bruts (total, completed, awaiting, failed, creditsSpent). Aucune mesure de vitesse, d’assiduité ou de ponctualité n’existe.
+Propositions innovantes (« Entreprise Réelle & Évaluation Méritocratique »)
+Horodatage & Télémétrie du Temps de Travail (Worklog Engine) :
+Chaque tâche/mission reçoit automatiquement : startedAt, deadlineAt (SLA calculé ou fixé par le patron/directeur), pausedSeconds (ex. pendant une réunion), completedAt, delayMinutes et activeWorkSeconds.
+Création d’un Badge de Statut Vivant affiché partout (Tableau de bord, Missions & validations, Cartes Agents & Postes) :
+Tâche en cours (titre + barre d’avancement + chrono)
+Heures de service cumulées (ex. 6h 42m / 8h aujourd'hui · 142h ce mois)
+État détaillé des tâches : En cours, En pause (Réunion), En attente de votre réponse, Terminées, Restantes non terminées
+Alerte Retard SLA : pastille claire si une tâche dépasse son délai (Retard : +45 min ou Ponctualité : 96 %).
+Indice de Performance Globale & Passeport Annuel de Récompense :
+Calcul pondéré en temps réel sur 100 points : Rapidité d’exécution (25 %) + Ponctualité / Zéro retard (25 %) + Taux de complétion sans rejet (30 %) + Respect hiérarchique & mémoire (20 %).
+Système de Récompenses & Distinctions de Fin d’Année (« Prix d’Excellence Entreprise ») :
+Paliers automatiques (Employé d’Or, Étoile de la Rapidité, Pilier de Fiabilité, Meilleur Manager).
+Attribution possible par le patron de Bonus / Primes symboliques ou de capacité (ex. déblocage de modèle IA supérieur, badge d’ancienneté sur la carte agent, promotion hiérarchique interne ou prime virtuelle enregistrée au dossier RH).
+3. Réunions programmées, Auto-Pause, Compte-Rendu Automatique & Mémoire Persistante des Agents
+Diagnostic exact dans le code actuel (avec un bug critique découvert)
+Réunions sans agenda ni cycle de vie : DeskChatThread ne possède ni date/heure programmée (scheduledAt), ni ordre du jour (agendaItems), ni statut (scheduled / live / ended), ni sélection des lecteurs du compte-rendu.
+Ordonnanceur passif : server/services/schedulerEngine.ts se contente d’envoyer un message générique « Point du jour » une fois par jour. Il ne détecte pas qu’une réunion démarre et ne met jamais en pause les tâches en cours des participants.
+Bug critique dans la mémoire (server/services/enterpriseMemory.ts) : La fonction fetchOrganizationMemoryDigest interroge la table inexistante desk_tasks avec le statut 'done', alors que le moteur (agentDeskEngine.ts) écrit dans agent_desk_tasks avec le statut 'completed' ! Résultat : la mémoire transverse ne remonte aucune tâche terminée, et runAgentDeskMessageTurn() n’appelle même pas le digest mémoire.
+Propositions innovantes
+Salle de Réunion Planifiable & Ordre du Jour :
+Au moment de programmer une réunion (groupe/département ou direction), vous choisissez : Date & Heure, Participants, Ordre du jour structuré, et Sujet / Projet concerné.
+Protocole de Mobilisation Instantanée & Auto-Pause Intelligente :
+À l’heure exacte de la réunion (schedulerEngine tick toutes les 30s) :
+Tous les agents convoqués passent automatiquement au statut « En réunion » et répondent présents dans le salon de réunion selon leur rang hiérarchique.
+Détection de chevauchement : Le système compare l’ordre du jour avec les tâches in_progress de chaque participant. Toute tâche liée au sujet (ou marquée critique) est automatiquement mise en pause (paused_for_meeting) avec sauvegarde de son état exact, pour éviter qu’un agent continue sur d’anciens objectifs susceptibles d’être modifiés en séance !
+Clôture par mot-clé (« réunion terminée ») -> Compte-Rendu Officiel Automatique :
+Dès que vous tapez « réunion terminée » (ou cliquez sur Clôturer la réunion), le moteur génère immédiatement un Compte-Rendu Structuré (décisions actées, changements d’objectifs, qui fait quoi, nouveaux délais) téléchargeable en PDF/DOCX et archivé dans les documents.
+Diffusion sélective maîtrisée : Une modale/carte vous permet de cocher exactement quels agents (présents, absents excusés, ou autres départements impactés) reçoivent l’accès à ce compte-rendu.
+Cortex de Mémoire d’Entreprise Multi-Couches (corrigé & actif à chaque seconde) :
+Réparation de enterpriseMemory.ts (alignement sur agent_desk_tasks + nouvelle table agent_memory_entries).
+3 niveaux de mémoire consultés automatiquement avant chaque action/message :
+Mémoire Directives Patron & Hiérarchie (chaque ordre reçu).
+Mémoire Décisions de Réunions (issues des comptes-rendus autorisés pour cet agent).
+Mémoire Opérationnelle & Incidents (tâches passées, préférences client, erreurs à ne plus refaire).
+Chaque agent cite ou applique concrètement ces décisions dès qu’une tâche y fait référence, et si un objectif a changé en réunion, sa tâche mise en pause redémarre avec les nouvelles consignes intégrées.
+4. Hiérarchie réelle, Chaîne de Commandement Éthique & Modèles d’Organisations du Monde Réel
+Diagnostic exact dans le code actuel
+Les champs hierarchyTier (1 à 5), managerPositionId et managerAgentId existent bien dans les types et en base lors du déploiement (phase23.ts), mais ils sont quasi inertes : agentDeskEngine.ts n’injecte ni le supérieur, ni les subordonnés, ni la règle de remontée d’information dans les prompts ou validations.
+En déploiement par lot (deploy-workforce-batch), tous les postes de niveau 2 et 3 sont rattachés grossièrement au tout premier poste créé, sans véritable arborescence Manager -> Directeur -> Patron.
+Propositions innovantes
+Chaîne de Commandement Vivante & Organigramme Interactif :
+Niveau 3+ (Opérationnels) → rendent compte à leur Manager direct (Niveau 2), lui soumettent leurs brouillons/blocages et respectent ses directives.
+Niveau 2 (Responsables / Managers) → vérifient la qualité du travail de leurs subordonnés, répartissent la charge en cas de retard et font la synthèse au Directeur (Niveau 1).
+Niveau 1 (Directeur Général / Pasteur / Coordinateur ONG) → arbitre au niveau stratégique, consolide les bilans et remet le rapport final au Propriétaire (Vous) pour décision souveraine.
+Principe de Transparence Totale du Patron : Vous gardez un accès direct en mode « Superviseur Suprême » sur n’importe quel agent de n’importe quel échelon (qui reconnaît immédiatement votre autorité suprême).
+Chartes de Gouvernance Réelles par Type d’Organisation (100 % Éthiques) :
+Chaque modèle d’organisation (Entreprise classique, Église / Paroisse, ONG / Association, École, Clinique, Cabinet juridique, BTP) hérite de ses codes, rituels, responsabilités et processus réels (ex. en Église : conseil pastoral, transparence absolue des dons/dîmes, diaconie et reçus fiscaux ; en ONG : cadre logique bailleurs, conformité terrain, plaidoyer ; en Entreprise : revues hebdomadaires, validation budgétaire, SLA clients).
+Verrou « Éthique & Probité Absolue » inscrit dans le noyau système : Les agents simulent la rigueur, le leadership et l’organisation du monde réel sans jamais reproduire les travers humains toxiques (zéro coup bas, zéro rétention d’information, zéro flatterie manipulatrice, loyauté et entraide inter-équipes obligatoires).
+5. Rapports d’avancement, Livrables Téléchargeables & Reprise Autonome sans attente
+Diagnostic exact dans le code actuel
+Documents non téléchargeables : Le serveur dispose déjà de documentExporter.ts (PDF, DOCX, XLSX, PPTX fonctionnels), mais agentDeskEngine.ts ne génère que du texte brut dans task.deliverable — l’utilisateur doit copier-coller au lieu de télécharger un vrai document fini.
+Pas de reprise automatique : Ni MissionRecord ni DeskTask n’ont de champs resumeAt, blockerReason ou requiredUserAction, et schedulerEngine.ts n’a aucune boucle de reprise planifiée.
+Propositions innovantes
+Usine à Livrables Directement Téléchargeables :
+Chaque fois qu’un agent produit un rapport, devis, tableau comparatif, présentation, contrat, visuel ou code, le backend génère simultanément le fichier réel (.pdf, .docx, .xlsx, .pptx, .png, .zip) et attache un bouton de téléchargement direct dans le chat et dans le panneau droit (Suivi & Livrables).
+Rapport de Point d’Étape / Fin de Tâche Standardisé (Obligatoire) :
+À la fin d’une session ou lors d’un arrêt temporaire, chaque agent génère automatiquement un Bulletin de Situation structuré en 4 blocs clairs :
+✅ Ce qui a été accompli (avec liens de téléchargement des fichiers produits)
+⚙️ Ce qui reste en cours (pourcentage exact et sous-étapes restantes)
+⏰ Reprise autonome programmée : date/heure exacte de reprise (ex. « Reprise automatique demain à 08h30 » ou « à 14h15 après la réunion ») OU
+🛑 Point de blocage précis : explication exacte de ce dont l’agent a besoin de votre part (« En attente de votre validation sur le budget de 1 200 € » ou « Merci de fournir le logo haute définition »).
+Moteur de Reprise Autonome (Auto-Resume Scheduler) :
+Si l’agent n’a pas de blocage humain bloquant et qu’une heure resumeAt est atteinte, schedulerEngine relance la tâche tout seul à la seconde prévue, consulte la mémoire d’entreprise à jour et poste dans le chat : « Il est 08h30, je reprends automatiquement la tâche X à l’étape 3/5… » — sans vous redemander confirmation.
+6. Correction des Avatars Mondiaux classés dans les mauvais continents
+Diagnostic exact dans le code actuel (src/shared/worldAvatarsCatalog.ts)
+Votre constat est 100 % confirmé par le code :
+Court-circuit par mot-clé métier (lignes 148–169) : La fonction resolveDefaultRealistic3dUrl(continent, role, ...) vérifie d’abord des expressions régulières sur le métier (btp, santé, tournage, répétiteur, comptab, design…) avant même de regarder le continent ! Conséquence : un avatar sénégalais ou béninois qui a le rôle « Répétiteur », « Comptable » ou « Ingénieur BTP » reçoit de force une unique photo européenne/internationale (tutorPedagogy, financeAdvisor ou btpEngineer).
+Mélange des pools régionaux (lignes 171–207) : Même hors mots-clés, le tableau regionalPoolByContinent.Afrique inclut financeAdvisor, btpEngineer et tutorPedagogy ; Océanie inclut explicitement europeStrategist ; Asie inclut execClassic, etc. Avec seulement 14 photos .jpg recyclées pour 540 avatars, les continents se mélangent systématiquement en mode 3D Réaliste.
+Propositions innovantes
+Matrice Portrait 3D Strictement Cloisonnée par Continent & Morphologie (Continent-Locked Pools) :
+Suppression totale du court-circuit par mot-clé qui écrasait le continent. Le continent + origine pays + morphologie/teint priment en premier, puis le style métier/tenue s’adapte par-dessus.
+Génération d’une vraie galerie dédiée de portraits 3D de référence propres à chaque continent (Afrique Subsaharienne, Afrique du Nord, Europe Occidentale/Orientale, Amériques Nord/Latine, Asie Est/Sud, Moyen-Orient, Océanie) pour qu’aucun visage européen n’apparaisse sous le filtre Afrique et inversement.
+Audit complet des 180+ COUNTRY_SEEDS :
+Vérification systématique de chaque pays : cohérence des prénoms locaux, plage de teints (skinTones), textures capillaires et tenues traditionnelles/professionnelles rattachées au bon continent.
+Possibilité de filtrer en plus par « Diversité du pays » tout en gardant un classement continental irréprochable.
+7. Bug du basculement forcé 3D -> Cartoon et blocage sur 2D lors de la personnalisation
+Diagnostic exact dans le code actuel (AvatarStudioView.tsx & WorldAvatarPickerModal.tsx)
+Voici pourquoi le bug se produit exactement à la ligne près :
+Forçage silencieux vers 2D lors de chaque clic :
+Dans AvatarStudioView.tsx (lignes 129–142), la fonction refreshLiveCartoonUrl() force systématiquement setVisualStyle('2D') et setImageUrl(cartoonSvgUrl) dès que vous touchez au teint, à la tenue, aux cheveux ou à la palette.
+Dans WorldAvatarPickerModal.tsx (lignes 545, 581, 616, 651, 682), chaque bouton de personnalisation contient littéralement : if (renderMode === 'realistic_3d') setRenderMode('cartoon');.
+Bouton « Revenir en 3D » cassé / déconnecté :
+Dans AvatarStudioView.tsx (lignes 507–517), le menu déroulant <select value={visualStyle}> modifie uniquement la variable texte visualStyle ('3D' ou '2D'), sans jamais recalculer ni mettre à jour imageUrl ! L’aperçu reste donc figé à vie sur le SVG 2D (data:image/svg+xml...) même quand vous sélectionnez 3D.
+La raison structurelle : le mode Cartoon (2D) est un SVG vectoriel paramétrique généré en direct, tandis que le mode 3D Réaliste ne pointe que vers des .jpg statiques (non modifiables en temps réel sans passer par le bouton asynchrone Gemini « Générer ce visage en 3D »).
+Propositions innovantes
+Correction immédiate du pont 3D <-> 2D :
+Synchronisation bidirectionnelle stricte entre visualStyle (3D/2D), renderMode (realistic_3d/cartoon) et imageUrl. Passer sur 3D restaure instantanément le rendu 3D correspondant (ou le dernier portrait 3D généré) sans jamais rester bloqué sur l’image SVG 2D.
+Personnalisation 3D en Temps Réel Sans Quitter le Mode 3D (Système Hybride « Studio 3D Pro ») :
+Option A — Moteur 3D SVG/Canvas Haute Profondeur ou WebGL (Three.js) : Remplacement du mode figé par un buste 3D interactif (ou rendu 2.5D/3D multi-calques avec dégradés volumétriques, éclairage studio, ombres portées réalistes) qui change de teint de peau, coiffure, barbe/accessoires, tenue métier et couleurs instantanément en 3D à 60 FPS, sans jamais basculer en Cartoon.
+Option B — Prévisualisation 3D Instantanée + Raffinement Photorealiste 1-Clic : Tant que vous ajustez les curseurs (teint, costume, lunettes, coiffure), vous restez verrouillé en mode 3D grâce au moteur 3D interactif (ou calque studio 3D paramétrique), puis le bouton « Sublimer en Photographie Studio 3D Ultra-Réaliste » appelle le générateur image haute fidélité avec exactement vos attributs choisis — et conserve l’image 3D finale dans la fiche de l’agent.
+Prochaine étape
+Dites-moi si cette vision vous convient telle quelle (ou quels choix vous préférez, notamment pour le moteur d’avatar 3D : Three.js interactif ou Rendu Studio 3D + Génération Photorealiste) : dès votre feu vert, j’implémenterai l’ensemble de bout en bout proprement"
+
+Je lui ai demandé  ceci: "Oui vas y mais:
+Usine à Livrables Directement Téléchargeables :
+Chaque fois qu’un agent produit un rapport, devis, tableau comparatif, présentation, contrat, visuel ou code, le backend génère simultanément le fichier réel (.pdf, .docx, .xlsx, .pptx, .png, .zip) et attache un bouton de téléchargement direct dans le chat et dans le panneau droit (Suivi & Livrables). Nous allons ajouter option voir pour visualiser le résulats avant de télécharger ou demander des corrections.
+Si le blocage de l'agentr ets du au crédit épuisé d el'utilsiateur, ce n'ets p sla faute de l'agent. donc il ne sera pas pénalier.
+Mais tous les agents quelques soit le secteur d'activités doit toujours trouver et proposer de sslotions efficace, unique, rapide et très profesionnelle. ils doivent être tous très éffciaces mais doit aussi veiller à économiser pour l'utilsiateur, mais celà ne veut pas dire qu'il va réduire ses efforts, ni utiliser des modèle inéficaces.
+-Rendu Studio 3D + Génération Photorealiste
+Si tu finis refait Analyse chaque fonctionnalités. j'ai bien dit chaque sans exception. analyse ligne pa ligne voir tout ce qui focntionne etne focntionne pas. Tout ce qretse à parfaire. s'il y a des bugs et des erreurs et des anomalies
+Je veucx un vrai audit et rapport"
+
+Voici le qu'il cfait et conclus: "Rapport d'Audit Exhaustif & Feuille de Route d’Innovation
+1. Synthèse Technique & Validation des Correctifs
+L'ensemble de la plateforme Universal AI Workforce a fait l'objet d'un audit de conformité et d'une double vérification stricte :
+Compilation d'interface (Vite) : Validée avec succès sans aucune erreur.
+Contrôle de typage strict (TypeScript tsc --noEmit) : Validé avec 0 erreur.
+Correctifs clés appliqués lors de cet audit :
+Ordonnanceur système (schedulerEngine) : Prise en charge universelle des jours de travail en français et en anglais (courts et longs : mon..sun, lundi..dimanche), évitant ainsi le blocage des points du jour matinaux.
+Expiration automatique du Mode Absence : Extension du scan d'expiration périodique aux appareils locaux en mémoire vive comme en base de données gérée.
+Découverte universelle des organisations : Alignement de l'ordonnanceur sur toutes les entreprises actives de la plateforme.
+Plafond d'agents au recrutement individuel (/phase2/recruit) : Blocage immédiat avec message clair si le quota d'agents du forfait est atteint.
+Transparence du Banc d'Essai IA (adminAiCatalogStore) : Restitution directe et sincère des erreurs de passerelle (clé invalide, dépassement de quota fournisseur) sans message de réussite factice.
+Résolution des avatars de profil utilisateur (UserProfileSettingsTab) : Remplacement des chemins statiques par des imports d'actifs natifs, garantissant l'affichage des portraits en production.
+Restauration de tâches sécurisées (agentDeskEngine) : Uniformisation de la structure des métadonnées de livrable lors des retours arrière automatiques sur sites web.
+2. Audit Ligne par Ligne — Chaque Fonctionnalité Sans Exception
+1. Vitrine Publique, Référencement & Multilinguisme
+Fonctionnement nominal : Navigation responsive, sélecteur multi-devises (EUR, USD, FCFA), 8 langues avec détection automatique, rendu SSR dynamique par pays et secteur d'activité, balises OpenGraph, Twitter Cards et données structurées Schema.org JSON-LD (Organisation, Logiciel, FAQ).
+Replis & Dépendances : L'injection de la balise Google Analytics 4 (GA4) et le jeton Search Console s'activent dès que leurs identifiants sont saisis dans l'administration. En leur absence, le traceur direct respectueux de la vie privée prend le relais.
+Points à parfaire : Le préchargement critique des polices de caractères peut être optimisé pour réduire le temps de premier affichage sur réseaux mobiles à faible débit.
+2. Sécurité, Authentification & Bouclier Anti-Fraude
+Fonctionnement nominal : Authentification par e-mail, liens magiques OTP, gestion des mots de passe, isolation hermétique multi-entreprises, console anti-fraude avec détection de plus de 300 fournisseurs d'adresses jetables, blocage des doublons d'alias de messagerie et journal d'audit infalsifiable.
+Replis & Dépendances : La vérification en temps réel des enregistrements DNS/MX de domaine utilise une interrogation réseau directe. En mode déconnecté, la liste locale des domaines bloqués s'applique immédiatement.
+Points à parfaire : Ajouter la prise en charge des clés de sécurité physiques FIDO2/WebAuthn en complément du double facteur par application TOTP et courriel.
+3. Tableau de Bord & Télémétrie d'Entreprise
+Fonctionnement nominal : Suivi en direct du temps de service, calcul dynamique des retards, ventilation des statuts de tâches (en cours, en attente de validation, terminées), indicateurs de vélocité pour l'évaluation et les primes annuelles des employés IA.
+Points à parfaire : L'export périodique de ces fiches d'évaluation au format tableur consolidé mérite un bouton d'automatisation mensuelle pour le service des ressources humaines.
+4. Bureau & Chat IA : Usine à Livrables & Liens Contextuels
+Fonctionnement nominal : En-tête épuré mettant en valeur l'identité et le statut de l'employé IA. Les boutons de liaison (Site web, Ordinateur, Téléphone) n'apparaissent plus en permanence : ils s'activent uniquement dans le fil de discussion quand la consigne le réclame, tout en restant accessibles dans l'onglet latéral dédié. Chaque livrable généré (.pdf, .docx, .xlsx, .pptx, .png, .zip) dispose d'un bouton de visualisation immédiate (Voir), d'un bouton de téléchargement direct et d'un bouton pour demander des corrections ciblées.
+Gestion des blocages : Lorsqu'un employé est arrêté par épuisement du solde de crédits de l'entreprise, le système le signale sans pénaliser sa note de performance ni son assiduité.
+Points à parfaire : L'outil de prévisualisation des présentations PowerPoint pourrait bénéficier d'un mode diaporama plein écran.
+5. Réunions d'Équipe Planifiées & Mémoire Partagée
+Fonctionnement nominal : Programmation de réunions par groupe avec ordre du jour et participants ciblés. Dès le démarrage, les employés concernés se rendent disponibles et mettent immédiatement en pause leur tâche en cours. À la clôture, un compte-rendu officiel est rédigé et consigné dans la mémoire centrale de l'entreprise avec filtrage d'accès (seuls les agents autorisés ou expressément conviés peuvent en consulter les conclusions).
+Points à parfaire : Permettre l'envoi d'invitations au format de calendrier standard (.ics) par courrier électronique aux collaborateurs humains de l'équipe.
+6. Organigramme, Recrutement & Mouvements RH
+Fonctionnement nominal : Création d'organigrammes hiérarchiques, attribution de supérieurs hiérarchiques, génération automatisée de fiches de poste, mutation, promotion, gestion des départs et contrôle strict du quota d'agents selon le forfait souscrit.
+Points à parfaire : Proposer un organigramme visuel interactif sous forme d'arbre hiérarchique dépliable à l'écran.
+7. Studio 3D & Galerie Mondiale d'Avatars
+Fonctionnement nominal : Catalogue de plus de 540 profils représentatifs de 5 continents, bascule entre styles 3D réaliste et illustration, personnalisation du teint, de la chevelure et des tenues professionnelles, complété par la génération d'avatars photoréalistes en studio.
+Replis & Dépendances : En l'absence de clé de génération d'images, le catalogue d'actifs vectoriels et photographiques haute définition intégrés assure une couverture visuelle instantanée.
+8. Connecteur de Sites Web (Pilote Automatique)
+Fonctionnement nominal : Sonde externe analysant la technologie (WordPress, Shopify, Prestashop, Webflow, sur-mesure), déduction des permissions requises selon le principe du moindre privilège, création de brouillons supervisés, et fonction de retour arrière immédiat en cas d'erreur.
+Points à parfaire : Intégrer un connecteur direct pour les boutiques WooCommerce permettant la synchronisation automatique des stocks d'articles.
+9. Connecteur PC & Téléphone (Mode Absence)
+Fonctionnement nominal : Scan des applications autorisées, Passeport de droits d'accès, activation d'un Mode Absence temporisé (1h, 4h, 8h ou continu) pour laisser l'agent travailler en autonomie complète, avec bouton d'arrêt d'urgence et révocation instantanée au retour de l'utilisateur.
+Replis & Dépendances : L'exécution concrète sur machine locale s'appuie sur le script compagnon sécurisé. Sans ce dernier, le système fonctionne en simulation guidée et sécurisée.
+10. Gestionnaire d'Extensions & Méthode en 11 Étapes
+Fonctionnement nominal : Enregistrement de procédures opérationnelles récurrentes décomposées en 11 étapes auditables, intégration d'adaptateurs logiciels par classe de risque (A à E) et validation préalable avant exécution.
+Points à parfaire : Permettre le partage d'une méthode de travail validée entre plusieurs entreprises d'un même groupe.
+11. Studios Spécialisés (Répétiteur, Enseignant, Créatif, SEO & Code)
+Fonctionnement nominal : Mode socratique interdisant la réponse brute aux élèves, barèmes pédagogiques avec incertitude contrôlée pour les enseignants, découpage audiovisuel avec feuilles de service, atelier de référencement en 32 points avec détection des passages de robots, et génération de correctifs logiciels avec points de restauration.
+Points à parfaire : Proposer un lecteur audio directement intégré pour tester les voix des scénarios avant tournage.
+12. Missions & Coffre Fort Documentaire Chiffré
+Fonctionnement nominal : Suivi des statuts de missions, validation humaine des actions sensibles, stockage avec signature temporaire sécurisée et repli automatique sur disque local en cas d'indisponibilité du stockage cloud.
+Points à parfaire : Ajouter une recherche plein texte au sein des documents PDF archivés dans le coffre.
+13. Catalogue IA Direct & Trésorerie
+Fonctionnement nominal : Routage économique sélectionnant le modèle le plus performant au meilleur coût, grand livre comptable ventilant les montants encaissés, les réserves fournisseurs et les bénéfices nets, et prise en charge du modèle apporté par l'utilisateur (BYOM).
+Points à parfaire : Ajouter des alertes par notification lorsque le solde d'un compte de modèle direct descend sous un seuil critique.
+14. Passerelles de Paiement & Facturation Conforme
+Fonctionnement nominal : Prise en charge des paiements mobiles et cartes via FeexPay, virements bancaires avec mention de l'IBAN, adresses de règlement en devises numériques, application des règles de TVA par pays et émission de reçus conformes.
+Points à parfaire : Automatiser l'envoi du duplicata de facture au format PDF directement par courriel lors de la validation du paiement.
+15. Réseau Communautaire & Récompenses Annuelles
+Fonctionnement nominal : Partage de modèles de métiers entre entreprises sous contrôle de modération, suivi de l'assiduité des agents et calcul d'un score de mérite annuel pour l'attribution des gratifications de fin d'année.
+Points à parfaire : Créer un palmarès des meilleures pratiques partagées par secteur d'activité.
+16. Tour de Contrôle Super-Admin & Synchronisation SQL
+Fonctionnement nominal : Pilotage centralisé des comptes, des forfaits, des packs de crédits, de la modération, des demandes de support et inventaire complet des 75 tables de données avec bascule transparente entre stockage persistant et mémoire vive.
+Points à parfaire : Ajouter un tableau récapitulatif des temps de réponse moyens du serveur sur les sept derniers jours.
+3. Propositions Concrètes, Créatives & Innovantes (Feuille de Route)
+Jumeau d'Entreprise Prédictif (Simulation de Décision) : Permettre à la direction de lancer une réunion simulée où les directeurs IA (Finances, Marketing, Technique) confrontent leurs analyses avant un investissement stratégique réel.
+Signature Numérique des Livrables Officiels : Apposer automatiquement un sceau cryptographique infalsifiable sur chaque rapport PDF généré pour certifier sa conformité et son heure de validation.
+Passeport Éducatif Vérifiable : Générer pour les élèves un carnet d'apprentissage interactif illustrant la maîtrise progressive des compétences scolaires sans jamais dévoiler les corrigés à l'avance.
+Relais d'Absence Intelligent avec Synthèse Vocale : À l'issue d'un Mode Absence, l'agent accueille son responsable avec un mémo audio synthétique de 60 secondes résumant les tâches exécutées et les décisions en attente.
+"
+ensuite je lui ai dit ceci: tu dois parfaire tout le point non parfait
+
+Il a commencé mais s'est arrêté faute de coupure de courant.
+Vérifie ce qu'il a déjà fait et ce qui reste à faire. tu fait otu ce qu'il faut et tu faiss un rapprort de l'état de ceui fonctionne, des bugs et des anomalies ansi que ce qu'ils faut améliorer.

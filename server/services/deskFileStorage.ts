@@ -61,6 +61,125 @@ export interface StoredDeskBinaryResult {
   r2ObjectKey: string | null;
 }
 
+export interface DeskSearchDocument {
+  id: string;
+  organizationId: string;
+  filename: string;
+  category: AssetCategory;
+  mimeType: string;
+  extractedText: string;
+  viewUrl?: string;
+  downloadUrl?: string;
+  source: 'vault_asset' | 'desk_deliverable';
+  createdAt: string;
+}
+
+const fullTextSearchIndex = new Map<string, DeskSearchDocument>();
+
+export function extractReadableTextFromBuffer(
+  buffer: Buffer,
+  mimeType: string,
+  filename: string,
+): string {
+  const lowerMime = (mimeType || '').toLowerCase();
+  const lowerName = (filename || '').toLowerCase();
+
+  if (
+    lowerMime.startsWith('text/') ||
+    lowerMime.includes('json') ||
+    lowerMime.includes('xml') ||
+    lowerName.endsWith('.md') ||
+    lowerName.endsWith('.csv') ||
+    lowerName.endsWith('.txt')
+  ) {
+    return buffer.toString('utf8').replace(/\s+/g, ' ').trim().slice(0, 32000);
+  }
+
+  if (lowerMime.includes('pdf') || lowerName.endsWith('.pdf')) {
+    const latin = buffer.toString('latin1');
+    const extractedParts: string[] = [];
+    // Extract PDF Tj / TJ literal string runs
+    const literalRegex = /\(([^()\\]{2,180})\)\s*(?:Tj|'|")/g;
+    let match: RegExpExecArray | null;
+    while ((match = literalRegex.exec(latin)) !== null && extractedParts.length < 400) {
+      const cleaned = match[1].replace(/[^\x20-\x7E\xA0-\xFF]/g, ' ').trim();
+      if (cleaned.length >= 2) extractedParts.push(cleaned);
+    }
+    if (extractedParts.length > 0) {
+      return extractedParts.join(' ').replace(/\s+/g, ' ').trim().slice(0, 32000);
+    }
+    // Fallback readable printable runs
+    const readableRuns = latin.match(/[A-Za-zÀ-ÖØ-öø-ÿ0-9.,;:'"!?€$%()\-\/\s]{6,}/g) || [];
+    return readableRuns
+      .filter((r) => !/^(?:obj|endobj|stream|endstream|xref|trailer|startxref|\d+\s+\d+\s+obj)$/i.test(r.trim()))
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 32000);
+  }
+
+  return '';
+}
+
+export function indexAssetFullText(doc: DeskSearchDocument): void {
+  fullTextSearchIndex.set(`${doc.organizationId}:${doc.id}`, doc);
+}
+
+export function searchIndexedFullText(organizationId: string, query: string): {
+  id: string;
+  filename: string;
+  category: AssetCategory;
+  mimeType: string;
+  snippet: string;
+  viewUrl?: string;
+  downloadUrl?: string;
+  source: 'vault_asset' | 'desk_deliverable';
+  createdAt: string;
+}[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const results: {
+    id: string;
+    filename: string;
+    category: AssetCategory;
+    mimeType: string;
+    snippet: string;
+    viewUrl?: string;
+    downloadUrl?: string;
+    source: 'vault_asset' | 'desk_deliverable';
+    createdAt: string;
+  }[] = [];
+
+  for (const doc of fullTextSearchIndex.values()) {
+    if (doc.organizationId !== organizationId) continue;
+    const hayTitle = doc.filename.toLowerCase();
+    const hayBody = doc.extractedText.toLowerCase();
+    const idx = hayBody.indexOf(q);
+    if (hayTitle.includes(q) || idx !== -1) {
+      let snippet = '';
+      if (idx !== -1) {
+        const start = Math.max(0, idx - 60);
+        const end = Math.min(doc.extractedText.length, idx + q.length + 140);
+        snippet = `${start > 0 ? '…' : ''}${doc.extractedText.slice(start, end)}${end < doc.extractedText.length ? '…' : ''}`;
+      } else {
+        snippet = doc.extractedText.slice(0, 180) || `Nom de fichier correspondant : ${doc.filename}`;
+      }
+      results.push({
+        id: doc.id,
+        filename: doc.filename,
+        category: doc.category,
+        mimeType: doc.mimeType,
+        snippet,
+        viewUrl: doc.viewUrl,
+        downloadUrl: doc.downloadUrl,
+        source: doc.source,
+        createdAt: doc.createdAt,
+      });
+    }
+  }
+  return results.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
 /**
  * Stores uploaded media, PDF, Office, visual, ZIP and text files OUTSIDE Supabase Postgres.
  * Also persists lightweight JSON preview metadata so the boss can click "Voir" before downloading.
@@ -78,6 +197,21 @@ export async function storeDeskBinaryFile(params: {
     payload: DeskDeliverablePreviewPayload;
   };
 }): Promise<StoredDeskBinaryResult> {
+  const previewText = params.previewMeta
+    ? [
+        params.previewMeta.title,
+        params.previewMeta.summary || '',
+        ...(params.previewMeta.payload.sections || []).map((s) => `${s.heading || ''} ${s.body}`),
+        ...(params.previewMeta.payload.slides || []).map((s) => `${s.title} ${s.bullets.join(' ')}`),
+      ]
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+    : '';
+  const extractedText = (
+    previewText || extractReadableTextFromBuffer(params.buffer, params.mimeType, params.filename)
+  ).slice(0, 32000);
+
   if (isR2Configured()) {
     try {
       const uploaded = await uploadBufferToR2({
@@ -96,11 +230,25 @@ export async function storeDeskBinaryFile(params: {
           .writeFile(path.join(DESK_UPLOAD_DIR, `r2p-${r2Hash}.preview.json`), JSON.stringify(params.previewMeta), 'utf8')
           .catch(() => undefined);
       }
+      const fileUrl = buildDeskFileUrl(encodedKey, false);
+      const downloadUrl = buildDeskFileUrl(encodedKey, true);
+      indexAssetFullText({
+        id: encodedKey,
+        organizationId: params.organizationId,
+        filename: params.filename,
+        category: params.category,
+        mimeType: params.mimeType || 'application/octet-stream',
+        extractedText,
+        viewUrl: fileUrl,
+        downloadUrl,
+        source: 'desk_deliverable',
+        createdAt: new Date().toISOString(),
+      });
       return {
         storageBackend: 'r2',
         fileKey: encodedKey,
-        fileUrl: buildDeskFileUrl(encodedKey, false),
-        downloadUrl: buildDeskFileUrl(encodedKey, true),
+        fileUrl,
+        downloadUrl,
         previewUrl: buildDeskPreviewUrl(encodedKey),
         r2ObjectKey: uploaded.r2ObjectKey,
       };
@@ -114,6 +262,7 @@ export async function storeDeskBinaryFile(params: {
   const fileKey = `loc-${crypto.randomUUID()}-${safeName}`;
   const filePath = path.join(DESK_UPLOAD_DIR, fileKey);
   const metaPath = path.join(DESK_UPLOAD_DIR, `${fileKey}.meta.json`);
+  const createdAt = new Date().toISOString();
 
   await fs.writeFile(filePath, params.buffer);
   await fs.writeFile(
@@ -123,7 +272,8 @@ export async function storeDeskBinaryFile(params: {
       mimeType: params.mimeType || 'application/octet-stream',
       sizeBytes: params.buffer.byteLength,
       organizationId: params.organizationId,
-      createdAt: new Date().toISOString(),
+      extractedText,
+      createdAt,
     }),
     'utf8',
   );
@@ -134,11 +284,26 @@ export async function storeDeskBinaryFile(params: {
     await fs.writeFile(previewPath, JSON.stringify(params.previewMeta), 'utf8').catch(() => undefined);
   }
 
+  const fileUrl = buildDeskFileUrl(fileKey, false);
+  const downloadUrl = buildDeskFileUrl(fileKey, true);
+  indexAssetFullText({
+    id: fileKey,
+    organizationId: params.organizationId,
+    filename: params.filename,
+    category: params.category,
+    mimeType: params.mimeType || 'application/octet-stream',
+    extractedText,
+    viewUrl: fileUrl,
+    downloadUrl,
+    source: 'desk_deliverable',
+    createdAt,
+  });
+
   return {
     storageBackend: 'local_file',
     fileKey,
-    fileUrl: buildDeskFileUrl(fileKey, false),
-    downloadUrl: buildDeskFileUrl(fileKey, true),
+    fileUrl,
+    downloadUrl,
     previewUrl: buildDeskPreviewUrl(fileKey),
     r2ObjectKey: null,
   };

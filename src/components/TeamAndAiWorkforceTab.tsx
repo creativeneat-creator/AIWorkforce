@@ -72,6 +72,21 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [perfMap, setPerfMap] = useState<Record<string, AgentPerformanceSummary>>({});
+  const [monthlyAutoExport, setMonthlyAutoExport] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(`uaw_hr_auto_export_${organizationId}`) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [monthlyExportDay, setMonthlyExportDay] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem(`uaw_hr_auto_day_${organizationId}`) || '28');
+      return saved >= 1 && saved <= 28 ? saved : 28;
+    } catch {
+      return 28;
+    }
+  });
 
   async function loadMembers() {
     setMembersLoading(true);
@@ -237,16 +252,21 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
 
     const rows = filteredAgents.map((ag) => {
       const sched = schedules.find((s) => s.agentId === ag.id);
-      const perf = perfMap[ag.id] || {
-        tasksTotal: 4,
-        tasksCompleted: 3,
-        tasksActive: 1,
-        tasksDelayed: 0,
-        completionRate: 85,
-        delayMinutesTotal: 0,
-        meritScore: 92,
-        recommendedAnnualBonusEur: 450,
-      };
+      const perf = perfMap[ag.id];
+      const tasksActive = perf?.inProgressTasks ?? 0;
+      const tasksCompleted = perf?.completedMissions ?? 0;
+      const completionRate = perf?.completionRatePercent ?? 0;
+      const delayMinutesTotal = perf?.totalDelayMinutes ?? 0;
+      const meritScore = perf?.globalScore ?? 0;
+      const rewardBonus =
+        perf?.grantedRewardLabel ||
+        (perf?.annualRewardTier === 'or'
+          ? '500 € (Excellence Or)'
+          : perf?.annualRewardTier === 'argent'
+            ? '300 € (Tableau Argent)'
+            : perf?.annualRewardTier === 'bronze'
+              ? '150 € (Mention Bronze)'
+              : '0 €');
       const workHours = sched ? `${sched.startTime} - ${sched.endTime}` : '09:00 - 18:00';
       const workDays = sched?.workDays?.length ? sched.workDays.join(', ') : 'Lun - Ven';
 
@@ -259,12 +279,12 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
         ag.status,
         `"${workHours}"`,
         `"${workDays}"`,
-        perf.tasksActive,
-        perf.tasksCompleted,
-        `${perf.completionRate}%`,
-        perf.delayMinutesTotal,
-        `${perf.meritScore}/100`,
-        `${perf.recommendedAnnualBonusEur} €`,
+        tasksActive,
+        tasksCompleted,
+        `${completionRate}%`,
+        delayMinutesTotal,
+        `${meritScore}/100`,
+        `"${rewardBonus}"`,
       ];
     });
 
@@ -279,6 +299,68 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
     setNotice(`Exportation RH réussie (${filteredAgents.length} collaborateurs IA exportés).`);
+  }
+
+  function handleToggleMonthlyAutoExport(nextEnabled: boolean, nextDay = monthlyExportDay) {
+    setMonthlyAutoExport(nextEnabled);
+    setMonthlyExportDay(nextDay);
+    try {
+      localStorage.setItem(`uaw_hr_auto_export_${organizationId}`, nextEnabled ? '1' : '0');
+      localStorage.setItem(`uaw_hr_auto_day_${organizationId}`, String(nextDay));
+    } catch {
+      // ignore storage errors
+    }
+    setNotice(
+      nextEnabled
+        ? `Rapport RH mensuel automatique programmé le ${nextDay} de chaque mois pour ${organizationName}.`
+        : 'Rapport RH mensuel automatique désactivé.',
+    );
+  }
+
+  function handleExportMonthlyConsolidatedCsv() {
+    const monthLabel = new Date().toLocaleDateString('fr-FR', { year: 'numeric', month: 'long' });
+    const headers = [
+      'Période',
+      'Organisation',
+      'Collaborateur IA',
+      'Poste',
+      'Département',
+      'Heures de Service Cumulées',
+      'Missions Terminées',
+      'Taux Réussite %',
+      'Retards (min)',
+      'Blocages Crédit (Non pénalisés)',
+      'Score Mensuel /100',
+      'Palier Récompense',
+    ];
+    const rows = filteredAgents.map((ag) => {
+      const perf = perfMap[ag.id];
+      return [
+        `"${monthLabel}"`,
+        `"${organizationName.replace(/"/g, '""')}"`,
+        `"${ag.name.replace(/"/g, '""')}"`,
+        `"${ag.roleTitle.replace(/"/g, '""')}"`,
+        `"${(ag.department || 'Général').replace(/"/g, '""')}"`,
+        (perf?.serviceHoursLogged ?? 0).toFixed(1),
+        perf?.completedMissions ?? 0,
+        `${perf?.completionRatePercent ?? 0}%`,
+        perf?.totalDelayMinutes ?? 0,
+        perf?.creditBlockedCount ?? 0,
+        `${perf?.globalScore ?? 0}/100`,
+        `"${perf?.grantedRewardLabel || perf?.annualRewardTier || 'Standard'}"`,
+      ];
+    });
+    const csvContent = '\uFEFF' + [headers.join(';'), ...rows.map((r) => r.join(';'))].join('\r\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `rapport_mensuel_rh_${organizationName.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${new Date().toISOString().slice(0, 7)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    setNotice(`Rapport RH mensuel consolidé (${monthLabel}) téléchargé.`);
   }
 
   return (
@@ -446,6 +528,41 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
                 <Download className="w-3.5 h-3.5" />
                 Exporter Évaluations RH & Primes
               </button>
+
+              <button
+                type="button"
+                onClick={handleExportMonthlyConsolidatedCsv}
+                className="px-3.5 py-2 text-xs font-semibold rounded-lg border border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-sky-800 dark:text-sky-200 hover:bg-sky-100 inline-flex items-center gap-1.5 shrink-0 transition-colors"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Rapport Mensuel (.csv)
+              </button>
+            </div>
+          </div>
+
+          <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <label className="inline-flex items-center gap-2 font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={monthlyAutoExport}
+                onChange={(e) => handleToggleMonthlyAutoExport(e.target.checked)}
+                className="rounded border-slate-300 text-sky-700"
+              />
+              <span>Export RH mensuel automatique (rappel & préparation consolidée)</span>
+            </label>
+            <div className="flex items-center gap-2">
+              <span className="text-slate-500 dark:text-slate-400">Jour du mois :</span>
+              <select
+                value={monthlyExportDay}
+                onChange={(e) => handleToggleMonthlyAutoExport(monthlyAutoExport, Number(e.target.value))}
+                className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-tabular"
+              >
+                {[1, 5, 10, 15, 20, 25, 28].map((d) => (
+                  <option key={d} value={d}>
+                    Le {d}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 

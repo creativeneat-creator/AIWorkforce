@@ -1191,6 +1191,105 @@ router.post('/phase46/workstyle/:id/validate', verifySupabaseAuth, async (req: A
   }
 });
 
+router.post('/phase46/workstyle/:id/share-group', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId, targetOrganizationId } = req.body || {};
+    const sourceOrgId = String(organizationId || '').trim();
+    const destOrgId = String(targetOrganizationId || '').trim();
+    if (!sourceOrgId || !destOrgId) {
+      res.status(400).json({ error: 'Organisation source et organisation cible du groupe requises.' });
+      return;
+    }
+    if (sourceOrgId === destOrgId) {
+      res.status(400).json({ error: 'Sélectionnez une autre organisation du groupe comme destination.' });
+      return;
+    }
+
+    await ensureAccess(req, sourceOrgId);
+    await ensureAccess(req, destOrgId);
+
+    const admin = getSupabaseAdmin();
+    let sourceWf: WorkstyleWorkflow | null =
+      previewWorkstyles.find((w) => w.id === req.params.id && w.organizationId === sourceOrgId) || null;
+
+    if (admin && !sourceWf) {
+      const { data, error } = await admin
+        .from('workstyle_workflows')
+        .select('*')
+        .eq('id', req.params.id)
+        .eq('organization_id', sourceOrgId)
+        .maybeSingle();
+      if (!error && data) {
+        sourceWf = {
+          id: data.id,
+          organizationId: data.organization_id,
+          agentId: data.agent_id,
+          title: data.title,
+          sourceObservation: data.source_observation,
+          steps: data.steps || [],
+          status: data.status,
+          createdAt: data.created_at,
+        };
+      }
+    }
+
+    if (!sourceWf) {
+      res.status(404).json({ error: 'Procédure 11 étapes introuvable.' });
+      return;
+    }
+
+    const cloned: WorkstyleWorkflow = {
+      id: crypto.randomUUID(),
+      organizationId: destOrgId,
+      agentId: null,
+      title: `${sourceWf.title} (Partagée Groupe)`,
+      sourceObservation: `Importée inter-entreprises depuis ${sourceOrgId} : ${sourceWf.sourceObservation}`,
+      steps: (sourceWf.steps || []).map((s, idx) => ({
+        ...s,
+        stepNumber: s.stepNumber || idx + 1,
+        humanConfirmed: true,
+      })),
+      status: 'validated',
+      createdAt: new Date().toISOString(),
+    };
+
+    if (admin) {
+      const { error } = await admin.from('workstyle_workflows').insert({
+        id: cloned.id,
+        organization_id: cloned.organizationId,
+        agent_id: null,
+        title: cloned.title,
+        source_observation: cloned.sourceObservation,
+        steps: cloned.steps,
+        status: cloned.status,
+      });
+      if (error && isMissingSchemaTableError(error)) {
+        previewWorkstyles.unshift(cloned);
+      }
+    } else {
+      previewWorkstyles.unshift(cloned);
+    }
+
+    await repository.recordAudit(sourceOrgId, {
+      actorType: 'human',
+      actorId: getActorId(req),
+      action: 'workstyle.shared_inter_organization',
+      targetType: 'workstyle_workflow',
+      targetId: sourceWf.id,
+      riskClass: 'A',
+      decision: 'approved',
+      metadata: { targetOrganizationId: destOrgId, clonedId: cloned.id },
+    });
+
+    res.status(201).json({
+      workflow: cloned,
+      message: `Méthode en 11 étapes partagée avec succès vers l'organisation cible.`,
+    });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur lors du partage inter-entreprises.' });
+  }
+});
+
 // ==================== WORKFORCE BACKGROUND SCHEDULER ====================
 
 router.get('/phase46/scheduler/status', verifySupabaseAuth, async (_req: AuthenticatedRequest, res) => {

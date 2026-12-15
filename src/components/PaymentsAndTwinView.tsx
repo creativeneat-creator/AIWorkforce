@@ -4,14 +4,19 @@ import {
   CheckCircle2,
   Coins,
   CreditCard,
+  Download,
+  FileText,
   Landmark,
   Loader2,
+  Mail,
   ShieldAlert,
   Sparkles,
+  Users,
 } from 'lucide-react';
 import type {
   CreditWallet,
   DigitalTwinScenario,
+  InvoiceRecord,
   PaymentGatewayReadiness,
   PaymentOrder,
   PaymentRail,
@@ -20,7 +25,11 @@ import type {
   SupportedLanguage,
   UiMode,
 } from '../shared/types';
-import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
+import {
+  apiFetch,
+  downloadAuthenticatedBinary,
+  isActionCancelled,
+} from '../lib/supabaseClient';
 import { formatCurrencyAmount, type SupportedCurrency } from '../lib/localeCurrency';
 
 interface PaymentsAndTwinProps {
@@ -66,6 +75,7 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
 }) => {
   const [tab, setTab] = useState<'payments' | 'plans' | 'twin'>('payments');
   const [plans, setPlans] = useState<PlanTierSpec[]>([]);
+  const [invoices, setInvoices] = useState<InvoiceRecord[]>([]);
   const [data, setData] = useState<Phase711PayTwinPayload>({
     paymentOrders: [],
     paymentReadiness: {
@@ -103,14 +113,18 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
 
   async function loadData() {
     try {
-      const [res, planRes] = await Promise.all([
+      const [res, planRes, invRes] = await Promise.all([
         apiFetch<Phase711PayTwinPayload>(
           `/api/phase711/state?organizationId=${encodeURIComponent(organizationId)}`,
         ),
         apiFetch<{ plans: PlanTierSpec[] }>('/api/phase711/plans'),
+        apiFetch<{ invoices: InvoiceRecord[] }>(
+          `/api/phase711/invoices?organizationId=${encodeURIComponent(organizationId)}`,
+        ),
       ]);
       setData(res);
       setPlans(planRes.plans || []);
+      setInvoices(invRes.invoices || []);
       if (res.packs?.length > 0 && !res.packs.some((p) => p.id === packId)) {
         setPackId(res.packs[0].id);
       }
@@ -218,6 +232,19 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
       setError(err?.message || 'Impossible de confirmer le paiement.');
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleDownloadInvoicePdf(inv: InvoiceRecord) {
+    setError(null);
+    try {
+      const url = `/api/phase711/invoices/${encodeURIComponent(
+        inv.id,
+      )}/pdf?organizationId=${encodeURIComponent(organizationId)}`;
+      await downloadAuthenticatedBinary(url, `facture-${inv.invoiceNumber || inv.id}.pdf`);
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Impossible de télécharger le PDF scellé de la facture.');
     }
   }
 
@@ -485,6 +512,54 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
               )}
             </div>
           </div>
+
+          <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 inline-flex items-center gap-2">
+                <FileText className="w-4 h-4 text-sky-700 dark:text-sky-400" />
+                Factures PDF Scellées & Duplicatas ({invoices.length})
+              </h3>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                Génération automatique + envoi duplicata PDF lors de la confirmation du paiement
+              </span>
+            </div>
+            {invoices.length === 0 ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Aucune facture émise pour cette organisation pour le moment.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                {invoices.map((inv) => (
+                  <div
+                    key={inv.id}
+                    className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="space-y-0.5">
+                      <div className="font-semibold text-slate-900 dark:text-slate-100 font-mono-tabular">
+                        {inv.invoiceNumber} · {inv.totalAmount} {inv.currency} TTC ({inv.status})
+                      </div>
+                      <div className="text-slate-500 dark:text-slate-400">
+                        {inv.description} · HT {inv.subtotal} + {inv.taxName} {inv.taxRatePercent}%
+                      </div>
+                      {inv.duplicateEmailedAt && (
+                        <div className="text-[11px] text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1">
+                          <Mail className="w-3 h-3" /> Duplicata PDF envoyé le{' '}
+                          {new Date(inv.duplicateEmailedAt).toLocaleString('fr-FR')}
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadInvoicePdf(inv)}
+                      className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 font-medium shrink-0"
+                    >
+                      <Download className="w-3.5 h-3.5" /> PDF Scellé
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -634,6 +709,32 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
                           <li key={i}>{b}</li>
                         ))}
                       </ul>
+                    </div>
+                  )}
+                  {sc.directorDebate && sc.directorDebate.length > 0 && (
+                    <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                      <div className="font-semibold text-slate-900 dark:text-slate-100 inline-flex items-center gap-1.5">
+                        <Users className="w-3.5 h-3.5 text-sky-700 dark:text-sky-400" />
+                        Débat Multi-Directeurs (CFO · CMO · CTO IA)
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                        {sc.directorDebate.map((dir, i) => (
+                          <div
+                            key={`${dir.role}-${i}`}
+                            className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 space-y-1"
+                          >
+                            <div className="font-semibold text-slate-900 dark:text-slate-100">
+                              {dir.directorName}
+                            </div>
+                            <div className="text-[11px] font-mono-tabular text-sky-700 dark:text-sky-400">
+                              {dir.role} · {dir.keyMetric}
+                            </div>
+                            <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                              {dir.stance}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   )}
                 </div>

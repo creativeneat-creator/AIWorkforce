@@ -4,6 +4,7 @@ import type {
   AgentRecord,
   AgentSchedule,
   DeskTaskStep,
+  DigitalTwinDirectorView,
   DigitalTwinScenario,
   MissionRecord,
   PaymentOrder,
@@ -11,6 +12,38 @@ import type {
   SoftwareActionLog,
 } from '../../src/shared/types.ts';
 import { getSupabaseAdmin, isMissingSchemaTableError } from './supabase.ts';
+
+const twinDebateCache = new Map<string, DigitalTwinDirectorView[]>();
+
+function buildFallbackTwinDebate(
+  name: string,
+  weeklyHours: number,
+  monthlyCredits: number,
+): DigitalTwinDirectorView[] {
+  return [
+    {
+      role: 'Directeur Financier (CFO IA)',
+      directorName: 'Claire Moreau · Finance',
+      stance: `Le scénario « ${name} » projette ${monthlyCredits} crédits/mois. Prévoir une réserve de +15% pour éviter tout blocage opérationnel.`,
+      keyMetric: `${monthlyCredits} crédits / mois`,
+    },
+    {
+      role: 'Directeur Marketing & Croissance (CMO IA)',
+      directorName: 'Mehdi Benali · Croissance',
+      stance: `Cette capacité permet d’accélérer l’acquisition et la cadence de production multi-canaux sans perte de qualité.`,
+      keyMetric: 'Vélocité & portée',
+    },
+    {
+      role: 'Directeur Technique & Opérations (CTO IA)',
+      directorName: 'Nadia Okafor · Opérations',
+      stance:
+        weeklyHours < 40
+          ? `Attention : capacité hebdomadaire modérée (${weeklyHours}h/semaine). Vérifier la répartition des workflows avant montée en charge.`
+          : `Capacité estimée à ${weeklyHours}h/semaine. Répartition des workflows adaptée aux pics de charge.`,
+      keyMetric: `${weeklyHours} h / semaine`,
+    },
+  ];
+}
 
 interface Phase711PreviewState {
   sharedResources: SharedWorkforceResource[];
@@ -391,6 +424,13 @@ export class Phase711Repository {
             projectedMonthlyCredits: Number(r.projected_monthly_credits),
             advisorSummary: r.advisor_summary,
             bottlenecks: r.bottlenecks || [],
+            directorDebate:
+              twinDebateCache.get(r.id) ||
+              buildFallbackTwinDebate(
+                r.name,
+                Number(r.projected_weekly_hours || 0),
+                Number(r.projected_monthly_credits || 0),
+              ),
             createdAt: r.created_at,
           }));
 
@@ -748,12 +788,22 @@ export class Phase711Repository {
   async createTwinScenario(
     input: Omit<DigitalTwinScenario, 'id' | 'createdAt'>,
   ): Promise<DigitalTwinScenario> {
+    const debate =
+      input.directorDebate && input.directorDebate.length > 0
+        ? input.directorDebate
+        : buildFallbackTwinDebate(
+            input.name,
+            input.projectedWeeklyHours,
+            input.projectedMonthlyCredits,
+          );
     const createMem = (): DigitalTwinScenario => {
       const s: DigitalTwinScenario = {
         ...input,
+        directorDebate: debate,
         id: crypto.randomUUID(),
         createdAt: new Date().toISOString(),
       };
+      twinDebateCache.set(s.id, debate);
       preview711.twinScenarios.unshift(s);
       return s;
     };
@@ -776,6 +826,7 @@ export class Phase711Repository {
       .single();
     if (error && isMissingSchemaTableError(error)) return createMem();
     if (error || !data) throw new Error(error?.message || 'Erreur sauvegarde Jumeau Numérique.');
+    twinDebateCache.set(data.id, debate);
     return {
       id: data.id,
       organizationId: data.organization_id,
@@ -786,6 +837,7 @@ export class Phase711Repository {
       projectedMonthlyCredits: Number(data.projected_monthly_credits),
       advisorSummary: data.advisor_summary,
       bottlenecks: data.bottlenecks || [],
+      directorDebate: debate,
       createdAt: data.created_at,
     };
   }

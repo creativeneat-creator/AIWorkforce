@@ -1081,6 +1081,13 @@ export interface PaymentGatewayReadiness {
   missingSecrets: string[];
 }
 
+export interface DigitalTwinDirectorView {
+  role: string;
+  directorName: string;
+  stance: string;
+  keyMetric: string;
+}
+
 export interface DigitalTwinScenario {
   id: string;
   organizationId: string;
@@ -1091,6 +1098,7 @@ export interface DigitalTwinScenario {
   projectedMonthlyCredits: number;
   advisorSummary: string;
   bottlenecks: string[];
+  directorDebate?: DigitalTwinDirectorView[];
   createdAt: string;
 }
 
@@ -1554,6 +1562,10 @@ export interface AdminProviderConnectionPublic {
   lastError?: string | null;
   autoReserveEnabled: boolean;
   providerReserveBalanceEur: number;
+  prepaidBalanceEur?: number;
+  lowBalanceThresholdEur?: number;
+  remainingBalanceEur?: number;
+  isLowBalanceAlert?: boolean;
   notes?: string;
 }
 
@@ -1992,6 +2004,7 @@ export interface InvoiceRecord {
   status: 'draft' | 'issued' | 'paid' | 'refunded' | 'cancelled';
   issuedAt: string;
   paidAt?: string | null;
+  duplicateEmailedAt?: string | null;
   notes?: string;
 }
 
@@ -2099,5 +2112,59 @@ export interface AdminSuperOverviewStats {
   activeExtensionsCount: number;
   activeSoftwareCount: number;
   totalInvoicesPaidAmountEur: number;
+}
+
+// --- Grand RAG Hiérarchique, Clauses Patronales & Cache d'Intelligence Persistant ---
+
+export type EnterpriseClauseCategory =
+  | 'directive_patron'
+  | 'charte_ethique'
+  | 'tarification_cgv'
+  | 'process_metier'
+  | 'style_communication'
+  | 'livrable_reference';
+
+export interface EnterpriseClause {
+  id: string;
+  organizationId: string;
+  title: string;
+  category: EnterpriseClauseCategory;
+  content: string;
+  priority: 1 | 2 | 3;
+  appliesToAllAgents: boolean;
+  assignedAgentIds: string[];
+  isStrictEnforcement: boolean;
+  referenceDeliverableId?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AgentIntelligenceCacheEntry {
+  id: string;
+  organizationId: string;
+  agentId?: string | null;
+  modelId: string;
+  promptHash: string;
+  normalizedPrompt: string;
+  responseText: string;
+  tokensInput: number;
+  tokensOutput: number;
+  creditsSaved: number;
+  hitCount: number;
+  similarityKeywords: string[];
+  scope: 'agent' | 'organization' | 'global';
+  lastHitAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AgentIntelligenceCacheStats {
+  totalEntries: number;
+  totalHits: number;
+  totalCreditsSaved: number;
+  totalTokensSaved: number;
+  hitRatePercent: number;
+  avgLatencySavedMs: number;
+  recentEntries: AgentIntelligenceCacheEntry[];
 }
 

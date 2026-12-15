@@ -3,6 +3,7 @@ import { verifySupabaseAuth, type AuthenticatedRequest } from '../services/supab
 import { repository } from '../services/repository.ts';
 import { phase46Repo } from '../services/repositoryPhase46.ts';
 import { siteAutopilotEngine } from '../services/siteAutopilotEngine.ts';
+import { syncWooCommerceStock } from '../services/cmsAndRuntime.ts';
 import { maskSecret } from '../services/vault.ts';
 import type {
   AgentSitePermissionItem,
@@ -320,6 +321,67 @@ siteAutopilotRouter.post(
       console.error('[SiteAutopilot] Disconnect error:', err);
       return res.status(500).json({
         error: err?.message || 'Erreur lors de la révocation de la liaison.',
+      });
+    }
+  },
+);
+
+/**
+ * POST /api/agents/site-autopilot/connections/:id/woocommerce/sync-stock
+ * Synchronize WooCommerce product stock quantities & low-stock alerts
+ */
+siteAutopilotRouter.post(
+  '/agents/site-autopilot/connections/:id/woocommerce/sync-stock',
+  verifySupabaseAuth,
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const organizationId = String(req.body?.organizationId || req.query?.organizationId || '').trim();
+      const connectionId = String(req.params.id || '').trim();
+      if (!organizationId || !connectionId) {
+        return res.status(400).json({ error: 'organizationId et identifiant de connexion requis.' });
+      }
+      await ensureOrgAccess(req, organizationId);
+
+      const connection = await phase46Repo.findCmsConnection(organizationId, connectionId);
+      if (!connection) {
+        return res.status(404).json({ error: 'Connexion CMS introuvable.' });
+      }
+      if (connection.provider !== 'woocommerce' && connection.provider !== 'wordpress') {
+        return res.status(400).json({
+          error: 'La synchronisation des stocks WooCommerce est disponible uniquement sur une boutique WooCommerce/WordPress.',
+        });
+      }
+
+      const secretToken = await phase46Repo.getCmsSecretToken(organizationId, connectionId);
+      const syncResult = await syncWooCommerceStock({
+        siteUrl: connection.siteUrl,
+        username: connection.username,
+        secretToken,
+      });
+
+      await repository.recordAudit(organizationId, {
+        actorType: 'human',
+        actorId: getActorId(req),
+        action: 'cms.woocommerce.sync_stock',
+        targetType: 'cms_connection',
+        targetId: connectionId,
+        riskClass: 'B',
+        decision: syncResult.ok ? 'approved' : 'blocked',
+        metadata: {
+          siteUrl: connection.siteUrl,
+          productsCount: syncResult.productsCount,
+          lowStockCount: syncResult.lowStockCount,
+        },
+      });
+
+      return res.json({
+        connectionId,
+        siteUrl: connection.siteUrl,
+        ...syncResult,
+      });
+    } catch (err: any) {
+      return res.status(400).json({
+        error: err?.message || 'Erreur lors de la synchronisation des stocks WooCommerce.',
       });
     }
   },

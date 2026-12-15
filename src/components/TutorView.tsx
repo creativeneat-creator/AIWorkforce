@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Award,
   BookOpen,
   CheckCircle2,
   Clock,
@@ -50,6 +51,27 @@ interface Phase3TutorState {
   parentNotes?: StudentParentNote[];
 }
 
+interface StudentEducativePassport {
+  studentId: string;
+  studentName: string;
+  gradeLevel: string;
+  curriculum: string;
+  country: string;
+  totalSessions: number;
+  averageMasteryPercent: number;
+  subjects: {
+    subject: string;
+    sessionsCount: number;
+    topicsCovered: string[];
+    masteryHighlights: string[];
+    masteryPercent: number;
+    badge: string;
+    lastSessionAt: string;
+  }[];
+  verificationCode: string;
+  issuedAt: string;
+}
+
 export const TutorView: React.FC<TutorViewProps> = ({
   uiMode,
   language,
@@ -97,6 +119,7 @@ export const TutorView: React.FC<TutorViewProps> = ({
   const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
   const [quizSubmitted, setQuizSubmitted] = useState(false);
 
+  const [passport, setPassport] = useState<StudentEducativePassport | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -115,6 +138,28 @@ export const TutorView: React.FC<TutorViewProps> = ({
   useEffect(() => {
     loadState();
   }, [organizationId]);
+
+  useEffect(() => {
+    const sid = selectedStudentId || state.students[0]?.id;
+    if (!sid) {
+      setPassport(null);
+      return;
+    }
+    let cancelled = false;
+    apiFetch<{ passport: StudentEducativePassport }>(
+      `/api/phase3/tutor/students/${encodeURIComponent(sid)}/passport?organizationId=${encodeURIComponent(organizationId)}`,
+      { skipConfirm: true },
+    )
+      .then((res) => {
+        if (!cancelled) setPassport(res.passport || null);
+      })
+      .catch(() => {
+        if (!cancelled) setPassport(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [organizationId, selectedStudentId, state.students.length, state.tutorSessions.length]);
 
   useEffect(() => {
     if (!timerRunning) return;
@@ -665,6 +710,62 @@ export const TutorView: React.FC<TutorViewProps> = ({
                 </div>
               )}
             </form>
+          )}
+
+          {activeStudent && passport && (
+            <div className="p-5 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-emerald-950/20 space-y-3 text-xs">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="font-semibold text-slate-900 dark:text-slate-100 inline-flex items-center gap-1.5">
+                    <Award className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+                    Passeport Éducatif Vérifiable
+                  </div>
+                  <div className="font-mono-tabular text-[11px] text-emerald-800 dark:text-emerald-300 mt-0.5">
+                    Code : {passport.verificationCode} · Moy. {passport.averageMasteryPercent}%
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void downloadAuthenticatedBinary(
+                      `/api/phase3/tutor/students/${encodeURIComponent(activeStudent.id)}/passport.pdf?organizationId=${encodeURIComponent(organizationId)}`,
+                      `passeport-educatif-${activeStudent.fullName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.pdf`,
+                    );
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold inline-flex items-center gap-1 shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5" /> PDF Scellé
+                </button>
+              </div>
+              <div className="space-y-2">
+                {passport.subjects.map((sub) => (
+                  <div
+                    key={sub.subject}
+                    className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-900 dark:text-slate-100">
+                        {sub.subject}
+                      </span>
+                      <span className="font-mono-tabular text-[11px] text-sky-700 dark:text-sky-400">
+                        {sub.badge} · {sub.masteryPercent}%
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-600 rounded-full"
+                        style={{ width: `${sub.masteryPercent}%` }}
+                      />
+                    </div>
+                    {sub.topicsCovered.length > 0 && (
+                      <div className="text-[11px] text-slate-500 truncate">
+                        Notions : {sub.topicsCovered.join(', ')}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
           )}
         </div>
 

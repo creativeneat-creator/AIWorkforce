@@ -192,7 +192,7 @@ export async function testCmsEndpointLive(input: {
 
   const headers: Record<string, string> = {
     Accept: 'application/json',
-    'User-Agent': 'UniversalAIWorkforce-Connector/1.0',
+    'User-Agent': 'Geniis-Connector/1.0',
   };
   if (input.secretToken) {
     if (input.username && (input.provider === 'wordpress' || input.provider === 'woocommerce')) {
@@ -300,7 +300,7 @@ export async function syncWooCommerceStock(input: {
   const endpoint = new URL('/wp-json/wc/v3/products?per_page=50', safeUrl.origin).toString();
   const headers: Record<string, string> = {
     Accept: 'application/json',
-    'User-Agent': 'UniversalAIWorkforce-WooSync/1.0',
+    'User-Agent': 'Geniis-WooSync/1.0',
   };
   const secret = (input.secretToken || '').trim();
   const user = (input.username || '').trim();
@@ -389,7 +389,7 @@ export async function inspectWebPageSnapshot(rawUrl: string): Promise<{
   const parsed = assertSafeExternalHttpsUrl(rawUrl);
   const res = await fetch(parsed.toString(), {
     method: 'GET',
-    headers: { 'User-Agent': 'UniversalAIWorkforce-SmartBrowser/1.0' },
+    headers: { 'User-Agent': 'Geniis-SmartBrowser/1.0' },
     signal: AbortSignal.timeout(10000),
   });
   const html = await res.text();
@@ -561,8 +561,8 @@ export async function executeCmsAction(input: {
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${secretToken}`,
-        'X-AIWorkforce-Signature': `sha256=${hmacSig}`,
-        'User-Agent': 'UniversalAIWorkforce-Executor/1.0',
+        'X-Geniis-Signature': `sha256=${hmacSig}`,
+        'User-Agent': 'Geniis-Executor/1.0',
       },
       body: payload,
       signal: AbortSignal.timeout(10000),
@@ -682,7 +682,7 @@ export async function rollbackCmsAction(input: {
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${secretToken}`,
-        'X-AIWorkforce-Signature': `sha256=${hmacSig}`,
+        'X-Geniis-Signature': `sha256=${hmacSig}`,
       },
       body: payload,
       signal: AbortSignal.timeout(8000),
@@ -720,7 +720,7 @@ export async function commitDevPatchToGithubRepo(input: {
     const headers = {
       Accept: 'application/vnd.github+json',
       Authorization: `Bearer ${input.secretToken.trim()}`,
-      'User-Agent': 'UniversalAIWorkforce-DevPatch/1.0',
+      'User-Agent': 'Geniis-DevPatch/1.0',
       'X-GitHub-Api-Version': '2022-11-28',
     };
 
@@ -777,7 +777,7 @@ export async function commitDevPatchToGithubRepo(input: {
         method: 'PUT',
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          message: `fix: ${input.title} (AIWorkforce patch)`,
+          message: `fix: ${input.title} (Geniis patch)`,
           content: Buffer.from(input.proposedContent, 'utf8').toString('base64'),
           branch: branchName,
           ...(existingJson?.sha ? { sha: existingJson.sha } : {}),
@@ -795,7 +795,7 @@ export async function commitDevPatchToGithubRepo(input: {
       method: 'POST',
       headers: { ...headers, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        title: `[AIWorkforce] ${input.title}`,
+        title: `[Geniis] ${input.title}`,
         head: branchName,
         base: baseBranch,
         body: `Correctif généré et appliqué depuis l’Atelier Technique pour \`${cleanPath}\`.`,

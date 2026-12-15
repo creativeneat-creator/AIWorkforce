@@ -57,7 +57,7 @@ export function computeDocumentSeal(input: {
   const contentSha256 = crypto.createHash('sha256').update(canonicalPayload, 'utf8').digest('hex');
   const sealId = input.sealId || `SEAL-${contentSha256.slice(0, 12).toUpperCase()}`;
   const issuedAt = new Date().toISOString();
-  const issuer = input.issuer || 'Universal AI Workforce Platform';
+  const issuer = input.issuer || 'Geniis';
   const hmacSha256 = crypto
     .createHmac('sha256', getPdfSealSigningKey())
     .update(`${sealId}:${contentSha256}:${issuer}`, 'utf8')
@@ -198,7 +198,7 @@ export async function verifyDocumentSealPersistent(params: {
 
   // Stateless cryptographic HMAC check if caller supplies sealId + contentSha256 + hmacSha256
   if (cleanId && cleanSha && cleanHmac) {
-    const issuer = 'Universal AI Workforce Platform';
+    const issuer = 'Geniis';
     const expectedHmac = crypto
       .createHmac('sha256', getPdfSealSigningKey())
       .update(`${cleanId}:${cleanSha}:${issuer}`, 'utf8')
@@ -333,7 +333,7 @@ export async function exportToXlsxBuffer(input: {
   rows: (string | number | boolean | null)[][];
 }): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
-  wb.creator = 'Universal AI Workforce Platform';
+  wb.creator = 'Geniis';
   const sheet = wb.addWorksheet((input.sheetName || 'Export').slice(0, 31));
 
   const headerRow = sheet.addRow(input.headers);
@@ -357,7 +357,7 @@ export async function exportToPptxBuffer(input: {
 }): Promise<Buffer> {
   const PptxConstructor = (PptxGenJS as any).default || PptxGenJS;
   const pptx = new PptxConstructor();
-  pptx.author = 'Universal AI Workforce Platform';
+  pptx.author = 'Geniis';
   pptx.title = input.title;
 
   const cover = pptx.addSlide();

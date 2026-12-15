@@ -21,10 +21,10 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
   siteSettings,
 }) => {
   const texts = getUiTexts(language, 'simple');
-  const brand = siteSettings?.siteName || 'Universal AI Workforce';
-  const legalEmail = siteSettings?.legalEmail || 'legal@universalworkforce.app';
-  const supportEmail = siteSettings?.supportEmail || 'support@universalworkforce.app';
-  const dpoEmail = siteSettings?.dpoEmail || 'dpo@universalworkforce.app';
+  const brand = siteSettings?.siteName || 'Geniis';
+  const legalEmail = siteSettings?.legalEmail || 'legal@geniis.app';
+  const supportEmail = siteSettings?.supportEmail || 'support@geniis.app';
+  const dpoEmail = siteSettings?.dpoEmail || 'dpo@geniis.app';
   const heroPhoto =
     activeTab === 'about' && siteSettings?.aboutHeroUrl
       ? siteSettings.aboutHeroUrl

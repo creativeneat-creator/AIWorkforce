@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
-import { Home, LogOut, Moon, ShieldCheck, Sun, UserCheck } from 'lucide-react';
+import { Home, Loader2, LogOut, Moon, ShieldCheck, Sun, UserCheck } from 'lucide-react';
 import type {
   AgentRecord,
   AgentSchedule,
@@ -40,28 +40,78 @@ import { resetAllBodyScrollLocks } from './lib/scrollLock';
 import { confirmAndRunAction, emitGlobalToast } from './lib/actionConfirmBus';
 import { DesktopSidebar, MobileBottomNav } from './components/Navigation';
 import { LandingPage } from './components/LandingPage';
-import { AuthGate } from './components/AuthGate';
-import { LegalPagesView, type LegalDocTab } from './components/LegalPagesView';
+import type { LegalDocTab } from './components/LegalPagesView';
 import { LocaleCurrencySelector } from './components/LocaleCurrencySelector';
-import { ControlRoomView, OverviewView } from './components/OverviewAndControl';
-import { WorkforceStudioView } from './components/WorkforceStudioView';
 import type { CatalogRecruitIntent } from './components/AgentAndProfessionViews';
-import { MissionsView, StorageView } from './components/MissionsAndStorage';
-import { SettingsView } from './components/SettingsAndAuth';
-import { TutorView } from './components/TutorView';
-import { TeacherView } from './components/TeacherView';
-import { CreativeStudioView } from './components/CreativeStudioView';
-import { SeoAndDevStudioView } from './components/SeoAndDevStudioView';
-import { SoftwareAndRuntimeView } from './components/SoftwareAndRuntimeView';
-import { NetworkAndPerformanceView } from './components/NetworkAndPerformanceView';
-import { PaymentsAndTwinView } from './components/PaymentsAndTwinView';
-import { BYOMView, HelpAndSupportView } from './components/ByomAndAdminView';
-import { AdminSuperCenterView } from './components/AdminSuperCenterView';
-import { LocalSeoPageView } from './components/LocalSeoPageView';
-import { TeamAndAiWorkforceTab } from './components/TeamAndAiWorkforceTab';
-import { AgentDeskView } from './components/AgentDeskView';
-import { TrainAgentView } from './components/TrainAgentView';
 import { AppsDownloadModal, OfflineIndicator, PWAInstallButton } from './components/PWAInstallControls';
+
+const AuthGate = lazy(() => import('./components/AuthGate').then((m) => ({ default: m.AuthGate })));
+const LegalPagesView = lazy(() =>
+  import('./components/LegalPagesView').then((m) => ({ default: m.LegalPagesView })),
+);
+const LocalSeoPageView = lazy(() =>
+  import('./components/LocalSeoPageView').then((m) => ({ default: m.LocalSeoPageView })),
+);
+const AdminSuperCenterView = lazy(() =>
+  import('./components/AdminSuperCenterView').then((m) => ({ default: m.AdminSuperCenterView })),
+);
+const ControlRoomView = lazy(() =>
+  import('./components/OverviewAndControl').then((m) => ({ default: m.ControlRoomView })),
+);
+const OverviewView = lazy(() =>
+  import('./components/OverviewAndControl').then((m) => ({ default: m.OverviewView })),
+);
+const WorkforceStudioView = lazy(() =>
+  import('./components/WorkforceStudioView').then((m) => ({ default: m.WorkforceStudioView })),
+);
+const MissionsView = lazy(() =>
+  import('./components/MissionsAndStorage').then((m) => ({ default: m.MissionsView })),
+);
+const StorageView = lazy(() =>
+  import('./components/MissionsAndStorage').then((m) => ({ default: m.StorageView })),
+);
+const SettingsView = lazy(() =>
+  import('./components/SettingsAndAuth').then((m) => ({ default: m.SettingsView })),
+);
+const TutorView = lazy(() => import('./components/TutorView').then((m) => ({ default: m.TutorView })));
+const TeacherView = lazy(() => import('./components/TeacherView').then((m) => ({ default: m.TeacherView })));
+const CreativeStudioView = lazy(() =>
+  import('./components/CreativeStudioView').then((m) => ({ default: m.CreativeStudioView })),
+);
+const SeoAndDevStudioView = lazy(() =>
+  import('./components/SeoAndDevStudioView').then((m) => ({ default: m.SeoAndDevStudioView })),
+);
+const SoftwareAndRuntimeView = lazy(() =>
+  import('./components/SoftwareAndRuntimeView').then((m) => ({ default: m.SoftwareAndRuntimeView })),
+);
+const NetworkAndPerformanceView = lazy(() =>
+  import('./components/NetworkAndPerformanceView').then((m) => ({ default: m.NetworkAndPerformanceView })),
+);
+const PaymentsAndTwinView = lazy(() =>
+  import('./components/PaymentsAndTwinView').then((m) => ({ default: m.PaymentsAndTwinView })),
+);
+const BYOMView = lazy(() =>
+  import('./components/ByomAndAdminView').then((m) => ({ default: m.BYOMView })),
+);
+const HelpAndSupportView = lazy(() =>
+  import('./components/ByomAndAdminView').then((m) => ({ default: m.HelpAndSupportView })),
+);
+const TeamAndAiWorkforceTab = lazy(() =>
+  import('./components/TeamAndAiWorkforceTab').then((m) => ({ default: m.TeamAndAiWorkforceTab })),
+);
+const AgentDeskView = lazy(() =>
+  import('./components/AgentDeskView').then((m) => ({ default: m.AgentDeskView })),
+);
+const TrainAgentView = lazy(() =>
+  import('./components/TrainAgentView').then((m) => ({ default: m.TrainAgentView })),
+);
+
+const LazyViewFallback = () => (
+  <div className="min-h-[45vh] flex flex-col items-center justify-center gap-2.5 text-slate-500 dark:text-slate-400">
+    <Loader2 className="w-6 h-6 animate-spin text-sky-600" />
+    <span className="text-xs font-medium">Chargement de l’espace Geniis...</span>
+  </div>
+);
 
 interface BootstrapPayload {
   readiness: IntegrationReadiness;
@@ -522,35 +572,39 @@ export default function App() {
 
   if (appView === 'local_seo' && localRoute) {
     return (
-      <LocalSeoPageView
-        countryCode={localRoute.countryCode}
-        slug={localRoute.slug}
-        siteSettings={siteSettings}
-        onBack={() => {
-          setAppView('landing');
-          try {
-            window.history.pushState({}, '', '/');
-          } catch {
-            // ignore
-          }
-        }}
-        onOpenAuth={(mode) => {
-          setAuthMode(mode);
-          setAppView('auth');
-        }}
-      />
+      <Suspense fallback={<LazyViewFallback />}>
+        <LocalSeoPageView
+          countryCode={localRoute.countryCode}
+          slug={localRoute.slug}
+          siteSettings={siteSettings}
+          onBack={() => {
+            setAppView('landing');
+            try {
+              window.history.pushState({}, '', '/');
+            } catch {
+              // ignore
+            }
+          }}
+          onOpenAuth={(mode) => {
+            setAuthMode(mode);
+            setAppView('auth');
+          }}
+        />
+      </Suspense>
     );
   }
 
   if (appView === 'legal') {
     return (
-      <LegalPagesView
-        activeTab={legalTab}
-        language={language}
-        onSelectTab={setLegalTab}
-        onBack={() => setAppView(returnViewFromLegal)}
-        siteSettings={siteSettings}
-      />
+      <Suspense fallback={<LazyViewFallback />}>
+        <LegalPagesView
+          activeTab={legalTab}
+          language={language}
+          onSelectTab={setLegalTab}
+          onBack={() => setAppView(returnViewFromLegal)}
+          siteSettings={siteSettings}
+        />
+      </Suspense>
     );
   }
 
@@ -584,49 +638,53 @@ export default function App() {
 
   if (appView === 'auth') {
     return (
-      <AuthGate
-        initialMode={authMode}
-        readiness={publicReadiness}
-        language={language}
-        currency={currency}
-        detectedCountryLabel={geoContext.countryLabel}
-        theme={theme}
-        onChangeLanguage={handleChangeLanguage}
-        onChangeCurrency={handleChangeCurrency}
-        onResetAuto={handleResetAutoLocale}
-        onToggleTheme={handleToggleTheme}
-        onOpenLegal={(tab) => handleOpenLegal(tab, 'auth')}
-        onBackToLanding={() => setAppView('landing')}
-        siteSettings={siteSettings}
-        onSuccessOrPreview={(isPreview, userInfo) => {
-          if (isPreview) setPreviewBypassed(true);
-          if (userInfo) setPlatformUser(userInfo);
-          setActiveSection('overview');
-          setAppView('workspace');
-        }}
-      />
+      <Suspense fallback={<LazyViewFallback />}>
+        <AuthGate
+          initialMode={authMode}
+          readiness={publicReadiness}
+          language={language}
+          currency={currency}
+          detectedCountryLabel={geoContext.countryLabel}
+          theme={theme}
+          onChangeLanguage={handleChangeLanguage}
+          onChangeCurrency={handleChangeCurrency}
+          onResetAuto={handleResetAutoLocale}
+          onToggleTheme={handleToggleTheme}
+          onOpenLegal={(tab) => handleOpenLegal(tab, 'auth')}
+          onBackToLanding={() => setAppView('landing')}
+          siteSettings={siteSettings}
+          onSuccessOrPreview={(isPreview, userInfo) => {
+            if (isPreview) setPreviewBypassed(true);
+            if (userInfo) setPlatformUser(userInfo);
+            setActiveSection('overview');
+            setAppView('workspace');
+          }}
+        />
+      </Suspense>
     );
   }
 
   if (appView === 'workspace' && workspaceViewMode === 'admin' && data?.isPlatformAdmin) {
     return (
-      <AdminSuperCenterView
-        organizationId={data.activeOrganization.id}
-        organizationName={data.activeOrganization.name}
-        userEmail={platformUser?.email || authUser?.email || null}
-        siteName={siteSettings?.siteName}
-        logoUrl={siteSettings?.logoUrl}
-        language={language}
-        currency={currency}
-        theme={theme}
-        onToggleTheme={handleToggleTheme}
-        onSwitchToUserView={() => handleSwitchWorkspaceView('user')}
-        onGoHomeLanding={() => setAppView('landing')}
-        onSignOut={handleSignOut}
-        onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
-        onSiteContentChanged={refreshPublicSiteConfig}
-        onOpenLocalPagePreview={(countryCode, slug) => handleOpenLocalPage(countryCode, slug)}
-      />
+      <Suspense fallback={<LazyViewFallback />}>
+        <AdminSuperCenterView
+          organizationId={data.activeOrganization.id}
+          organizationName={data.activeOrganization.name}
+          userEmail={platformUser?.email || authUser?.email || null}
+          siteName={siteSettings?.siteName}
+          logoUrl={siteSettings?.logoUrl}
+          language={language}
+          currency={currency}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+          onSwitchToUserView={() => handleSwitchWorkspaceView('user')}
+          onGoHomeLanding={() => setAppView('landing')}
+          onSignOut={handleSignOut}
+          onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
+          onSiteContentChanged={refreshPublicSiteConfig}
+          onOpenLocalPagePreview={(countryCode, slug) => handleOpenLocalPage(countryCode, slug)}
+        />
+      </Suspense>
     );
   }
 
@@ -838,7 +896,7 @@ export default function App() {
                   </div>
                 </div>
               ) : (
-                <>
+                <Suspense fallback={<LazyViewFallback />}>
                   {activeSection === 'overview' && (
                     <OverviewView
                       uiMode={uiMode}
@@ -1114,9 +1172,11 @@ export default function App() {
                     <HelpAndSupportView
                       uiMode={uiMode}
                       organizationId={data.activeOrganization.id}
+                      agents={data.agents}
+                      professions={data.professions}
                     />
                   )}
-                </>
+                </Suspense>
               )}
             </>
           ) : null}
@@ -1128,7 +1188,7 @@ export default function App() {
               {(() => {
                 const copy =
                   siteSettings?.renderedCopyright ||
-                  `${siteSettings?.siteName || 'Universal AI Workforce'} · ${geoContext.countryLabel}`;
+                  `${siteSettings?.siteName || 'Geniis'} · ${geoContext.countryLabel}`;
                 return /genuis box/i.test(copy)
                   ? copy
                   : `${copy} · Propriété du groupe Genuis Box · Développé par ${siteSettings?.developerCreditName || 'Genuis Box'}`;

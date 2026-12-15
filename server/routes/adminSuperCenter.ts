@@ -191,18 +191,104 @@ router.get('/admin/super/users', verifySupabaseAuth, async (req: AuthenticatedRe
   }
 });
 
+router.get('/admin/super/users/:id/details', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    await requireSuperAdmin(req, typeof req.query.organizationId === 'string' ? req.query.organizationId : undefined);
+    const targetUserId = String(req.params.id || '').trim();
+    if (!targetUserId) {
+      res.status(400).json({ error: 'Identifiant utilisateur requis.' });
+      return;
+    }
+    const details = await adminPlatformStore.getUserFullDetails(targetUserId);
+    res.json({ details });
+  } catch (err: any) {
+    const msg = err?.message || 'Impossible de charger la fiche utilisateur.';
+    res.status(msg.includes('introuvable') ? 404 : 400).json({ error: msg });
+  }
+});
+
 router.patch('/admin/super/users/:id', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
-    const { organizationId, isPlatformAdmin, isSuspended, fullName } = req.body || {};
-    await requireSuperAdmin(req, organizationId);
-    await adminPlatformStore.updateUserAdminFlags(req.params.id, {
+    const {
+      organizationId,
       isPlatformAdmin,
       isSuspended,
       fullName,
+      email,
+      phone,
+      country,
+      city,
+      jobTitle,
+      companyName,
+      bio,
+      notifyMissions,
+      notifySecurity,
+      notifyApprovals,
+      resetTwoFactor,
+      targetOrganizationId,
+      planTier,
+      extraAgentSlots,
+      creditDelta,
+      creditReason,
+    } = req.body || {};
+    await requireSuperAdmin(req, organizationId);
+    const targetUserId = String(req.params.id || '').trim();
+    if (!targetUserId) {
+      res.status(400).json({ error: 'Identifiant utilisateur requis.' });
+      return;
+    }
+    if (email !== undefined && String(email).trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email).trim())) {
+      res.status(400).json({ error: 'Adresse e-mail invalide.' });
+      return;
+    }
+    if (creditDelta !== undefined && !Number.isFinite(Number(creditDelta))) {
+      res.status(400).json({ error: 'Montant de crédits invalide.' });
+      return;
+    }
+    if (extraAgentSlots !== undefined && (!Number.isFinite(Number(extraAgentSlots)) || Number(extraAgentSlots) < 0)) {
+      res.status(400).json({ error: 'Nombre de slots agents invalide.' });
+      return;
+    }
+
+    await adminPlatformStore.updateUserFullProfile(getActorId(req), targetUserId, {
+      isPlatformAdmin,
+      isSuspended,
+      fullName,
+      email,
+      phone,
+      country,
+      city,
+      jobTitle,
+      companyName,
+      bio,
+      notifyMissions,
+      notifySecurity,
+      notifyApprovals,
+      resetTwoFactor,
+      targetOrganizationId,
+      planTier,
+      extraAgentSlots: extraAgentSlots !== undefined ? Number(extraAgentSlots) : undefined,
+      creditDelta: creditDelta !== undefined ? Number(creditDelta) : undefined,
+      creditReason,
     });
     res.json({ ok: true });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || 'Erreur mise à jour utilisateur.' });
+  }
+});
+
+router.delete('/admin/super/users/:id', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    await requireSuperAdmin(req, typeof req.query.organizationId === 'string' ? req.query.organizationId : undefined);
+    const targetUserId = String(req.params.id || '').trim();
+    if (!targetUserId) {
+      res.status(400).json({ error: 'Identifiant utilisateur requis.' });
+      return;
+    }
+    await adminPlatformStore.deleteUserAdmin(getActorId(req), targetUserId);
+    res.json({ deleted: true });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Impossible de supprimer cet utilisateur.' });
   }
 });
 
@@ -474,6 +560,64 @@ router.get('/admin/super/support', verifySupabaseAuth, async (req: Authenticated
     res.json({ tickets, contactMessages, helpArticles });
   } catch (err: any) {
     res.status(403).json({ error: err?.message || 'Accès refusé.' });
+  }
+});
+
+router.post('/admin/super/support/tickets/bulk-action', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  const { organizationId, ticketIds, action, status, priority } = req.body || {};
+  try {
+    await requireSuperAdmin(req, organizationId);
+  } catch (err: any) {
+    res.status(403).json({ error: err?.message || 'Accès refusé.' });
+    return;
+  }
+
+  try {
+    if (!Array.isArray(ticketIds) || ticketIds.length === 0) {
+      res.status(400).json({ error: 'Sélectionnez au moins un ticket.' });
+      return;
+    }
+    const act = String(action || '');
+    if (act === 'mark_read') {
+      const result = await adminPlatformStore.bulkUpdateTickets({
+        ticketIds,
+        scope: 'admin',
+        isRead: true,
+      });
+      res.json(result);
+      return;
+    }
+    if (act === 'mark_unread') {
+      const result = await adminPlatformStore.bulkUpdateTickets({
+        ticketIds,
+        scope: 'admin',
+        isRead: false,
+      });
+      res.json(result);
+      return;
+    }
+    if (act === 'set_status' && ['open', 'in_progress', 'resolved', 'closed'].includes(String(status))) {
+      const result = await adminPlatformStore.bulkUpdateTickets({
+        ticketIds,
+        scope: 'admin',
+        status,
+        isRead: true,
+      });
+      res.json(result);
+      return;
+    }
+    if (act === 'set_priority' && ['low', 'normal', 'high', 'urgent'].includes(String(priority))) {
+      const result = await adminPlatformStore.bulkUpdateTickets({
+        ticketIds,
+        scope: 'admin',
+        priority,
+      });
+      res.json(result);
+      return;
+    }
+    res.status(400).json({ error: 'Action groupée non reconnue.' });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur action groupée.' });
   }
 });
 

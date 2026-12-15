@@ -102,7 +102,7 @@ export interface UiTextBundle {
 }
 
 const FR_TEXTS: UiTextBundle = {
-  appTitle: 'Universal AI Workforce',
+  appTitle: 'Geniis',
   simpleMode: 'Mode Simple',
   expertMode: 'Mode Expert',
   signIn: 'Connexion',
@@ -157,7 +157,7 @@ const FR_TEXTS: UiTextBundle = {
 };
 
 const EN_TEXTS: UiTextBundle = {
-  appTitle: 'Universal AI Workforce',
+  appTitle: 'Geniis',
   simpleMode: 'Simple Mode',
   expertMode: 'Expert Mode',
   signIn: 'Sign In',
@@ -189,7 +189,7 @@ const EN_TEXTS: UiTextBundle = {
     agent_desk: { simple: 'Agent Desk & Chat', expert: 'Live Agent Chat, Meetings & Tasks' },
     agent_training: { simple: 'Train Your Agent', expert: 'Grand RAG & Agent Training Studio' },
     workforce: { simple: 'Companies, Positions & Agents', expert: 'Companies, Positions & Rules' },
-    team: { simple: 'Team Studio', expert: 'Team Studio & AI Workforce' },
+    team: { simple: 'Team Studio', expert: 'Team Studio & Geniis' },
     missions: { simple: 'Missions & Approvals', expert: 'Missions & Approval Queue' },
     control: { simple: 'Activity & Credits', expert: 'Audit Trail & Ledger' },
     tutor: { simple: 'Tutor & Lessons', expert: 'Role · Pedagogical Course Tutor' },

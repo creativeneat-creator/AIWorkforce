@@ -394,11 +394,11 @@ test('siteSeoStore renders dynamic copyright tokens and builds valid multi-count
   const year = String(new Date().getFullYear());
   const copy = renderCopyright({
     copyrightTemplate: '© {year} {siteName} · {companyLegalName} · Développé par {developerCreditName}',
-    siteName: 'Universal AI Workforce',
+    siteName: 'Geniis',
     companyLegalName: 'Groupe Genuis Box',
     developerCreditName: 'Genuis Box',
   });
-  assert.equal(copy, `© ${year} Universal AI Workforce · Groupe Genuis Box · Développé par Genuis Box`);
+  assert.equal(copy, `© ${year} Geniis · Groupe Genuis Box · Développé par Genuis Box`);
 
   const settings = await siteSeoStore.getPublicSettings();
   const localPages = await siteSeoStore.listLocalPages(true);
@@ -701,29 +701,29 @@ test('buildDesktopInstallerPayload produces sanitized Windows, macOS, Linux, Tau
   const { buildDesktopInstallerPayload } = await import('../server/routes/deviceAutopilot.ts');
 
   const win = buildDesktopInstallerPayload('windows', 'https://workforce.example.com', 'org_123;rm -rf');
-  assert.equal(win.filename, 'AIWorkforce-Windows-Installer.cmd');
+  assert.equal(win.filename, 'Geniis-Windows-Installer.cmd');
   assert.ok(win.body.includes('https://workforce.example.com/?org=org_123rm-rf'));
   assert.ok(!win.body.includes(';rm -rf'));
 
   const mac = buildDesktopInstallerPayload('macos', 'https://workforce.example.com', 'org-abc');
-  assert.equal(mac.filename, 'AIWorkforce-macOS-Installer.command');
-  assert.ok(mac.body.includes('Universal AI Workforce.app'));
+  assert.equal(mac.filename, 'Geniis-macOS-Installer.command');
+  assert.ok(mac.body.includes('Geniis.app'));
   assert.ok(mac.body.includes('https://workforce.example.com/?org=org-abc'));
 
   const linux = buildDesktopInstallerPayload('linux', 'https://workforce.example.com');
-  assert.equal(linux.filename, 'aiworkforce-linux-installer.sh');
+  assert.equal(linux.filename, 'geniis-linux-installer.sh');
   assert.ok(linux.body.includes('[Desktop Entry]'));
 
   const tauri = buildDesktopInstallerPayload('tauri-config', 'https://workforce.example.com', 'org-1');
   assert.equal(tauri.filename, 'tauri.conf.json');
   const parsedTauri = JSON.parse(tauri.body);
-  assert.equal(parsedTauri.productName, 'Universal AI Workforce');
+  assert.equal(parsedTauri.productName, 'Geniis');
   assert.equal(parsedTauri.app.windows[0].url, 'https://workforce.example.com/?org=org-1');
 
   const cap = buildDesktopInstallerPayload('capacitor-config', 'https://workforce.example.com', 'org-1');
   assert.equal(cap.filename, 'capacitor.config.json');
   const parsedCap = JSON.parse(cap.body);
-  assert.equal(parsedCap.appId, 'com.genuisbox.aiworkforce');
+  assert.equal(parsedCap.appId, 'com.genuisbox.geniis');
 });
 
 test('Omnichannel engine verifies HMAC-SHA256 webhooks, Meta WhatsApp challenge, and normalizes channels', async () => {

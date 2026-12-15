@@ -2506,7 +2506,7 @@ router.get('/phase3/tutor/students/:id/passport.pdf', verifySupabaseAuth, async 
       ],
       sealMetadata: {
         sealId: passport.verificationCode,
-        issuer: 'Universal AI Workforce · Pôle Pédagogique Socratique',
+        issuer: 'Geniis · Pôle Pédagogique Socratique',
       },
     });
     res.setHeader('Content-Type', 'application/pdf');

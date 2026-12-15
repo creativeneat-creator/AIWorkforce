@@ -1,4 +1,4 @@
--- Universal AI Workforce Platform — Phase 0 & Phase 1 PostgreSQL / Supabase Migration
+-- Geniis (Groupe Genuis Box) — Phase 0 & Phase 1 PostgreSQL / Supabase Migration
 -- Multi-tenant, RLS-enabled, Cloudflare R2 asset-aware, auditable UAIE schema
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
@@ -259,9 +259,11 @@ ALTER TABLE public.credit_ledger ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
 
 -- Basic RLS Policies (authenticated members of organization)
+DROP POLICY IF EXISTS "Users manage own profile" ON public.user_profiles;
 CREATE POLICY "Users manage own profile" ON public.user_profiles
   FOR ALL USING (auth.uid() = id);
 
+DROP POLICY IF EXISTS "Members read organizations" ON public.organizations;
 CREATE POLICY "Members read organizations" ON public.organizations
   FOR SELECT USING (
     owner_user_id = auth.uid() OR
@@ -271,9 +273,11 @@ CREATE POLICY "Members read organizations" ON public.organizations
     )
   );
 
+DROP POLICY IF EXISTS "Owners write organizations" ON public.organizations;
 CREATE POLICY "Owners write organizations" ON public.organizations
   FOR ALL USING (owner_user_id = auth.uid());
 
+DROP POLICY IF EXISTS "Members access org agents" ON public.agents;
 CREATE POLICY "Members access org agents" ON public.agents
   FOR ALL USING (
     EXISTS (
@@ -282,6 +286,7 @@ CREATE POLICY "Members access org agents" ON public.agents
     )
   );
 
+DROP POLICY IF EXISTS "Members access org permissions" ON public.permission_policies;
 CREATE POLICY "Members access org permissions" ON public.permission_policies
   FOR ALL USING (
     EXISTS (
@@ -290,6 +295,7 @@ CREATE POLICY "Members access org permissions" ON public.permission_policies
     )
   );
 
+DROP POLICY IF EXISTS "Members access org missions" ON public.missions;
 CREATE POLICY "Members access org missions" ON public.missions
   FOR ALL USING (
     EXISTS (
@@ -298,6 +304,7 @@ CREATE POLICY "Members access org missions" ON public.missions
     )
   );
 
+DROP POLICY IF EXISTS "Members access org assets" ON public.storage_assets;
 CREATE POLICY "Members access org assets" ON public.storage_assets
   FOR ALL USING (
     EXISTS (

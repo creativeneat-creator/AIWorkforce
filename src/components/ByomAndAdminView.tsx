@@ -1,29 +1,46 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Briefcase,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Cloud,
   HelpCircle,
+  ImagePlus,
   LifeBuoy,
   Loader2,
+  Mail,
+  MailOpen,
+  Paperclip,
+  RefreshCw,
+  Search,
   Send,
   ShieldAlert,
   Sparkles,
+  Trash2,
   Users,
   XCircle,
 } from 'lucide-react';
 import type {
   AdminSupportTicketView,
+  AgentRecord,
   HelpArticleSpec,
   PaymentOrder,
+  ProfessionDefinition,
   SharedWorkforceResource,
   SupportedLanguage,
   SupportTicket,
+  SupportTicketAttachment,
   UiMode,
 } from '../shared/types';
 import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
+import { emitGlobalToast } from '../lib/actionConfirmBus';
+import { compressImageUnderLimit, MAX_TICKET_IMAGE_BYTES } from '../lib/imageCompression';
 import type { SupportedCurrency } from '../lib/localeCurrency';
 import { AdminSecurityConsole } from './AdminSecurityConsole';
 import { AdminAiCatalogPanel } from './AdminAiCatalogPanel';
 import { AiHubAndModelsView, type AiHubAndModelsViewProps } from './AiHubAndModelsView';
+import { SupportTicketAttachmentsList } from './SupportTicketAttachmentsList';
 
 export { AiHubAndModelsView };
 
@@ -377,10 +394,17 @@ export const AdminBackOfficeView: React.FC<{
             {data.tickets.map((t) => (
               <div key={t.id} className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 text-xs space-y-2">
                 <div className="flex items-center justify-between font-semibold">
-                  <span>{t.subject} ({t.category} · {t.priority})</span>
+                  <span>
+                    {t.subject} ({SUPPORT_CATEGORY_LABELS[t.category] || t.category}
+                    {t.professionTarget ? ` · ${t.professionTarget}` : ''} · {t.priority})
+                  </span>
                   <span className="font-mono-tabular">{t.status}</span>
                 </div>
                 <p className="text-slate-600 dark:text-slate-300">{t.description}</p>
+                <SupportTicketAttachmentsList
+                  organizationId={t.organizationId}
+                  attachments={t.attachments}
+                />
                 {t.adminResponse && (
                   <p className="p-2 rounded bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300">
                     Réponse admin : {t.adminResponse}
@@ -414,20 +438,124 @@ export const AdminBackOfficeView: React.FC<{
 
 // ==================== 3. HELP CENTER & SUPPORT TICKETS VIEW ====================
 
-export const HelpAndSupportView: React.FC<{ uiMode: UiMode; organizationId: string }> = ({
-  uiMode,
-  organizationId,
-}) => {
+const SUPPORT_CATEGORY_LABELS: Record<string, string> = {
+  general: 'Général',
+  billing: 'Facturation & Crédits',
+  security: 'Sécurité & Accès',
+  technical: 'Technique / Sites web / Fichiers',
+  profession: 'Métier',
+  education: 'Métier',
+};
+
+interface UploadedDraftImage {
+  attachment: SupportTicketAttachment;
+  localPreviewUrl: string;
+}
+
+export const HelpAndSupportView: React.FC<{
+  uiMode: UiMode;
+  organizationId: string;
+  agents?: AgentRecord[];
+  professions?: ProfessionDefinition[];
+}> = ({ uiMode, organizationId, agents = [], professions = [] }) => {
   const [tickets, setTickets] = useState<AdminSupportTicketView[]>([]);
   const [helpArticles, setHelpArticles] = useState<HelpArticleSpec[]>([]);
   const [replyByTicketId, setReplyByTicketId] = useState<Record<string, string>>({});
+  const [selectedTicketIds, setSelectedTicketIds] = useState<string[]>([]);
+  const [expandedTicketIds, setExpandedTicketIds] = useState<string[]>([]);
+  const [ticketSearch, setTicketSearch] = useState('');
+  const [ticketReadFilter, setTicketReadFilter] = useState<'all' | 'unread' | 'read'>('all');
+  const [ticketStatusFilter, setTicketStatusFilter] = useState<'all' | 'open' | 'in_progress' | 'resolved' | 'closed'>('all');
   const [subject, setSubject] = useState('');
   const [category, setCategory] = useState<SupportTicket['category']>('general');
+  const [professionTargetType, setProfessionTargetType] =
+    useState<'agent' | 'profession' | 'poste' | 'other'>('agent');
+  const [selectedProfessionValue, setSelectedProfessionValue] = useState('');
+  const [customProfessionTarget, setCustomProfessionTarget] = useState('');
+  const [professionSearch, setProfessionSearch] = useState('');
+  const [catalogJobTitles, setCatalogJobTitles] = useState<Array<{ title: string; department: string }>>([]);
   const [priority, setPriority] = useState<SupportTicket['priority']>('normal');
   const [description, setDescription] = useState('');
+  const [draftImages, setDraftImages] = useState<UploadedDraftImage[]>([]);
+  const [uploadingImage, setUploadingImage] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const draftUrlsRef = useRef<string[]>([]);
+
+  useEffect(() => {
+    draftUrlsRef.current = draftImages.map((d) => d.localPreviewUrl);
+  }, [draftImages]);
+
+  useEffect(() => {
+    return () => {
+      for (const u of draftUrlsRef.current) {
+        URL.revokeObjectURL(u);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (category === 'profession' && catalogJobTitles.length === 0) {
+      import('../shared/worldWorkforceCatalog')
+        .then((mod) => {
+          setCatalogJobTitles(
+            (mod.WORLD_JOB_POSITIONS || []).map((p) => ({
+              title: p.title,
+              department: p.department,
+            })),
+          );
+        })
+        .catch(() => {
+          // keep org agents & professions available
+        });
+    }
+  }, [category, catalogJobTitles.length]);
+
+  const professionOptions = useMemo(() => {
+    const q = professionSearch.trim().toLowerCase();
+    const agentOpts = agents.map((a) => ({
+      value: `agent::${a.name} — ${a.roleTitle}`,
+      label: `${a.name} — ${a.roleTitle}`,
+      type: 'agent' as const,
+      group: 'Vos agents IA actifs',
+    }));
+    const orgProfOpts = professions.map((p) => ({
+      value: `profession::${p.title}`,
+      label: `${p.title}${p.domain ? ` (${p.domain})` : ''}`,
+      type: 'profession' as const,
+      group: 'Postes & métiers de votre organisation',
+    }));
+    const existingLower = new Set([
+      ...agents.map((a) => a.roleTitle.toLowerCase()),
+      ...professions.map((p) => p.title.toLowerCase()),
+    ]);
+    const catalogOpts = catalogJobTitles
+      .filter((c) => !existingLower.has(c.title.toLowerCase()))
+      .map((c) => ({
+        value: `poste::${c.title}`,
+        label: `${c.title} · ${c.department}`,
+        type: 'poste' as const,
+        group: 'Catalogue des métiers & postes',
+      }));
+
+    const filterFn = (item: { label: string }) => !q || item.label.toLowerCase().includes(q);
+    return {
+      agentOpts: agentOpts.filter(filterFn),
+      orgProfOpts: orgProfOpts.filter(filterFn),
+      catalogOpts: catalogOpts.filter(filterFn),
+    };
+  }, [agents, professions, catalogJobTitles, professionSearch]);
+
+  const resolvedProfessionTarget = useMemo(() => {
+    if (category !== 'profession') return '';
+    if (selectedProfessionValue === '__custom__') {
+      return customProfessionTarget.trim();
+    }
+    const idx = selectedProfessionValue.indexOf('::');
+    return idx >= 0 ? selectedProfessionValue.slice(idx + 2).trim() : selectedProfessionValue.trim();
+  }, [category, selectedProfessionValue, customProfessionTarget]);
 
   async function loadTickets() {
     try {
@@ -448,9 +576,72 @@ export const HelpAndSupportView: React.FC<{ uiMode: UiMode; organizationId: stri
     loadTickets();
   }, [organizationId]);
 
+  async function handleSelectImages(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
+
+    const remainingSlots = Math.max(0, 4 - draftImages.length);
+    if (remainingSlots === 0) {
+      setError('Maximum 4 images jointes par ticket.');
+      return;
+    }
+
+    const batch = files.slice(0, remainingSlots);
+    setUploadingImage(true);
+    setError(null);
+    setNotice(null);
+
+    try {
+      const uploadedItems: UploadedDraftImage[] = [];
+      for (const rawFile of batch) {
+        const compressed = await compressImageUnderLimit(rawFile, MAX_TICKET_IMAGE_BYTES);
+        const formData = new FormData();
+        formData.append('organizationId', organizationId);
+        formData.append('originalBytes', String(compressed.originalBytes));
+        formData.append('file', compressed.file, compressed.file.name);
+
+        const res = await apiFetch<{ attachment: SupportTicketAttachment }>(
+          '/api/phase711/support/upload-image',
+          {
+            method: 'POST',
+            body: formData,
+            skipConfirm: true,
+          },
+        );
+        const localPreviewUrl = URL.createObjectURL(compressed.file);
+        uploadedItems.push({
+          attachment: res.attachment,
+          localPreviewUrl,
+        });
+      }
+
+      setDraftImages((prev) => [...prev, ...uploadedItems]);
+      setNotice(
+        `${uploadedItems.length} image${uploadedItems.length > 1 ? 's' : ''} compressée${uploadedItems.length > 1 ? 's' : ''} (≤ 90 Ko) et prête${uploadedItems.length > 1 ? 's' : ''} pour l’envoi.`,
+      );
+    } catch (err: any) {
+      setError(err?.message || 'Impossible de compresser ou téléverser une image.');
+    } finally {
+      setUploadingImage(false);
+    }
+  }
+
+  function handleRemoveDraftImage(id: string) {
+    setDraftImages((prev) => {
+      const target = prev.find((item) => item.attachment.id === id);
+      if (target) URL.revokeObjectURL(target.localPreviewUrl);
+      return prev.filter((item) => item.attachment.id !== id);
+    });
+  }
+
   async function handleSubmitTicket(e: React.FormEvent) {
     e.preventDefault();
     if (!subject.trim() || !description.trim()) return;
+    if (category === 'profession' && !resolvedProfessionTarget) {
+      setError('Veuillez choisir le métier, le poste ou l’agent concerné.');
+      return;
+    }
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -461,12 +652,22 @@ export const HelpAndSupportView: React.FC<{ uiMode: UiMode; organizationId: stri
           organizationId,
           subject: subject.trim(),
           category,
+          professionTarget: category === 'profession' ? resolvedProfessionTarget : undefined,
+          professionTargetType: category === 'profession' ? professionTargetType : undefined,
           priority,
           description: description.trim(),
+          attachments: draftImages.map((d) => d.attachment),
         }),
       });
       setSubject('');
       setDescription('');
+      setSelectedProfessionValue('');
+      setCustomProfessionTarget('');
+      setProfessionSearch('');
+      setDraftImages((prev) => {
+        for (const item of prev) URL.revokeObjectURL(item.localPreviewUrl);
+        return [];
+      });
       setNotice('Votre demande de support a été transmise.');
       await loadTickets();
     } catch (err: any) {
@@ -502,6 +703,123 @@ export const HelpAndSupportView: React.FC<{ uiMode: UiMode; organizationId: stri
     }
   }
 
+  const unreadUserCount = useMemo(
+    () => tickets.filter((t) => t.isReadByUser === false).length,
+    [tickets],
+  );
+
+  const filteredUserTickets = useMemo(() => {
+    const q = ticketSearch.trim().toLowerCase();
+    return tickets.filter((t) => {
+      const isRead = t.isReadByUser !== false;
+      if (ticketReadFilter === 'unread' && isRead) return false;
+      if (ticketReadFilter === 'read' && !isRead) return false;
+      if (ticketStatusFilter !== 'all' && t.status !== ticketStatusFilter) return false;
+      if (q) {
+        const hay = `${t.subject} ${t.description} ${t.professionTarget || ''} ${SUPPORT_CATEGORY_LABELS[t.category] || t.category}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [tickets, ticketSearch, ticketReadFilter, ticketStatusFilter]);
+
+  useEffect(() => {
+    const ids = new Set(tickets.map((t) => t.id));
+    setSelectedTicketIds((prev) => prev.filter((id) => ids.has(id)));
+  }, [tickets]);
+
+  async function markUserTicketsReadState(ticketIds: string[], isRead: boolean) {
+    if (ticketIds.length === 0) return;
+    setTickets((prev) =>
+      prev.map((item) =>
+        ticketIds.includes(item.id) ? { ...item, isReadByUser: isRead } : item,
+      ),
+    );
+    try {
+      await apiFetch('/api/phase711/support/bulk-action', {
+        method: 'POST',
+        body: JSON.stringify({
+          organizationId,
+          ticketIds,
+          action: isRead ? 'mark_read' : 'mark_unread',
+        }),
+        skipConfirm: true,
+      });
+    } catch {
+      await loadTickets();
+    }
+  }
+
+  function handleToggleExpandTicket(ticket: AdminSupportTicketView) {
+    const isExpanded = expandedTicketIds.includes(ticket.id);
+    if (isExpanded) {
+      setExpandedTicketIds((prev) => prev.filter((id) => id !== ticket.id));
+    } else {
+      setExpandedTicketIds((prev) => [...prev, ticket.id]);
+      if (ticket.isReadByUser === false) {
+        void markUserTicketsReadState([ticket.id], true);
+      }
+    }
+  }
+
+  function toggleUserTicketSelect(ticketId: string) {
+    setSelectedTicketIds((prev) =>
+      prev.includes(ticketId) ? prev.filter((id) => id !== ticketId) : [...prev, ticketId],
+    );
+  }
+
+  const allUserFilteredSelected =
+    filteredUserTickets.length > 0 &&
+    filteredUserTickets.every((t) => selectedTicketIds.includes(t.id));
+
+  function toggleUserSelectAll() {
+    if (allUserFilteredSelected) {
+      const visible = new Set(filteredUserTickets.map((t) => t.id));
+      setSelectedTicketIds((prev) => prev.filter((id) => !visible.has(id)));
+    } else {
+      setSelectedTicketIds(
+        Array.from(new Set([...selectedTicketIds, ...filteredUserTickets.map((t) => t.id)])),
+      );
+    }
+  }
+
+  async function handleUserBulkAction(action: 'mark_read' | 'mark_unread' | 'close' | 'reopen') {
+    if (selectedTicketIds.length === 0) return;
+    const isReadToggle = action === 'mark_read' || action === 'mark_unread';
+    setBusy(true);
+    setError(null);
+    try {
+      await apiFetch('/api/phase711/support/bulk-action', {
+        method: 'POST',
+        body: JSON.stringify({
+          organizationId,
+          ticketIds: selectedTicketIds,
+          action,
+        }),
+        skipConfirm: isReadToggle,
+        confirmTitle:
+          action === 'close'
+            ? `Clôturer ${selectedTicketIds.length} ticket(s)`
+            : `Réouvrir ${selectedTicketIds.length} ticket(s)`,
+        confirmDescription: 'Cette action sera synchronisée avec l’équipe support.',
+        successMessage: `${selectedTicketIds.length} ticket(s) mis à jour.`,
+      });
+      if (isReadToggle) {
+        emitGlobalToast({
+          type: 'success',
+          title: action === 'mark_read' ? 'Tickets marqués comme lus' : 'Tickets marqués comme non lus',
+          message: `${selectedTicketIds.length} ticket(s) mis à jour.`,
+        });
+      }
+      await loadTickets();
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Erreur action groupée.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const displayedArticles =
     helpArticles.length > 0
       ? helpArticles
@@ -510,7 +828,7 @@ export const HelpAndSupportView: React.FC<{ uiMode: UiMode; organizationId: stri
             id: 'fallback-1',
             title: '1. Choisir un métier ou créer une équipe',
             category: 'Démarrage',
-            body: 'Depuis le Tableau de bord ou le Studio des Agents & Équipes, sélectionnez un métier (Répétiteur avec explication pédagogique des cours, Assistant Enseignant, Équipe de tournage et de production, Marketing, Juridique...) ou décrivez votre structure complète.',
+            body: 'Depuis le Tableau de bord ou le Studio des Agents & Équipes, sélectionnez un métier (Finance, Juridique, Ressources Humaines, Production, Marketing...) ou décrivez votre structure complète.',
           },
           {
             id: 'fallback-2',
@@ -525,6 +843,13 @@ export const HelpAndSupportView: React.FC<{ uiMode: UiMode; organizationId: stri
             body: 'Vos identifiants, clés de connexion, justificatifs et documents PDF sont chiffrés côté serveur sans jamais être exposés dans le navigateur.',
           },
         ];
+
+  const isSubmitDisabled =
+    busy ||
+    uploadingImage ||
+    !subject.trim() ||
+    !description.trim() ||
+    (category === 'profession' && !resolvedProfessionTarget);
 
   return (
     <div className="space-y-8 studio-enter">
@@ -578,14 +903,21 @@ export const HelpAndSupportView: React.FC<{ uiMode: UiMode; organizationId: stri
           <div className="grid grid-cols-2 gap-2">
             <select
               value={category}
-              onChange={(e) => setCategory(e.target.value as SupportTicket['category'])}
+              onChange={(e) => {
+                const nextCat = e.target.value as SupportTicket['category'];
+                setCategory(nextCat);
+                if (nextCat !== 'profession') {
+                  setSelectedProfessionValue('');
+                  setCustomProfessionTarget('');
+                }
+              }}
               className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
             >
               <option value="general">Général</option>
               <option value="billing">Facturation & Crédits</option>
               <option value="security">Sécurité & Accès</option>
               <option value="technical">Technique / Sites web / Fichiers</option>
-              <option value="education">Répétiteur & Enseignant</option>
+              <option value="profession">Métier</option>
             </select>
             <select
               value={priority}
@@ -598,6 +930,82 @@ export const HelpAndSupportView: React.FC<{ uiMode: UiMode; organizationId: stri
               <option value="urgent">Urgent</option>
             </select>
           </div>
+
+          {category === 'profession' && (
+            <div className="p-3 rounded-lg border border-sky-200 dark:border-sky-800/60 bg-sky-50/70 dark:bg-sky-950/20 space-y-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-sky-900 dark:text-sky-200">
+                <Briefcase className="w-3.5 h-3.5 text-sky-700 dark:text-sky-400" />
+                <span>Choisissez le métier, le poste ou l’agent concerné *</span>
+              </div>
+              <input
+                type="text"
+                value={professionSearch}
+                onChange={(e) => setProfessionSearch(e.target.value)}
+                placeholder="Filtrer par nom d’agent, poste ou métier..."
+                className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+              <select
+                required
+                value={selectedProfessionValue}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSelectedProfessionValue(val);
+                  if (val === '__custom__') {
+                    setProfessionTargetType('other');
+                  } else if (val.startsWith('agent::')) {
+                    setProfessionTargetType('agent');
+                  } else if (val.startsWith('profession::')) {
+                    setProfessionTargetType('profession');
+                  } else {
+                    setProfessionTargetType('poste');
+                  }
+                }}
+                className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              >
+                <option value="">-- Sélectionnez un métier, un poste ou un agent --</option>
+                {professionOptions.agentOpts.length > 0 && (
+                  <optgroup label="Vos agents IA déployés">
+                    {professionOptions.agentOpts.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {professionOptions.orgProfOpts.length > 0 && (
+                  <optgroup label="Postes & métiers de votre organisation">
+                    {professionOptions.orgProfOpts.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {professionOptions.catalogOpts.length > 0 && (
+                  <optgroup label="Catalogue des métiers & postes">
+                    {professionOptions.catalogOpts.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                <option value="__custom__">Autre métier, poste ou agent (préciser)...</option>
+              </select>
+
+              {selectedProfessionValue === '__custom__' && (
+                <input
+                  type="text"
+                  required
+                  value={customProfessionTarget}
+                  onChange={(e) => setCustomProfessionTarget(e.target.value)}
+                  placeholder="Indiquez le nom du métier, poste ou agent..."
+                  className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                />
+              )}
+            </div>
+          )}
+
           <textarea
             rows={4}
             value={description}
@@ -605,9 +1013,86 @@ export const HelpAndSupportView: React.FC<{ uiMode: UiMode; organizationId: stri
             placeholder="Décrivez votre question ou incident..."
             className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
           />
+
+          <div className="p-3 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/60 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                Images jointes ({draftImages.length}/4 · max 90 Ko chacune)
+              </div>
+              <button
+                type="button"
+                disabled={uploadingImage || draftImages.length >= 4}
+                onClick={() => fileInputRef.current?.click()}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-sky-500 disabled:opacity-50 text-[11px] font-semibold inline-flex items-center gap-1.5"
+              >
+                {uploadingImage ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-600" />
+                ) : (
+                  <ImagePlus className="w-3.5 h-3.5 text-sky-700 dark:text-sky-400" />
+                )}
+                <span>{uploadingImage ? 'Compression & envoi...' : 'Ajouter une image'}</span>
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                multiple
+                onChange={handleSelectImages}
+                className="hidden"
+              />
+            </div>
+            <p className="text-[10px] text-slate-500 dark:text-slate-400">
+              Compression automatique sous 90 Ko avant l’envoi sécurisé vers Cloudflare R2.
+            </p>
+
+            {draftImages.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {draftImages.map(({ attachment, localPreviewUrl }) => {
+                  const finalKb = Math.max(1, Math.round(attachment.sizeBytes / 1024));
+                  const origKb = attachment.originalBytes
+                    ? Math.max(1, Math.round(attachment.originalBytes / 1024))
+                    : finalKb;
+                  return (
+                    <div
+                      key={attachment.id}
+                      className="flex items-center gap-2 p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+                    >
+                      <img
+                        src={localPreviewUrl}
+                        alt={attachment.filename}
+                        className="w-10 h-10 rounded object-cover shrink-0 border border-slate-200 dark:border-slate-700"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[11px] font-medium truncate">{attachment.filename}</div>
+                        <div className="text-[10px] text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
+                          <span className="font-mono-tabular">
+                            {origKb > finalKb ? `${origKb} Ko → ${finalKb} Ko` : `${finalKb} Ko`}
+                          </span>
+                          {attachment.storageProvider === 'cloudflare_r2' && (
+                            <span className="inline-flex items-center gap-0.5 text-sky-600 dark:text-sky-400">
+                              · <Cloud className="w-2.5 h-2.5" /> R2
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveDraftImage(attachment.id)}
+                        className="p-1 rounded hover:bg-red-50 dark:hover:bg-red-950/30 text-slate-400 hover:text-red-600"
+                        title="Retirer cette image"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
           <button
             type="submit"
-            disabled={busy || !subject.trim() || !description.trim()}
+            disabled={isSubmitDisabled}
             className="w-full py-2.5 px-4 rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-2"
           >
             {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
@@ -615,69 +1100,299 @@ export const HelpAndSupportView: React.FC<{ uiMode: UiMode; organizationId: stri
           </button>
         </form>
 
-        <div className="lg:col-span-7 p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
-          <h3 className="text-sm font-semibold">Vos tickets ({tickets.length})</h3>
-          {tickets.length === 0 ? (
-            <p className="text-xs text-slate-500">Aucun ticket soumis pour le moment.</p>
+        <div className="lg:col-span-7 p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <h3 className="text-sm font-semibold">Vos tickets ({tickets.length})</h3>
+              {unreadUserCount > 0 && (
+                <span className="px-2 py-0.5 rounded bg-sky-600 text-white text-[10px] font-semibold font-mono-tabular">
+                  {unreadUserCount} non lu{unreadUserCount > 1 ? 's' : ''}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadTickets()}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-medium hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              <RefreshCw className="w-3 h-3" /> Actualiser
+            </button>
+          </div>
+
+          {/* User Ticket Filters */}
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <div className="relative flex-1 min-w-[160px]">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={ticketSearch}
+                onChange={(e) => setTicketSearch(e.target.value)}
+                placeholder="Rechercher un ticket..."
+                className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+              />
+            </div>
+
+            <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-0.5">
+              {(
+                [
+                  { id: 'all', label: 'Tous' },
+                  { id: 'unread', label: `Non lus (${unreadUserCount})` },
+                  { id: 'read', label: 'Lus' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setTicketReadFilter(opt.id)}
+                  className={`px-2 py-1 rounded-md text-[11px] font-semibold transition ${
+                    ticketReadFilter === opt.id
+                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            <select
+              aria-label="Filtrer par statut"
+              value={ticketStatusFilter}
+              onChange={(e) => setTicketStatusFilter(e.target.value as any)}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+            >
+              <option value="all">Tous statuts</option>
+              <option value="open">Ouvert</option>
+              <option value="in_progress">En cours</option>
+              <option value="resolved">Résolu</option>
+              <option value="closed">Fermé</option>
+            </select>
+          </div>
+
+          {/* Multi-select Bulk Actions */}
+          {tickets.length > 0 && (
+            <div className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <label className="inline-flex items-center gap-2 font-semibold cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={allUserFilteredSelected}
+                  onChange={toggleUserSelectAll}
+                  className="rounded border-slate-300"
+                />
+                <span>Tout sélectionner ({filteredUserTickets.length})</span>
+              </label>
+
+              {selectedTicketIds.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-mono-tabular font-semibold text-sky-700 dark:text-sky-400">
+                    {selectedTicketIds.length} sél.
+                  </span>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleUserBulkAction('mark_read')}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 font-medium"
+                  >
+                    <MailOpen className="w-3 h-3 text-emerald-600" /> Lu
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleUserBulkAction('mark_unread')}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 font-medium"
+                  >
+                    <Mail className="w-3 h-3 text-sky-600" /> Non lu
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleUserBulkAction('close')}
+                    className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 font-medium"
+                  >
+                    Clôturer
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleUserBulkAction('reopen')}
+                    className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 font-medium"
+                  >
+                    Réouvrir
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {filteredUserTickets.length === 0 ? (
+            <p className="text-xs text-slate-500 py-4 text-center">
+              {tickets.length === 0
+                ? 'Aucun ticket soumis pour le moment.'
+                : 'Aucun ticket ne correspond à vos filtres.'}
+            </p>
           ) : (
-            <div className="space-y-3">
-              {tickets.map((t) => {
+            <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden max-h-[580px] overflow-y-auto">
+              {filteredUserTickets.map((t) => {
                 const publicReplies = (t.replies || []).filter((r) => !r.isInternalNote);
+                const isUnread = t.isReadByUser === false;
+                const isExpanded = expandedTicketIds.includes(t.id);
+                const isChecked = selectedTicketIds.includes(t.id);
+                const attachCount = t.attachments?.length || 0;
+
                 return (
-                  <div key={t.id} className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 text-xs space-y-2">
-                    <div className="flex items-center justify-between font-semibold">
-                      <span>{t.subject}</span>
-                      <span className="font-mono-tabular px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                        {t.status}
-                      </span>
-                    </div>
-                    <p className="text-slate-600 dark:text-slate-400">{t.description}</p>
-                    {t.adminResponse && publicReplies.length === 0 && (
-                      <div className="p-2.5 rounded bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300">
-                        Réponse équipe support : {t.adminResponse}
-                      </div>
-                    )}
-                    {publicReplies.length > 0 && (
-                      <div className="space-y-1.5 pt-1">
-                        {publicReplies.map((rep) => (
-                          <div
-                            key={rep.id}
-                            className={`p-2.5 rounded-lg ${
-                              rep.authorRole === 'admin'
-                                ? 'bg-emerald-50 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200 border border-emerald-200/70 dark:border-emerald-800/50'
-                                : 'bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between text-[10px] opacity-75 mb-0.5">
-                              <span className="font-semibold">
-                                {rep.authorRole === 'admin' ? `Support · ${rep.authorName}` : rep.authorName}
+                  <div
+                    key={t.id}
+                    className={`text-xs transition-colors ${
+                      isUnread
+                        ? 'bg-sky-50/40 dark:bg-sky-950/20'
+                        : 'bg-white dark:bg-slate-900'
+                    }`}
+                  >
+                    <div
+                      onClick={() => handleToggleExpandTicket(t)}
+                      className="flex items-start gap-2.5 p-3 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={() => toggleUserTicketSelect(t.id)}
+                        onClick={(e) => e.stopPropagation()}
+                        aria-label={`Sélectionner ${t.subject}`}
+                        className="mt-0.5 rounded border-slate-300 shrink-0"
+                      />
+
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {isUnread && (
+                              <span
+                                className="w-2 h-2 rounded-full bg-sky-600 shrink-0"
+                                title="Non lu"
+                              />
+                            )}
+                            <span
+                              className={`truncate ${
+                                isUnread
+                                  ? 'font-bold text-slate-950 dark:text-white'
+                                  : 'font-semibold text-slate-800 dark:text-slate-200'
+                              }`}
+                            >
+                              {t.subject}
+                            </span>
+                            {isUnread && (
+                              <span className="text-[10px] font-semibold text-sky-700 dark:text-sky-400 shrink-0">
+                                · Non lu
                               </span>
-                              <span>{new Date(rep.createdAt).toLocaleString('fr-FR')}</span>
-                            </div>
-                            <p className="whitespace-pre-line">{rep.content}</p>
+                            )}
                           </div>
-                        ))}
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {attachCount > 0 && (
+                              <span className="inline-flex items-center gap-0.5 text-[10px] font-mono-tabular text-sky-700 dark:text-sky-400">
+                                <Paperclip className="w-3 h-3" /> {attachCount}
+                              </span>
+                            )}
+                            <span className="font-mono-tabular px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[10px] font-semibold">
+                              {t.status}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void markUserTicketsReadState([t.id], isUnread);
+                              }}
+                              title={isUnread ? 'Marquer comme lu' : 'Marquer comme non lu'}
+                              className="p-1 rounded hover:bg-slate-200/70 dark:hover:bg-slate-700 text-slate-500"
+                            >
+                              {isUnread ? (
+                                <MailOpen className="w-3.5 h-3.5 text-emerald-600" />
+                              ) : (
+                                <Mail className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                            {isExpanded ? (
+                              <ChevronUp className="w-4 h-4 text-slate-400" />
+                            ) : (
+                              <ChevronDown className="w-4 h-4 text-slate-400" />
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-2">
+                          <span>
+                            {SUPPORT_CATEGORY_LABELS[t.category] || t.category}
+                            {t.professionTarget ? ` · ${t.professionTarget}` : ''}
+                          </span>
+                          <span>· Priorité {t.priority}</span>
+                          <span className="font-mono-tabular">
+                            · {new Date(t.createdAt).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                          </span>
+                          {publicReplies.length > 0 && (
+                            <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                              · {publicReplies.length} réponse{publicReplies.length > 1 ? 's' : ''}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                    )}
-                    {t.status !== 'closed' && (
-                      <div className="flex gap-2 pt-1">
-                        <input
-                          type="text"
-                          value={replyByTicketId[t.id] || ''}
-                          onChange={(e) =>
-                            setReplyByTicketId((prev) => ({ ...prev, [t.id]: e.target.value }))
-                          }
-                          placeholder="Ajouter une précision ou répondre au support..."
-                          className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    </div>
+
+                    {isExpanded && (
+                      <div className="px-4 pb-3.5 pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2.5 bg-slate-50/70 dark:bg-slate-950/60">
+                        <p className="text-slate-700 dark:text-slate-300 whitespace-pre-line">{t.description}</p>
+                        <SupportTicketAttachmentsList
+                          organizationId={t.organizationId}
+                          attachments={t.attachments}
                         />
-                        <button
-                          type="button"
-                          disabled={busy || !(replyByTicketId[t.id] || '').trim()}
-                          onClick={() => handleUserReply(t.id)}
-                          className="px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white font-medium whitespace-nowrap"
-                        >
-                          Répondre
-                        </button>
+                        {t.adminResponse && publicReplies.length === 0 && (
+                          <div className="p-2.5 rounded bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300">
+                            Réponse équipe support : {t.adminResponse}
+                          </div>
+                        )}
+                        {publicReplies.length > 0 && (
+                          <div className="space-y-1.5 pt-1">
+                            {publicReplies.map((rep) => (
+                              <div
+                                key={rep.id}
+                                className={`p-2.5 rounded-lg ${
+                                  rep.authorRole === 'admin'
+                                    ? 'bg-emerald-50 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200 border border-emerald-200/70 dark:border-emerald-800/50'
+                                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between text-[10px] opacity-75 mb-0.5">
+                                  <span className="font-semibold">
+                                    {rep.authorRole === 'admin' ? `Support · ${rep.authorName}` : rep.authorName}
+                                  </span>
+                                  <span className="font-mono-tabular">
+                                    {new Date(rep.createdAt).toLocaleString('fr-FR')}
+                                  </span>
+                                </div>
+                                <p className="whitespace-pre-line">{rep.content}</p>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {t.status !== 'closed' && (
+                          <div className="flex gap-2 pt-1">
+                            <input
+                              type="text"
+                              value={replyByTicketId[t.id] || ''}
+                              onChange={(e) =>
+                                setReplyByTicketId((prev) => ({ ...prev, [t.id]: e.target.value }))
+                              }
+                              placeholder="Ajouter une précision ou répondre au support..."
+                              className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                            />
+                            <button
+                              type="button"
+                              disabled={busy || !(replyByTicketId[t.id] || '').trim()}
+                              onClick={() => handleUserReply(t.id)}
+                              className="px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white font-medium whitespace-nowrap"
+                            >
+                              Répondre
+                            </button>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

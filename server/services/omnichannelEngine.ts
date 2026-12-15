@@ -284,7 +284,7 @@ async function sendViaSignedConnector(input: {
       headers: {
         'Content-Type': 'application/json',
         ...(secretToken ? { Authorization: `Bearer ${secretToken}` } : {}),
-        ...(sig ? { 'X-AIWorkforce-Signature': `sha256=${sig}` } : {}),
+        ...(sig ? { 'X-Geniis-Signature': `sha256=${sig}` } : {}),
       },
       body,
       signal: AbortSignal.timeout(9000),

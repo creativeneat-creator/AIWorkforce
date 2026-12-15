@@ -1,5 +1,5 @@
 // ============================================================================
-// Universal AI Workforce Platform (Groupe Genuis Box)
+// Geniis (Groupe Genuis Box)
 // Bibliothèque Mondiale de plus de 500 Avatars Culturels & Professionnels
 // Couvre tous les Continents & plus de 180 Pays avec Rendu Vectoriel SVG Pur
 // ============================================================================

@@ -68,7 +68,7 @@ export const AdminSecurityConsole: React.FC<{
   const [providerType, setProviderType] = useState<EmailProviderType>('smtp');
   const [providerLabel, setProviderLabel] = useState('');
   const [fromEmail, setFromEmail] = useState('');
-  const [fromName, setFromName] = useState('Universal AI Workforce');
+  const [fromName, setFromName] = useState('Geniis');
   const [smtpHost, setSmtpHost] = useState('');
   const [smtpPort, setSmtpPort] = useState('587');
   const [smtpSecure, setSmtpSecure] = useState(false);

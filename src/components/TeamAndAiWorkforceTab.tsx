@@ -557,7 +557,7 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
             </div>
           )}
 
-          {/* AI Workforce KPI Summary */}
+          {/* Geniis KPI Summary */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">

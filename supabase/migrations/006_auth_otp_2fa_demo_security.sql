@@ -1,4 +1,4 @@
--- Universal AI Workforce Platform — Migration 006
+-- Geniis (Groupe Genuis Box) — Migration 006
 -- OAuth Providers (Google, Facebook, X), Hardened 6-Digit Email OTP, Multi-Provider Email Dispatcher,
 -- Email Shield (Disposable / Fake / Test / Duplicate Canonical), Internal TOTP 2FA, & Demo Accounts Lifecycle
 
@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS public.platform_email_provider_configs (
   provider_type TEXT NOT NULL CHECK (provider_type IN ('smtp', 'resend', 'brevo', 'sendgrid', 'custom_http')),
   label TEXT NOT NULL,
   from_email TEXT NOT NULL,
-  from_name TEXT NOT NULL DEFAULT 'Universal AI Workforce',
+  from_name TEXT NOT NULL DEFAULT 'Geniis',
   smtp_host TEXT,
   smtp_port INTEGER DEFAULT 587,
   smtp_secure BOOLEAN DEFAULT FALSE,
@@ -150,5 +150,8 @@ ALTER TABLE public.demo_accounts_registry ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.disposable_email_domains_custom ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.auth_security_events ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Users manage own 2fa config" ON public.user_2fa_configs;
 CREATE POLICY "Users manage own 2fa config" ON public.user_2fa_configs
   FOR ALL USING (auth.uid() = user_id);
+
+NOTIFY pgrst, 'reload schema';

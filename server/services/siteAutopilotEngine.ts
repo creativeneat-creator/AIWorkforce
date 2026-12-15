@@ -48,7 +48,7 @@ export class SiteAutopilotEngine {
         redirect: 'follow',
         headers: {
           'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 UniversalAIWorkforce-AutopilotBot/1.0',
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 Geniis-AutopilotBot/1.0',
           Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
           'Accept-Language': 'fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7',
         },
@@ -595,7 +595,7 @@ export class SiteAutopilotEngine {
     })();
 
     if (stack.detectedCms === 'wordpress' || stack.detectedCms === 'woocommerce') {
-      const appName = encodeURIComponent(`Universal AI - ${agentName}`);
+      const appName = encodeURIComponent(`Geniis - ${agentName}`);
       const authorizeUrl = `${origin}/wp-admin/authorize-application.php?app_name=${appName}`;
       return {
         title: 'Connexion en 1 Clic via Mot de Passe d’Application WordPress',
@@ -605,7 +605,7 @@ export class SiteAutopilotEngine {
         credentialPlaceholder: 'Collez le mot de passe généré par WordPress',
         quickHelpLink: authorizeUrl,
         steps: [
-          `Cliquez sur « Créer le mot de passe d’application » (ouverture directe de votre WordPress avec le champ pré-rempli pour « Universal AI - ${agentName} »).`,
+          `Cliquez sur « Créer le mot de passe d’application » (ouverture directe de votre WordPress avec le champ pré-rempli pour « Geniis - ${agentName} »).`,
           `Cliquez sur « Oui, j’approuve cette connexion » dans WordPress (ou passez par Utilisateurs > Profil > Mots de passe d’application).`,
           `Renseignez votre identifiant WordPress et collez le mot de passe de 24 caractères ci-dessous : il sera chiffré dans votre coffre AES-256.`,
         ],
@@ -631,7 +631,7 @@ export class SiteAutopilotEngine {
 
     const webhookSnippet = JSON.stringify(
       {
-        connector: 'UniversalAI-Webhook-v1',
+        connector: 'Geniis-Webhook-v1',
         site: origin,
         agent: agentName,
         headers: {

@@ -511,7 +511,7 @@ export const AgentDeviceAutopilotModal: React.FC<AgentDeviceAutopilotModalProps>
   const liveSynthesis = analysis
     ? `Votre agent ${selectedAgent?.name || 'IA'} (${selectedAgent?.roleTitle || 'Employé'}) interviendra sur « ${analysis.deviceName} » uniquement dans : ${
         selectedApps.length > 0 ? selectedApps.slice(0, 4).join(', ') + (selectedApps.length > 4 ? ` (+${selectedApps.length - 4})` : '') : 'aucun programme sélectionné'
-      }, dans le périmètre « ${allowedFolders.join(', ') || 'Documents/AIWorkforce'} ». Il n’aura JAMAIS accès à vos mots de passe, comptes bancaires ou suppressions définitives.`
+      }, dans le périmètre « ${allowedFolders.join(', ') || 'Documents/Geniis'} ». Il n’aura JAMAIS accès à vos mots de passe, comptes bancaires ou suppressions définitives.`
     : '';
 
   return (
@@ -728,23 +728,23 @@ export const AgentDeviceAutopilotModal: React.FC<AgentDeviceAutopilotModalProps>
                           <div className="flex flex-wrap items-center gap-2">
                             <a
                               href={pairingInfo.companionDownloadUrl}
-                              download="aiworkforce-companion.mjs"
+                              download="geniis-companion.mjs"
                               className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-semibold inline-flex items-center gap-1.5"
                             >
                               <Download className="w-3.5 h-3.5" />
-                              Télécharger aiworkforce-companion.mjs
+                              Télécharger geniis-companion.mjs
                             </a>
                             <button
                               type="button"
                               onClick={() => {
-                                void navigator.clipboard?.writeText('node aiworkforce-companion.mjs');
+                                void navigator.clipboard?.writeText('node geniis-companion.mjs');
                                 setCopiedCommand(true);
                                 setTimeout(() => setCopiedCommand(false), 2000);
                               }}
                               className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 inline-flex items-center gap-1"
                             >
                               {copiedCommand ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                              node aiworkforce-companion.mjs
+                              node geniis-companion.mjs
                             </button>
                           </div>
                           <p className="text-slate-500 dark:text-slate-400">

@@ -208,7 +208,7 @@ export const UserProfileSettingsTab: React.FC<UserProfileSettingsTabProps> = ({
         publicKey: {
           challenge,
           rp: {
-            name: 'Universal AI Workforce',
+            name: 'Geniis',
             id: window.location.hostname === 'localhost' ? 'localhost' : undefined,
           },
           user: {

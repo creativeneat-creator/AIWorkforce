@@ -11,6 +11,7 @@ import {
   type PlanTier,
   type SupportedLanguage,
   type SupportTicket,
+  type SupportTicketAttachment,
 } from '../../src/shared/types.ts';
 import {
   getSupabaseAdmin,
@@ -31,6 +32,7 @@ import { reviewPerformanceWithUAIE, simulateDigitalTwinWithUAIE } from '../servi
 import {
   CREDIT_PACKS,
   computePackPriceInCurrency,
+  getFeexPayPaymentStatus,
   getPaymentReadiness,
   getPublicTreasuryCoordinates,
   initiateFeexPayPayment,
@@ -45,12 +47,55 @@ import {
   saveByomConfig,
   testByomConfig,
 } from '../services/byomRouter.ts';
-import { isR2Configured, uploadBufferToR2 } from '../services/r2.ts';
+import {
+  createSignedReadUrlR2,
+  isR2Configured,
+  sanitizeObjectFilename,
+  uploadBufferToR2,
+} from '../services/r2.ts';
 import { adminPlatformStore } from '../services/adminPlatformStore.ts';
 
+const MAX_TICKET_IMAGE_BYTES = 90 * 1024; // 90 Ko max strict
 const proofUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
+const ticketImageUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_TICKET_IMAGE_BYTES, files: 1 },
+});
 const previewExpansion: ExpansionProposal[] = [];
-const previewTickets: SupportTicket[] = [];
+
+function detectRasterImageMime(buffer: Buffer): 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif' | null {
+  if (!buffer || buffer.byteLength < 12) return null;
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  // JPEG: FF D8 FF
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  // WEBP: RIFF....WEBP
+  if (
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  // GIF: GIF87a / GIF89a
+  const gifHeader = buffer.subarray(0, 6).toString('ascii');
+  if (gifHeader === 'GIF87a' || gifHeader === 'GIF89a') {
+    return 'image/gif';
+  }
+  return null;
+}
 
 const router = express.Router();
 
@@ -101,6 +146,7 @@ router.get('/phase711/state', verifySupabaseAuth, async (req: AuthenticatedReque
       ...p711,
       performance,
       paymentReadiness: effectiveGateway.readiness,
+      feexpayInfo: effectiveGateway.feexpayInfo,
       treasury: effectiveGateway.treasury,
       packs: dynamicPacks.length > 0 ? dynamicPacks : CREDIT_PACKS,
     });
@@ -309,14 +355,23 @@ router.post('/phase711/payments/create', verifySupabaseAuth, async (req: Authent
     const {
       organizationId,
       rail,
+      subRail = 'mobile_money',
+      itemType = 'pack',
       packId,
+      planTier,
+      invoiceId,
       currency = 'XOF',
       cryptoNetwork,
       cryptoTxHash,
+      phoneNumber,
+      countryCode,
+      operator,
+      customerName,
+      customerEmail,
     } = req.body || {};
 
-    if (!organizationId || !rail || !packId) {
-      res.status(400).json({ error: 'Organisation, moyen de paiement et pack requis.' });
+    if (!organizationId || !rail) {
+      res.status(400).json({ error: 'Organisation et moyen de paiement requis.' });
       return;
     }
     const allowedRails: PaymentRail[] = ['feexpay', 'bank_transfer', 'crypto'];
@@ -324,20 +379,52 @@ router.post('/phase711/payments/create', verifySupabaseAuth, async (req: Authent
       res.status(400).json({ error: 'Moyen de paiement non pris en charge.' });
       return;
     }
-    const dynamicPacks = await adminPlatformStore.listCreditPacks(false);
-    const pack =
-      dynamicPacks.find((p) => p.id === packId) || CREDIT_PACKS.find((p) => p.id === packId);
-    if (!pack) {
-      res.status(400).json({ error: 'Pack de crédits inconnu.' });
-      return;
-    }
 
     await ensureAccess(req, String(organizationId));
-    const { currency: safeCurrency, amount } = computePackPriceInCurrency(pack, String(currency || 'XOF'));
-    const referenceCode = `UWF-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
     const effectiveGateway = await adminPlatformStore.getEffectiveTreasuryAndReadiness();
     const readiness = effectiveGateway.readiness;
-    const totalCredits = Number(pack.credits || 0) + Number((pack as any).bonusCredits || 0);
+    const safeCurrency = String(currency || 'XOF').toUpperCase();
+
+    let planOrPackLabel = 'Crédits Plateforme';
+    let totalCredits = 0;
+    let amount = 0;
+
+    if (itemType === 'plan' && planTier) {
+      const dynamicPlan = await adminPlatformStore.getPlanById(String(planTier));
+      const spec = dynamicPlan || getPlanSpec(planTier as PlanTier);
+      planOrPackLabel = `plan_upgrade:${spec.id}`;
+      totalCredits = spec.monthlyIncludedCredits || 0;
+      if (safeCurrency === 'EUR') {
+        amount = Number(spec.monthlyPriceEur || 29);
+      } else if (safeCurrency === 'USD') {
+        amount = Number(spec.monthlyPriceUsd || 32);
+      } else {
+        amount = Number(spec.monthlyPriceXof || 19000);
+      }
+    } else if (itemType === 'invoice' && invoiceId) {
+      const inv = await adminPlatformStore.getInvoiceById(String(invoiceId));
+      if (!inv) {
+        res.status(404).json({ error: 'Facture introuvable.' });
+        return;
+      }
+      planOrPackLabel = `Facture ${inv.invoiceNumber || inv.id}`;
+      totalCredits = 0;
+      amount = Number(inv.totalAmount || inv.subtotal || 10);
+    } else {
+      // Default: Credit Pack
+      const targetPackId = String(packId || 'pack_250');
+      const dynamicPacks = await adminPlatformStore.listCreditPacks(false);
+      const pack =
+        dynamicPacks.find((p) => p.id === targetPackId) ||
+        CREDIT_PACKS.find((p) => p.id === targetPackId) ||
+        CREDIT_PACKS[0];
+      planOrPackLabel = pack.label;
+      totalCredits = Number(pack.credits || 0) + Number((pack as any).bonusCredits || 0);
+      const computed = computePackPriceInCurrency(pack, safeCurrency);
+      amount = computed.amount;
+    }
+
+    const referenceCode = `UWF-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 
     if (rail === 'crypto') {
       if (!cryptoTxHash || !isValidCryptoTxHash(String(cryptoTxHash))) {
@@ -349,7 +436,7 @@ router.post('/phase711/payments/create', verifySupabaseAuth, async (req: Authent
       const order = await phase711Repo.createPaymentOrder(userId, {
         organizationId: String(organizationId),
         rail: 'crypto',
-        planOrPack: pack.label,
+        planOrPack: planOrPackLabel,
         creditsToGrant: totalCredits,
         amount,
         currency: safeCurrency,
@@ -369,7 +456,7 @@ router.post('/phase711/payments/create', verifySupabaseAuth, async (req: Authent
       const order = await phase711Repo.createPaymentOrder(userId, {
         organizationId: String(organizationId),
         rail: 'bank_transfer',
-        planOrPack: pack.label,
+        planOrPack: planOrPackLabel,
         creditsToGrant: totalCredits,
         amount,
         currency: safeCurrency,
@@ -383,20 +470,30 @@ router.post('/phase711/payments/create', verifySupabaseAuth, async (req: Authent
       return;
     }
 
-    // FeexPay rail
+    // FeexPay rail (Mobile Money or Card)
+    const isCard = subRail === 'card';
+    const subRailDesc = isCard
+      ? 'FeexPay Carte Bancaire (Visa/Mastercard)'
+      : `FeexPay Mobile Money${operator ? ` (${operator})` : ''}`;
+
     if (!readiness.feexpayConfigured) {
       const order = await phase711Repo.createPaymentOrder(userId, {
         organizationId: String(organizationId),
         rail: 'feexpay',
-        planOrPack: pack.label,
+        planOrPack: planOrPackLabel,
         creditsToGrant: totalCredits,
         amount,
         currency: safeCurrency,
         referenceCode,
         status: 'pending_gateway_setup',
-        statusNotes: 'Paiement mobile et carte en cours d’activation sur ce compte.',
+        statusNotes: `Passerelle ${subRailDesc} en cours de configuration. Enregistrez votre Shop ID et Clé API FeexPay dans l’administration.`,
       });
-      res.status(201).json({ order });
+      res.status(201).json({
+        order,
+        feexpayConfigured: false,
+        subRail,
+        message: 'Passerelle FeexPay en attente de configuration administrateur.',
+      });
       return;
     }
 
@@ -405,14 +502,22 @@ router.post('/phase711/payments/create', verifySupabaseAuth, async (req: Authent
       amount,
       currency: safeCurrency,
       referenceCode,
-      description: pack.label,
+      description: `${planOrPackLabel} (${referenceCode})`,
       callbackUrl: `${appUrl}/api/phase711/payments/feexpay-webhook`,
+      paymentType: isCard ? 'card' : 'mobile_money',
+      phoneNumber: phoneNumber ? String(phoneNumber) : undefined,
+      customerName: customerName ? String(customerName) : req.authUser?.email || 'Client Workforce',
+      customerEmail: customerEmail ? String(customerEmail) : req.authUser?.email,
+      returnUrl: `${appUrl}/?section=payments&payment_ref=${encodeURIComponent(referenceCode)}&feexpay=success`,
+      cancelUrl: `${appUrl}/?section=payments&payment_ref=${encodeURIComponent(referenceCode)}&feexpay=cancel`,
+      apiKey: effectiveGateway.credentials?.effectiveFeexpayKey,
+      shopId: effectiveGateway.credentials?.effectiveFeexpayShop,
     });
 
     const order = await phase711Repo.createPaymentOrder(userId, {
       organizationId: String(organizationId),
       rail: 'feexpay',
-      planOrPack: pack.label,
+      planOrPack: planOrPackLabel,
       creditsToGrant: totalCredits,
       amount,
       currency: safeCurrency,
@@ -420,15 +525,71 @@ router.post('/phase711/payments/create', verifySupabaseAuth, async (req: Authent
       gatewayTransactionId: init.transactionId || null,
       status: init.ok ? 'awaiting_verification' : 'failed',
       statusNotes: init.ok
-        ? 'Paiement FeexPay initialisé ; crédits accordés uniquement après confirmation webhook.'
+        ? isCard
+          ? 'Paiement carte FeexPay initialisé ; redirection vers le formulaire sécurisé.'
+          : 'Paiement FeexPay Mobile Money initialisé ; composez votre code PIN sur votre mobile.'
         : init.error || 'Échec initialisation FeexPay.',
     });
 
-    res.status(init.ok ? 201 : 502).json({ order, paymentUrl: init.paymentUrl });
+    res.status(init.ok ? 201 : 502).json({
+      order,
+      paymentUrl: init.paymentUrl,
+      transactionId: init.transactionId,
+      subRail,
+      isSandbox: init.isSandbox,
+      status: init.status,
+    });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur création paiement.' });
   }
 });
+
+router.get(
+  '/phase711/payments/feexpay-status/:referenceCode',
+  verifySupabaseAuth,
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const reference = String(req.params.referenceCode || '').trim();
+      if (!reference) {
+        res.status(400).json({ error: 'Référence requise.' });
+        return;
+      }
+      const order = await phase711Repo.findPaymentByReference(reference);
+      if (!order) {
+        res.status(404).json({ error: 'Commande introuvable.' });
+        return;
+      }
+      await ensureAccess(req, order.organizationId);
+
+      const effectiveGateway = await adminPlatformStore.getEffectiveTreasuryAndReadiness();
+      const check = await getFeexPayPaymentStatus(
+        order.gatewayTransactionId || order.referenceCode,
+        {
+          apiKey: effectiveGateway.credentials?.effectiveFeexpayKey,
+          shopId: effectiveGateway.credentials?.effectiveFeexpayShop,
+        },
+      );
+
+      if (check.status === 'SUCCESSFUL' && order.status !== 'confirmed') {
+        await settleOrderFromVerifiedWebhook(order, 'FeexPay v2 Status API');
+        order.status = 'confirmed';
+      }
+
+      res.json({
+        ok: true,
+        orderId: order.id,
+        referenceCode: order.referenceCode,
+        orderStatus: order.status,
+        feexpayStatus: check.status,
+        rawStatus: check.rawStatus,
+        message: check.message,
+        confirmed: order.status === 'confirmed',
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Erreur vérification statut FeexPay.' });
+    }
+  },
+);
 
 router.post(
   '/phase711/payments/:id/confirm-admin',
@@ -1110,6 +1271,176 @@ router.post('/phase711/expansion/:id/resolve', verifySupabaseAuth, async (req: A
 
 // ==================== SUPPORT TICKETS & ADMIN BACK-OFFICE ====================
 
+router.post(
+  '/phase711/support/upload-image',
+  verifySupabaseAuth,
+  (req, res, next) => {
+    ticketImageUpload.single('file')(req, res, (err: any) => {
+      if (err) {
+        if (err?.code === 'LIMIT_FILE_SIZE') {
+          res.status(400).json({
+            error: 'Image trop volumineuse : la taille maximale autorisée est de 90 Ko après compression.',
+          });
+          return;
+        }
+        res.status(400).json({ error: err?.message || 'Erreur lors de la réception de l’image.' });
+        return;
+      }
+      next();
+    });
+  },
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const userId = getActorId(req);
+      const organizationId = String(req.body?.organizationId || '').trim();
+      const originalBytesRaw = Number(req.body?.originalBytes || 0);
+      if (!organizationId || !req.file) {
+        res.status(400).json({ error: 'Organisation et image compressée (≤ 90 Ko) requises.' });
+        return;
+      }
+      await ensureAccess(req, organizationId);
+
+      if (req.file.buffer.byteLength <= 0 || req.file.buffer.byteLength > MAX_TICKET_IMAGE_BYTES) {
+        res.status(400).json({
+          error: 'Image invalide ou supérieure à 90 Ko. La compression automatique est requise.',
+        });
+        return;
+      }
+
+      const detectedMime = detectRasterImageMime(req.file.buffer);
+      if (!detectedMime) {
+        res.status(400).json({
+          error: 'Format d’image non autorisé. Utilisez uniquement PNG, JPEG, WebP ou GIF.',
+        });
+        return;
+      }
+
+      const safeFilename = sanitizeObjectFilename(req.file.originalname || 'capture-support.webp');
+      const originalBytes =
+        Number.isFinite(originalBytesRaw) && originalBytesRaw > 0
+          ? Math.round(originalBytesRaw)
+          : req.file.buffer.byteLength;
+
+      if (isR2Configured()) {
+        const uploaded = await uploadBufferToR2({
+          organizationId,
+          category: 'media',
+          filename: safeFilename,
+          mimeType: detectedMime,
+          buffer: req.file.buffer,
+        });
+        const asset = await repository.registerAsset(userId, {
+          organizationId,
+          category: 'media',
+          filename: safeFilename,
+          mimeType: detectedMime,
+          sizeBytes: uploaded.sizeBytes,
+          r2Bucket: uploaded.r2Bucket,
+          r2ObjectKey: uploaded.r2ObjectKey,
+          sha256Checksum: uploaded.sha256Checksum,
+          visibility: 'private',
+        });
+        const attachment: SupportTicketAttachment = {
+          id: asset.id,
+          filename: asset.filename,
+          mimeType: detectedMime,
+          sizeBytes: asset.sizeBytes,
+          originalBytes,
+          storageProvider: 'cloudflare_r2',
+          r2ObjectKey: uploaded.r2ObjectKey,
+        };
+        res.status(201).json({ attachment, signedUrl: uploaded.signedUrl });
+        return;
+      }
+
+      const previewId = crypto.randomUUID();
+      adminPlatformStore.savePreviewTicketImage(organizationId, {
+        id: previewId,
+        filename: safeFilename,
+        mimeType: detectedMime,
+        buffer: req.file.buffer,
+      });
+      const attachment: SupportTicketAttachment = {
+        id: previewId,
+        filename: safeFilename,
+        mimeType: detectedMime,
+        sizeBytes: req.file.buffer.byteLength,
+        originalBytes,
+        storageProvider: 'memory_preview',
+      };
+      res.status(201).json({ attachment });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Erreur lors du transfert de l’image vers Cloudflare.' });
+    }
+  },
+);
+
+router.get('/phase711/support/attachment/:assetId', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.query.organizationId || '').trim();
+    const assetId = String(req.params.assetId || '').trim();
+    const wantJson = String(req.query.format || '') === 'json';
+    const wantDownload = String(req.query.download || '') === '1';
+    if (!orgId || !assetId) {
+      res.status(400).json({ error: 'organizationId et assetId requis.' });
+      return;
+    }
+
+    let isPlatformAdmin = false;
+    try {
+      await ensureAccess(req, orgId);
+    } catch (accessErr) {
+      try {
+        await repository.assertAdminAuthority(getActorId(req), orgId);
+        isPlatformAdmin = true;
+      } catch {
+        throw accessErr;
+      }
+    }
+
+    const previewBlob = adminPlatformStore.getPreviewTicketImage(orgId, assetId, isPlatformAdmin);
+    if (previewBlob) {
+      if (wantJson) {
+        res.json({
+          mode: 'binary',
+          filename: previewBlob.filename,
+          url: `/api/phase711/support/attachment/${encodeURIComponent(assetId)}?organizationId=${encodeURIComponent(orgId)}${wantDownload ? '&download=1' : ''}`,
+        });
+        return;
+      }
+      res.setHeader('Content-Type', previewBlob.mimeType);
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      if (wantDownload) {
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="${sanitizeObjectFilename(previewBlob.filename)}"`,
+        );
+      }
+      res.send(previewBlob.buffer);
+      return;
+    }
+
+    const asset = await repository.findAsset(orgId, assetId);
+    if (!asset || !asset.r2ObjectKey || !isR2Configured()) {
+      res.status(404).json({ error: 'Image jointe introuvable ou coffre Cloudflare indisponible.' });
+      return;
+    }
+    const signedUrl = await createSignedReadUrlR2(
+      asset.r2ObjectKey,
+      1800,
+      wantDownload ? asset.filename : undefined,
+    );
+    if (wantJson) {
+      res.json({ mode: 'signed_url', filename: asset.filename, signedUrl });
+      return;
+    }
+    res.redirect(signedUrl);
+  } catch (err: any) {
+    res.status(403).json({ error: err?.message || 'Accès image refusé.' });
+  }
+});
+
 router.get('/phase711/support', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const orgId = String(req.query.organizationId || '');
@@ -1122,7 +1453,7 @@ router.get('/phase711/support', verifySupabaseAuth, async (req: AuthenticatedReq
     const admin = getSupabaseAdmin();
     if (!admin) {
       const enriched = await adminPlatformStore.enrichTicketsWithReplies(
-        previewTickets.filter((t) => t.organizationId === orgId),
+        adminPlatformStore.listPreviewTickets(orgId),
       );
       res.json({ tickets: enriched, helpArticles });
       return;
@@ -1132,21 +1463,27 @@ router.get('/phase711/support', verifySupabaseAuth, async (req: AuthenticatedReq
       .select('*')
       .eq('organization_id', orgId)
       .order('created_at', { ascending: false })
-      .limit(40);
+      .limit(80);
     if (error && isMissingSchemaTableError(error)) {
       const enriched = await adminPlatformStore.enrichTicketsWithReplies(
-        previewTickets.filter((t) => t.organizationId === orgId),
+        adminPlatformStore.listPreviewTickets(orgId),
       );
       res.json({ tickets: enriched, helpArticles });
       return;
     }
-    const mapped: SupportTicket[] = (data || []).map((r) => ({
+    const mapped: SupportTicket[] = (data || []).map((r: any) => ({
       id: r.id,
       organizationId: r.organization_id,
       subject: r.subject,
       category: r.category,
+      professionTarget: r.profession_target || null,
+      professionTargetType: r.profession_target_type || null,
       priority: r.priority,
       description: r.description,
+      attachments: Array.isArray(r.attachments) ? r.attachments : [],
+      isReadByAdmin: typeof r.is_read_by_admin === 'boolean' ? r.is_read_by_admin : undefined,
+      isReadByUser: typeof r.is_read_by_user === 'boolean' ? r.is_read_by_user : undefined,
+      creatorEmail: r.created_by_email || null,
       status: r.status,
       adminResponse: r.admin_response,
       createdAt: r.created_at,
@@ -1156,6 +1493,54 @@ router.get('/phase711/support', verifySupabaseAuth, async (req: AuthenticatedReq
     res.json({ tickets: enriched, helpArticles });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur chargement tickets support.' });
+  }
+});
+
+router.post('/phase711/support/bulk-action', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId, ticketIds, action } = req.body || {};
+    const orgId = String(organizationId || '').trim();
+    if (!orgId || !Array.isArray(ticketIds) || ticketIds.length === 0) {
+      res.status(400).json({ error: 'organizationId et liste de tickets requis.' });
+      return;
+    }
+    await ensureAccess(req, orgId);
+
+    const act = String(action || '');
+    if (act === 'mark_read') {
+      const result = await adminPlatformStore.bulkUpdateTickets({
+        ticketIds,
+        scope: 'user',
+        organizationId: orgId,
+        isRead: true,
+      });
+      res.json(result);
+      return;
+    }
+    if (act === 'mark_unread') {
+      const result = await adminPlatformStore.bulkUpdateTickets({
+        ticketIds,
+        scope: 'user',
+        organizationId: orgId,
+        isRead: false,
+      });
+      res.json(result);
+      return;
+    }
+    if (act === 'close' || act === 'reopen') {
+      const result = await adminPlatformStore.bulkUpdateTickets({
+        ticketIds,
+        scope: 'user',
+        organizationId: orgId,
+        status: act === 'close' ? 'closed' : 'open',
+        isRead: true,
+      });
+      res.json(result);
+      return;
+    }
+    res.status(400).json({ error: 'Action groupée non reconnue.' });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur action groupée sur les tickets.' });
   }
 });
 
@@ -1198,44 +1583,160 @@ router.post('/phase711/support/:id/user-reply', verifySupabaseAuth, async (req: 
 router.post('/phase711/support', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const userId = getActorId(req);
-    const { organizationId, subject, category = 'general', priority = 'normal', description } = req.body || {};
-    if (!organizationId || !subject || !description) {
+    const {
+      organizationId,
+      subject,
+      category = 'general',
+      professionTarget,
+      professionTargetType,
+      priority = 'normal',
+      description,
+      attachments,
+    } = req.body || {};
+    const orgId = String(organizationId || '').trim();
+    if (!orgId || !subject || !description) {
       res.status(400).json({ error: 'Sujet et description requis.' });
       return;
     }
-    await ensureAccess(req, String(organizationId));
+    await ensureAccess(req, orgId);
+
+    const rawCat = String(category || 'general').trim().toLowerCase();
+    const normalizedCategory: SupportTicket['category'] =
+      rawCat === 'metier' || rawCat === 'profession'
+        ? 'profession'
+        : ['general', 'billing', 'security', 'technical'].includes(rawCat)
+          ? (rawCat as SupportTicket['category'])
+          : 'general';
+
+    const cleanProfessionTarget =
+      normalizedCategory === 'profession' ? String(professionTarget || '').trim().slice(0, 160) : null;
+    if (normalizedCategory === 'profession' && !cleanProfessionTarget) {
+      res.status(400).json({
+        error: 'Veuillez sélectionner un métier, un poste ou un agent pour la catégorie Métier.',
+      });
+      return;
+    }
+    const cleanTargetType: SupportTicket['professionTargetType'] =
+      normalizedCategory === 'profession' &&
+      ['agent', 'profession', 'poste', 'other'].includes(String(professionTargetType || ''))
+        ? (professionTargetType as SupportTicket['professionTargetType'])
+        : normalizedCategory === 'profession'
+          ? 'poste'
+          : null;
+
+    const validatedAttachments: SupportTicketAttachment[] = [];
+    if (Array.isArray(attachments)) {
+      if (attachments.length > 4) {
+        res.status(400).json({ error: 'Maximum 4 images autorisées par ticket.' });
+        return;
+      }
+      for (const rawAtt of attachments) {
+        const attId = String(rawAtt?.id || '').trim();
+        const sizeBytes = Number(rawAtt?.sizeBytes || 0);
+        const mimeType = String(rawAtt?.mimeType || '').toLowerCase();
+        if (
+          !attId ||
+          !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(mimeType) ||
+          sizeBytes <= 0 ||
+          sizeBytes > MAX_TICKET_IMAGE_BYTES
+        ) {
+          res.status(400).json({
+            error: 'Pièce jointe image invalide ou supérieure à 90 Ko.',
+          });
+          return;
+        }
+        const previewHit = adminPlatformStore.getPreviewTicketImage(orgId, attId);
+        const assetHit = previewHit ? null : await repository.findAsset(orgId, attId);
+        if (!previewHit && !assetHit) {
+          res.status(403).json({
+            error: 'Une image jointe n’appartient pas à votre organisation.',
+          });
+          return;
+        }
+        validatedAttachments.push({
+          id: attId,
+          filename: sanitizeObjectFilename(String(rawAtt?.filename || assetHit?.filename || previewHit?.filename || 'image.webp')),
+          mimeType,
+          sizeBytes: Math.round(sizeBytes),
+          originalBytes:
+            Number(rawAtt?.originalBytes || 0) > 0 ? Math.round(Number(rawAtt.originalBytes)) : undefined,
+          storageProvider: assetHit ? 'cloudflare_r2' : 'memory_preview',
+          r2ObjectKey: assetHit?.r2ObjectKey || undefined,
+        });
+      }
+    }
+
     const now = new Date().toISOString();
+    const creatorEmail = req.authUser?.email || 'session@locale.privee';
     const ticket: SupportTicket = {
       id: crypto.randomUUID(),
-      organizationId: String(organizationId),
+      organizationId: orgId,
       subject: String(subject).trim(),
-      category: ['general', 'billing', 'security', 'technical', 'education'].includes(category)
-        ? category
-        : 'general',
+      category: normalizedCategory,
+      professionTarget: cleanProfessionTarget,
+      professionTargetType: cleanTargetType,
       priority: ['low', 'normal', 'high', 'urgent'].includes(priority) ? priority : 'normal',
       description: String(description).trim(),
+      attachments: validatedAttachments,
+      isReadByAdmin: false,
+      isReadByUser: true,
+      creatorEmail,
       status: 'open',
       adminResponse: null,
       createdAt: now,
       updatedAt: now,
     };
+
+    adminPlatformStore.setTicketMetadata(ticket.id, {
+      category: ticket.category,
+      professionTarget: ticket.professionTarget ?? null,
+      professionTargetType: ticket.professionTargetType ?? null,
+      attachments: validatedAttachments,
+      isReadByAdmin: false,
+      isReadByUser: true,
+      creatorEmail,
+    });
+
     const admin = getSupabaseAdmin();
     if (admin) {
       const { error } = await admin.from('support_tickets').insert({
         id: ticket.id,
         organization_id: ticket.organizationId,
         created_by: userId === 'preview-user' ? null : userId,
+        created_by_email: creatorEmail,
         subject: ticket.subject,
         category: ticket.category,
+        profession_target: ticket.professionTarget,
+        profession_target_type: ticket.professionTargetType,
         priority: ticket.priority,
         description: ticket.description,
+        attachments: validatedAttachments,
+        is_read_by_admin: false,
+        is_read_by_user: true,
         status: ticket.status,
       });
-      if (error && isMissingSchemaTableError(error)) {
-        previewTickets.unshift(ticket);
+      if (error) {
+        if (isMissingSchemaTableError(error)) {
+          adminPlatformStore.savePreviewTicket(ticket);
+        } else {
+          // Legacy schema fallback (columns or category check constraint not migrated yet)
+          const { error: legacyErr } = await admin.from('support_tickets').insert({
+            id: ticket.id,
+            organization_id: ticket.organizationId,
+            created_by: userId === 'preview-user' ? null : userId,
+            subject: ticket.subject,
+            category: ticket.category === 'profession' ? 'general' : ticket.category,
+            priority: ticket.priority,
+            description: ticket.description,
+            status: ticket.status,
+          });
+          if (legacyErr) {
+            adminPlatformStore.savePreviewTicket(ticket);
+          }
+        }
       }
     } else {
-      previewTickets.unshift(ticket);
+      adminPlatformStore.savePreviewTicket(ticket);
     }
     res.status(201).json({ ticket });
   } catch (err: any) {
@@ -1254,27 +1755,36 @@ router.post('/phase711/support/:id/respond', verifySupabaseAuth, async (req: Aut
     await ensureAccess(req, String(organizationId));
     await repository.assertAdminAuthority(userId, String(organizationId));
     const now = new Date().toISOString();
+    const resolvedStatus: SupportTicket['status'] = ['open', 'in_progress', 'resolved', 'closed'].includes(status)
+      ? status
+      : 'resolved';
+    adminPlatformStore.setTicketMetadata(req.params.id, {
+      isReadByAdmin: true,
+      isReadByUser: false,
+    });
     const admin = getSupabaseAdmin();
     if (!admin) {
-      const idx = previewTickets.findIndex((t) => t.id === req.params.id && t.organizationId === organizationId);
-      if (idx === -1) {
+      const updated = adminPlatformStore.updatePreviewTicket(String(organizationId), req.params.id, {
+        status: resolvedStatus,
+        adminResponse: String(adminResponse),
+        updatedAt: now,
+      });
+      if (!updated) {
         res.status(404).json({ error: 'Ticket introuvable.' });
         return;
       }
-      previewTickets[idx] = {
-        ...previewTickets[idx],
-        status: ['open', 'in_progress', 'resolved', 'closed'].includes(status) ? status : 'resolved',
-        adminResponse: String(adminResponse),
-        updatedAt: now,
-      };
-      res.json({ ticket: previewTickets[idx] });
+      updated.isReadByAdmin = true;
+      updated.isReadByUser = false;
+      res.json({ ticket: updated });
       return;
     }
     const { data, error } = await admin
       .from('support_tickets')
       .update({
-        status: ['open', 'in_progress', 'resolved', 'closed'].includes(status) ? status : 'resolved',
+        status: resolvedStatus,
         admin_response: String(adminResponse),
+        is_read_by_admin: true,
+        is_read_by_user: false,
         updated_at: now,
       })
       .eq('id', req.params.id)
@@ -1282,18 +1792,16 @@ router.post('/phase711/support/:id/respond', verifySupabaseAuth, async (req: Aut
       .select('*')
       .single();
     if (error && isMissingSchemaTableError(error)) {
-      const idx = previewTickets.findIndex((t) => t.id === req.params.id && t.organizationId === organizationId);
-      if (idx === -1) {
+      const updated = adminPlatformStore.updatePreviewTicket(String(organizationId), req.params.id, {
+        status: resolvedStatus,
+        adminResponse: String(adminResponse),
+        updatedAt: now,
+      });
+      if (!updated) {
         res.status(404).json({ error: 'Ticket introuvable.' });
         return;
       }
-      previewTickets[idx] = {
-        ...previewTickets[idx],
-        status: ['open', 'in_progress', 'resolved', 'closed'].includes(status) ? status : 'resolved',
-        adminResponse: String(adminResponse),
-        updatedAt: now,
-      };
-      res.json({ ticket: previewTickets[idx] });
+      res.json({ ticket: updated });
       return;
     }
     if (error || !data) throw new Error(error?.message || 'Ticket introuvable.');
@@ -1303,8 +1811,11 @@ router.post('/phase711/support/:id/respond', verifySupabaseAuth, async (req: Aut
         organizationId: data.organization_id,
         subject: data.subject,
         category: data.category,
+        professionTarget: data.profession_target || null,
+        professionTargetType: data.profession_target_type || null,
         priority: data.priority,
         description: data.description,
+        attachments: Array.isArray(data.attachments) ? data.attachments : [],
         status: data.status,
         adminResponse: data.admin_response,
         createdAt: data.created_at,
@@ -1328,7 +1839,7 @@ router.get('/phase711/admin/overview', verifySupabaseAuth, async (req: Authentic
     await repository.assertAdminAuthority(userId, orgId);
     const p711 = await phase711Repo.getState(orgId);
     const admin = getSupabaseAdmin();
-    let tickets = previewTickets.filter((t) => t.organizationId === orgId);
+    let tickets = adminPlatformStore.listPreviewTickets(orgId);
     if (admin) {
       const { data, error } = await admin
         .from('support_tickets')
@@ -1336,13 +1847,16 @@ router.get('/phase711/admin/overview', verifySupabaseAuth, async (req: Authentic
         .eq('organization_id', orgId)
         .order('created_at', { ascending: false });
       if (!error && data) {
-        tickets = data.map((r) => ({
+        tickets = data.map((r: any) => ({
           id: r.id,
           organizationId: r.organization_id,
           subject: r.subject,
           category: r.category,
+          professionTarget: r.profession_target || null,
+          professionTargetType: r.profession_target_type || null,
           priority: r.priority,
           description: r.description,
+          attachments: Array.isArray(r.attachments) ? r.attachments : [],
           status: r.status,
           adminResponse: r.admin_response,
           createdAt: r.created_at,
@@ -1350,10 +1864,11 @@ router.get('/phase711/admin/overview', verifySupabaseAuth, async (req: Authentic
         }));
       }
     }
+    const enrichedTickets = await adminPlatformStore.enrichTicketsWithReplies(tickets);
     res.json({
       pendingResources: p711.sharedResources.filter((r) => r.moderationStatus === 'pending_review'),
       pendingPayments: p711.paymentOrders.filter((o) => o.status !== 'confirmed'),
-      tickets,
+      tickets: enrichedTickets,
     });
   } catch (err: any) {
     res.status(403).json({ error: err?.message || 'Accès Back-Office réservé aux administrateurs.' });

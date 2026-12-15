@@ -391,7 +391,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   useBodyScrollLock(showContactModal);
 
   const texts = getUiTexts(language, 'simple');
-  const brandName = siteSettings?.siteName || 'Universal AI Workforce';
+  const brandName = siteSettings?.siteName || 'Geniis';
   const activeSector =
     WORLD_PROFESSIONS_BY_SECTOR.find((s) => s.id === activeSectorId) || WORLD_PROFESSIONS_BY_SECTOR[0];
 
@@ -552,7 +552,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               />
             ) : (
               <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-sky-600 to-indigo-600 flex items-center justify-center text-white text-xs font-black shadow-md group-hover:scale-105 transition-transform">
-                AI
+                G
               </div>
             )}
             <span>{brandName}</span>
@@ -937,6 +937,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         <img
                           src={av.src}
                           alt={`${av.role} - ${av.label}`}
+                          loading="lazy"
+                          decoding="async"
                           referrerPolicy="no-referrer"
                           className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500"
                         />

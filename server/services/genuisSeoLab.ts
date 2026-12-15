@@ -53,7 +53,7 @@ async function fetchSuggestQueries(
     url.searchParams.set('q', query);
     if (ds) url.searchParams.set('ds', ds);
     const res = await fetch(url.toString(), {
-      headers: { 'User-Agent': 'UniversalAIWorkforce-GenuisSEO/1.0' },
+      headers: { 'User-Agent': 'Geniis-GenuisSEO/1.0' },
       signal: AbortSignal.timeout(4500),
     });
     if (!res.ok) return [];
@@ -235,7 +235,7 @@ Graine utilisateur : ${seed || '(aucune)'}
 Candidats collectés :
 ${rawList}`,
       systemInstruction:
-        'Tu es le Directeur SEO du Laboratoire Genuis SEO. Filtre strictement les mots-clés hors-sujet ou d’un autre pays. Enrichis jusqu’à 10 mots-clés ultra-pertinents adaptés aux services d’Universal AI Workforce dans ce pays et cette période (notamment en anticipation de tendance si forecast_30d). Scores entre 0 et 100. Réponds uniquement en JSON valide.',
+        'Tu es le Directeur SEO du Laboratoire Genuis SEO. Filtre strictement les mots-clés hors-sujet ou d’un autre pays. Enrichis jusqu’à 10 mots-clés ultra-pertinents adaptés aux services de Geniis dans ce pays et cette période (notamment en anticipation de tendance si forecast_30d). Scores entre 0 et 100. Réponds uniquement en JSON valide.',
       jsonMode: true,
       recordLedger: false,
       responseSchema: {
@@ -355,7 +355,7 @@ export async function generateFaqFromKeyword(kw: {
     const res = await generateUnifiedAiTextOrJson({
       prompt: `Site : ${settings.siteName}\nMot-clé SEO cible : ${kw.keyword}\nPays : ${countryLabel} (${cc})\nSecteur : ${kw.serviceCategory}`,
       systemInstruction:
-        'Rédige 1 question FAQ claire et naturelle intégrant le mot-clé cible et 1 réponse experte de 2 à 3 phrases valorisant Universal AI Workforce, sa souveraineté et la validation humaine. Réponds uniquement en JSON valide.',
+        'Rédige 1 question FAQ claire et naturelle intégrant le mot-clé cible et 1 réponse experte de 2 à 3 phrases valorisant Geniis, sa souveraineté et la validation humaine. Réponds uniquement en JSON valide.',
       jsonMode: true,
       recordLedger: false,
       responseSchema: {
@@ -529,7 +529,7 @@ export async function inspectAndSpyCompetitor(input: {
   let ttfbMs = 0;
   try {
     const res = await fetch(parsedUrl.toString(), {
-      headers: { 'User-Agent': 'UniversalAIWorkforce-CompetitiveIntel/1.0' },
+      headers: { 'User-Agent': 'Geniis-CompetitiveIntel/1.0' },
       redirect: 'follow',
       signal: AbortSignal.timeout(10000),
     });

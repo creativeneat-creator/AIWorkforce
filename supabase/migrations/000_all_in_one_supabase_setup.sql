@@ -1,5 +1,5 @@
 -- ============================================================================
--- Universal AI Workforce Platform (Groupe Genuis Box)
+-- Geniis (Groupe Genuis Box)
 -- SCRIPT SQL COMPLET & IDEMPOTENT POUR SUPABASE (Phases 0 à 14)
 -- Copiez-collez l'intégralité de ce script dans Supabase -> SQL Editor -> Run
 -- Ou lancez-le automatiquement depuis Admin -> Base de données & Synchro
@@ -623,15 +623,36 @@ CREATE TABLE IF NOT EXISTS public.support_tickets (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
   created_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  created_by_email TEXT,
   subject TEXT NOT NULL,
-  category TEXT NOT NULL DEFAULT 'general' CHECK (category IN ('general', 'billing', 'security', 'technical', 'education')),
+  category TEXT NOT NULL DEFAULT 'general' CHECK (category IN ('general', 'billing', 'security', 'technical', 'profession', 'education')),
+  profession_target TEXT,
+  profession_target_type TEXT,
   priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('low', 'normal', 'high', 'urgent')),
   description TEXT NOT NULL,
+  attachments JSONB NOT NULL DEFAULT '[]'::jsonb,
+  is_read_by_admin BOOLEAN NOT NULL DEFAULT FALSE,
+  is_read_by_user BOOLEAN NOT NULL DEFAULT TRUE,
   status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_progress', 'resolved', 'closed')),
   admin_response TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS created_by_email TEXT;
+ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS profession_target TEXT;
+ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS profession_target_type TEXT;
+ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS attachments JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS is_read_by_admin BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS is_read_by_user BOOLEAN NOT NULL DEFAULT TRUE;
+DO $$
+BEGIN
+  ALTER TABLE public.support_tickets DROP CONSTRAINT IF EXISTS support_tickets_category_check;
+  ALTER TABLE public.support_tickets
+    ADD CONSTRAINT support_tickets_category_check
+    CHECK (category IN ('general', 'billing', 'security', 'technical', 'profession', 'education'));
+EXCEPTION WHEN undefined_table THEN NULL;
+END $$;
 
 CREATE TABLE IF NOT EXISTS public.student_parent_notes (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -661,7 +682,7 @@ CREATE TABLE IF NOT EXISTS public.platform_email_provider_configs (
   provider_type TEXT NOT NULL CHECK (provider_type IN ('smtp', 'resend', 'brevo', 'sendgrid', 'custom_http')),
   label TEXT NOT NULL,
   from_email TEXT NOT NULL,
-  from_name TEXT NOT NULL DEFAULT 'Universal AI Workforce',
+  from_name TEXT NOT NULL DEFAULT 'Geniis',
   smtp_host TEXT,
   smtp_port INTEGER DEFAULT 587,
   smtp_secure BOOLEAN DEFAULT FALSE,
@@ -772,28 +793,28 @@ CREATE TABLE IF NOT EXISTS public.auth_security_events (
 
 CREATE TABLE IF NOT EXISTS public.site_global_settings (
   id TEXT PRIMARY KEY DEFAULT 'default',
-  site_name TEXT NOT NULL DEFAULT 'Universal AI Workforce',
+  site_name TEXT NOT NULL DEFAULT 'Geniis',
   slogan TEXT NOT NULL DEFAULT 'Équipes et assistants IA spécialisés dans tous les métiers du monde',
   logo_url TEXT NOT NULL DEFAULT '',
   favicon_url TEXT NOT NULL DEFAULT '',
-  company_legal_name TEXT NOT NULL DEFAULT 'Universal AI Workforce · Groupe Genuis Box',
+  company_legal_name TEXT NOT NULL DEFAULT 'Geniis · Groupe Genuis Box',
   developer_credit_name TEXT NOT NULL DEFAULT 'Genuis Box',
   copyright_template TEXT NOT NULL DEFAULT '© {year} {siteName} · Propriété du groupe Genuis Box · Développé par {developerCreditName}',
-  site_description TEXT NOT NULL DEFAULT 'Plateforme mondiale d’équipes intelligentes appartenant au groupe Genuis Box pour entreprises et particuliers : tous les métiers par secteur, apprentissage adaptatif et coffre documentaire sécurisé.',
+  site_description TEXT NOT NULL DEFAULT 'Geniis (Groupe Genuis Box) : plateforme mondiale d’équipes intelligentes pour entreprises et particuliers, tous les métiers par secteur, apprentissage adaptatif et coffre documentaire sécurisé.',
   default_theme TEXT NOT NULL DEFAULT 'light' CHECK (default_theme IN ('light', 'dark')),
   contact_phone_1 TEXT NOT NULL DEFAULT '+229 01 00 00 00',
   contact_phone_2 TEXT NOT NULL DEFAULT '+33 1 86 95 00 00',
-  support_email TEXT NOT NULL DEFAULT 'support@universalworkforce.app',
+  support_email TEXT NOT NULL DEFAULT 'support@geniis.app',
   whatsapp_number TEXT NOT NULL DEFAULT '+229 01 00 00 00',
   physical_address TEXT NOT NULL DEFAULT 'Cotonou · Paris · Montréal · Bureaux internationaux',
   support_hours TEXT NOT NULL DEFAULT 'Lun – Sam · 08h00 – 20h00 UTC',
-  dpo_email TEXT NOT NULL DEFAULT 'dpo@universalworkforce.app',
-  legal_email TEXT NOT NULL DEFAULT 'legal@universalworkforce.app',
+  dpo_email TEXT NOT NULL DEFAULT 'dpo@geniis.app',
+  legal_email TEXT NOT NULL DEFAULT 'legal@geniis.app',
   support_sla TEXT NOT NULL DEFAULT 'Réponse garantie sous 2h ouvrées',
   hotline_availability TEXT NOT NULL DEFAULT 'Assistance continue 7j/7',
   withdrawal_sla TEXT NOT NULL DEFAULT 'Traitement sous 24h à 48h ouvrées',
   withdrawal_fee TEXT NOT NULL DEFAULT '0% frais plateforme (hors réseau)',
-  bank_beneficiary TEXT NOT NULL DEFAULT 'Universal AI Workforce Treasury',
+  bank_beneficiary TEXT NOT NULL DEFAULT 'Geniis Treasury',
   bank_name TEXT NOT NULL DEFAULT 'Banque Atlantique / SEPA Partner',
   bank_iban TEXT NOT NULL DEFAULT 'FR76 3000 6000 0112 3456 7890 189',
   bank_bic TEXT NOT NULL DEFAULT 'BNPAFRPPXXX',
@@ -815,6 +836,17 @@ CREATE TABLE IF NOT EXISTS public.site_global_settings (
 
 INSERT INTO public.site_global_settings (id) VALUES ('default')
 ON CONFLICT (id) DO NOTHING;
+
+UPDATE public.site_global_settings
+SET
+  site_name = 'Geniis',
+  company_legal_name = 'Geniis · Groupe Genuis Box',
+  support_email = CASE WHEN support_email = 'support@universalworkforce.app' THEN 'support@geniis.app' ELSE support_email END,
+  dpo_email = CASE WHEN dpo_email = 'dpo@universalworkforce.app' THEN 'dpo@geniis.app' ELSE dpo_email END,
+  legal_email = CASE WHEN legal_email = 'legal@universalworkforce.app' THEN 'legal@geniis.app' ELSE legal_email END,
+  bank_beneficiary = CASE WHEN bank_beneficiary = 'Universal AI Workforce Treasury' THEN 'Geniis Treasury' ELSE bank_beneficiary END
+WHERE id = 'default'
+  AND site_name IN ('Universal AI Workforce', 'Universal AI Workforce Platform');
 
 CREATE TABLE IF NOT EXISTS public.site_faqs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

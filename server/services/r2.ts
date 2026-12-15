@@ -153,14 +153,22 @@ export async function uploadBufferToR2(params: {
   };
 }
 
-export async function createSignedReadUrlR2(objectKey: string, expiresInSeconds = 3600) {
+export async function createSignedReadUrlR2(
+  objectKey: string,
+  expiresInSeconds = 3600,
+  downloadFilename?: string,
+) {
   const cfg = getR2Config();
   const client = getR2Client();
+  const safeName = downloadFilename ? sanitizeObjectFilename(downloadFilename) : null;
   return getSignedUrl(
     client,
     new GetObjectCommand({
       Bucket: cfg.bucketName,
       Key: objectKey,
+      ...(safeName
+        ? { ResponseContentDisposition: `attachment; filename="${safeName}"` }
+        : {}),
     }),
     { expiresIn: expiresInSeconds },
   );

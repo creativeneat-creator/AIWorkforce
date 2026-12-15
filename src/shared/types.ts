@@ -145,6 +145,7 @@ export interface PlanTierSpec {
   name: string;
   monthlyPriceEur: number;
   monthlyPriceXof: number;
+  monthlyPriceUsd?: number;
   maxAgents: number;
   monthlyIncludedCredits: number;
   maxOrganizations: number;
@@ -1075,8 +1076,24 @@ export interface PaymentOrder {
   createdAt: string;
 }
 
+export interface FeexPayGatewayInfo {
+  isConfigured: boolean;
+  shopId: string | null;
+  isSandbox: boolean;
+  supportedMethods: ('mobile_money' | 'card')[];
+  supportedCurrencies: string[];
+  availableOperatorsByCountry: Array<{
+    country: string;
+    code: string;
+    prefix: string;
+    operators: string[];
+  }>;
+}
+
 export interface PaymentGatewayReadiness {
   feexpayConfigured: boolean;
+  feexpayShopId?: string | null;
+  feexpayIsSandbox?: boolean;
   bankTransferConfigured: boolean;
   cryptoTreasuryConfigured: boolean;
   missingSecrets: string[];
@@ -1126,13 +1143,30 @@ export interface ByomProviderConfig {
   createdAt: string;
 }
 
+export interface SupportTicketAttachment {
+  id: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  originalBytes?: number;
+  storageProvider: 'cloudflare_r2' | 'memory_preview';
+  r2ObjectKey?: string;
+}
+
 export interface SupportTicket {
   id: string;
   organizationId: string;
   subject: string;
-  category: 'general' | 'billing' | 'security' | 'technical' | 'education';
+  category: 'general' | 'billing' | 'security' | 'technical' | 'profession' | 'education';
+  professionTarget?: string | null;
+  professionTargetType?: 'agent' | 'profession' | 'poste' | 'other' | null;
   priority: 'low' | 'normal' | 'high' | 'urgent';
   description: string;
+  attachments?: SupportTicketAttachment[];
+  isReadByAdmin?: boolean;
+  isReadByUser?: boolean;
+  creatorEmail?: string | null;
+  creatorName?: string | null;
   status: 'open' | 'in_progress' | 'resolved' | 'closed';
   adminResponse?: string | null;
   createdAt: string;
@@ -1949,6 +1983,20 @@ export interface CreditPackConfig {
   sortOrder: number;
 }
 
+export interface CreditPackSpec {
+  id: string;
+  label: string;
+  credits: number;
+  bonusCredits?: number;
+  amountXof: number;
+  amountEur: number;
+  amountUsd?: number;
+  badge?: string;
+  isActive?: boolean;
+  sortOrder?: number;
+}
+export type { SupportedCurrency } from '../lib/localeCurrency';
+
 export interface TaxRuleSpec {
   id: string;
   countryCode: string;
@@ -2070,16 +2118,134 @@ export interface AdminUserSummary {
   fullName: string;
   phone?: string;
   country?: string;
+  city?: string;
   jobTitle?: string;
+  companyName?: string;
   isPlatformAdmin: boolean;
   isSuspended: boolean;
   twoFactorEnabled: boolean;
   organizationsCount: number;
   primaryOrgId?: string | null;
   primaryOrgName?: string | null;
+  planTier: string;
+  planName: string;
+  agentsCount: number;
+  activeAgentsCount: number;
+  missionsCount: number;
+  totalCreditsSpent: number;
+  modelsUsed: string[];
+  seniorityDays: number;
+  seniorityLabel: string;
+  authProvider?: string;
+  emailVerified?: boolean;
   walletCredits: number;
   createdAt: string;
   lastSignInAt?: string | null;
+}
+
+export interface AdminUserFullDetails {
+  user: AdminUserSummary & {
+    bio?: string;
+    avatarUrl?: string;
+    notifyMissions?: boolean;
+    notifySecurity?: boolean;
+    notifyApprovals?: boolean;
+    twoFactorMethod?: string;
+    twoFactorVerifiedAt?: string | null;
+  };
+  organizations: Array<{
+    id: string;
+    name: string;
+    role: string;
+    sector: string;
+    country: string;
+    currency: string;
+    planTier: string;
+    planName: string;
+    extraAgentSlots: number;
+    monthlyCredits: number;
+    purchasedCredits: number;
+    totalCredits: number;
+    agentsCount: number;
+    createdAt: string;
+  }>;
+  agents: Array<{
+    id: string;
+    organizationId: string;
+    organizationName: string;
+    name: string;
+    roleTitle: string;
+    department: string;
+    status: string;
+    autonomyLevel: number;
+    riskCeiling: string;
+    preferredModelTier: string;
+    workDays: string[];
+    startTime: string;
+    endTime: string;
+    availabilityMode: string;
+    timezone: string;
+    createdAt: string;
+  }>;
+  modelsUsed: Array<{
+    model: string;
+    missionsCount: number;
+    deskMessagesCount: number;
+    creditsSpent: number;
+  }>;
+  byomConfigs: Array<{
+    id: string;
+    organizationName: string;
+    provider: string;
+    label: string;
+    modelName: string;
+    isDefault: boolean;
+    status: string;
+  }>;
+  workFrequency: {
+    totalMissions: number;
+    completedMissions: number;
+    awaitingApprovalMissions: number;
+    totalDeskMessages: number;
+    totalDeskTasks: number;
+    activeDaysLast30d: number;
+    avgMissionsPerWeek: number;
+    avgDeskMessagesPerWeek: number;
+    lastActivityAt: string | null;
+    storageAssetsCount: number;
+    storageBytes: number;
+  };
+  recentMissions: Array<{
+    id: string;
+    title: string;
+    status: string;
+    modelUsed: string | null;
+    creditsSpent: number;
+    createdAt: string;
+  }>;
+  recentCreditLedger: Array<{
+    id: string;
+    resourceType: string;
+    deltaCredits: number;
+    description: string;
+    createdAt: string;
+  }>;
+  recentPaymentOrders: Array<{
+    id: string;
+    rail: string;
+    planOrPack: string;
+    amount: number;
+    currency: string;
+    status: string;
+    createdAt: string;
+  }>;
+  recentAuditLogs: Array<{
+    id: string;
+    action: string;
+    actorType: string;
+    decision: string;
+    createdAt: string;
+  }>;
 }
 
 export interface AdminTeamSummary {

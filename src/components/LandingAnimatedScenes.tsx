@@ -9,6 +9,8 @@ export const HeroAnimatedScene: React.FC = () => {
         <img
           src="/src/assets/images/hero_ai_workforce_1797195324115.jpg"
           alt="Équipe autonome d'agents et collaborateurs IA remplaçant les fonctions traditionnelles"
+          fetchPriority="high"
+          decoding="async"
           referrerPolicy="no-referrer"
           className="w-full h-full object-contain transition-transform duration-700 group-hover:scale-[1.015]"
         />
@@ -84,30 +86,30 @@ export const HeroAnimatedScene: React.FC = () => {
           </div>
         </div>
 
-        {/* Compact Top-Right Live Telemetry HUD Pill (kept small so zero image obstruction) */}
-        <div className="absolute top-3 right-3 px-2.5 py-1 rounded-lg bg-slate-950/80 backdrop-blur-md border border-sky-500/40 text-[11px] font-semibold text-sky-300 flex items-center gap-2 shadow-lg">
+        {/* Compact Top-Right Live Telemetry HUD Pill (translucent dark-navy glass) */}
+        <div className="absolute top-2.5 right-2.5 sm:top-3 sm:right-3 px-2.5 py-1 rounded-lg bg-slate-950/40 backdrop-blur-md border border-sky-400/35 text-[10px] sm:text-[11px] font-semibold text-sky-200 flex items-center gap-2 shadow-lg">
           <span className="relative flex h-2 w-2">
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
             <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400" />
           </span>
           <span>Agents IA Opérationnels Actifs</span>
         </div>
-      </div>
 
-      {/* Dedicated HUD Caption Bar BELOW image so characters & screens stay 100% uncropped */}
-      <div className="px-4 sm:px-5 py-3.5 bg-slate-950 border-t border-slate-800/90 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-white">
-        <div className="space-y-0.5 min-w-0">
-          <div className="text-xs font-semibold text-sky-400 flex items-center gap-1.5">
-            <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-            <span>Remplacement & Automatisation Intelligente</span>
+        {/* Translucent Dark-Navy HUD Caption Overlay over bottom edge so illustration shines through */}
+        <div className="absolute inset-x-0 bottom-0 z-10 px-3.5 sm:px-5 py-2.5 sm:py-3 bg-slate-950/35 bg-gradient-to-t from-slate-950/55 via-slate-950/35 to-slate-950/20 backdrop-blur-md border-t border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-3 text-white">
+          <div className="space-y-0.5 min-w-0">
+            <div className="text-[11px] sm:text-xs font-semibold text-sky-300 flex items-center gap-1.5 drop-shadow-sm">
+              <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span>Remplacement & Automatisation Intelligente</span>
+            </div>
+            <p className="text-[10px] sm:text-xs text-slate-100/90 leading-snug line-clamp-2 drop-shadow-sm">
+              Organigrammes complets, délégations autonomes et contrôle humain garanti sur chaque validation sensible.
+            </p>
           </div>
-          <p className="text-xs text-slate-300 leading-snug">
-            Organigrammes complets, délégations autonomes et contrôle humain garanti sur chaque validation sensible.
-          </p>
-        </div>
-        <div className="flex items-center gap-1.5 text-[10px] font-mono-tabular text-cyan-300 shrink-0 px-2.5 py-1 rounded-md bg-slate-900 border border-slate-800">
-          <Activity className="w-3 h-3 text-emerald-400 animate-pulse" />
-          <span>FLUX TEMPS RÉEL</span>
+          <div className="hidden sm:flex items-center gap-1.5 text-[10px] font-mono-tabular text-cyan-200 shrink-0 px-2.5 py-1 rounded-md bg-slate-950/35 backdrop-blur-sm border border-white/15">
+            <Activity className="w-3 h-3 text-emerald-400 animate-pulse" />
+            <span>FLUX TEMPS RÉEL</span>
+          </div>
         </div>
       </div>
     </div>
@@ -120,6 +122,8 @@ export const WorldProfessionsAnimatedScene: React.FC = () => {
       <img
         src="/src/assets/images/ai_world_professions_1797196758031.jpg"
         alt="Centre d’opérations mondial où des agents IA spécialisés remplacent les fonctions traditionnelles en médecine, finance, ingénierie et droit"
+        loading="lazy"
+        decoding="async"
         referrerPolicy="no-referrer"
         className="w-full h-full object-contain transition-transform duration-700 group-hover:scale-[1.02]"
       />
@@ -148,7 +152,7 @@ export const WorldProfessionsAnimatedScene: React.FC = () => {
           <circle cx="312" cy="108" r="4" fill="#34d399" className="animate-ping" />
         </svg>
       </div>
-      <div className="absolute bottom-3 left-3 px-2.5 py-1 rounded-md bg-slate-950/80 backdrop-blur-md border border-sky-500/35 text-[10px] font-mono-tabular text-sky-300 flex items-center gap-1.5">
+      <div className="absolute bottom-3 left-3 px-2.5 py-1 rounded-md bg-slate-950/40 backdrop-blur-md border border-sky-400/35 text-[10px] font-mono-tabular text-sky-200 flex items-center gap-1.5">
         <Sparkles className="w-3 h-3 text-cyan-400 animate-pulse" />
         <span>199+ MÉTIERS MONDIAUX SYNCHRONISÉS</span>
       </div>
@@ -162,6 +166,8 @@ export const PedagogyAnimatedScene: React.FC = () => {
       <img
         src="/src/assets/images/ai_pedagogy_tutor_1797196757529.jpg"
         alt="Agent répétiteur IA holographique accompagnant un élève avec modélisation 3D et pédagogie socratique"
+        loading="lazy"
+        decoding="async"
         referrerPolicy="no-referrer"
         className="w-full h-full object-contain group-hover:scale-[1.03] transition-transform duration-700"
       />
@@ -182,7 +188,7 @@ export const PedagogyAnimatedScene: React.FC = () => {
           </svg>
         </div>
       </div>
-      <div className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 border border-emerald-400/35 text-[10px] font-semibold text-emerald-300 flex items-center gap-1.5 backdrop-blur-sm">
+      <div className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-slate-950/40 border border-emerald-400/35 text-[10px] font-semibold text-emerald-200 flex items-center gap-1.5 backdrop-blur-md">
         <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
         <span>Tuteur Socratique Live</span>
       </div>
@@ -196,6 +202,8 @@ export const StudioEngineeringAnimatedScene: React.FC = () => {
       <img
         src="/src/assets/images/ai_studio_engineering_1797196760249.jpg"
         alt="Poste de travail autonome d'ingénierie et création IA générant code, diffs, architectures 3D et médias"
+        loading="lazy"
+        decoding="async"
         referrerPolicy="no-referrer"
         className="w-full h-full object-contain group-hover:scale-[1.03] transition-transform duration-700"
       />
@@ -212,7 +220,7 @@ export const StudioEngineeringAnimatedScene: React.FC = () => {
         </div>
         <div className="absolute left-[40%] bottom-[18%] w-[24%] h-[34%] rounded-full bg-indigo-500/20 blur-xl animate-orbit-pulse" />
       </div>
-      <div className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 border border-indigo-400/35 text-[10px] font-semibold text-indigo-300 flex items-center gap-1.5 backdrop-blur-sm">
+      <div className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-slate-950/40 border border-indigo-400/35 text-[10px] font-semibold text-indigo-200 flex items-center gap-1.5 backdrop-blur-md">
         <Cpu className="w-3 h-3 text-cyan-400 animate-spin" style={{ animationDuration: '8s' }} />
         <span>Studio & Diff Temps Réel</span>
       </div>
@@ -227,6 +235,8 @@ export const SecurityVaultAnimatedScene: React.FC = () => {
         <img
           src="/src/assets/images/sovereignty_defense_vault_1797195321464.jpg"
           alt="Poste de cybersécurité souveraine avec portail de validation humaine biométrique"
+          loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           className="w-full h-full object-contain group-hover:scale-[1.02] transition-transform duration-700"
         />
@@ -238,19 +248,21 @@ export const SecurityVaultAnimatedScene: React.FC = () => {
           <div className="absolute left-1/2 top-[44%] -translate-x-1/2 -translate-y-1/2 w-32 h-32 rounded-full border border-emerald-400/40 animate-orbit-pulse" />
           <div className="absolute left-1/2 top-[44%] -translate-x-1/2 -translate-y-1/2 w-44 h-44 rounded-full border border-sky-400/25 animate-ping" style={{ animationDuration: '4s' }} />
         </div>
-        <div className="absolute top-3 right-3 px-2.5 py-1 rounded-md bg-slate-950/80 border border-emerald-500/40 text-[10px] font-mono-tabular text-emerald-300 flex items-center gap-1.5 backdrop-blur-sm">
+        <div className="absolute top-2.5 right-2.5 sm:top-3 sm:right-3 px-2.5 py-1 rounded-md bg-slate-950/40 border border-emerald-400/35 text-[10px] font-mono-tabular text-emerald-200 flex items-center gap-1.5 backdrop-blur-md">
           <Lock className="w-3 h-3 text-emerald-400 animate-pulse" />
           <span>CHIFFREMENT & 2FA ACTIF</span>
         </div>
-      </div>
-      <div className="px-4 py-3 bg-slate-950 border-t border-slate-800/90 text-white">
-        <div className="text-xs font-semibold text-sky-400 flex items-center gap-1.5">
-          <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-          <span>Contrôle humain obligatoire & Souveraineté</span>
+
+        {/* Translucent Dark-Navy Caption Overlay over bottom edge so biometric vault shows through */}
+        <div className="absolute inset-x-0 bottom-0 z-10 px-3.5 sm:px-4 py-2.5 sm:py-3 bg-slate-950/35 bg-gradient-to-t from-slate-950/55 via-slate-950/35 to-slate-950/20 backdrop-blur-md border-t border-white/15 text-white">
+          <div className="text-[11px] sm:text-xs font-semibold text-sky-300 flex items-center gap-1.5 drop-shadow-sm">
+            <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>Contrôle humain obligatoire & Souveraineté</span>
+          </div>
+          <p className="text-[10px] sm:text-[11px] text-slate-100/90 mt-0.5 leading-snug line-clamp-2 drop-shadow-sm">
+            Chaque action critique nécessite un accord explicite d’un superviseur avant exécution.
+          </p>
         </div>
-        <p className="text-[11px] text-slate-300 mt-0.5">
-          Chaque action critique nécessite un accord explicite d’un superviseur avant exécution.
-        </p>
       </div>
     </div>
   );

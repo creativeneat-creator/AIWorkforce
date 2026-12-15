@@ -55,7 +55,7 @@ export const LocalSeoPageView: React.FC<LocalSeoPageViewProps> = ({
             className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:text-sky-700 dark:hover:text-sky-400"
           >
             <ArrowLeft className="w-4 h-4" />
-            Retour à {siteSettings?.siteName || 'Universal AI Workforce'}
+            Retour à {siteSettings?.siteName || 'Geniis'}
           </button>
 
           <button
@@ -141,7 +141,7 @@ export const LocalSeoPageView: React.FC<LocalSeoPageViewProps> = ({
             {(() => {
               const copy =
                 siteSettings?.renderedCopyright ||
-                `© ${new Date().getFullYear()} ${siteSettings?.siteName || 'Universal AI Workforce'}`;
+                `© ${new Date().getFullYear()} ${siteSettings?.siteName || 'Geniis'}`;
               return /genuis box/i.test(copy)
                 ? copy
                 : `${copy} · Propriété du groupe Genuis Box · Développé par ${siteSettings?.developerCreditName || 'Genuis Box'}`;

@@ -67,6 +67,7 @@ export const AdminSiteSettingsView: React.FC<AdminSiteSettingsViewProps> = ({
   const [contactMessages, setContactMessages] = useState<SiteContactMessage[]>([]);
   const [sitemapPreviewXml, setSitemapPreviewXml] = useState('');
   const [migrationReady, setMigrationReady] = useState(true);
+  const [missingMigrationTables, setMissingMigrationTables] = useState<string[]>([]);
 
   const [serpapiKeyInput, setSerpapiKeyInput] = useState('');
   const [gscTokenInput, setGscTokenInput] = useState('');
@@ -99,6 +100,7 @@ export const AdminSiteSettingsView: React.FC<AdminSiteSettingsViewProps> = ({
       setContactMessages(res.contactMessages);
       setSitemapPreviewXml(res.sitemapPreviewXml);
       setMigrationReady(res.migrationStatus?.ready !== false);
+      setMissingMigrationTables(res.migrationStatus?.missingTables || []);
     } catch (err: any) {
       if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible de charger les réglages du site.');
@@ -276,8 +278,16 @@ export const AdminSiteSettingsView: React.FC<AdminSiteSettingsViewProps> = ({
       </div>
 
       {!migrationReady && (
-        <div className="p-4 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200">
-          Mode mémoire actif : exécutez <span className="font-mono font-semibold">supabase/migrations/007_site_settings_and_genuis_seo.sql</span> dans votre éditeur SQL Supabase pour persister ces réglages et l’historique SEO dans Postgres.
+        <div className="p-4 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200 space-y-1">
+          {missingMigrationTables.includes('supabase_unconfigured') ? (
+            <p>
+              <strong>Mode mémoire actif :</strong> aucune variable Supabase (<span className="font-mono">SUPABASE_URL</span> / <span className="font-mono">SUPABASE_SERVICE_ROLE_KEY</span>) n’est encore configurée sur ce serveur. Configurez-les dans l’onglet Base de données ou votre environnement pour activer la persistance PostgreSQL.
+            </p>
+          ) : (
+            <p>
+              <strong>Mode mémoire actif :</strong> tables manquantes dans Postgres ({missingMigrationTables.join(', ')}). Exécutez <span className="font-mono font-semibold">supabase/migrations/007_site_settings_and_genuis_seo.sql</span> (script désormais idempotent et sans erreur de policy) dans votre éditeur SQL Supabase.
+            </p>
+          )}
         </div>
       )}
 

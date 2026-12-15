@@ -50,7 +50,7 @@ export async function generateProfessionWithUAIE(input: {
 }) {
   const res = await generateUnifiedAiTextOrJson({
     organizationId: input.organizationId,
-    prompt: `Transforme cette demande utilisateur en définition de métier complète et exploitable dans la plateforme Universal AI Workforce.\n\nDomaine indiqué : ${input.domain || 'Auto-détecté'}\nLangue de sortie : ${input.language}\nInstruction : ${input.instruction}`,
+    prompt: `Transforme cette demande utilisateur en définition de métier complète et exploitable dans la plateforme Geniis.\n\nDomaine indiqué : ${input.domain || 'Auto-détecté'}\nLangue de sortie : ${input.language}\nInstruction : ${input.instruction}`,
     systemInstruction:
       'Tu es le Universal Profession Creator du moteur UAIE. Génère des fiches métiers rigoureuses, sans jargon inutile, sans promesses impossibles. Si le métier appartient à un domaine réglementé (santé, juridique, défense/police, finance réglementée), marque isRegulated=true et rédige une guardrailPolicy stricte interdisant diagnostic médical, prescription, avis juridique contraignant ou action violente/tactique. Réponds uniquement en JSON valide.',
     jsonMode: true,

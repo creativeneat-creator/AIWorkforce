@@ -491,7 +491,7 @@ export const AdminDatabaseView: React.FC<AdminDatabaseViewProps> = ({
               Base de données & Synchronisation Supabase
             </h1>
             <p className="text-sm text-slate-300 leading-relaxed">
-              Supervisez la santé en temps réel du serveur Node.js, l’intégrité des {dbStatus?.totalExpectedTables || 75} tables de la plateforme Universal AI Workforce, et déclenchez la synchronisation automatique des schémas DDL et données par défaut en 1 clic.
+              Supervisez la santé en temps réel du serveur Node.js, l’intégrité des {dbStatus?.totalExpectedTables || 75} tables de la plateforme Geniis, et déclenchez la synchronisation automatique des schémas DDL et données par défaut en 1 clic.
             </p>
           </div>
 

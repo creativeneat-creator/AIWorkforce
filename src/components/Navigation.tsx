@@ -162,7 +162,7 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
               <img src={logoUrl} alt={siteName || texts.appTitle} className="w-6 h-6 rounded object-contain shrink-0" />
             ) : (
               <div className="w-6 h-6 rounded-md bg-sky-700 dark:bg-sky-500 text-white flex items-center justify-center text-xs font-display font-bold shrink-0">
-                U
+                G
               </div>
             )}
             <span className="font-display font-semibold text-base tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap truncate">

@@ -32,7 +32,7 @@ export async function runRealSeoAudit(input: {
 
   const res = await fetch(parsedUrl.toString(), {
     method: 'GET',
-    headers: { 'User-Agent': 'UniversalAIWorkforce-SEOAuditor/1.0' },
+    headers: { 'User-Agent': 'Geniis-SEOAuditor/1.0' },
     redirect: 'follow',
     signal: AbortSignal.timeout(12000),
   });

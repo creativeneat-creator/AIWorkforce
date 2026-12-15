@@ -53,8 +53,8 @@ export function renderCopyright(input: {
   const year = String(new Date().getFullYear());
   return (input.copyrightTemplate || '© {year} {siteName}')
     .replace(/\{year\}/gi, year)
-    .replace(/\{siteName\}/gi, input.siteName || 'Universal AI Workforce')
-    .replace(/\{companyLegalName\}/gi, input.companyLegalName || 'Universal AI Workforce · Groupe Genuis Box')
+    .replace(/\{siteName\}/gi, input.siteName || 'Geniis')
+    .replace(/\{companyLegalName\}/gi, input.companyLegalName || 'Geniis · Groupe Genuis Box')
     .replace(/\{developerCreditName\}/gi, input.developerCreditName || 'Genuis Box');
 }
 
@@ -77,14 +77,14 @@ Allow: /
 Sitemap: /sitemap.xml`;
 
 const DEFAULT_SOCIAL_LINKS: SocialLinksConfig = {
-  facebookUrl: 'https://facebook.com/universalaiworkforce',
-  xUrl: 'https://x.com/universalaiwf',
-  linkedinUrl: 'https://linkedin.com/company/universal-ai-workforce',
-  instagramUrl: 'https://instagram.com/universalaiworkforce',
-  youtubeUrl: 'https://youtube.com/@universalaiworkforce',
-  tiktokUrl: 'https://tiktok.com/@universalaiworkforce',
-  telegramUrl: 'https://t.me/universalaiworkforce',
-  whatsappChannelUrl: 'https://whatsapp.com/channel/0029VaUniversalAI',
+  facebookUrl: 'https://facebook.com/geniisapp',
+  xUrl: 'https://x.com/geniisapp',
+  linkedinUrl: 'https://linkedin.com/company/geniis-app',
+  instagramUrl: 'https://instagram.com/geniisapp',
+  youtubeUrl: 'https://youtube.com/@geniisapp',
+  tiktokUrl: 'https://tiktok.com/@geniisapp',
+  telegramUrl: 'https://t.me/geniisapp',
+  whatsappChannelUrl: 'https://whatsapp.com/channel/0029VaGeniisApp',
 };
 
 const DEFAULT_ABOUT_GALLERY: string[] = [
@@ -98,9 +98,9 @@ const DEFAULT_ABOUT_GALLERY: string[] = [
 
 const DEFAULT_LEGAL_TEXTS: SiteLegalTextsConfig = {
   legalNoticeIntro:
-    'La plateforme Universal AI Workforce appartient au groupe Genuis Box et est dédiée à l’orchestration d’équipes intelligentes multi-métiers pour les entreprises, institutions, indépendants et particuliers.',
+    'La plateforme Geniis appartient au groupe Genuis Box et est dédiée à l’orchestration d’équipes intelligentes multi-métiers pour les entreprises, institutions, indépendants et particuliers.',
   legalPublisherDetails:
-    'Site et plateforme propriété exclusive et développés par le groupe Genuis Box · Directrice de la publication et coordination opérationnelle : Direction Groupe Genuis Box / Universal AI Workforce.',
+    'Site et plateforme propriété exclusive et développés par le groupe Genuis Box · Directrice de la publication et coordination opérationnelle : Direction Groupe Genuis Box / Geniis.',
   legalHostingDetails:
     'L’ensemble des espaces de travail, documents et archives multimédias est hébergé sur des infrastructures hautement sécurisées dotées de redondance géographique et de cloisonnement logique strict entre organisations.',
   privacySummary:
@@ -108,10 +108,10 @@ const DEFAULT_LEGAL_TEXTS: SiteLegalTextsConfig = {
   privacyDataRetention:
     'Conformément aux réglementations internationales (RGPD et cadres équivalents), vous pouvez consulter, exporter vos documents ou demander la suppression complète de votre compte à tout moment.',
   termsSummary:
-    'Les présentes Conditions Générales d’Utilisation régissent l’accès aux services de la plateforme Universal AI Workforce, propriété du groupe Genuis Box, par tout utilisateur particulier, établissement éducatif ou entreprise.',
+    'Les présentes Conditions Générales d’Utilisation régissent l’accès aux services de la plateforme Geniis, propriété du groupe Genuis Box, par tout utilisateur particulier, établissement éducatif ou entreprise.',
   termsGovernance:
     'L’utilisateur conserve la responsabilité et l’autorité finale sur ses agents IA et leurs actions. Les opérations externes, publications ou transactions critiques restent soumises à approbation explicite.',
-  aboutHeadline: 'Universal AI Workforce (Groupe Genuis Box) — La main-d’œuvre IA souveraine pour chaque organisation et chaque famille.',
+  aboutHeadline: 'Geniis (Groupe Genuis Box) — La main-d’œuvre IA souveraine pour chaque organisation et chaque famille.',
   aboutMission:
     'Rendre accessibles les meilleurs assistants spécialisés dans tous les métiers du monde (Direction, Finance, Droit, Santé, Éducation, Ingénierie, Artisanat, Commerce) avec une gouvernance humaine transparente au sein du groupe Genuis Box.',
   aboutVision:
@@ -119,7 +119,7 @@ const DEFAULT_LEGAL_TEXTS: SiteLegalTextsConfig = {
 };
 
 const DEFAULT_SEO_CONFIG: SiteSeoConfig = {
-  metaTitle: 'Universal AI Workforce · Équipes IA multi-métiers souveraines',
+  metaTitle: 'Geniis · Équipes IA multi-métiers souveraines',
   metaDescription:
     'Pilotez des équipes et assistants IA spécialisés dans tous les métiers du monde pour entreprises, écoles et particuliers, avec validation humaine et coffre chiffré.',
   targetKeywords: [
@@ -129,11 +129,11 @@ const DEFAULT_SEO_CONFIG: SiteSeoConfig = {
     'automatisation metiers afrique europe',
     'gouvernance ia validation humaine',
   ],
-  ogTitle: 'Universal AI Workforce · Équipes IA multi-métiers souveraines',
+  ogTitle: 'Geniis · Équipes IA multi-métiers souveraines',
   ogDescription:
     'Créez vos agents, attribuez-leur un métier, des horaires et des permissions vérifiables pour entreprises et particuliers.',
   ogImageUrl: '/src/assets/images/hero_ai_workforce_1797195324115.jpg',
-  twitterHandle: '@universalaiwf',
+  twitterHandle: '@geniisapp',
   schemaJsonLdEnabled: true,
   autoPilotMinorGaps: false,
   autoPilotMinScore: 85,
@@ -143,35 +143,35 @@ const DEFAULT_SEO_CONFIG: SiteSeoConfig = {
   gscVerificationTag: '',
   gscPropertyUrl: '',
   genuisAnalyticsEnabled: true,
-  indexNowKey: crypto.createHash('sha256').update('uaw-indexnow-default').digest('hex').slice(0, 32),
+  indexNowKey: crypto.createHash('sha256').update('geniis-indexnow-default').digest('hex').slice(0, 32),
 };
 
 function createDefaultSiteAdminSettings(): SiteAdminSettings {
   const base: Omit<SiteAdminSettings, 'renderedCopyright'> = {
     id: 'default',
-    siteName: 'Universal AI Workforce',
+    siteName: 'Geniis',
     slogan: 'Équipes et assistants IA spécialisés dans tous les métiers du monde',
     logoUrl: '',
     faviconUrl: '',
-    companyLegalName: 'Universal AI Workforce · Groupe Genuis Box',
+    companyLegalName: 'Geniis · Groupe Genuis Box',
     developerCreditName: 'Genuis Box',
     copyrightTemplate: '© {year} {siteName} · Propriété du groupe Genuis Box · Développé par {developerCreditName}',
     siteDescription:
-      'Plateforme mondiale d’équipes intelligentes appartenant au groupe Genuis Box pour entreprises et particuliers : tous les métiers par secteur, apprentissage adaptatif et coffre documentaire sécurisé.',
+      'Geniis (Groupe Genuis Box) : plateforme mondiale d’équipes intelligentes pour entreprises et particuliers, tous les métiers par secteur, apprentissage adaptatif et coffre documentaire sécurisé.',
     defaultTheme: 'light',
     contactPhone1: '+229 01 60 00 00',
     contactPhone2: '+33 1 86 95 00 00',
-    supportEmail: 'support@universalworkforce.app',
+    supportEmail: 'support@geniis.app',
     whatsappNumber: '+229 01 60 00 00',
     physicalAddress: 'Quartier Haie Vive, Cotonou · Paris · Montréal',
     supportHours: 'Lun – Sam · 08h00 – 20h00 UTC',
-    dpoEmail: 'dpo@universalworkforce.app',
-    legalEmail: 'legal@universalworkforce.app',
+    dpoEmail: 'dpo@geniis.app',
+    legalEmail: 'legal@geniis.app',
     supportSla: 'Réponse garantie sous 2h ouvrées',
     hotlineAvailability: 'Assistance continue 7j/7',
     withdrawalSla: 'Traitement sous 24h à 48h ouvrées',
     withdrawalFee: '0% frais plateforme (hors réseau)',
-    bankBeneficiary: 'Universal AI Workforce Treasury',
+    bankBeneficiary: 'Geniis Treasury',
     bankName: 'Banque Atlantique / SEPA Partner',
     bankIban: 'FR76 3000 6000 0112 3456 7890 189',
     bankBic: 'BNPAFRPPXXX',
@@ -519,6 +519,26 @@ if (!g.__uawSiteSeoMem) {
 }
 const mem = g.__uawSiteSeoMem;
 
+const PUBLIC_CACHE_TTL_MS = 30_000;
+let settingsCache: { value: SiteAdminSettings; expiresAt: number } | null = null;
+let faqsCache: { all?: SiteFaqItem[]; published?: SiteFaqItem[]; expiresAt: number } | null = null;
+let localPagesCache: { all?: SeoLocalPage[]; published?: SeoLocalPage[]; expiresAt: number } | null = null;
+
+function invalidatePublicSiteCaches() {
+  settingsCache = null;
+  faqsCache = null;
+  localPagesCache = null;
+}
+
+function normalizeLegacyBrand(value: string | null | undefined, replacement: string, legacyValues: string[]): string {
+  const trimmed = String(value || '').trim();
+  if (!trimmed) return replacement;
+  if (legacyValues.some((legacy) => trimmed.toLowerCase() === legacy.toLowerCase())) {
+    return replacement;
+  }
+  return trimmed;
+}
+
 function rowToSettings(row: any): SiteAdminSettings {
   const defaults = createDefaultSiteAdminSettings();
   const socialLinks: SocialLinksConfig = {
@@ -529,41 +549,60 @@ function rowToSettings(row: any): SiteAdminSettings {
     ...DEFAULT_LEGAL_TEXTS,
     ...(row.legal_texts || {}),
   };
+  const rawSeoConfig = row.seo_config || {};
   const seoConfig: SiteSeoConfig = {
     ...DEFAULT_SEO_CONFIG,
-    ...(row.seo_config || {}),
-    targetKeywords: Array.isArray(row.seo_config?.targetKeywords)
-      ? row.seo_config.targetKeywords
+    ...rawSeoConfig,
+    metaTitle: normalizeLegacyBrand(rawSeoConfig.metaTitle, DEFAULT_SEO_CONFIG.metaTitle, [
+      'Universal AI Workforce · Équipes IA multi-métiers souveraines',
+    ]),
+    ogTitle: normalizeLegacyBrand(rawSeoConfig.ogTitle, DEFAULT_SEO_CONFIG.ogTitle, [
+      'Universal AI Workforce · Équipes IA multi-métiers souveraines',
+    ]),
+    targetKeywords: Array.isArray(rawSeoConfig.targetKeywords)
+      ? rawSeoConfig.targetKeywords
       : DEFAULT_SEO_CONFIG.targetKeywords,
-    sitemapExtraPaths: Array.isArray(row.seo_config?.sitemapExtraPaths)
-      ? row.seo_config.sitemapExtraPaths
+    sitemapExtraPaths: Array.isArray(rawSeoConfig.sitemapExtraPaths)
+      ? rawSeoConfig.sitemapExtraPaths
       : DEFAULT_SEO_CONFIG.sitemapExtraPaths,
   };
 
   const merged = {
     id: row.id || 'default',
-    siteName: row.site_name || defaults.siteName,
+    siteName: normalizeLegacyBrand(row.site_name, defaults.siteName, [
+      'Universal AI Workforce',
+      'Universal AI Workforce Platform',
+    ]),
     slogan: row.slogan || defaults.slogan,
     logoUrl: row.logo_url || '',
     faviconUrl: row.favicon_url || '',
-    companyLegalName: row.company_legal_name || defaults.companyLegalName,
+    companyLegalName: normalizeLegacyBrand(row.company_legal_name, defaults.companyLegalName, [
+      'Universal AI Workforce · Groupe Genuis Box',
+      'Universal AI Workforce Platform · Groupe Genuis Box',
+    ]),
     developerCreditName: row.developer_credit_name || defaults.developerCreditName,
     copyrightTemplate: row.copyright_template || defaults.copyrightTemplate,
     siteDescription: row.site_description || defaults.siteDescription,
     defaultTheme: (row.default_theme === 'dark' ? 'dark' : 'light') as ThemeMode,
     contactPhone1: row.contact_phone_1 || defaults.contactPhone1,
     contactPhone2: row.contact_phone_2 || defaults.contactPhone2,
-    supportEmail: row.support_email || defaults.supportEmail,
+    supportEmail: normalizeLegacyBrand(row.support_email, defaults.supportEmail, [
+      'support@universalworkforce.app',
+    ]),
     whatsappNumber: row.whatsapp_number || defaults.whatsappNumber,
     physicalAddress: row.physical_address || defaults.physicalAddress,
     supportHours: row.support_hours || defaults.supportHours,
-    dpoEmail: row.dpo_email || defaults.dpoEmail,
-    legalEmail: row.legal_email || defaults.legalEmail,
+    dpoEmail: normalizeLegacyBrand(row.dpo_email, defaults.dpoEmail, ['dpo@universalworkforce.app']),
+    legalEmail: normalizeLegacyBrand(row.legal_email, defaults.legalEmail, [
+      'legal@universalworkforce.app',
+    ]),
     supportSla: row.support_sla || defaults.supportSla,
     hotlineAvailability: row.hotline_availability || defaults.hotlineAvailability,
     withdrawalSla: row.withdrawal_sla || defaults.withdrawalSla,
     withdrawalFee: row.withdrawal_fee || defaults.withdrawalFee,
-    bankBeneficiary: row.bank_beneficiary || defaults.bankBeneficiary,
+    bankBeneficiary: normalizeLegacyBrand(row.bank_beneficiary, defaults.bankBeneficiary, [
+      'Universal AI Workforce Treasury',
+    ]),
     bankName: row.bank_name || defaults.bankName,
     bankIban: row.bank_iban || defaults.bankIban,
     bankBic: row.bank_bic || defaults.bankBic,
@@ -709,6 +748,10 @@ export const siteSeoStore = {
   },
 
   async getAdminSettings(): Promise<SiteAdminSettings> {
+    const now = Date.now();
+    if (settingsCache && settingsCache.expiresAt > now) {
+      return settingsCache.value;
+    }
     const admin = getSupabaseAdmin();
     if (admin) {
       const { data, error } = await admin
@@ -719,13 +762,16 @@ export const siteSeoStore = {
       if (!error && data) {
         const parsed = rowToSettings(data);
         mem.settings = parsed;
+        settingsCache = { value: parsed, expiresAt: now + PUBLIC_CACHE_TTL_MS };
         return parsed;
       }
     }
-    return {
+    const fallback = {
       ...mem.settings,
       renderedCopyright: renderCopyright(mem.settings),
     };
+    settingsCache = { value: fallback, expiresAt: now + PUBLIC_CACHE_TTL_MS };
+    return fallback;
   },
 
   async getPublicSettings(): Promise<SitePublicSettings> {
@@ -858,11 +904,17 @@ export const siteSeoStore = {
       }
     }
 
+    invalidatePublicSiteCaches();
     return next;
   },
 
   // --- FAQs ---
   async listFaqs(publishedOnly = false): Promise<SiteFaqItem[]> {
+    const now = Date.now();
+    if (faqsCache && faqsCache.expiresAt > now) {
+      const cached = publishedOnly ? faqsCache.published : faqsCache.all;
+      if (cached) return cached;
+    }
     const admin = getSupabaseAdmin();
     if (admin) {
       let q = admin.from('site_faqs').select('*').order('sort_order', { ascending: true }).order('created_at', { ascending: false });
@@ -874,16 +926,33 @@ export const siteSeoStore = {
         const isLegacy4Only =
           mapped.length <= 4 &&
           mapped.every((f) => /^faq-[1-4]$/.test(f.id) || f.question.includes('Convient-elle autant'));
-        if (isLegacy4Only) {
-          return publishedOnly ? mem.faqs.filter((f) => f.published) : mem.faqs;
-        }
-        return mapped;
+        const resolved = isLegacy4Only
+          ? (publishedOnly ? mem.faqs.filter((f) => f.published) : mem.faqs)
+          : mapped;
+        faqsCache = {
+          ...(faqsCache && faqsCache.expiresAt > now ? faqsCache : {}),
+          ...(publishedOnly ? { published: resolved } : { all: resolved }),
+          expiresAt: now + PUBLIC_CACHE_TTL_MS,
+        };
+        return resolved;
       }
       if (!error && data && data.length === 0 && mem.faqs.length > 0) {
-        return publishedOnly ? mem.faqs.filter((f) => f.published) : mem.faqs;
+        const resolved = publishedOnly ? mem.faqs.filter((f) => f.published) : mem.faqs;
+        faqsCache = {
+          ...(faqsCache && faqsCache.expiresAt > now ? faqsCache : {}),
+          ...(publishedOnly ? { published: resolved } : { all: resolved }),
+          expiresAt: now + PUBLIC_CACHE_TTL_MS,
+        };
+        return resolved;
       }
     }
-    return publishedOnly ? mem.faqs.filter((f) => f.published) : mem.faqs;
+    const resolved = publishedOnly ? mem.faqs.filter((f) => f.published) : mem.faqs;
+    faqsCache = {
+      ...(faqsCache && faqsCache.expiresAt > now ? faqsCache : {}),
+      ...(publishedOnly ? { published: resolved } : { all: resolved }),
+      expiresAt: now + PUBLIC_CACHE_TTL_MS,
+    };
+    return resolved;
   },
 
   async createFaq(input: {
@@ -908,6 +977,7 @@ export const siteSeoStore = {
       updatedAt: now,
     };
     mem.faqs.unshift(item);
+    invalidatePublicSiteCaches();
     const admin = getSupabaseAdmin();
     if (admin) {
       await admin.from('site_faqs').insert({
@@ -930,6 +1000,7 @@ export const siteSeoStore = {
     if (idx !== -1) {
       mem.faqs[idx] = { ...mem.faqs[idx], ...patch, updatedAt: now };
     }
+    invalidatePublicSiteCaches();
     const admin = getSupabaseAdmin();
     if (admin) {
       const { data } = await admin
@@ -952,6 +1023,7 @@ export const siteSeoStore = {
 
   async deleteFaq(id: string): Promise<void> {
     mem.faqs = mem.faqs.filter((f) => f.id !== id);
+    invalidatePublicSiteCaches();
     const admin = getSupabaseAdmin();
     if (admin) {
       await admin.from('site_faqs').delete().eq('id', id);
@@ -960,16 +1032,33 @@ export const siteSeoStore = {
 
   // --- Local Pages ---
   async listLocalPages(publishedOnly = false): Promise<SeoLocalPage[]> {
+    const now = Date.now();
+    if (localPagesCache && localPagesCache.expiresAt > now) {
+      const cached = publishedOnly ? localPagesCache.published : localPagesCache.all;
+      if (cached) return cached;
+    }
     const admin = getSupabaseAdmin();
     if (admin) {
       let q = admin.from('seo_local_pages').select('*').order('created_at', { ascending: false });
       if (publishedOnly) q = q.eq('published', true);
       const { data, error } = await q;
       if (!error && data && data.length > 0) {
-        return data.map(rowToLocalPage);
+        const mapped = data.map(rowToLocalPage);
+        localPagesCache = {
+          ...(localPagesCache && localPagesCache.expiresAt > now ? localPagesCache : {}),
+          ...(publishedOnly ? { published: mapped } : { all: mapped }),
+          expiresAt: now + PUBLIC_CACHE_TTL_MS,
+        };
+        return mapped;
       }
     }
-    return publishedOnly ? mem.localPages.filter((p) => p.published) : mem.localPages;
+    const resolved = publishedOnly ? mem.localPages.filter((p) => p.published) : mem.localPages;
+    localPagesCache = {
+      ...(localPagesCache && localPagesCache.expiresAt > now ? localPagesCache : {}),
+      ...(publishedOnly ? { published: resolved } : { all: resolved }),
+      expiresAt: now + PUBLIC_CACHE_TTL_MS,
+    };
+    return resolved;
   },
 
   async getLocalPage(countryCode: string, slug: string): Promise<SeoLocalPage | null> {
@@ -1020,6 +1109,7 @@ export const siteSeoStore = {
     };
     if (existingIdx !== -1) mem.localPages[existingIdx] = record;
     else mem.localPages.unshift(record);
+    invalidatePublicSiteCaches();
 
     const admin = getSupabaseAdmin();
     if (admin) {

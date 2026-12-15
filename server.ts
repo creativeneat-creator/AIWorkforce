@@ -1157,7 +1157,13 @@ app.delete('/api/assets/:id', verifySupabaseAuth, async (req: AuthenticatedReque
   }
 });
 
-app.use('/assets/avatars3d', express.static(path.resolve(__dirname, 'public', 'assets', 'avatars3d')));
+app.use('/assets/avatars3d', express.static(path.resolve(__dirname, 'public', 'assets', 'avatars3d'), { maxAge: '7d' }));
+app.use((req, res, next) => {
+  if (req.method === 'GET' && /^\/(src\/assets\/images|assets\/images|icon\.svg|pwa-.*\.png|apple-touch-icon\.png)/i.test(req.path)) {
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+  }
+  next();
+});
 app.use('/', sitePublicRouter);
 app.use('/', authOAuthCallbackRouter);
 app.use('/api', authSecurityApiRouter);
@@ -1243,7 +1249,18 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath, { index: false }));
+    app.use(
+      express.static(distPath, {
+        index: false,
+        maxAge: '1y',
+        immutable: true,
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('sw.js') || filePath.endsWith('manifest.webmanifest') || filePath.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      }),
+    );
     app.get('*', async (req, res) => {
       const startMs = Date.now();
       try {
@@ -1269,7 +1286,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Universal AI Workforce Platform listening on http://0.0.0.0:${PORT}`);
+    console.log(`Geniis Platform listening on http://0.0.0.0:${PORT}`);
     void ensureSupabaseSchemaBootstrapped();
     startWorkforceScheduler(60000);
   });

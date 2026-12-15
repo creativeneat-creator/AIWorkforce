@@ -1,6 +1,6 @@
 {
-  "name": "Universal AI Workforce Platform",
-  "description": "Plateforme mondiale d’équipes intelligentes pour entreprises et particuliers : tous les métiers par secteur, apprentissage adaptatif et coffre documentaire sécurisé.",
+  "name": "Geniis",
+  "description": "Geniis (Groupe Genuis Box) : plateforme mondiale d’équipes IA intelligentes pour entreprises et particuliers, tous les métiers par secteur, apprentissage adaptatif et coffre documentaire sécurisé.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

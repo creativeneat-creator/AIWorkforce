@@ -578,7 +578,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             {texts.homeSite}
           </button>
           <span className="font-display font-semibold text-sm text-white/90">
-            {siteSettings?.siteName || 'Universal AI Workforce'} · Groupe Genuis Box
+            {siteSettings?.siteName || 'Geniis'} · Groupe Genuis Box
           </span>
         </div>
 
@@ -1118,7 +1118,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             {(() => {
               const copy =
                 siteSettings?.renderedCopyright ||
-                `© ${new Date().getFullYear()} ${siteSettings?.siteName || 'Universal AI Workforce'}`;
+                `© ${new Date().getFullYear()} ${siteSettings?.siteName || 'Geniis'}`;
               return /genuis box/i.test(copy)
                 ? copy
                 : `${copy} · Propriété du groupe Genuis Box · Développé par ${siteSettings?.developerCreditName || 'Genuis Box'}`;

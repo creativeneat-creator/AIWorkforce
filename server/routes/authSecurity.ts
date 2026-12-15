@@ -1503,7 +1503,7 @@ authSecurityApiRouter.post('/auth/admin/email-providers', verifySupabaseAuth, as
       providerType,
       label: String(label),
       fromEmail: String(fromEmail),
-      fromName: String(fromName || 'Universal AI Workforce'),
+      fromName: String(fromName || 'Geniis'),
       smtpHost: smtpHost ? String(smtpHost) : undefined,
       smtpPort: smtpPort ? Number(smtpPort) : undefined,
       smtpSecure: Boolean(smtpSecure),

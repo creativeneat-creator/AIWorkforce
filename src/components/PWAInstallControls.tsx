@@ -310,7 +310,7 @@ export const AppsDownloadHubContent: React.FC<{
             </div>
             <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
               Crée automatiquement le raccourci sur votre Bureau et Menu Démarrer Windows pour ouvrir
-              Universal AI Workforce en fenêtre applicative dédiée sans barre de navigateur, et relie votre
+              Geniis en fenêtre applicative dédiée sans barre de navigateur, et relie votre
               poste au Compagnon local en 1 clic.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-slate-600 dark:text-slate-400">
@@ -333,7 +333,7 @@ export const AppsDownloadHubContent: React.FC<{
                 onClick={() =>
                   triggerDownload(
                     'windows',
-                    'Installateur Windows téléchargé : double-cliquez sur « AIWorkforce-Windows-Installer.cmd » pour créer votre application Bureau.',
+                    'Installateur Windows téléchargé : double-cliquez sur « Geniis-Windows-Installer.cmd » pour créer votre application Bureau.',
                   )
                 }
                 className={`relative group overflow-hidden inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r ${activeOsMeta.gradient} text-white text-xs font-bold shadow-md hover:shadow-lg hover:-translate-y-0.5 transition-all`}
@@ -372,7 +372,7 @@ export const AppsDownloadHubContent: React.FC<{
               Procédure d’installation Windows (30 secondes)
             </div>
             <ol className="space-y-2 text-slate-600 dark:text-slate-400">
-              <li>1. Téléchargez le fichier <strong>AIWorkforce-Windows-Installer.cmd</strong>.</li>
+              <li>1. Téléchargez le fichier <strong>Geniis-Windows-Installer.cmd</strong>.</li>
               <li>2. Double-cliquez pour créer le raccourci fenêtre native Edge/Chrome sur votre Bureau.</li>
               <li>3. Épinglez l’icône à la barre des tâches pour un accès instantané au quotidien.</li>
             </ol>
@@ -393,7 +393,7 @@ export const AppsDownloadHubContent: React.FC<{
               </h3>
             </div>
             <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              Installe l’application <strong>Universal AI Workforce.app</strong> directement dans votre dossier
+              Installe l’application <strong>Geniis.app</strong> directement dans votre dossier
               Applications macOS (compatible puces Apple M1/M2/M3/M4 et Intel) avec lancement rapide dans
               le Dock.
             </p>
@@ -403,7 +403,7 @@ export const AppsDownloadHubContent: React.FC<{
                 onClick={() =>
                   triggerDownload(
                     'macos',
-                    'Installateur macOS téléchargé : lancez « AIWorkforce-macOS-Installer.command » pour installer dans ~/Applications.',
+                    'Installateur macOS téléchargé : lancez « Geniis-macOS-Installer.command » pour installer dans ~/Applications.',
                   )
                 }
                 className={`relative group overflow-hidden inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r ${activeOsMeta.gradient} text-white text-xs font-bold shadow-md hover:shadow-lg hover:-translate-y-0.5 transition-all`}
@@ -432,7 +432,7 @@ export const AppsDownloadHubContent: React.FC<{
               Procédure macOS (Dock & Spotlight)
             </div>
             <ol className="space-y-2 text-slate-600 dark:text-slate-400">
-              <li>1. Ouvrez <strong>AIWorkforce-macOS-Installer.command</strong> (clic droit → Ouvrir).</li>
+              <li>1. Ouvrez <strong>Geniis-macOS-Installer.command</strong> (clic droit → Ouvrir).</li>
               <li>2. L’application apparaît dans votre dossier <strong>Applications</strong>.</li>
               <li>3. Glissez-la dans votre Dock pour ouvrir vos agents en 1 clic.</li>
             </ol>
@@ -533,7 +533,7 @@ export const AppsDownloadHubContent: React.FC<{
             onClick={() =>
               triggerDownload(
                 'linux',
-                'Script Linux téléchargé : exécutez « chmod +x aiworkforce-linux-installer.sh && ./aiworkforce-linux-installer.sh ».',
+                'Script Linux téléchargé : exécutez « chmod +x geniis-linux-installer.sh && ./geniis-linux-installer.sh ».',
               )
             }
             className={`relative group overflow-hidden inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r ${activeOsMeta.gradient} text-white text-xs font-bold shadow-md hover:shadow-lg hover:-translate-y-0.5 transition-all`}
@@ -573,7 +573,7 @@ export const AppsDownloadModal: React.FC<{
         <div className="flex items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
           <div>
             <h2 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
-              Télécharger Universal AI Workforce · Windows, Mac, Android & iOS
+              Télécharger Geniis · Windows, Mac, Android & iOS
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               Accès bureau ultrarapide, synchronisation hors-ligne PWA et connecteur Compagnon natif.

@@ -106,7 +106,7 @@ export function buildOtpAuthUri(params: {
   accountEmail: string;
   issuer?: string;
 }): string {
-  const issuer = params.issuer || 'Universal AI Workforce';
+  const issuer = params.issuer || 'Geniis';
   const label = `${encodeURIComponent(issuer)}:${encodeURIComponent(params.accountEmail)}`;
   return `otpauth://totp/${label}?secret=${params.secretBase32}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
 }

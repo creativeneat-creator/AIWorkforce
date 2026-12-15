@@ -61,7 +61,7 @@ adminDatabaseRouter.post('/admin/database/test-connection', verifySupabaseAuth, 
     const result = await testDatabaseConnection(
       typeof pgConnectionString === 'string' ? pgConnectionString.trim() : undefined,
     );
-    res.status(result.ok ? 200 : 400).json(result);
+    res.status(200).json(result);
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur lors du test de connexion PostgreSQL.' });
   }

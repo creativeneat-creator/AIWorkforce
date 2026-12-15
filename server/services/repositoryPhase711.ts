@@ -638,7 +638,8 @@ export class Phase711Repository {
       return order;
     };
     const admin = getSupabaseAdmin();
-    if (!admin) return createMem();
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.organizationId);
+    if (!admin || !isUuid || input.organizationId === 'preview-org-default') return createMem();
 
     const { data, error } = await admin
       .from('payment_orders')
@@ -661,7 +662,7 @@ export class Phase711Repository {
       })
       .select('*')
       .single();
-    if (error && isMissingSchemaTableError(error)) return createMem();
+    if (error && (isMissingSchemaTableError(error) || error.code === '22P02')) return createMem();
     if (error || !data) throw new Error(error?.message || 'Erreur création commande paiement.');
     return {
       id: data.id,

@@ -3058,7 +3058,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                   )}
 
                   <div className="flex items-center justify-between gap-1.5">
-                    <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-x-auto no-scrollbar">
+                    <div className="flex items-center gap-1.5 min-w-0 flex-1 flex-wrap sm:flex-nowrap">
                       <input
                         ref={fileInputRef}
                         type="file"
@@ -3073,11 +3073,20 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                       <button
                         type="button"
                         onClick={() => fileInputRef.current?.click()}
-                        aria-label="Joindre fichiers"
-                        title="Joindre fichiers"
-                        className="w-9 h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 inline-flex items-center justify-center shrink-0 transition-colors shadow-2xs"
+                        aria-label="Joindre des fichiers"
+                        title={
+                          pendingFiles.length > 0
+                            ? `${pendingFiles.length} pièce(s) jointe(s) — Cliquer pour ajouter`
+                            : 'Joindre des fichiers (PDF, image, document, audio...)'
+                        }
+                        className="relative w-9 h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 inline-flex items-center justify-center shrink-0 transition-colors shadow-2xs"
                       >
                         <Paperclip className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+                        {pendingFiles.length > 0 && (
+                          <span className="absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-sky-600 text-white text-[10px] font-bold flex items-center justify-center">
+                            {pendingFiles.length}
+                          </span>
+                        )}
                       </button>
 
                       {/* Microphone Voice Recording Button (Icon Only) */}
@@ -3090,22 +3099,35 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                             void startVoiceRecording();
                           }
                         }}
-                        aria-label={isRecording ? `Arrêter l'enregistrement (${formatRecordingTime(recordingSeconds)})` : "Enregistrer une instruction vocale"}
-                        title={isRecording ? `Enregistrement en cours (${formatRecordingTime(recordingSeconds)})... Cliquer pour arrêter` : "Enregistrer une instruction vocale (micro)"}
-                        className={`w-9 h-9 rounded-lg border inline-flex items-center justify-center shrink-0 transition-colors shadow-2xs ${
+                        aria-label={
+                          isRecording
+                            ? `Arrêter l'enregistrement (${formatRecordingTime(recordingSeconds)})`
+                            : 'Enregistrer une instruction vocale'
+                        }
+                        title={
+                          isRecording
+                            ? `Enregistrement en cours (${formatRecordingTime(recordingSeconds)}) — Cliquer pour arrêter`
+                            : 'Enregistrer une note vocale (micro)'
+                        }
+                        className={`relative w-9 h-9 rounded-lg border inline-flex items-center justify-center shrink-0 transition-colors shadow-2xs ${
                           isRecording
                             ? 'border-red-500 bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 animate-pulse'
                             : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
                         }`}
                       >
                         <Mic className={`w-4 h-4 ${isRecording ? 'text-red-600 animate-bounce' : 'text-red-500'}`} />
+                        {isRecording && (
+                          <span className="absolute -top-1.5 -right-1.5 px-1 rounded-full bg-red-600 text-white text-[9px] font-mono font-bold">
+                            {formatRecordingTime(recordingSeconds)}
+                          </span>
+                        )}
                       </button>
 
                       <select
                         aria-label="Horizon de l’instruction"
                         value={horizonHint}
                         onChange={(e) => setHorizonHint(e.target.value as WorkHorizon | '')}
-                        className="px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-200 shrink-0"
+                        className="min-w-0 max-w-[132px] truncate px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-200 shrink"
                       >
                         <option value="">Horizon : Libre</option>
                         <option value="day">Objectif du Jour</option>
@@ -3122,11 +3144,12 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                           }
                           openBoardTarget('connections');
                         }}
+                        aria-label="Messagerie Omnicanale (WhatsApp, E-mail, Réseaux)"
                         title="Répondre sur WhatsApp, E-mail, Réseaux ou Connecteurs et piloter un site/PC"
-                        className="px-2 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 text-xs font-medium text-emerald-800 dark:text-emerald-200 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                        className="px-2.5 h-9 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 text-xs font-medium text-emerald-800 dark:text-emerald-200 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                       >
-                        <MessageCircle className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                        Omnicanal
+                        <MessageCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        <span className="hidden sm:inline">Omnicanal</span>
                       </button>
                     </div>
 

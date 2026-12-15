@@ -1,4 +1,4 @@
--- Universal AI Workforce Platform — Complete Platform Overhaul & Extended Modules (Migration 005)
+-- Geniis (Groupe Genuis Box) — Complete Platform Overhaul & Extended Modules (Migration 005)
 -- Fixes is_org_member idempotently and adds: Encrypted Secrets Vault, BYOM Providers,
 -- SEO Audits (30+ checks), Dev Patch Proposals, Workstyle Learning (11 steps),
 -- Agent Self-Expansion Queue, Support Tickets, Parent Notes, Class Archiving/Sharing, and Admin Flag.
@@ -116,15 +116,36 @@ CREATE TABLE IF NOT EXISTS public.support_tickets (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
   created_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  created_by_email TEXT,
   subject TEXT NOT NULL,
-  category TEXT NOT NULL DEFAULT 'general' CHECK (category IN ('general', 'billing', 'security', 'technical', 'education')),
+  category TEXT NOT NULL DEFAULT 'general' CHECK (category IN ('general', 'billing', 'security', 'technical', 'profession', 'education')),
+  profession_target TEXT,
+  profession_target_type TEXT,
   priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('low', 'normal', 'high', 'urgent')),
   description TEXT NOT NULL,
+  attachments JSONB NOT NULL DEFAULT '[]'::jsonb,
+  is_read_by_admin BOOLEAN NOT NULL DEFAULT FALSE,
+  is_read_by_user BOOLEAN NOT NULL DEFAULT TRUE,
   status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_progress', 'resolved', 'closed')),
   admin_response TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS created_by_email TEXT;
+ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS profession_target TEXT;
+ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS profession_target_type TEXT;
+ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS attachments JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS is_read_by_admin BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS is_read_by_user BOOLEAN NOT NULL DEFAULT TRUE;
+DO $$
+BEGIN
+  ALTER TABLE public.support_tickets DROP CONSTRAINT IF EXISTS support_tickets_category_check;
+  ALTER TABLE public.support_tickets
+    ADD CONSTRAINT support_tickets_category_check
+    CHECK (category IN ('general', 'billing', 'security', 'technical', 'profession', 'education'));
+EXCEPTION WHEN undefined_table THEN NULL;
+END $$;
 
 -- 8. Parent Supervision Notes (Phase 3 Tutor -> Parent Communication)
 CREATE TABLE IF NOT EXISTS public.student_parent_notes (
@@ -145,11 +166,19 @@ ALTER TABLE public.agent_expansion_proposals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.support_tickets ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.student_parent_notes ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "vault_org_member" ON public.organization_secrets_vault;
 CREATE POLICY "vault_org_member" ON public.organization_secrets_vault FOR ALL USING (public.is_org_member(organization_id));
+DROP POLICY IF EXISTS "byom_org_member" ON public.byom_provider_configs;
 CREATE POLICY "byom_org_member" ON public.byom_provider_configs FOR ALL USING (public.is_org_member(organization_id));
+DROP POLICY IF EXISTS "seo_audits_org_member" ON public.seo_audits;
 CREATE POLICY "seo_audits_org_member" ON public.seo_audits FOR ALL USING (public.is_org_member(organization_id));
+DROP POLICY IF EXISTS "dev_patches_org_member" ON public.dev_patches;
 CREATE POLICY "dev_patches_org_member" ON public.dev_patches FOR ALL USING (public.is_org_member(organization_id));
+DROP POLICY IF EXISTS "workstyle_org_member" ON public.workstyle_workflows;
 CREATE POLICY "workstyle_org_member" ON public.workstyle_workflows FOR ALL USING (public.is_org_member(organization_id));
+DROP POLICY IF EXISTS "expansion_org_member" ON public.agent_expansion_proposals;
 CREATE POLICY "expansion_org_member" ON public.agent_expansion_proposals FOR ALL USING (public.is_org_member(organization_id));
+DROP POLICY IF EXISTS "tickets_org_member" ON public.support_tickets;
 CREATE POLICY "tickets_org_member" ON public.support_tickets FOR ALL USING (public.is_org_member(organization_id));
+DROP POLICY IF EXISTS "parent_notes_org_member" ON public.student_parent_notes;
 CREATE POLICY "parent_notes_org_member" ON public.student_parent_notes FOR ALL USING (public.is_org_member(organization_id));

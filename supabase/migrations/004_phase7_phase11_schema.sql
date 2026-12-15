@@ -1,4 +1,4 @@
--- Universal AI Workforce Platform — Phases 7 to 11 Migration
+-- Geniis (Groupe Genuis Box) — Phases 7 to 11 Migration
 -- Shared Workforce Network, Marketplace, Multi-Rail Payments (FeexPay / Crypto / Bank Transfer), Digital Twin
 
 create table if not exists public.shared_workforce_resources (

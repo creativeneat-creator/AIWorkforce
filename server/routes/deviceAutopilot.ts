@@ -390,7 +390,7 @@ deviceAutopilotRouter.post(
 
       const allowedFolders = Array.isArray(req.body?.allowedFolders)
         ? req.body.allowedFolders.map((f: unknown) => String(f).trim()).filter(Boolean)
-        : ['Documents/AIWorkforce'];
+        : ['Documents/Geniis'];
       const permissionsMatrix = Array.isArray(req.body?.permissionsMatrix)
         ? (req.body.permissionsMatrix as AgentDevicePermissionItem[])
         : [];
@@ -751,7 +751,7 @@ deviceAutopilotRouter.post(
         snapshotAvailable: safety.allowedToQueue,
         snapshotNote: safety.allowedToQueue
           ? device.scanSource === 'live_companion'
-            ? `Sauvegarde préalable prête dans ${(device.allowedFolders || [])[0] || 'Documents/AIWorkforce'} (en file d’attente pour le Compagnon)`
+            ? `Sauvegarde préalable prête dans ${(device.allowedFolders || [])[0] || 'Documents/Geniis'} (en file d’attente pour le Compagnon)`
             : 'Planifié en mode profil navigateur : connectez l’agent Compagnon pour exécution locale vérifiée.'
           : null,
         duringAbsence: Boolean(device.delegationMandate?.active),
@@ -1146,7 +1146,7 @@ export function buildDesktopInstallerPayload(
 } {
   const safeBaseUrl = /^https?:\/\/[a-zA-Z0-9.-]+(?::\d+)?(?:\/[^\s"']*)?$/i.test(baseUrl)
     ? baseUrl.replace(/\/+$/, '')
-    : 'https://app.universal-ai-workforce.com';
+    : 'https://app.geniis.app';
   const safeOrg = (rawOrgId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
   const targetUrl = safeOrg ? `${safeBaseUrl}/?org=${safeOrg}` : safeBaseUrl;
 
@@ -1155,7 +1155,7 @@ export function buildDesktopInstallerPayload(
       '@echo off',
       'setlocal',
       `set "APP_URL=${targetUrl}"`,
-      'set "APP_NAME=Universal AI Workforce"',
+      'set "APP_NAME=Geniis"',
       'echo Installation de %APP_NAME% sur votre Bureau Windows...',
       'set "BROWSER="',
       'if exist "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe" set "BROWSER=%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe"',
@@ -1163,7 +1163,7 @@ export function buildDesktopInstallerPayload(
       'if not defined BROWSER if exist "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe" set "BROWSER=%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe"',
       'if not defined BROWSER if exist "%LocalAppData%\\Google\\Chrome\\Application\\chrome.exe" set "BROWSER=%LocalAppData%\\Google\\Chrome\\Application\\chrome.exe"',
       'if defined BROWSER (',
-      '  powershell -NoProfile -ExecutionPolicy Bypass -Command "$s = New-Object -ComObject WScript.Shell; $d = [Environment]::GetFolderPath(\'Desktop\'); $sc = $s.CreateShortcut(\\"$d\\%APP_NAME%.lnk\\"); $sc.TargetPath = $env:BROWSER; $sc.Arguments = \'--app=\' + $env:APP_URL; $sc.Description = \'Universal AI Workforce Desktop\'; $sc.Save()"',
+      '  powershell -NoProfile -ExecutionPolicy Bypass -Command "$s = New-Object -ComObject WScript.Shell; $d = [Environment]::GetFolderPath(\'Desktop\'); $sc = $s.CreateShortcut(\\"$d\\%APP_NAME%.lnk\\"); $sc.TargetPath = $env:BROWSER; $sc.Arguments = \'--app=\' + $env:APP_URL; $sc.Description = \'Geniis Desktop\'; $sc.Save()"',
       '  start "" "%BROWSER%" --app="%APP_URL%"',
       ') else (',
       '  powershell -NoProfile -ExecutionPolicy Bypass -Command "$s = New-Object -ComObject WScript.Shell; $d = [Environment]::GetFolderPath(\'Desktop\'); $sc = $s.CreateShortcut(\\"$d\\%APP_NAME%.url\\"); $sc.TargetPath = $env:APP_URL; $sc.Save()"',
@@ -1173,7 +1173,7 @@ export function buildDesktopInstallerPayload(
       'pause',
     ].join('\r\n');
     return {
-      filename: 'AIWorkforce-Windows-Installer.cmd',
+      filename: 'Geniis-Windows-Installer.cmd',
       contentType: 'application/x-msdos-program; charset=utf-8',
       body: script,
     };
@@ -1184,14 +1184,14 @@ export function buildDesktopInstallerPayload(
       '#!/usr/bin/env bash',
       'set -euo pipefail',
       `APP_URL="${targetUrl}"`,
-      'APP_DIR="$HOME/Applications/Universal AI Workforce.app"',
+      'APP_DIR="$HOME/Applications/Geniis.app"',
       'mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"',
       'cat > "$APP_DIR/Contents/Info.plist" <<EOF',
       '<?xml version="1.0" encoding="UTF-8"?>',
       '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
       '<plist version="1.0"><dict>',
-      '<key>CFBundleName</key><string>Universal AI Workforce</string>',
-      '<key>CFBundleIdentifier</key><string>com.genuisbox.aiworkforce</string>',
+      '<key>CFBundleName</key><string>Geniis</string>',
+      '<key>CFBundleIdentifier</key><string>com.genuisbox.geniis</string>',
       '<key>CFBundleExecutable</key><string>launch</string>',
       '<key>CFBundlePackageType</key><string>APPL</string>',
       '<key>CFBundleVersion</key><string>1.0.0</string>',
@@ -1212,7 +1212,7 @@ export function buildDesktopInstallerPayload(
       'open "$APP_DIR"',
     ].join('\n');
     return {
-      filename: 'AIWorkforce-macOS-Installer.command',
+      filename: 'Geniis-macOS-Installer.command',
       contentType: 'application/x-shellscript; charset=utf-8',
       body: script,
     };
@@ -1227,20 +1227,20 @@ export function buildDesktopInstallerPayload(
       'EXEC_CMD="xdg-open \\"' + targetUrl + '\\""',
       'if command -v google-chrome >/dev/null 2>&1; then EXEC_CMD="google-chrome --app=' + targetUrl + '"; fi',
       'if command -v chromium >/dev/null 2>&1; then EXEC_CMD="chromium --app=' + targetUrl + '"; fi',
-      'cat > "$DESKTOP_DIR/universal-ai-workforce.desktop" <<EOF',
+      'cat > "$DESKTOP_DIR/geniis.desktop" <<EOF',
       '[Desktop Entry]',
       'Type=Application',
-      'Name=Universal AI Workforce',
-      'Comment=Plateforme d\'agents IA autonomes',
+      'Name=Geniis',
+      'Comment=Plateforme d\'agents IA autonomes (Groupe Genuis Box)',
       'Exec=$EXEC_CMD',
       'Terminal=false',
       'Categories=Office;Utility;',
       'EOF',
-      'chmod +x "$DESKTOP_DIR/universal-ai-workforce.desktop"',
-      'echo "Lanceur Linux cree dans $DESKTOP_DIR/universal-ai-workforce.desktop"',
+      'chmod +x "$DESKTOP_DIR/geniis.desktop"',
+      'echo "Lanceur Linux cree dans $DESKTOP_DIR/geniis.desktop"',
     ].join('\n');
     return {
-      filename: 'aiworkforce-linux-installer.sh',
+      filename: 'geniis-linux-installer.sh',
       contentType: 'application/x-shellscript; charset=utf-8',
       body: script,
     };
@@ -1248,9 +1248,9 @@ export function buildDesktopInstallerPayload(
 
   if (os === 'tauri-config') {
     const tauriConfig = {
-      productName: 'Universal AI Workforce',
+      productName: 'Geniis',
       version: '1.0.0',
-      identifier: 'com.genuisbox.aiworkforce',
+      identifier: 'com.genuisbox.geniis',
       build: {
         frontendDist: '../dist',
         devUrl: safeBaseUrl,
@@ -1258,7 +1258,7 @@ export function buildDesktopInstallerPayload(
       app: {
         windows: [
           {
-            title: 'Universal AI Workforce',
+            title: 'Geniis',
             width: 1360,
             height: 860,
             resizable: true,
@@ -1279,8 +1279,8 @@ export function buildDesktopInstallerPayload(
   }
 
   const capacitorConfig = {
-    appId: 'com.genuisbox.aiworkforce',
-    appName: 'Universal AI Workforce',
+    appId: 'com.genuisbox.geniis',
+    appName: 'Geniis',
     webDir: 'dist',
     server: {
       url: targetUrl,

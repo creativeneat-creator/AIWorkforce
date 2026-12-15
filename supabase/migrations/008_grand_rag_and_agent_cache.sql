@@ -1,4 +1,4 @@
--- Universal AI Workforce Platform — Migration 008
+-- Geniis (Groupe Genuis Box) — Migration 008
 -- Grand RAG Hiérarchique, Clauses & Directives Patronales, et Système de Cache Persistant d'Intelligence
 
 -- 1. Table de Cache d'Intelligence Persistant par Agent & Modèle

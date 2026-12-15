@@ -1,4 +1,4 @@
--- Universal AI Workforce Platform — Phases 4, 5 & 6 Migration
+-- Geniis (Groupe Genuis Box) — Phases 4, 5 & 6 Migration
 -- Creative/SEO/Dev Studio, Software Control & CMS Connectors, Cross-Platform Runtime
 
 create table if not exists public.creative_artifacts (

@@ -4,6 +4,7 @@ import type {
   AdminPlanSpec,
   AdminSupportTicketView,
   AdminTeamSummary,
+  AdminUserFullDetails,
   AdminUserSummary,
   BillingIssuerSettings,
   CreditPackConfig,
@@ -17,10 +18,11 @@ import type {
   SiteContactMessage,
   SupportReplyMessage,
   SupportTicket,
+  SupportTicketAttachment,
   TaxRuleSpec,
 } from '../../src/shared/types.ts';
 import { PLATFORM_CONNECTORS_CATALOG } from '../../src/shared/roleIntelligence.ts';
-import { PLAN_CATALOG } from './byomRouter.ts';
+import { listByomConfigs, PLAN_CATALOG } from './byomRouter.ts';
 import { CREDIT_PACKS } from './paymentsPhase711.ts';
 import { EXTENSIBLE_SOFTWARE_CATALOG } from './cmsAndRuntime.ts';
 import { getSupabaseAdmin, isMissingSchemaTableError } from './supabase.ts';
@@ -51,8 +53,39 @@ interface PersistedAdminPlatformState {
     string,
     { status?: SupportTicket['status']; priority?: SupportTicket['priority']; adminResponse?: string }
   >;
+  ticketMetadata: Record<
+    string,
+    {
+      category?: SupportTicket['category'];
+      professionTarget?: string | null;
+      professionTargetType?: SupportTicket['professionTargetType'];
+      attachments?: SupportTicketAttachment[];
+      isReadByAdmin?: boolean;
+      isReadByUser?: boolean;
+      creatorEmail?: string | null;
+      creatorName?: string | null;
+    }
+  >;
+  previewTickets: SupportTicket[];
   suspendedUserIds: string[];
   adminUserOverrides: Record<string, boolean>;
+  userProfileOverrides: Record<
+    string,
+    {
+      fullName?: string;
+      email?: string;
+      phone?: string;
+      country?: string;
+      city?: string;
+      jobTitle?: string;
+      companyName?: string;
+      bio?: string;
+      notifyMissions?: boolean;
+      notifySecurity?: boolean;
+      notifyApprovals?: boolean;
+    }
+  >;
+  deletedUserIds: string[];
 }
 
 const PLATFORM_VAULT_SCOPE = 'PLATFORM_ADMIN';
@@ -233,7 +266,7 @@ function buildDefaultState(): PersistedAdminPlatformState {
     creditPacks,
     taxRules,
     billingIssuer: {
-      companyName: 'Genuis Box Group · Universal AI Workforce',
+      companyName: 'Genuis Box Group · Geniis',
       taxId: 'IFU / TVA : FR-GBX-90482100',
       address: 'Cotonou / Paris · Siège Digital Genuis Box',
       country: 'FR',
@@ -263,8 +296,37 @@ function buildDefaultState(): PersistedAdminPlatformState {
     helpArticles,
     ticketReplies: {},
     ticketAdminOverrides: {},
+    ticketMetadata: {},
+    previewTickets: [],
     suspendedUserIds: [],
     adminUserOverrides: {},
+    userProfileOverrides: {},
+    deletedUserIds: [],
+  };
+}
+
+function computeSeniority(createdAtIso: string): { days: number; label: string } {
+  const createdMs = new Date(createdAtIso).getTime();
+  if (!Number.isFinite(createdMs)) return { days: 0, label: 'Aujourd’hui' };
+  const days = Math.max(0, Math.floor((Date.now() - createdMs) / 86400000));
+  if (days < 1) return { days: 0, label: 'Moins de 24h' };
+  if (days < 30) return { days, label: `${days} jour${days > 1 ? 's' : ''}` };
+  const months = Math.floor(days / 30);
+  if (months < 12) {
+    const remDays = days % 30;
+    return {
+      days,
+      label: remDays > 0 ? `${months} mois · ${remDays}j` : `${months} mois`,
+    };
+  }
+  const years = Math.floor(days / 365);
+  const remMonths = Math.floor((days % 365) / 30);
+  return {
+    days,
+    label:
+      remMonths > 0
+        ? `${years} an${years > 1 ? 's' : ''} · ${remMonths} mois`
+        : `${years} an${years > 1 ? 's' : ''}`,
   };
 }
 
@@ -479,6 +541,92 @@ function mapHelpRow(r: any): HelpArticleSpec {
 class AdminPlatformStore {
   private memFallback: PersistedAdminPlatformState = buildDefaultState();
   private seededSupabase = false;
+  private previewTicketImages = new Map<
+    string,
+    { id: string; organizationId: string; filename: string; mimeType: string; sizeBytes: number; buffer: Buffer }
+  >();
+
+  savePreviewTicketImage(
+    organizationId: string,
+    payload: { id: string; filename: string; mimeType: string; buffer: Buffer },
+  ): void {
+    if (this.previewTicketImages.size >= 100) {
+      const oldestKey = this.previewTicketImages.keys().next().value;
+      if (oldestKey) this.previewTicketImages.delete(oldestKey);
+    }
+    this.previewTicketImages.set(payload.id, {
+      id: payload.id,
+      organizationId,
+      filename: payload.filename,
+      mimeType: payload.mimeType,
+      sizeBytes: payload.buffer.byteLength,
+      buffer: payload.buffer,
+    });
+  }
+
+  getPreviewTicketImage(organizationId: string, assetId: string, allowAnyOrg = false) {
+    const entry = this.previewTicketImages.get(assetId);
+    if (!entry) return null;
+    if (!allowAnyOrg && entry.organizationId !== organizationId) return null;
+    return entry;
+  }
+
+  setTicketMetadata(
+    ticketId: string,
+    meta: {
+      category?: SupportTicket['category'];
+      professionTarget?: string | null;
+      professionTargetType?: SupportTicket['professionTargetType'];
+      attachments?: SupportTicketAttachment[];
+      isReadByAdmin?: boolean;
+      isReadByUser?: boolean;
+      creatorEmail?: string | null;
+      creatorName?: string | null;
+    },
+  ): void {
+    this.memFallback.ticketMetadata[ticketId] = {
+      ...(this.memFallback.ticketMetadata[ticketId] || {}),
+      ...meta,
+    };
+  }
+
+  savePreviewTicket(ticket: SupportTicket): void {
+    this.memFallback.previewTickets.unshift(ticket);
+    this.setTicketMetadata(ticket.id, {
+      category: ticket.category,
+      professionTarget: ticket.professionTarget ?? null,
+      professionTargetType: ticket.professionTargetType ?? null,
+      attachments: ticket.attachments || [],
+      isReadByAdmin: ticket.isReadByAdmin ?? false,
+      isReadByUser: ticket.isReadByUser ?? true,
+      creatorEmail: ticket.creatorEmail ?? null,
+      creatorName: ticket.creatorName ?? null,
+    });
+  }
+
+  listPreviewTickets(organizationId?: string): SupportTicket[] {
+    return organizationId
+      ? this.memFallback.previewTickets.filter((t) => t.organizationId === organizationId)
+      : [...this.memFallback.previewTickets];
+  }
+
+  updatePreviewTicket(
+    organizationId: string,
+    ticketId: string,
+    patch: { status?: SupportTicket['status']; adminResponse?: string; updatedAt: string },
+  ): SupportTicket | null {
+    const idx = this.memFallback.previewTickets.findIndex(
+      (t) => t.id === ticketId && t.organizationId === organizationId,
+    );
+    if (idx === -1) return null;
+    this.memFallback.previewTickets[idx] = {
+      ...this.memFallback.previewTickets[idx],
+      ...(patch.status ? { status: patch.status } : {}),
+      ...(patch.adminResponse !== undefined ? { adminResponse: patch.adminResponse } : {}),
+      updatedAt: patch.updatedAt,
+    };
+    return this.memFallback.previewTickets[idx];
+  }
 
   async seedDefaultsToSupabaseIfEmpty(): Promise<void> {
     const admin = getSupabaseAdmin();
@@ -835,12 +983,39 @@ class AdminPlatformStore {
     if (!bankTransferConfigured) missingSecrets.push('BANK_TRANSFER_IBAN');
     if (!cryptoTreasuryConfigured) missingSecrets.push('CRYPTO_TREASURY_ADDRESS');
 
+    const isSandbox =
+      effectiveFeexpayKey.startsWith('test_key_') ||
+      effectiveFeexpayShop.startsWith('test_') ||
+      process.env.FEEXPAY_SANDBOX === 'true';
+
     return {
       readiness: {
         feexpayConfigured,
+        feexpayShopId: effectiveFeexpayShop || null,
+        feexpayIsSandbox: isSandbox,
         bankTransferConfigured,
         cryptoTreasuryConfigured,
         missingSecrets,
+      },
+      feexpayInfo: {
+        isConfigured: feexpayConfigured,
+        shopId: effectiveFeexpayShop || null,
+        isSandbox,
+        supportedMethods: ['mobile_money', 'card'],
+        supportedCurrencies: ['XOF', 'EUR', 'USD'],
+        availableOperatorsByCountry: [
+          { country: 'Bénin', code: 'BJ', prefix: '+229', operators: ['MTN', 'Moov', 'Celtiis'] },
+          { country: 'Côte d’Ivoire', code: 'CI', prefix: '+225', operators: ['Orange', 'MTN', 'Moov', 'Wave'] },
+          { country: 'Togo', code: 'TG', prefix: '+228', operators: ['Togocom T-Money', 'Moov'] },
+          { country: 'Sénégal', code: 'SN', prefix: '+221', operators: ['Orange', 'Wave', 'Free'] },
+          { country: 'Burkina Faso', code: 'BF', prefix: '+226', operators: ['Orange', 'Moov'] },
+          { country: 'Congo', code: 'CG', prefix: '+242', operators: ['MTN', 'Airtel'] },
+          { country: 'Mali', code: 'ML', prefix: '+223', operators: ['Orange', 'Moov'] },
+        ],
+      },
+      credentials: {
+        effectiveFeexpayKey,
+        effectiveFeexpayShop,
       },
       treasury: {
         bankAccountHolder:
@@ -991,6 +1166,11 @@ class AdminPlatformStore {
         duplicateEmailedAt: inv.duplicateEmailedAt || invoiceEmailLog.get(inv.id) || null,
       }))
       .sort((a, b) => b.issuedAt.localeCompare(a.issuedAt));
+  }
+
+  async getInvoiceById(id: string): Promise<InvoiceRecord | null> {
+    const list = await this.listInvoices();
+    return list.find((i) => i.id === id) || null;
   }
 
   async resolveOrganizationInvoiceContext(organizationId: string): Promise<{
@@ -1252,7 +1432,7 @@ class AdminPlatformStore {
       `Statut : ${invoice.status}`,
       ``,
       `Cordialement,`,
-      `Service Facturation — Universal AI Workforce Platform`,
+      `Service Facturation — Geniis`,
     ].join('\n');
     const html = `<div style="font-family:sans-serif;max-width:560px;margin:0 auto;padding:20px;border:1px solid #e2e8f0;border-radius:12px;">
       <h2 style="color:#0f172a;margin:0 0 8px;">Facture ${invoice.invoiceNumber}</h2>
@@ -1640,10 +1820,32 @@ class AdminPlatformStore {
 
     return tickets.map((t) => {
       const ov = this.memFallback.ticketAdminOverrides[t.id] || {};
+      const meta = this.memFallback.ticketMetadata[t.id] || {};
       const dbReplies = repliesByTicket.get(t.id);
       const replies = dbReplies || this.memFallback.ticketReplies[t.id] || [];
       return {
         ...t,
+        category: meta.category || t.category,
+        professionTarget: t.professionTarget ?? meta.professionTarget ?? null,
+        professionTargetType: t.professionTargetType ?? meta.professionTargetType ?? null,
+        attachments:
+          Array.isArray(t.attachments) && t.attachments.length > 0
+            ? t.attachments
+            : meta.attachments || [],
+        isReadByAdmin:
+          meta.isReadByAdmin !== undefined
+            ? meta.isReadByAdmin
+            : t.isReadByAdmin !== undefined
+              ? t.isReadByAdmin
+              : false,
+        isReadByUser:
+          meta.isReadByUser !== undefined
+            ? meta.isReadByUser
+            : t.isReadByUser !== undefined
+              ? t.isReadByUser
+              : true,
+        creatorEmail: t.creatorEmail ?? meta.creatorEmail ?? null,
+        creatorName: t.creatorName ?? meta.creatorName ?? null,
         status: ov.status || t.status,
         priority: ov.priority || t.priority,
         adminResponse: ov.adminResponse ?? t.adminResponse,
@@ -1673,6 +1875,29 @@ class AdminPlatformStore {
       createdAt: now,
     };
 
+    const nextReadByAdmin = input.authorRole === 'admin';
+    const nextReadByUser =
+      input.authorRole === 'user' ? true : input.isInternalNote ? undefined : false;
+
+    this.setTicketMetadata(input.ticketId, {
+      isReadByAdmin: nextReadByAdmin,
+      ...(nextReadByUser !== undefined ? { isReadByUser: nextReadByUser } : {}),
+    });
+    const prevIdx = this.memFallback.previewTickets.findIndex((t) => t.id === input.ticketId);
+    if (prevIdx >= 0) {
+      this.memFallback.previewTickets[prevIdx] = {
+        ...this.memFallback.previewTickets[prevIdx],
+        isReadByAdmin: nextReadByAdmin,
+        ...(nextReadByUser !== undefined ? { isReadByUser: nextReadByUser } : {}),
+        ...(input.nextStatus ? { status: input.nextStatus } : {}),
+        ...(input.nextPriority ? { priority: input.nextPriority } : {}),
+        ...(input.authorRole === 'admin' && !input.isInternalNote
+          ? { adminResponse: input.content.trim() }
+          : {}),
+        updatedAt: now,
+      };
+    }
+
     const admin = getSupabaseAdmin();
     if (admin) {
       const { error: repErr } = await admin.from('support_ticket_replies').insert({
@@ -1691,17 +1916,34 @@ class AdminPlatformStore {
         this.memFallback.ticketReplies[input.ticketId].push(msg);
       }
 
-      const updatePayload: Record<string, any> = { updated_at: now };
+      const updatePayload: Record<string, any> = {
+        updated_at: now,
+        is_read_by_admin: nextReadByAdmin,
+      };
+      if (nextReadByUser !== undefined) updatePayload.is_read_by_user = nextReadByUser;
       if (input.nextStatus) updatePayload.status = input.nextStatus;
       if (input.nextPriority) updatePayload.priority = input.nextPriority;
       if (input.authorRole === 'admin' && !input.isInternalNote) {
         updatePayload.admin_response = input.content.trim();
       }
-      await admin
+      const { error: upErr } = await admin
         .from('support_tickets')
         .update(updatePayload)
-        .eq('id', input.ticketId)
-        .then(() => null, () => null);
+        .eq('id', input.ticketId);
+      if (upErr) {
+        // Fallback when legacy DB schema lacks read columns
+        const fallbackUpdate: Record<string, any> = { updated_at: now };
+        if (input.nextStatus) fallbackUpdate.status = input.nextStatus;
+        if (input.nextPriority) fallbackUpdate.priority = input.nextPriority;
+        if (input.authorRole === 'admin' && !input.isInternalNote) {
+          fallbackUpdate.admin_response = input.content.trim();
+        }
+        await admin
+          .from('support_tickets')
+          .update(fallbackUpdate)
+          .eq('id', input.ticketId)
+          .then(() => null, () => null);
+      }
     } else {
       if (!this.memFallback.ticketReplies[input.ticketId]) {
         this.memFallback.ticketReplies[input.ticketId] = [];
@@ -1722,32 +1964,151 @@ class AdminPlatformStore {
     return msg;
   }
 
+  async bulkUpdateTickets(input: {
+    ticketIds: string[];
+    scope: 'admin' | 'user';
+    organizationId?: string;
+    isRead?: boolean;
+    status?: SupportTicket['status'];
+    priority?: SupportTicket['priority'];
+  }): Promise<{ updatedCount: number }> {
+    const cleanIds = Array.from(new Set(input.ticketIds.map((id) => String(id).trim()).filter(Boolean)));
+    if (cleanIds.length === 0) return { updatedCount: 0 };
+    const now = new Date().toISOString();
+    const admin = getSupabaseAdmin();
+
+    let allowedIds = cleanIds;
+    if (input.scope === 'user') {
+      if (!input.organizationId) {
+        throw new Error('organizationId requis pour la mise à jour des tickets.');
+      }
+      const orgId = input.organizationId;
+      const previewOwned = new Set(
+        this.memFallback.previewTickets
+          .filter((t) => t.organizationId === orgId && cleanIds.includes(t.id))
+          .map((t) => t.id),
+      );
+      if (admin) {
+        const { data: rows, error } = await admin
+          .from('support_tickets')
+          .select('id')
+          .eq('organization_id', orgId)
+          .in('id', cleanIds);
+        if (!error && rows) {
+          const dbOwned = new Set(rows.map((r: any) => String(r.id)));
+          allowedIds = cleanIds.filter((id) => dbOwned.has(id) || previewOwned.has(id));
+        } else {
+          allowedIds = cleanIds.filter((id) => previewOwned.has(id));
+        }
+      } else {
+        allowedIds = cleanIds.filter((id) => previewOwned.has(id));
+      }
+    }
+
+    if (allowedIds.length === 0) return { updatedCount: 0 };
+
+    for (const tid of allowedIds) {
+      if (input.isRead !== undefined) {
+        this.setTicketMetadata(tid, {
+          ...(input.scope === 'admin' ? { isReadByAdmin: input.isRead } : { isReadByUser: input.isRead }),
+        });
+      }
+      if (input.status || input.priority) {
+        const prevOv = this.memFallback.ticketAdminOverrides[tid] || {};
+        this.memFallback.ticketAdminOverrides[tid] = {
+          ...prevOv,
+          ...(input.status ? { status: input.status } : {}),
+          ...(input.priority ? { priority: input.priority } : {}),
+        };
+      }
+      const pIdx = this.memFallback.previewTickets.findIndex((t) => t.id === tid);
+      if (pIdx >= 0) {
+        this.memFallback.previewTickets[pIdx] = {
+          ...this.memFallback.previewTickets[pIdx],
+          ...(input.isRead !== undefined
+            ? input.scope === 'admin'
+              ? { isReadByAdmin: input.isRead }
+              : { isReadByUser: input.isRead }
+            : {}),
+          ...(input.status ? { status: input.status } : {}),
+          ...(input.priority ? { priority: input.priority } : {}),
+          updatedAt: now,
+        };
+      }
+    }
+
+    if (admin) {
+      const fullPatch: Record<string, any> = { updated_at: now };
+      if (input.isRead !== undefined) {
+        fullPatch[input.scope === 'admin' ? 'is_read_by_admin' : 'is_read_by_user'] = input.isRead;
+      }
+      if (input.status) fullPatch.status = input.status;
+      if (input.priority) fullPatch.priority = input.priority;
+
+      let query = admin.from('support_tickets').update(fullPatch).in('id', allowedIds);
+      if (input.scope === 'user' && input.organizationId) {
+        query = query.eq('organization_id', input.organizationId);
+      }
+      const { error } = await query;
+      if (error && (input.status || input.priority)) {
+        const corePatch: Record<string, any> = { updated_at: now };
+        if (input.status) corePatch.status = input.status;
+        if (input.priority) corePatch.priority = input.priority;
+        let retry = admin.from('support_tickets').update(corePatch).in('id', allowedIds);
+        if (input.scope === 'user' && input.organizationId) {
+          retry = retry.eq('organization_id', input.organizationId);
+        }
+        await retry.then(() => null, () => null);
+      }
+    }
+
+    return { updatedCount: allowedIds.length };
+  }
+
   async listAllTicketsCrossOrg(previewTickets: SupportTicket[] = []): Promise<AdminSupportTicketView[]> {
     const admin = getSupabaseAdmin();
     const orgs = await this.listAllOrganizations();
     const orgMap: Record<string, string> = {};
     for (const o of orgs) orgMap[o.id] = o.name;
 
-    let rawTickets: SupportTicket[] = [...previewTickets];
+    let rawTickets: SupportTicket[] =
+      previewTickets.length > 0 ? [...previewTickets] : [...this.memFallback.previewTickets];
     if (admin) {
-      const { data, error } = await admin
-        .from('support_tickets')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(120);
+      const [{ data, error }, { data: profiles }] = await Promise.all([
+        admin
+          .from('support_tickets')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(200),
+        admin.from('user_profiles').select('id, full_name, email').limit(300),
+      ]);
+      const userMap = new Map<string, { fullName?: string; email?: string }>();
+      for (const p of profiles || []) {
+        userMap.set(p.id, { fullName: p.full_name || undefined, email: p.email || undefined });
+      }
       if (!error && data) {
-        rawTickets = data.map((r: any) => ({
-          id: r.id,
-          organizationId: r.organization_id,
-          subject: r.subject,
-          category: r.category,
-          priority: r.priority,
-          description: r.description,
-          status: r.status,
-          adminResponse: r.admin_response,
-          createdAt: r.created_at,
-          updatedAt: r.updated_at,
-        }));
+        rawTickets = data.map((r: any) => {
+          const creator = r.created_by ? userMap.get(r.created_by) : undefined;
+          return {
+            id: r.id,
+            organizationId: r.organization_id,
+            subject: r.subject,
+            category: r.category,
+            professionTarget: r.profession_target || null,
+            professionTargetType: r.profession_target_type || null,
+            priority: r.priority,
+            description: r.description,
+            attachments: Array.isArray(r.attachments) ? r.attachments : [],
+            isReadByAdmin: typeof r.is_read_by_admin === 'boolean' ? r.is_read_by_admin : undefined,
+            isReadByUser: typeof r.is_read_by_user === 'boolean' ? r.is_read_by_user : undefined,
+            creatorEmail: r.created_by_email || creator?.email || null,
+            creatorName: creator?.fullName || null,
+            status: r.status,
+            adminResponse: r.admin_response,
+            createdAt: r.created_at,
+            updatedAt: r.updated_at,
+          };
+        });
       }
     }
 
@@ -1799,38 +2160,85 @@ class AdminPlatformStore {
 
   async listAllUsers(): Promise<AdminUserSummary[]> {
     const admin = getSupabaseAdmin();
+    const plans = await this.listPlans(true);
+    const planNameMap = new Map<string, string>(plans.map((pl) => [pl.id, pl.name]));
+    const deletedSet = new Set(this.memFallback.deletedUserIds || []);
 
     if (!admin) {
+      if (deletedSet.has('preview-user')) return [];
+      const boot = await repository.getBootstrapData('preview-user', 'admin@geniis.app');
+      const ov = this.memFallback.userProfileOverrides?.['preview-user'] || {};
+      const createdAt = boot.activeOrganization?.createdAt || '2026-01-15T08:00:00.000Z';
+      const seniority = computeSeniority(createdAt);
+      const missions = boot.missions || [];
+      const modelsSet = new Set<string>();
+      let creditsSpent = 0;
+      for (const m of missions) {
+        if (m.modelUsed) modelsSet.add(m.modelUsed);
+        creditsSpent += Number(m.creditsSpent || 0);
+      }
+      const planTier = boot.activeOrganization?.planTier || 'free';
+      const activeAgents = (boot.agents || []).filter((a) => a.status === 'active').length;
+      const walletCredits =
+        Number(boot.wallet?.monthlyIncludedCredits || 0) +
+        Number(boot.wallet?.purchasedCredits || 0);
+
       return [
         {
           id: 'preview-user',
-          email: 'admin@workforce.local',
-          fullName: 'Administrateur Plateforme',
-          phone: '',
-          country: 'FR',
-          jobTitle: 'Super-Administrateur',
-          isPlatformAdmin: true,
-          isSuspended: false,
+          email: ov.email || 'admin@geniis.app',
+          fullName: ov.fullName || 'Administrateur Plateforme',
+          phone: ov.phone || '',
+          country: ov.country || boot.activeOrganization?.country || 'FR',
+          city: ov.city || 'Paris',
+          jobTitle: ov.jobTitle || 'Super-Administrateur',
+          companyName: ov.companyName || boot.activeOrganization?.name || 'Geniis Box',
+          isPlatformAdmin:
+            this.memFallback.adminUserOverrides['preview-user'] ?? true,
+          isSuspended: this.memFallback.suspendedUserIds.includes('preview-user'),
           twoFactorEnabled: false,
-          organizationsCount: 1,
-          primaryOrgId: 'preview-org-default',
-          primaryOrgName: 'Mon Espace Principal',
-          walletCredits: 100,
-          createdAt: new Date().toISOString(),
+          organizationsCount: boot.organizations?.length || 1,
+          primaryOrgId: boot.activeOrganization?.id || 'preview-org-default',
+          primaryOrgName: boot.activeOrganization?.name || 'Mon Espace Principal',
+          planTier,
+          planName: planNameMap.get(planTier) || planTier,
+          agentsCount: (boot.agents || []).length,
+          activeAgentsCount: activeAgents,
+          missionsCount: missions.length,
+          totalCreditsSpent: Number(creditsSpent.toFixed(2)),
+          modelsUsed: Array.from(modelsSet),
+          seniorityDays: seniority.days,
+          seniorityLabel: seniority.label,
+          authProvider: 'email',
+          emailVerified: true,
+          walletCredits: Number(walletCredits.toFixed(2)),
+          createdAt,
           lastSignInAt: new Date().toISOString(),
         },
       ];
     }
 
-    const [{ data: profiles }, { data: orgs }, { data: members }, { data: wallets }, { data: tfaRows }, authUsersRes] =
-      await Promise.all([
-        admin.from('user_profiles').select('*').limit(200),
-        admin.from('organizations').select('id, name, owner_user_id'),
-        admin.from('organization_members').select('organization_id, user_id, role'),
-        admin.from('credit_wallets').select('organization_id, monthly_included_credits, purchased_credits'),
-        admin.from('user_2fa_configs').select('user_id, enabled'),
-        admin.auth.admin.listUsers({ perPage: 200 }).catch(() => ({ data: { users: [] } })),
-      ]);
+    const [
+      { data: profiles },
+      { data: orgs },
+      { data: members },
+      { data: wallets },
+      { data: tfaRows },
+      { data: agentsRows },
+      { data: missionsRows },
+      { data: deskMsgRows },
+      authUsersRes,
+    ] = await Promise.all([
+      admin.from('user_profiles').select('*').limit(300),
+      admin.from('organizations').select('id, name, owner_user_id, plan_tier, extra_agent_slots, created_at'),
+      admin.from('organization_members').select('organization_id, user_id, role'),
+      admin.from('credit_wallets').select('organization_id, monthly_included_credits, purchased_credits'),
+      admin.from('user_2fa_configs').select('user_id, enabled'),
+      admin.from('agents').select('id, organization_id, status'),
+      admin.from('missions').select('id, organization_id, model_used, credits_spent').limit(1000),
+      admin.from('agent_desk_messages').select('organization_id, model_used').not('model_used', 'is', null).limit(1000),
+      admin.auth.admin.listUsers({ perPage: 300 }).catch(() => ({ data: { users: [] } })),
+    ]);
 
     const authUsers = authUsersRes?.data?.users || [];
     const profileMap = new Map<string, any>();
@@ -1847,15 +2255,40 @@ class AdminPlatformStore {
       );
     }
 
+    const agentsByOrg = new Map<string, { total: number; active: number }>();
+    for (const ag of agentsRows || []) {
+      const cur = agentsByOrg.get(ag.organization_id) || { total: 0, active: 0 };
+      cur.total += 1;
+      if (ag.status === 'active') cur.active += 1;
+      agentsByOrg.set(ag.organization_id, cur);
+    }
+
+    const statsByOrg = new Map<string, { missions: number; creditsSpent: number; models: Set<string> }>();
+    for (const m of missionsRows || []) {
+      const cur = statsByOrg.get(m.organization_id) || { missions: 0, creditsSpent: 0, models: new Set() };
+      cur.missions += 1;
+      cur.creditsSpent += Number(m.credits_spent || 0);
+      if (m.model_used) cur.models.add(String(m.model_used));
+      statsByOrg.set(m.organization_id, cur);
+    }
+    for (const dm of deskMsgRows || []) {
+      if (!dm.model_used) continue;
+      const cur = statsByOrg.get(dm.organization_id) || { missions: 0, creditsSpent: 0, models: new Set() };
+      cur.models.add(String(dm.model_used));
+      statsByOrg.set(dm.organization_id, cur);
+    }
+
     const userIds = new Set<string>();
     for (const p of profiles || []) userIds.add(p.id);
     for (const u of authUsers) userIds.add(u.id);
 
     const results: AdminUserSummary[] = [];
     for (const uid of userIds) {
+      if (deletedSet.has(uid)) continue;
       const p = profileMap.get(uid);
       const au = authUsers.find((u: any) => u.id === uid);
-      const email = p?.email || au?.email || 'utilisateur@inconnu';
+      const ov = this.memFallback.userProfileOverrides?.[uid] || {};
+      const email = ov.email || p?.email || au?.email || 'utilisateur@inconnu';
       const userOrgs = (orgs || []).filter(
         (o: any) =>
           o.owner_user_id === uid ||
@@ -1866,23 +2299,66 @@ class AdminPlatformStore {
         (acc: number, o: any) => acc + (walletMap.get(o.id) || 0),
         0,
       );
+      let agentsCount = 0;
+      let activeAgentsCount = 0;
+      let missionsCount = 0;
+      let totalCreditsSpent = 0;
+      const modelsSet = new Set<string>();
+      for (const o of userOrgs) {
+        const ag = agentsByOrg.get(o.id);
+        if (ag) {
+          agentsCount += ag.total;
+          activeAgentsCount += ag.active;
+        }
+        const st = statsByOrg.get(o.id);
+        if (st) {
+          missionsCount += st.missions;
+          totalCreditsSpent += st.creditsSpent;
+          for (const mod of st.models) modelsSet.add(mod);
+        }
+      }
+
+      const createdAt = p?.created_at || au?.created_at || new Date().toISOString();
+      const seniority = computeSeniority(createdAt);
+      const planTier = primaryOrg?.plan_tier || 'free';
 
       results.push({
         id: uid,
         email,
         fullName:
-          p?.full_name || au?.user_metadata?.full_name || email.split('@')[0] || 'Utilisateur',
-        phone: p?.phone || '',
-        country: p?.country || 'FR',
-        jobTitle: p?.job_title || '',
-        isPlatformAdmin: Boolean(p?.is_platform_admin),
+          ov.fullName ||
+          p?.full_name ||
+          au?.user_metadata?.full_name ||
+          email.split('@')[0] ||
+          'Utilisateur',
+        phone: ov.phone ?? (p?.phone || ''),
+        country: ov.country ?? (p?.country || 'FR'),
+        city: ov.city ?? (p?.city || ''),
+        jobTitle: ov.jobTitle ?? (p?.job_title || ''),
+        companyName: ov.companyName ?? (p?.company_name || ''),
+        isPlatformAdmin:
+          this.memFallback.adminUserOverrides[uid] !== undefined
+            ? this.memFallback.adminUserOverrides[uid]
+            : Boolean(p?.is_platform_admin),
         isSuspended: Boolean(p?.is_suspended) || this.memFallback.suspendedUserIds.includes(uid),
         twoFactorEnabled: tfaMap.get(uid) || false,
         organizationsCount: userOrgs.length,
         primaryOrgId: primaryOrg?.id || null,
         primaryOrgName: primaryOrg?.name || null,
+        planTier,
+        planName: planNameMap.get(planTier) || planTier,
+        agentsCount,
+        activeAgentsCount,
+        missionsCount,
+        totalCreditsSpent: Number(totalCreditsSpent.toFixed(2)),
+        modelsUsed: Array.from(modelsSet),
+        seniorityDays: seniority.days,
+        seniorityLabel: seniority.label,
+        authProvider:
+          String(au?.app_metadata?.provider || au?.identities?.[0]?.provider || 'email'),
+        emailVerified: Boolean(au?.email_confirmed_at),
         walletCredits: Number(totalCredits.toFixed(2)),
-        createdAt: p?.created_at || au?.created_at || new Date().toISOString(),
+        createdAt,
         lastSignInAt: au?.last_sign_in_at || null,
       });
     }
@@ -1890,12 +2366,450 @@ class AdminPlatformStore {
     return results.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
-  async updateUserAdminFlags(
+  async getUserFullDetails(targetUserId: string): Promise<AdminUserFullDetails> {
+    const allUsers = await this.listAllUsers();
+    const baseUser = allUsers.find((u) => u.id === targetUserId);
+    if (!baseUser) {
+      throw new Error('Utilisateur introuvable.');
+    }
+
+    const admin = getSupabaseAdmin();
+    const plans = await this.listPlans(true);
+    const planNameMap = new Map<string, string>(plans.map((pl) => [pl.id, pl.name]));
+    const nowMs = Date.now();
+    const thirtyDaysAgoMs = nowMs - 30 * 86400000;
+
+    if (!admin) {
+      const boot = await repository.getBootstrapData(targetUserId, baseUser.email);
+      const ov = this.memFallback.userProfileOverrides?.[targetUserId] || {};
+      const byomList = await listByomConfigs(boot.activeOrganization.id).catch(() => []);
+      const orgsSummary = (boot.organizations || []).map((o) => ({
+        id: o.id,
+        name: o.name,
+        role: 'owner',
+        sector: o.sector,
+        country: o.country,
+        currency: o.currency,
+        planTier: o.planTier,
+        planName: planNameMap.get(o.planTier) || o.planTier,
+        extraAgentSlots: o.extraAgentSlots || 0,
+        monthlyCredits: Number(boot.wallet?.monthlyIncludedCredits || 0),
+        purchasedCredits: Number(boot.wallet?.purchasedCredits || 0),
+        totalCredits:
+          Number(boot.wallet?.monthlyIncludedCredits || 0) +
+          Number(boot.wallet?.purchasedCredits || 0),
+        agentsCount: (boot.agents || []).filter((a) => a.organizationId === o.id).length,
+        createdAt: o.createdAt,
+      }));
+
+      const scheduleMap = new Map((boot.schedules || []).map((s) => [s.agentId, s]));
+      const agentsDetails = (boot.agents || []).map((a) => {
+        const sc = scheduleMap.get(a.id);
+        return {
+          id: a.id,
+          organizationId: a.organizationId,
+          organizationName: boot.activeOrganization.name,
+          name: a.name,
+          roleTitle: a.roleTitle,
+          department: a.department,
+          status: a.status,
+          autonomyLevel: a.autonomyLevel,
+          riskCeiling: a.riskCeiling,
+          preferredModelTier: a.preferredModelTier,
+          workDays: sc?.workDays || ['mon', 'tue', 'wed', 'thu', 'fri'],
+          startTime: sc?.startTime || '08:30',
+          endTime: sc?.endTime || '17:30',
+          availabilityMode: sc?.availabilityMode || 'business_hours',
+          timezone: sc?.timezone || 'Europe/Paris',
+          createdAt: a.createdAt,
+        };
+      });
+
+      const modelBuckets = new Map<string, { missionsCount: number; deskMessagesCount: number; creditsSpent: number }>();
+      const activeDaySet = new Set<string>();
+      const activityTimestamps: string[] = [];
+
+      for (const m of boot.missions || []) {
+        const mod = m.modelUsed || 'gemini-2.5-flash';
+        const cur = modelBuckets.get(mod) || { missionsCount: 0, deskMessagesCount: 0, creditsSpent: 0 };
+        cur.missionsCount += 1;
+        cur.creditsSpent += Number(m.creditsSpent || 0);
+        modelBuckets.set(mod, cur);
+        if (m.createdAt) {
+          activityTimestamps.push(m.createdAt);
+          if (new Date(m.createdAt).getTime() >= thirtyDaysAgoMs) {
+            activeDaySet.add(m.createdAt.slice(0, 10));
+          }
+        }
+      }
+
+      const weeksSinceJoin = Math.max(1, (baseUser.seniorityDays || 1) / 7);
+      const completedMissions = (boot.missions || []).filter((m) => m.status === 'completed').length;
+      const awaitingMissions = (boot.missions || []).filter((m) => m.status === 'awaiting_approval').length;
+      const storageBytes = (boot.assets || []).reduce((acc, a) => acc + Number(a.sizeBytes || 0), 0);
+
+      return {
+        user: {
+          ...baseUser,
+          bio: ov.bio ?? '',
+          avatarUrl: '',
+          notifyMissions: ov.notifyMissions ?? true,
+          notifySecurity: ov.notifySecurity ?? true,
+          notifyApprovals: ov.notifyApprovals ?? true,
+          twoFactorMethod: 'none',
+          twoFactorVerifiedAt: null,
+        },
+        organizations: orgsSummary,
+        agents: agentsDetails,
+        modelsUsed: Array.from(modelBuckets.entries()).map(([model, stats]) => ({
+          model,
+          missionsCount: stats.missionsCount,
+          deskMessagesCount: stats.deskMessagesCount,
+          creditsSpent: Number(stats.creditsSpent.toFixed(2)),
+        })),
+        byomConfigs: (byomList || []).map((c: any) => ({
+          id: c.id,
+          organizationName: boot.activeOrganization.name,
+          provider: c.provider,
+          label: c.label,
+          modelName: c.modelName,
+          isDefault: Boolean(c.isDefault),
+          status: c.status || 'configured',
+        })),
+        workFrequency: {
+          totalMissions: (boot.missions || []).length,
+          completedMissions,
+          awaitingApprovalMissions: awaitingMissions,
+          totalDeskMessages: 0,
+          totalDeskTasks: 0,
+          activeDaysLast30d: activeDaySet.size,
+          avgMissionsPerWeek: Number(((boot.missions || []).length / weeksSinceJoin).toFixed(1)),
+          avgDeskMessagesPerWeek: 0,
+          lastActivityAt: activityTimestamps.sort().reverse()[0] || baseUser.lastSignInAt || null,
+          storageAssetsCount: (boot.assets || []).length,
+          storageBytes,
+        },
+        recentMissions: (boot.missions || []).slice(0, 10).map((m) => ({
+          id: m.id,
+          title: m.title,
+          status: m.status,
+          modelUsed: m.modelUsed || null,
+          creditsSpent: Number(m.creditsSpent || 0),
+          createdAt: m.createdAt,
+        })),
+        recentCreditLedger: (boot.ledger || []).slice(0, 12).map((l) => ({
+          id: l.id,
+          resourceType: l.resourceType,
+          deltaCredits: Number(l.deltaCredits || 0),
+          description: l.description,
+          createdAt: l.createdAt,
+        })),
+        recentPaymentOrders: [],
+        recentAuditLogs: (boot.auditLogs || []).slice(0, 12).map((al) => ({
+          id: al.id,
+          action: al.action,
+          actorType: al.actorType,
+          decision: al.decision,
+          createdAt: al.createdAt,
+        })),
+      };
+    }
+
+    const [
+      { data: profile },
+      { data: tfaRow },
+      { data: orgs },
+      { data: memberRows },
+    ] = await Promise.all([
+      admin.from('user_profiles').select('*').eq('id', targetUserId).maybeSingle(),
+      admin.from('user_2fa_configs').select('method, enabled, verified_at').eq('user_id', targetUserId).maybeSingle(),
+      admin.from('organizations').select('*').order('created_at', { ascending: false }),
+      admin.from('organization_members').select('organization_id, role').eq('user_id', targetUserId),
+    ]);
+
+    const memberRoleMap = new Map<string, string>();
+    for (const mr of memberRows || []) memberRoleMap.set(mr.organization_id, mr.role);
+
+    const userOrgs = (orgs || []).filter(
+      (o: any) => o.owner_user_id === targetUserId || memberRoleMap.has(o.id),
+    );
+    const orgIds = userOrgs.map((o: any) => o.id);
+    const orgNameMap = new Map<string, string>(userOrgs.map((o: any) => [o.id, o.name]));
+
+    let wallets: any[] = [];
+    let agents: any[] = [];
+    let schedules: any[] = [];
+    let missions: any[] = [];
+    let deskMessages: any[] = [];
+    let deskTasks: any[] = [];
+    let byomConfigs: any[] = [];
+    let creditLedger: any[] = [];
+    let paymentOrders: any[] = [];
+    let auditLogs: any[] = [];
+    let storageAssets: any[] = [];
+
+    if (orgIds.length > 0) {
+      const [
+        wRes,
+        agRes,
+        scRes,
+        mRes,
+        dmRes,
+        dtRes,
+        byRes,
+        clRes,
+        poRes,
+        alRes,
+        saRes,
+      ] = await Promise.all([
+        admin.from('credit_wallets').select('organization_id, monthly_included_credits, purchased_credits').in('organization_id', orgIds),
+        admin.from('agents').select('*').in('organization_id', orgIds).order('created_at', { ascending: false }),
+        admin.from('agent_schedules').select('*').in('organization_id', orgIds),
+        admin.from('missions').select('id, organization_id, title, status, model_used, credits_spent, created_at').in('organization_id', orgIds).order('created_at', { ascending: false }).limit(250),
+        admin.from('agent_desk_messages').select('id, organization_id, sender_type, model_used, created_at').in('organization_id', orgIds).order('created_at', { ascending: false }).limit(500),
+        admin.from('agent_desk_tasks').select('id, organization_id, status, created_at').in('organization_id', orgIds).order('created_at', { ascending: false }).limit(300),
+        admin.from('byom_provider_configs').select('id, organization_id, provider, label, model_name, is_default, status').in('organization_id', orgIds),
+        admin.from('credit_ledger').select('id, resource_type, delta_credits, description, created_at').in('organization_id', orgIds).order('created_at', { ascending: false }).limit(20),
+        admin.from('payment_orders').select('id, rail, plan_or_pack, amount, currency, status, created_at').in('organization_id', orgIds).order('created_at', { ascending: false }).limit(15),
+        admin.from('audit_logs').select('id, action, actor_type, decision, created_at').in('organization_id', orgIds).order('created_at', { ascending: false }).limit(25),
+        admin.from('storage_assets').select('id, size_bytes').in('organization_id', orgIds),
+      ]);
+      wallets = wRes.data || [];
+      agents = agRes.data || [];
+      schedules = scRes.data || [];
+      missions = mRes.data || [];
+      deskMessages = dmRes.data || [];
+      deskTasks = dtRes.data || [];
+      byomConfigs = byRes.data || [];
+      creditLedger = clRes.data || [];
+      paymentOrders = poRes.data || [];
+      auditLogs = alRes.data || [];
+      storageAssets = saRes.data || [];
+    }
+
+    const walletByOrg = new Map<string, { monthly: number; purchased: number }>();
+    for (const w of wallets) {
+      walletByOrg.set(w.organization_id, {
+        monthly: Number(w.monthly_included_credits || 0),
+        purchased: Number(w.purchased_credits || 0),
+      });
+    }
+    const scheduleByAgent = new Map<string, any>();
+    for (const sc of schedules) scheduleByAgent.set(sc.agent_id, sc);
+
+    const modelBuckets = new Map<
+      string,
+      { missionsCount: number; deskMessagesCount: number; creditsSpent: number }
+    >();
+    const activeDaySet = new Set<string>();
+    const activityTimestamps: string[] = [];
+
+    for (const m of missions) {
+      if (m.model_used) {
+        const cur = modelBuckets.get(m.model_used) || {
+          missionsCount: 0,
+          deskMessagesCount: 0,
+          creditsSpent: 0,
+        };
+        cur.missionsCount += 1;
+        cur.creditsSpent += Number(m.credits_spent || 0);
+        modelBuckets.set(m.model_used, cur);
+      }
+      if (m.created_at) {
+        activityTimestamps.push(m.created_at);
+        if (new Date(m.created_at).getTime() >= thirtyDaysAgoMs) {
+          activeDaySet.add(String(m.created_at).slice(0, 10));
+        }
+      }
+    }
+
+    for (const dm of deskMessages) {
+      if (dm.model_used) {
+        const cur = modelBuckets.get(dm.model_used) || {
+          missionsCount: 0,
+          deskMessagesCount: 0,
+          creditsSpent: 0,
+        };
+        cur.deskMessagesCount += 1;
+        modelBuckets.set(dm.model_used, cur);
+      }
+      if (dm.created_at) {
+        activityTimestamps.push(dm.created_at);
+        if (new Date(dm.created_at).getTime() >= thirtyDaysAgoMs) {
+          activeDaySet.add(String(dm.created_at).slice(0, 10));
+        }
+      }
+    }
+
+    for (const al of auditLogs) {
+      if (al.created_at) {
+        activityTimestamps.push(al.created_at);
+        if (new Date(al.created_at).getTime() >= thirtyDaysAgoMs) {
+          activeDaySet.add(String(al.created_at).slice(0, 10));
+        }
+      }
+    }
+
+    const weeksSinceJoin = Math.max(1, (baseUser.seniorityDays || 1) / 7);
+    const ov = this.memFallback.userProfileOverrides?.[targetUserId] || {};
+
+    return {
+      user: {
+        ...baseUser,
+        bio: ov.bio ?? (profile?.bio || ''),
+        avatarUrl: profile?.avatar_url || '',
+        notifyMissions: ov.notifyMissions ?? (profile?.notify_missions ?? true),
+        notifySecurity: ov.notifySecurity ?? (profile?.notify_security ?? true),
+        notifyApprovals: ov.notifyApprovals ?? (profile?.notify_approvals ?? true),
+        twoFactorMethod: tfaRow?.method || 'none',
+        twoFactorVerifiedAt: tfaRow?.verified_at || null,
+      },
+      organizations: userOrgs.map((o: any) => {
+        const w = walletByOrg.get(o.id) || { monthly: 0, purchased: 0 };
+        const pTier = o.plan_tier || 'free';
+        const orgAgentsCount = agents.filter((a) => a.organization_id === o.id).length;
+        return {
+          id: o.id,
+          name: o.name,
+          role: o.owner_user_id === targetUserId ? 'owner' : memberRoleMap.get(o.id) || 'member',
+          sector: o.sector || 'Polyvalent',
+          country: o.country || 'FR',
+          currency: o.currency || 'EUR',
+          planTier: pTier,
+          planName: planNameMap.get(pTier) || pTier,
+          extraAgentSlots: Math.max(
+            Number(o.extra_agent_slots || 0),
+            Number(o.digital_twin_summary?.extraAgentSlots || 0),
+          ),
+          monthlyCredits: w.monthly,
+          purchasedCredits: w.purchased,
+          totalCredits: Number((w.monthly + w.purchased).toFixed(2)),
+          agentsCount: orgAgentsCount,
+          createdAt: o.created_at,
+        };
+      }),
+      agents: agents.map((a: any) => {
+        const sc = scheduleByAgent.get(a.id);
+        return {
+          id: a.id,
+          organizationId: a.organization_id,
+          organizationName: orgNameMap.get(a.organization_id) || 'Organisation',
+          name: a.name,
+          roleTitle: a.role_title,
+          department: a.department,
+          status: a.status,
+          autonomyLevel: Number(a.autonomy_level || 2),
+          riskCeiling: a.risk_ceiling || 'B',
+          preferredModelTier: a.preferred_model_tier || 'balanced',
+          workDays: Array.isArray(sc?.work_days) ? sc.work_days : ['mon', 'tue', 'wed', 'thu', 'fri'],
+          startTime: sc?.start_time || '09:00',
+          endTime: sc?.end_time || '18:00',
+          availabilityMode: sc?.availability_mode || 'business_hours',
+          timezone: sc?.timezone || 'Europe/Paris',
+          createdAt: a.created_at,
+        };
+      }),
+      modelsUsed: Array.from(modelBuckets.entries())
+        .map(([model, stats]) => ({
+          model,
+          missionsCount: stats.missionsCount,
+          deskMessagesCount: stats.deskMessagesCount,
+          creditsSpent: Number(stats.creditsSpent.toFixed(2)),
+        }))
+        .sort((a, b) => b.missionsCount + b.deskMessagesCount - (a.missionsCount + a.deskMessagesCount)),
+      byomConfigs: byomConfigs.map((c: any) => ({
+        id: c.id,
+        organizationName: orgNameMap.get(c.organization_id) || 'Organisation',
+        provider: c.provider,
+        label: c.label,
+        modelName: c.model_name,
+        isDefault: Boolean(c.is_default),
+        status: c.status || 'configured',
+      })),
+      workFrequency: {
+        totalMissions: missions.length,
+        completedMissions: missions.filter((m) => m.status === 'completed').length,
+        awaitingApprovalMissions: missions.filter((m) => m.status === 'awaiting_approval').length,
+        totalDeskMessages: deskMessages.length,
+        totalDeskTasks: deskTasks.length,
+        activeDaysLast30d: activeDaySet.size,
+        avgMissionsPerWeek: Number((missions.length / weeksSinceJoin).toFixed(1)),
+        avgDeskMessagesPerWeek: Number((deskMessages.length / weeksSinceJoin).toFixed(1)),
+        lastActivityAt: activityTimestamps.sort().reverse()[0] || baseUser.lastSignInAt || null,
+        storageAssetsCount: storageAssets.length,
+        storageBytes: storageAssets.reduce((acc, s) => acc + Number(s.size_bytes || 0), 0),
+      },
+      recentMissions: missions.slice(0, 10).map((m) => ({
+        id: m.id,
+        title: m.title,
+        status: m.status,
+        modelUsed: m.model_used || null,
+        creditsSpent: Number(m.credits_spent || 0),
+        createdAt: m.created_at,
+      })),
+      recentCreditLedger: creditLedger.slice(0, 12).map((l) => ({
+        id: l.id,
+        resourceType: l.resource_type,
+        deltaCredits: Number(l.delta_credits || 0),
+        description: l.description,
+        createdAt: l.created_at,
+      })),
+      recentPaymentOrders: paymentOrders.slice(0, 10).map((po) => ({
+        id: po.id,
+        rail: po.rail,
+        planOrPack: po.plan_or_pack,
+        amount: Number(po.amount || 0),
+        currency: po.currency || 'EUR',
+        status: po.status,
+        createdAt: po.created_at,
+      })),
+      recentAuditLogs: auditLogs.slice(0, 15).map((al) => ({
+        id: al.id,
+        action: al.action,
+        actorType: al.actor_type,
+        decision: al.decision,
+        createdAt: al.created_at,
+      })),
+    };
+  }
+
+  async updateUserFullProfile(
+    actorId: string,
     targetUserId: string,
-    patch: { isPlatformAdmin?: boolean; isSuspended?: boolean; fullName?: string },
+    patch: {
+      isPlatformAdmin?: boolean;
+      isSuspended?: boolean;
+      fullName?: string;
+      email?: string;
+      phone?: string;
+      country?: string;
+      city?: string;
+      jobTitle?: string;
+      companyName?: string;
+      bio?: string;
+      notifyMissions?: boolean;
+      notifySecurity?: boolean;
+      notifyApprovals?: boolean;
+      resetTwoFactor?: boolean;
+      targetOrganizationId?: string;
+      planTier?: string;
+      extraAgentSlots?: number;
+      creditDelta?: number;
+      creditReason?: string;
+    },
   ): Promise<void> {
+    if (actorId === targetUserId) {
+      if (patch.isSuspended === true) {
+        throw new Error('Auto-protection : vous ne pouvez pas suspendre votre propre compte administrateur.');
+      }
+      if (patch.isPlatformAdmin === false) {
+        throw new Error('Auto-protection : vous ne pouvez pas retirer vos propres droits Super-Admin.');
+      }
+    }
+
     const admin = getSupabaseAdmin();
     const profilePatch: Record<string, any> = { updated_at: new Date().toISOString() };
+    const memOverride = { ...(this.memFallback.userProfileOverrides?.[targetUserId] || {}) };
 
     if (patch.isPlatformAdmin !== undefined) {
       profilePatch.is_platform_admin = Boolean(patch.isPlatformAdmin);
@@ -1907,7 +2821,9 @@ class AdminPlatformStore {
       if (patch.isSuspended && !this.memFallback.suspendedUserIds.includes(targetUserId)) {
         this.memFallback.suspendedUserIds.push(targetUserId);
       } else if (!patch.isSuspended) {
-        this.memFallback.suspendedUserIds = this.memFallback.suspendedUserIds.filter((id) => id !== targetUserId);
+        this.memFallback.suspendedUserIds = this.memFallback.suspendedUserIds.filter(
+          (id) => id !== targetUserId,
+        );
       }
       if (admin) {
         await admin.auth.admin
@@ -1918,18 +2834,116 @@ class AdminPlatformStore {
       }
     }
 
-    if (patch.fullName && patch.fullName.trim()) {
-      profilePatch.full_name = patch.fullName.trim();
+    if (patch.fullName !== undefined && patch.fullName.trim()) {
+      profilePatch.full_name = patch.fullName.trim().slice(0, 120);
+      memOverride.fullName = profilePatch.full_name;
     }
+    if (patch.email !== undefined && patch.email.trim()) {
+      const cleanEmail = patch.email.trim().toLowerCase().slice(0, 180);
+      profilePatch.email = cleanEmail;
+      memOverride.email = cleanEmail;
+      if (admin) {
+        await admin.auth.admin.updateUserById(targetUserId, { email: cleanEmail }).catch(() => null);
+      }
+    }
+    if (patch.phone !== undefined) {
+      profilePatch.phone = String(patch.phone).trim().slice(0, 40);
+      memOverride.phone = profilePatch.phone;
+    }
+    if (patch.country !== undefined && patch.country.trim()) {
+      profilePatch.country = String(patch.country).trim().toUpperCase().slice(0, 8);
+      memOverride.country = profilePatch.country;
+    }
+    if (patch.city !== undefined) {
+      profilePatch.city = String(patch.city).trim().slice(0, 80);
+      memOverride.city = profilePatch.city;
+    }
+    if (patch.jobTitle !== undefined) {
+      profilePatch.job_title = String(patch.jobTitle).trim().slice(0, 120);
+      memOverride.jobTitle = profilePatch.jobTitle;
+    }
+    if (patch.companyName !== undefined) {
+      profilePatch.company_name = String(patch.companyName).trim().slice(0, 120);
+      memOverride.companyName = profilePatch.companyName;
+    }
+    if (patch.bio !== undefined) {
+      profilePatch.bio = String(patch.bio).trim().slice(0, 800);
+      memOverride.bio = profilePatch.bio;
+    }
+    if (patch.notifyMissions !== undefined) {
+      profilePatch.notify_missions = Boolean(patch.notifyMissions);
+      memOverride.notifyMissions = Boolean(patch.notifyMissions);
+    }
+    if (patch.notifySecurity !== undefined) {
+      profilePatch.notify_security = Boolean(patch.notifySecurity);
+      memOverride.notifySecurity = Boolean(patch.notifySecurity);
+    }
+    if (patch.notifyApprovals !== undefined) {
+      profilePatch.notify_approvals = Boolean(patch.notifyApprovals);
+      memOverride.notifyApprovals = Boolean(patch.notifyApprovals);
+    }
+
+    this.memFallback.userProfileOverrides = {
+      ...(this.memFallback.userProfileOverrides || {}),
+      [targetUserId]: memOverride,
+    };
 
     if (admin && Object.keys(profilePatch).length > 1) {
       const { error } = await admin
         .from('user_profiles')
-        .update(profilePatch)
-        .eq('id', targetUserId);
+        .upsert({ id: targetUserId, ...profilePatch }, { onConflict: 'id' });
       if (error && !isMissingSchemaTableError(error)) {
         throw new Error(error.message);
       }
+    }
+
+    if (patch.resetTwoFactor) {
+      await this.resetUserTwoFactor(targetUserId);
+    }
+
+    if (
+      patch.targetOrganizationId &&
+      (patch.planTier !== undefined ||
+        patch.extraAgentSlots !== undefined ||
+        (patch.creditDelta !== undefined && Number(patch.creditDelta) !== 0))
+    ) {
+      await this.updateOrganizationAdmin(actorId, patch.targetOrganizationId, {
+        planTier: patch.planTier,
+        extraAgentSlots: patch.extraAgentSlots,
+        creditDelta: patch.creditDelta,
+        creditReason: patch.creditReason || 'Édition administrative fiche utilisateur',
+      });
+    }
+  }
+
+  async updateUserAdminFlags(
+    targetUserId: string,
+    patch: { isPlatformAdmin?: boolean; isSuspended?: boolean; fullName?: string },
+  ): Promise<void> {
+    await this.updateUserFullProfile('system', targetUserId, patch);
+  }
+
+  async deleteUserAdmin(actorId: string, targetUserId: string): Promise<void> {
+    if (actorId === targetUserId) {
+      throw new Error('Auto-protection : impossible de supprimer votre propre compte administrateur.');
+    }
+    if (targetUserId === 'preview-user') {
+      throw new Error('Le compte principal du mode aperçu local ne peut pas être supprimé.');
+    }
+
+    const admin = getSupabaseAdmin();
+    if (admin) {
+      await admin.from('organization_members').delete().eq('user_id', targetUserId);
+      await admin.from('user_2fa_configs').delete().eq('user_id', targetUserId);
+      await admin.from('user_profiles').delete().eq('id', targetUserId);
+      const { error } = await admin.auth.admin.deleteUser(targetUserId);
+      if (error && !String(error.message || '').toLowerCase().includes('not found')) {
+        throw new Error(error.message);
+      }
+    }
+
+    if (!this.memFallback.deletedUserIds.includes(targetUserId)) {
+      this.memFallback.deletedUserIds.push(targetUserId);
     }
   }
 

@@ -21,8 +21,8 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'Universal AI Workforce · Groupe Genuis Box',
-          short_name: 'AI Workforce',
+          name: 'Geniis · Groupe Genuis Box',
+          short_name: 'Geniis',
           description:
             'Plateforme mondiale d’équipes IA multi-métiers pour entreprises et particuliers : WhatsApp, Email, Réseaux, Sites & PC.',
           theme_color: '#0284c7',
@@ -62,7 +62,8 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
-          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+          globIgnores: ['**/assets/aistudio/**', 'assets/aistudio/**', '**/avatars3d/**'],
+          maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
           navigateFallbackDenylist: [/^\/api/, /^\/auth/, /^\/secteur/],
           runtimeCaching: [
             {
@@ -110,6 +111,28 @@ export default defineConfig(() => {
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
+      },
+    },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id: string) {
+            if (!id.includes('node_modules')) return undefined;
+            if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) {
+              return 'react-vendor';
+            }
+            if (id.includes('lucide-react')) {
+              return 'lucide-icons';
+            }
+            if (id.includes('@supabase')) {
+              return 'supabase';
+            }
+            if (/[\\/]node_modules[\\/]motion[\\/]/.test(id)) {
+              return 'motion';
+            }
+            return undefined;
+          },
+        },
       },
     },
     server: {

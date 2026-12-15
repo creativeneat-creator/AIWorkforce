@@ -2,18 +2,24 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   ArrowLeft,
+  Award,
   BadgeCheck,
+  Bot,
+  BriefcaseBusiness,
   Building2,
   CheckCircle2,
+  Clock,
   Coins,
   Copy,
   Cpu,
   CreditCard,
   Database,
+  Eye,
   FileText,
   Globe2,
   HelpCircle,
   Home,
+  KeyRound,
   Layers,
   LifeBuoy,
   Loader2,
@@ -23,6 +29,7 @@ import {
   Moon,
   Package,
   Pencil,
+  Phone,
   Plus,
   Printer,
   Radar,
@@ -40,6 +47,7 @@ import {
   Unlock,
   UserCheck,
   Users,
+  X,
   XCircle,
 } from 'lucide-react';
 import type {
@@ -48,6 +56,7 @@ import type {
   AdminSuperOverviewStats,
   AdminSupportTicketView,
   AdminTeamSummary,
+  AdminUserFullDetails,
   AdminUserSummary,
   BillingIssuerSettings,
   CreditPackConfig,
@@ -74,6 +83,7 @@ import { AdminSecurityConsole } from './AdminSecurityConsole';
 import { AdminSiteSettingsView, type SiteSettingsTab } from './AdminSiteSettingsView';
 import { GenuisSeoWarRoomView } from './GenuisSeoWarRoomView';
 import { AdminDatabaseView } from './AdminDatabaseView';
+import { AdminSupportHelpCenter } from './AdminSupportHelpCenter';
 
 export type AdminCenterSectionId =
   | 'overview'
@@ -165,6 +175,32 @@ export const AdminSuperCenterView: React.FC<AdminSuperCenterViewProps> = ({
   // 3. Users & Teams
   const [users, setUsers] = useState<AdminUserSummary[]>([]);
   const [userSearch, setUserSearch] = useState('');
+  const [userFilter, setUserFilter] = useState<'all' | 'admins' | 'suspended' | 'tfa' | 'paid'>('all');
+  const [selectedUserDetail, setSelectedUserDetail] = useState<AdminUserFullDetails | null>(null);
+  const [userDetailLoading, setUserDetailLoading] = useState(false);
+  const [userDetailTab, setUserDetailTab] = useState<'overview' | 'plan_credits' | 'agents' | 'models' | 'edit'>('overview');
+  const [userEditDraft, setUserEditDraft] = useState<{
+    userId: string;
+    fullName: string;
+    email: string;
+    phone: string;
+    country: string;
+    city: string;
+    jobTitle: string;
+    companyName: string;
+    bio: string;
+    notifyMissions: boolean;
+    notifySecurity: boolean;
+    notifyApprovals: boolean;
+    isPlatformAdmin: boolean;
+    isSuspended: boolean;
+    resetTwoFactor: boolean;
+    targetOrganizationId: string;
+    planTier: string;
+    extraAgentSlots: number;
+    creditDelta: string;
+    creditReason: string;
+  } | null>(null);
   const [teams, setTeams] = useState<AdminTeamSummary[]>([]);
   const [teamSearch, setTeamSearch] = useState('');
   const [creditDeltaByOrg, setCreditDeltaByOrg] = useState<Record<string, string>>({});
@@ -198,10 +234,7 @@ export const AdminSuperCenterView: React.FC<AdminSuperCenterViewProps> = ({
   const [allTickets, setAllTickets] = useState<AdminSupportTicketView[]>([]);
   const [contactMessages, setContactMessages] = useState<SiteContactMessage[]>([]);
   const [helpArticles, setHelpArticles] = useState<HelpArticleSpec[]>([]);
-  const [ticketReplyText, setTicketReplyText] = useState<Record<string, string>>({});
-  const [ticketReplyInternal, setTicketReplyInternal] = useState<Record<string, boolean>>({});
-  const [ticketReplyStatus, setTicketReplyStatus] = useState<Record<string, string>>({});
-  const [editingArticle, setEditingArticle] = useState<Partial<HelpArticleSpec> | null>(null);
+  const [initialSupportTicketId, setInitialSupportTicketId] = useState<string | null>(null);
 
   // 7. Site / SEO / Moderation subtab & 3D Avatars
   const [siteSeoSubTab, setSiteSeoSubTab] = useState<'site' | 'warroom' | 'moderation'>('site');
@@ -474,6 +507,129 @@ export const AdminSuperCenterView: React.FC<AdminSuperCenterViewProps> = ({
     }
   }
 
+  async function openUserDetailModal(
+    u: { id: string; email?: string; fullName?: string },
+    initialTab: 'overview' | 'plan_credits' | 'agents' | 'models' | 'edit' = 'overview',
+  ) {
+    setUserDetailTab(initialTab);
+    setUserDetailLoading(true);
+    setError(null);
+    try {
+      const res = await apiFetch<{ details: AdminUserFullDetails }>(
+        `/api/admin/super/users/${encodeURIComponent(u.id)}/details?organizationId=${encodeURIComponent(organizationId)}`,
+      );
+      const d = res.details;
+      setSelectedUserDetail(d);
+      const primaryOrg =
+        d.organizations.find((o) => o.id === d.user.primaryOrgId) || d.organizations[0] || null;
+      setUserEditDraft({
+        userId: d.user.id,
+        fullName: d.user.fullName || '',
+        email: d.user.email || '',
+        phone: d.user.phone || '',
+        country: d.user.country || 'FR',
+        city: d.user.city || '',
+        jobTitle: d.user.jobTitle || '',
+        companyName: d.user.companyName || '',
+        bio: d.user.bio || '',
+        notifyMissions: d.user.notifyMissions ?? true,
+        notifySecurity: d.user.notifySecurity ?? true,
+        notifyApprovals: d.user.notifyApprovals ?? true,
+        isPlatformAdmin: d.user.isPlatformAdmin,
+        isSuspended: d.user.isSuspended,
+        resetTwoFactor: false,
+        targetOrganizationId: primaryOrg?.id || '',
+        planTier: primaryOrg?.planTier || 'free',
+        extraAgentSlots: primaryOrg?.extraAgentSlots ?? 0,
+        creditDelta: '',
+        creditReason: 'Ajustement administratif fiche utilisateur',
+      });
+    } catch (err: any) {
+      setError(err?.message || 'Impossible de charger la fiche utilisateur.');
+      setSelectedUserDetail(null);
+    } finally {
+      setUserDetailLoading(false);
+    }
+  }
+
+  async function handleSaveUserFullEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!userEditDraft) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const parsedDelta = userEditDraft.creditDelta.trim() ? Number(userEditDraft.creditDelta) : 0;
+      await apiFetch(`/api/admin/super/users/${encodeURIComponent(userEditDraft.userId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          organizationId,
+          fullName: userEditDraft.fullName,
+          email: userEditDraft.email,
+          phone: userEditDraft.phone,
+          country: userEditDraft.country,
+          city: userEditDraft.city,
+          jobTitle: userEditDraft.jobTitle,
+          companyName: userEditDraft.companyName,
+          bio: userEditDraft.bio,
+          notifyMissions: userEditDraft.notifyMissions,
+          notifySecurity: userEditDraft.notifySecurity,
+          notifyApprovals: userEditDraft.notifyApprovals,
+          isPlatformAdmin: userEditDraft.isPlatformAdmin,
+          isSuspended: userEditDraft.isSuspended,
+          resetTwoFactor: userEditDraft.resetTwoFactor,
+          targetOrganizationId: userEditDraft.targetOrganizationId || undefined,
+          planTier: userEditDraft.targetOrganizationId ? userEditDraft.planTier : undefined,
+          extraAgentSlots: userEditDraft.targetOrganizationId ? Number(userEditDraft.extraAgentSlots || 0) : undefined,
+          creditDelta: userEditDraft.targetOrganizationId && parsedDelta !== 0 ? parsedDelta : undefined,
+          creditReason: userEditDraft.creditReason,
+        }),
+        confirmTitle: `Enregistrer la fiche de ${userEditDraft.fullName || userEditDraft.email}`,
+        confirmDescription:
+          'Mettre à jour les informations personnelles, les rôles, la sécurité et le forfait/crédits de cet utilisateur.',
+        successMessage: 'Fiche utilisateur mise à jour avec succès.',
+      });
+      setNotice(`Utilisateur « ${userEditDraft.fullName || userEditDraft.email} » mis à jour.`);
+      await Promise.all([
+        loadUsersAndTeams(),
+        onRefreshWorkspace(),
+        openUserDetailModal({ id: userEditDraft.userId }, 'overview'),
+      ]);
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Erreur mise à jour fiche utilisateur.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteUser(u: { id: string; email: string; fullName: string }) {
+    setBusy(true);
+    setError(null);
+    try {
+      await apiFetch(
+        `/api/admin/super/users/${encodeURIComponent(u.id)}?organizationId=${encodeURIComponent(organizationId)}`,
+        {
+          method: 'DELETE',
+          confirmTitle: `Supprimer définitivement ${u.fullName || u.email}`,
+          confirmDescription:
+            'Attention : le compte utilisateur et ses accès seront supprimés. Cette opération est irréversible.',
+          successMessage: 'Compte utilisateur supprimé.',
+        },
+      );
+      if (selectedUserDetail?.user.id === u.id) {
+        setSelectedUserDetail(null);
+        setUserEditDraft(null);
+      }
+      setNotice(`Utilisateur « ${u.email} » supprimé.`);
+      await loadUsersAndTeams();
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Impossible de supprimer cet utilisateur.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleToggleUserAdmin(u: AdminUserSummary) {
     setBusy(true);
     try {
@@ -488,6 +644,9 @@ export const AdminSuperCenterView: React.FC<AdminSuperCenterViewProps> = ({
         successMessage: next ? 'Rôle Super-Admin accordé.' : 'Rôle Super-Admin retiré.',
       });
       await loadUsersAndTeams();
+      if (selectedUserDetail?.user.id === u.id) {
+        await openUserDetailModal(u, userDetailTab);
+      }
     } catch (err: any) {
       if (isActionCancelled(err)) return;
       setError(err?.message);
@@ -510,6 +669,9 @@ export const AdminSuperCenterView: React.FC<AdminSuperCenterViewProps> = ({
         successMessage: next ? 'Compte suspendu.' : 'Compte réactivé.',
       });
       await loadUsersAndTeams();
+      if (selectedUserDetail?.user.id === u.id) {
+        await openUserDetailModal(u, userDetailTab);
+      }
     } catch (err: any) {
       if (isActionCancelled(err)) return;
       setError(err?.message);
@@ -529,6 +691,9 @@ export const AdminSuperCenterView: React.FC<AdminSuperCenterViewProps> = ({
         successMessage: '2FA réinitialisée.',
       });
       await loadUsersAndTeams();
+      if (selectedUserDetail?.user.id === u.id) {
+        await openUserDetailModal(u, userDetailTab);
+      }
     } catch (err: any) {
       if (isActionCancelled(err)) return;
       setError(err?.message);
@@ -820,55 +985,6 @@ table{width:100%;border-collapse:collapse;margin-top:24px}th,td{padding:10px;bor
     }
   }
 
-  async function handleReplyTicket(t: AdminSupportTicketView) {
-    const content = (ticketReplyText[t.id] || '').trim();
-    if (!content) return;
-    setBusy(true);
-    try {
-      await apiFetch(`/api/admin/super/support/tickets/${encodeURIComponent(t.id)}/reply`, {
-        method: 'POST',
-        body: JSON.stringify({
-          organizationId,
-          content,
-          isInternalNote: Boolean(ticketReplyInternal[t.id]),
-          status: ticketReplyStatus[t.id] || 'resolved',
-        }),
-        confirmTitle: 'Envoyer la réponse au ticket',
-        confirmDescription: `Répondre à « ${t.subject} » (${t.organizationName || 'Organisation'}).`,
-        successMessage: 'Réponse enregistrée sur le ticket.',
-      });
-      setTicketReplyText((p) => ({ ...p, [t.id]: '' }));
-      await Promise.all([loadSupport(), loadOverview()]);
-    } catch (err: any) {
-      if (isActionCancelled(err)) return;
-      setError(err?.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleSaveHelpArticle(e: React.FormEvent) {
-    e.preventDefault();
-    if (!editingArticle?.title || !editingArticle?.body) return;
-    setBusy(true);
-    try {
-      await apiFetch('/api/admin/super/help-articles', {
-        method: 'POST',
-        body: JSON.stringify({ organizationId, ...editingArticle }),
-        confirmTitle: 'Publier l’article d’aide',
-        confirmDescription: `Mettre à jour le guide « ${editingArticle.title} » dans le Centre d’aide utilisateur.`,
-        successMessage: 'Article d’aide enregistré.',
-      });
-      setEditingArticle(null);
-      await loadSupport();
-    } catch (err: any) {
-      if (isActionCancelled(err)) return;
-      setError(err?.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function handleGenerate3dAvatarsBatch() {
     setGenerating3dBatch(true);
     try {
@@ -955,12 +1071,25 @@ table{width:100%;border-collapse:collapse;margin-top:24px}th,td{padding:10px;bor
     }
   }
 
-  const filteredUsers = users.filter(
-    (u) =>
-      !userSearch.trim() ||
-      u.email.toLowerCase().includes(userSearch.toLowerCase()) ||
-      u.fullName.toLowerCase().includes(userSearch.toLowerCase()),
-  );
+  const filteredUsers = users.filter((u) => {
+    if (userFilter === 'admins' && !u.isPlatformAdmin) return false;
+    if (userFilter === 'suspended' && !u.isSuspended) return false;
+    if (userFilter === 'tfa' && !u.twoFactorEnabled) return false;
+    if (userFilter === 'paid' && (u.planTier || 'free') === 'free') return false;
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      u.email.toLowerCase().includes(q) ||
+      u.fullName.toLowerCase().includes(q) ||
+      (u.country || '').toLowerCase().includes(q) ||
+      (u.city || '').toLowerCase().includes(q) ||
+      (u.companyName || '').toLowerCase().includes(q) ||
+      (u.jobTitle || '').toLowerCase().includes(q) ||
+      (u.planName || '').toLowerCase().includes(q) ||
+      (u.primaryOrgName || '').toLowerCase().includes(q) ||
+      (u.modelsUsed || []).some((m) => m.toLowerCase().includes(q))
+    );
+  });
 
   const filteredTeams = teams.filter(
     (t) =>
@@ -1186,13 +1315,31 @@ table{width:100%;border-collapse:collapse;margin-top:24px}th,td{padding:10px;bor
                   ) : (
                     <div className="space-y-2">
                       {recentTickets.map((t) => (
-                        <div key={t.id} className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 text-xs flex items-center justify-between gap-2">
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => {
+                            setInitialSupportTicketId(t.id);
+                            setSection('support_help');
+                          }}
+                          className="w-full text-left p-3 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-sky-400 transition-colors text-xs flex items-center justify-between gap-2"
+                        >
                           <div className="min-w-0">
-                            <div className="font-semibold truncate">{t.subject}</div>
-                            <div className="text-slate-500 truncate">{t.organizationName} · {t.category}</div>
+                            <div className="font-semibold truncate flex items-center gap-1.5">
+                              {t.isReadByAdmin === false && (
+                                <span className="w-2 h-2 rounded-full bg-sky-600 shrink-0" />
+                              )}
+                              <span className="truncate">{t.subject}</span>
+                            </div>
+                            <div className="text-slate-500 truncate">
+                              {t.creatorName || t.organizationName} · {t.category === 'profession' || t.category === 'education' ? 'Métier' : t.category}
+                              {t.attachments && t.attachments.length > 0 ? ` · ${t.attachments.length} img` : ''}
+                            </div>
                           </div>
-                          <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[11px]">{t.status}</span>
-                        </div>
+                          <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[11px] shrink-0">
+                            {t.status}
+                          </span>
+                        </button>
                       ))}
                     </div>
                   )}
@@ -1495,70 +1642,259 @@ table{width:100%;border-collapse:collapse;margin-top:24px}th,td{padding:10px;bor
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h1 className="font-display text-2xl font-bold">Gestion Complète des Utilisateurs</h1>
+                  <h1 className="font-display text-2xl font-bold">Gestion Complète des Utilisateurs ({users.length})</h1>
                   <p className="text-sm text-slate-600 dark:text-slate-400">
-                    Accordez les droits Admin, suspendez un compte, réinitialisez la 2FA ou ajustez les crédits.
+                    Cliquez sur n’importe quel utilisateur pour ouvrir sa fiche complète (forfait, agents, modèles IA, fréquence de travail, ancienneté) ou éditer l’intégralité de son compte.
                   </p>
                 </div>
-                <div className="relative w-64">
-                  <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
-                  <input
-                    type="text"
-                    value={userSearch}
-                    onChange={(e) => setUserSearch(e.target.value)}
-                    placeholder="Rechercher email ou nom..."
-                    className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
-                  />
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative w-72">
+                    <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+                    <input
+                      type="text"
+                      value={userSearch}
+                      onChange={(e) => setUserSearch(e.target.value)}
+                      placeholder="Nom, email, entreprise, pays, forfait, modèle..."
+                      className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void loadUsersAndTeams()}
+                    className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-800"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" /> Actualiser
+                  </button>
                 </div>
+              </div>
+
+              {/* KPI Summary Strip */}
+              <div className="grid grid-cols-2 md:grid-cols-6 gap-3 text-xs">
+                <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                  <div className="text-slate-500">Total inscrits</div>
+                  <div className="text-lg font-display font-bold">{users.length}</div>
+                </div>
+                <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                  <div className="text-slate-500">Actifs</div>
+                  <div className="text-lg font-display font-bold text-emerald-600">{users.filter((u) => !u.isSuspended).length}</div>
+                </div>
+                <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                  <div className="text-slate-500">Forfaits payants</div>
+                  <div className="text-lg font-display font-bold text-sky-600">{users.filter((u) => (u.planTier || 'free') !== 'free').length}</div>
+                </div>
+                <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                  <div className="text-slate-500">Super-Admins</div>
+                  <div className="text-lg font-display font-bold text-amber-600">{users.filter((u) => u.isPlatformAdmin).length}</div>
+                </div>
+                <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                  <div className="text-slate-500">2FA activée</div>
+                  <div className="text-lg font-display font-bold text-indigo-600">{users.filter((u) => u.twoFactorEnabled).length}</div>
+                </div>
+                <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                  <div className="text-slate-500">Suspendus</div>
+                  <div className="text-lg font-display font-bold text-red-600">{users.filter((u) => u.isSuspended).length}</div>
+                </div>
+              </div>
+
+              {/* Quick Filter Tabs */}
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                {[
+                  { id: 'all', label: `Tous (${users.length})` },
+                  { id: 'paid', label: `Forfaits payants (${users.filter((u) => (u.planTier || 'free') !== 'free').length})` },
+                  { id: 'admins', label: `Admins (${users.filter((u) => u.isPlatformAdmin).length})` },
+                  { id: 'tfa', label: `2FA active (${users.filter((u) => u.twoFactorEnabled).length})` },
+                  { id: 'suspended', label: `Suspendus (${users.filter((u) => u.isSuspended).length})` },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setUserFilter(tab.id as any)}
+                    className={`px-3 py-1.5 rounded-lg border font-medium transition ${
+                      userFilter === tab.id
+                        ? 'border-sky-600 bg-sky-50 dark:bg-sky-950/60 text-sky-800 dark:text-sky-200'
+                        : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
               </div>
 
               <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto">
                 <table className="w-full text-xs">
                   <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-slate-500">
                     <tr>
-                      <th className="p-3 text-left">Utilisateur</th>
-                      <th className="p-3 text-left">Organisation</th>
-                      <th className="p-3 text-left">Crédits</th>
+                      <th className="p-3 text-left">Utilisateur & Coordonnées</th>
+                      <th className="p-3 text-left">Forfait & Espace</th>
+                      <th className="p-3 text-left">Agents & Modèles IA</th>
+                      <th className="p-3 text-left">Ancienneté & Inscription</th>
+                      <th className="p-3 text-left">Crédits & Activité</th>
                       <th className="p-3 text-left">Statut & Sécurité</th>
-                      <th className="p-3 text-right">Actions Admin</th>
+                      <th className="p-3 text-right">Actions Complètes</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                    {filteredUsers.map((u) => (
-                      <tr key={u.id}>
-                        <td className="p-3">
-                          <div className="font-semibold">{u.fullName}</div>
-                          <div className="text-slate-500">{u.email}</div>
-                        </td>
-                        <td className="p-3">
-                          <div>{u.primaryOrgName || 'Aucune'}</div>
-                          <div className="text-slate-500">{u.organizationsCount} espace(s)</div>
-                        </td>
-                        <td className="p-3 font-mono font-semibold">{u.walletCredits} cr.</td>
-                        <td className="p-3 space-x-1">
-                          {u.isPlatformAdmin && <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold">Admin</span>}
-                          {u.isSuspended ? (
-                            <span className="px-2 py-0.5 rounded bg-red-100 text-red-700">Suspendu</span>
-                          ) : (
-                            <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700">Actif</span>
-                          )}
-                          {u.twoFactorEnabled && <span className="px-2 py-0.5 rounded bg-sky-100 text-sky-800">2FA</span>}
-                        </td>
-                        <td className="p-3 text-right space-x-1.5 whitespace-nowrap">
-                          <button type="button" disabled={busy} onClick={() => handleToggleUserAdmin(u)} className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800">
-                            {u.isPlatformAdmin ? 'Retirer Admin' : 'Nommer Admin'}
-                          </button>
-                          <button type="button" disabled={busy} onClick={() => handleToggleUserSuspend(u)} className="px-2.5 py-1 rounded border border-amber-300 text-amber-700">
-                            {u.isSuspended ? 'Réactiver' : 'Suspendre'}
-                          </button>
-                          {u.twoFactorEnabled && (
-                            <button type="button" disabled={busy} onClick={() => handleResetUser2fa(u)} className="px-2.5 py-1 rounded border border-red-200 text-red-600">
-                              Reset 2FA
-                            </button>
-                          )}
+                    {filteredUsers.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="p-8 text-center text-slate-500">
+                          Aucun utilisateur ne correspond aux filtres sélectionnés.
                         </td>
                       </tr>
-                    ))}
+                    ) : (
+                      filteredUsers.map((u) => (
+                        <tr
+                          key={u.id}
+                          onClick={() => void openUserDetailModal(u, 'overview')}
+                          className="cursor-pointer hover:bg-sky-50/50 dark:hover:bg-slate-800/60 transition-colors"
+                        >
+                          <td className="p-3">
+                            <div className="flex items-center gap-2">
+                              <div className="w-8 h-8 rounded-lg bg-slate-900 dark:bg-sky-900/60 text-white text-[11px] font-bold flex items-center justify-center shrink-0">
+                                {(u.fullName || u.email || 'U').slice(0, 2).toUpperCase()}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="font-semibold text-slate-900 dark:text-slate-100 hover:text-sky-700 dark:hover:text-sky-300 truncate">
+                                  {u.fullName}
+                                </div>
+                                <div className="text-slate-500 truncate">{u.email}</div>
+                                <div className="text-[11px] text-slate-400 truncate">
+                                  {[u.companyName || u.jobTitle, u.city, u.country].filter(Boolean).join(' · ') || 'Profil standard'}
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="p-3">
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded font-semibold ${
+                                (u.planTier || 'free') === 'free'
+                                  ? 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                                  : 'bg-sky-100 dark:bg-sky-950 text-sky-800 dark:text-sky-200'
+                              }`}
+                            >
+                              {u.planName || u.planTier || 'Découverte'}
+                            </span>
+                            <div className="mt-1 font-medium truncate max-w-[170px]">{u.primaryOrgName || 'Aucune'}</div>
+                            <div className="text-[11px] text-slate-500">{u.organizationsCount} espace(s)</div>
+                          </td>
+                          <td className="p-3">
+                            <div className="font-semibold">
+                              {u.activeAgentsCount}/{u.agentsCount} agent(s) · {u.missionsCount} mission(s)
+                            </div>
+                            <div className="mt-1 flex flex-wrap gap-1 max-w-[200px]">
+                              {(u.modelsUsed || []).slice(0, 2).map((m) => (
+                                <span
+                                  key={m}
+                                  className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[10px] font-mono truncate max-w-[130px]"
+                                >
+                                  {m}
+                                </span>
+                              ))}
+                              {(u.modelsUsed || []).length > 2 && (
+                                <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] text-slate-500">
+                                  +{u.modelsUsed.length - 2}
+                                </span>
+                              )}
+                              {(!u.modelsUsed || u.modelsUsed.length === 0) && (
+                                <span className="text-[11px] text-slate-400">Aucun modèle consommé</span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="p-3">
+                            <div className="font-semibold text-slate-800 dark:text-slate-200">
+                              {u.seniorityLabel || `${u.seniorityDays ?? 0} j`}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              Inscrit le {new Date(u.createdAt).toLocaleDateString('fr-FR')}
+                            </div>
+                            <div className="text-[11px] text-slate-400">
+                              {u.lastSignInAt
+                                ? `Vu le ${new Date(u.lastSignInAt).toLocaleDateString('fr-FR')}`
+                                : 'Connexion non tracée'}
+                            </div>
+                          </td>
+                          <td className="p-3 font-mono">
+                            <div className="font-semibold text-slate-900 dark:text-slate-100">{u.walletCredits} cr.</div>
+                            <div className="text-[11px] text-slate-500">-{u.totalCreditsSpent ?? 0} cr. utilisés</div>
+                          </td>
+                          <td className="p-3">
+                            <div className="flex flex-wrap gap-1">
+                              {u.isPlatformAdmin && (
+                                <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold">Admin</span>
+                              )}
+                              {u.isSuspended ? (
+                                <span className="px-2 py-0.5 rounded bg-red-100 text-red-700 font-semibold">Suspendu</span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 font-semibold">Actif</span>
+                              )}
+                              {u.twoFactorEnabled && (
+                                <span className="px-2 py-0.5 rounded bg-sky-100 text-sky-800 font-semibold">2FA</span>
+                              )}
+                              {u.authProvider && (
+                                <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 uppercase text-[10px]">
+                                  {u.authProvider}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td
+                            className="p-3 text-right space-x-1 whitespace-nowrap"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => void openUserDetailModal(u, 'overview')}
+                              className="px-2 py-1 rounded bg-sky-700 hover:bg-sky-800 text-white font-semibold inline-flex items-center gap-1"
+                              title="Ouvrir la fiche complète"
+                            >
+                              <Eye className="w-3 h-3" /> Fiche
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void openUserDetailModal(u, 'edit')}
+                              className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1"
+                              title="Édition complète"
+                            >
+                              <Pencil className="w-3 h-3" /> Éditer
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleToggleUserAdmin(u)}
+                              className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
+                            >
+                              {u.isPlatformAdmin ? 'Retirer Admin' : 'Admin'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleToggleUserSuspend(u)}
+                              className="px-2 py-1 rounded border border-amber-300 text-amber-700 hover:bg-amber-50 dark:hover:bg-amber-950/40"
+                            >
+                              {u.isSuspended ? 'Réactiver' : 'Suspendre'}
+                            </button>
+                            {u.twoFactorEnabled && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleResetUser2fa(u)}
+                                className="px-2 py-1 rounded border border-indigo-200 text-indigo-700 hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
+                              >
+                                Reset 2FA
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleDeleteUser(u)}
+                              className="px-2 py-1 rounded border border-red-200 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center"
+                              title="Supprimer ce compte"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -1957,146 +2293,18 @@ table{width:100%;border-collapse:collapse;margin-top:24px}th,td{padding:10px;bor
 
           {/* 7. SUPPORT, TICKETS, CONTACTS & HELP CENTER */}
           {section === 'support_help' && (
-            <div className="space-y-6">
-              <h1 className="font-display text-2xl font-bold">Support, Tickets, Assistances & Centre d’Aide</h1>
-
-              <div className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4 text-xs">
-                <h2 className="text-sm font-bold">Tickets de Support (Toutes organisations : {allTickets.length})</h2>
-                {allTickets.length === 0 ? (
-                  <p className="text-slate-500">Aucun ticket client soumis.</p>
-                ) : (
-                  <div className="space-y-4">
-                    {allTickets.map((t) => (
-                      <div key={t.id} className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <div className="font-bold text-sm">{t.subject}</div>
-                            <div className="text-slate-500">{t.organizationName} · {t.category} · Priorité {t.priority}</div>
-                          </div>
-                          <span className="px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 font-semibold">{t.status}</span>
-                        </div>
-                        <p className="text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-slate-950 p-3 rounded-lg">{t.description}</p>
-
-                        {t.replies.length > 0 && (
-                          <div className="space-y-1.5 pl-3 border-l-2 border-sky-400">
-                            {t.replies.map((r) => (
-                              <div key={r.id} className={`p-2 rounded-lg ${r.isInternalNote ? 'bg-amber-50 dark:bg-amber-950/30 text-amber-800' : r.authorRole === 'admin' ? 'bg-sky-50 dark:bg-sky-950/30' : 'bg-slate-100 dark:bg-slate-800'}`}>
-                                <span className="font-semibold">{r.authorName} {r.isInternalNote ? '(Note interne)' : ''}: </span>
-                                {r.content}
-                              </div>
-                            ))}
-                          </div>
-                        )}
-
-                        <div className="flex flex-wrap gap-2 items-center">
-                          <input
-                            type="text"
-                            value={ticketReplyText[t.id] || ''}
-                            onChange={(e) => setTicketReplyText((p) => ({ ...p, [t.id]: e.target.value }))}
-                            placeholder="Votre réponse officielle ou note interne..."
-                            className="flex-1 min-w-[220px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                          />
-                          <select
-                            value={ticketReplyStatus[t.id] || 'resolved'}
-                            onChange={(e) => setTicketReplyStatus((p) => ({ ...p, [t.id]: e.target.value }))}
-                            className="px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                          >
-                            <option value="in_progress">En cours</option>
-                            <option value="resolved">Résolu</option>
-                            <option value="closed">Fermé</option>
-                          </select>
-                          <label className="inline-flex items-center gap-1">
-                            <input
-                              type="checkbox"
-                              checked={Boolean(ticketReplyInternal[t.id])}
-                              onChange={(e) => setTicketReplyInternal((p) => ({ ...p, [t.id]: e.target.checked }))}
-                            />
-                            Note interne
-                          </label>
-                          <button type="button" disabled={busy} onClick={() => handleReplyTicket(t)} className="px-3.5 py-2 rounded-lg bg-sky-700 text-white font-semibold inline-flex items-center gap-1">
-                            <Send className="w-3.5 h-3.5" /> Envoyer
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Contact Inbox */}
-              <div className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3 text-xs">
-                <h2 className="text-sm font-bold">Messages Contact Site Public ({contactMessages.length})</h2>
-                {contactMessages.length === 0 ? (
-                  <p className="text-slate-500">Aucun message reçu via le formulaire public.</p>
-                ) : (
-                  <div className="space-y-2">
-                    {contactMessages.map((m) => (
-                      <div key={m.id} className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <div className="font-semibold">{m.subject} · <span className="text-slate-500">{m.senderName} ({m.senderEmail})</span></div>
-                          <p className="text-slate-600 dark:text-slate-400">{m.message}</p>
-                        </div>
-                        <select
-                          value={m.status}
-                          onChange={async (e) => {
-                            await apiFetch(`/api/admin/super/support/contacts/${encodeURIComponent(m.id)}`, {
-                              method: 'PATCH',
-                              body: JSON.stringify({ organizationId, status: e.target.value }),
-                              confirmTitle: 'Mettre à jour ce message',
-                              confirmDescription: `Passer au statut ${e.target.value}.`,
-                              successMessage: 'Message mis à jour.',
-                            });
-                            await loadSupport();
-                          }}
-                          className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                        >
-                          <option value="new">Nouveau</option>
-                          <option value="in_progress">En cours</option>
-                          <option value="resolved">Traité</option>
-                        </select>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Help Articles CMS */}
-              <div className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4 text-xs">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-bold">Articles & Guides du Centre d’Aide ({helpArticles.length})</h2>
-                  <button type="button" onClick={() => setEditingArticle({ title: '', category: 'Guide', body: '', isPublished: true, sortOrder: (helpArticles.length + 1) * 10 })} className="px-3 py-1.5 rounded-lg bg-sky-700 text-white font-semibold inline-flex items-center gap-1">
-                    <Plus className="w-3.5 h-3.5" /> Nouvel article
-                  </button>
-                </div>
-
-                {editingArticle && (
-                  <form onSubmit={handleSaveHelpArticle} className="p-4 rounded-lg border border-sky-400/50 space-y-2">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <input type="text" required placeholder="Titre du guide" value={editingArticle.title || ''} onChange={(e) => setEditingArticle({ ...editingArticle, title: e.target.value })} className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950" />
-                      <input type="text" placeholder="Catégorie" value={editingArticle.category || ''} onChange={(e) => setEditingArticle({ ...editingArticle, category: e.target.value })} className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950" />
-                    </div>
-                    <textarea rows={3} required placeholder="Contenu explicatif affiché aux utilisateurs..." value={editingArticle.body || ''} onChange={(e) => setEditingArticle({ ...editingArticle, body: e.target.value })} className="w-full px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950" />
-                    <div className="flex gap-2">
-                      <button type="submit" disabled={busy} className="px-3.5 py-1.5 rounded bg-sky-700 text-white font-semibold">Publier</button>
-                      <button type="button" onClick={() => setEditingArticle(null)} className="px-3 py-1.5 rounded border border-slate-300">Annuler</button>
-                    </div>
-                  </form>
-                )}
-
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  {helpArticles.map((art) => (
-                    <div key={art.id} className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 space-y-2">
-                      <div className="font-semibold">{art.title}</div>
-                      <p className="text-slate-500 line-clamp-3">{art.body}</p>
-                      <div className="flex gap-2">
-                        <button type="button" onClick={() => setEditingArticle(art)} className="text-sky-700 hover:underline">Éditer</button>
-                        <button type="button" onClick={async () => { await apiFetch(`/api/admin/super/help-articles/${encodeURIComponent(art.id)}?organizationId=${encodeURIComponent(organizationId)}`, { method: 'DELETE', confirmTitle: 'Supprimer cet article', confirmDescription: `Supprimer « ${art.title} »`, successMessage: 'Article supprimé.' }); await loadSupport(); }} className="text-red-600 hover:underline">Supprimer</button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
+            <AdminSupportHelpCenter
+              organizationId={organizationId}
+              allTickets={allTickets}
+              contactMessages={contactMessages}
+              helpArticles={helpArticles}
+              initialSelectedTicketId={initialSupportTicketId}
+              onReloadSupport={loadSupport}
+              onReloadOverview={loadOverview}
+              onOptimisticTicketsChange={setAllTickets}
+              onNotify={setNotice}
+              onError={setError}
+            />
           )}
 
           {/* 8. AI MODELS & 3D AVATARS */}
@@ -2370,6 +2578,841 @@ table{width:100%;border-collapse:collapse;margin-top:24px}th,td{padding:10px;bor
           )}
         </main>
       </div>
+
+      {/* MODAL FICHE UTILISATEUR COMPLÈTE & ÉDITION */}
+      {(userDetailLoading || selectedUserDetail) && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
+          onClick={() => {
+            if (!userDetailLoading) {
+              setSelectedUserDetail(null);
+              setUserEditDraft(null);
+            }
+          }}
+        >
+          <div
+            className="w-full max-w-5xl max-h-[92vh] flex flex-col rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {userDetailLoading && !selectedUserDetail ? (
+              <div className="p-12 flex flex-col items-center justify-center gap-3 text-slate-500">
+                <Loader2 className="w-7 h-7 animate-spin text-sky-600" />
+                <div className="text-sm font-medium">Chargement de la fiche utilisateur complète...</div>
+              </div>
+            ) : (
+              selectedUserDetail && (
+                <>
+                  {/* Modal Header */}
+                  <div className="px-5 py-4 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-start justify-between gap-4 shrink-0">
+                    <div className="flex items-start gap-3.5 min-w-0">
+                      <div className="w-12 h-12 rounded-xl bg-slate-900 dark:bg-sky-900 text-white font-display font-bold text-lg flex items-center justify-center shrink-0">
+                        {(selectedUserDetail.user.fullName || selectedUserDetail.user.email || 'U')
+                          .slice(0, 2)
+                          .toUpperCase()}
+                      </div>
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100 truncate">
+                            {selectedUserDetail.user.fullName}
+                          </h2>
+                          {selectedUserDetail.user.isPlatformAdmin && (
+                            <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[11px] font-bold">
+                              Super-Admin
+                            </span>
+                          )}
+                          {selectedUserDetail.user.isSuspended ? (
+                            <span className="px-2 py-0.5 rounded bg-red-100 text-red-700 text-[11px] font-bold">
+                              Suspendu
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[11px] font-bold">
+                              Actif
+                            </span>
+                          )}
+                          <span className="px-2 py-0.5 rounded bg-sky-100 dark:bg-sky-950 text-sky-800 dark:text-sky-200 text-[11px] font-semibold">
+                            Forfait : {selectedUserDetail.user.planName}
+                          </span>
+                          {selectedUserDetail.user.twoFactorEnabled && (
+                            <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[11px] font-semibold">
+                              2FA ({selectedUserDetail.user.twoFactorMethod || 'totp'})
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-slate-600 dark:text-slate-400 flex flex-wrap items-center gap-x-3 gap-y-1">
+                          <span className="inline-flex items-center gap-1">
+                            <Mail className="w-3.5 h-3.5" /> {selectedUserDetail.user.email}
+                          </span>
+                          {selectedUserDetail.user.phone && (
+                            <span className="inline-flex items-center gap-1">
+                              <Phone className="w-3.5 h-3.5" /> {selectedUserDetail.user.phone}
+                            </span>
+                          )}
+                          <span className="inline-flex items-center gap-1">
+                            <Globe2 className="w-3.5 h-3.5" />{' '}
+                            {[selectedUserDetail.user.city, selectedUserDetail.user.country].filter(Boolean).join(', ') || 'FR'}
+                          </span>
+                          {(selectedUserDetail.user.companyName || selectedUserDetail.user.jobTitle) && (
+                            <span className="inline-flex items-center gap-1">
+                              <BriefcaseBusiness className="w-3.5 h-3.5" />{' '}
+                              {[selectedUserDetail.user.jobTitle, selectedUserDetail.user.companyName]
+                                .filter(Boolean)
+                                .join(' @ ')}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-3">
+                          <span>
+                            Membre depuis le{' '}
+                            <strong>{new Date(selectedUserDetail.user.createdAt).toLocaleDateString('fr-FR')}</strong> (
+                            {selectedUserDetail.user.seniorityLabel})
+                          </span>
+                          <span>
+                            Fournisseur auth :{' '}
+                            <strong className="uppercase">{selectedUserDetail.user.authProvider || 'email'}</strong> ·{' '}
+                            {selectedUserDetail.user.emailVerified ? 'E-mail vérifié' : 'E-mail non vérifié'}
+                          </span>
+                          <span>
+                            Dernière connexion :{' '}
+                            <strong>
+                              {selectedUserDetail.user.lastSignInAt
+                                ? new Date(selectedUserDetail.user.lastSignInAt).toLocaleString('fr-FR')
+                                : 'Non enregistrée'}
+                            </strong>
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setUserDetailTab('edit')}
+                        className="px-2.5 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold inline-flex items-center gap-1"
+                      >
+                        <Pencil className="w-3.5 h-3.5" /> Édition complète
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleToggleUserAdmin(selectedUserDetail.user)}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        {selectedUserDetail.user.isPlatformAdmin ? 'Retirer Admin' : 'Nommer Admin'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleToggleUserSuspend(selectedUserDetail.user)}
+                        className="px-2.5 py-1.5 rounded-lg border border-amber-300 text-amber-700 text-xs font-medium hover:bg-amber-50 dark:hover:bg-amber-950/40"
+                      >
+                        {selectedUserDetail.user.isSuspended ? 'Réactiver' : 'Suspendre'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleDeleteUser(selectedUserDetail.user)}
+                        className="px-2.5 py-1.5 rounded-lg border border-red-300 text-red-600 text-xs font-medium hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" /> Supprimer
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedUserDetail(null);
+                          setUserEditDraft(null);
+                        }}
+                        className="p-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        aria-label="Fermer la fiche utilisateur"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Modal Tabs */}
+                  <div className="px-5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap gap-2 text-xs shrink-0">
+                    {[
+                      { id: 'overview', label: 'Aperçu & Fréquence de travail', icon: Activity },
+                      {
+                        id: 'plan_credits',
+                        label: `Forfait, Orgs & Crédits (${selectedUserDetail.organizations.length})`,
+                        icon: CreditCard,
+                      },
+                      {
+                        id: 'agents',
+                        label: `Agents IA & Horaires (${selectedUserDetail.agents.length})`,
+                        icon: Bot,
+                      },
+                      {
+                        id: 'models',
+                        label: `Modèles IA & BYOM (${selectedUserDetail.modelsUsed.length})`,
+                        icon: Cpu,
+                      },
+                      { id: 'edit', label: 'Édition Complète', icon: Pencil },
+                    ].map((tb) => {
+                      const TbIcon = tb.icon;
+                      return (
+                        <button
+                          key={tb.id}
+                          type="button"
+                          onClick={() => setUserDetailTab(tb.id as any)}
+                          className={`px-3 py-1.5 rounded-lg border font-medium inline-flex items-center gap-1.5 transition ${
+                            userDetailTab === tb.id
+                              ? 'border-sky-600 bg-sky-50 dark:bg-sky-950/60 text-sky-800 dark:text-sky-200 font-semibold'
+                              : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <TbIcon className="w-3.5 h-3.5" />
+                          {tb.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Modal Body */}
+                  <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
+                    {/* TAB 1: OVERVIEW & WORK FREQUENCY */}
+                    {userDetailTab === 'overview' && (
+                      <div className="space-y-5">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                          <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                            <div className="text-slate-500 inline-flex items-center gap-1">
+                              <Clock className="w-3.5 h-3.5 text-sky-600" /> Ancienneté
+                            </div>
+                            <div className="text-base font-display font-bold mt-1">
+                              {selectedUserDetail.user.seniorityLabel}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              Inscrit le {new Date(selectedUserDetail.user.createdAt).toLocaleDateString('fr-FR')}
+                            </div>
+                          </div>
+
+                          <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                            <div className="text-slate-500 inline-flex items-center gap-1">
+                              <Activity className="w-3.5 h-3.5 text-emerald-600" /> Fréquence (30j)
+                            </div>
+                            <div className="text-base font-display font-bold mt-1">
+                              {selectedUserDetail.workFrequency.activeDaysLast30d} jour(s) actif(s)
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {selectedUserDetail.workFrequency.avgMissionsPerWeek} missions/sem ·{' '}
+                              {selectedUserDetail.workFrequency.avgDeskMessagesPerWeek} msg/sem
+                            </div>
+                          </div>
+
+                          <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                            <div className="text-slate-500 inline-flex items-center gap-1">
+                              <Award className="w-3.5 h-3.5 text-amber-600" /> Volume de travail
+                            </div>
+                            <div className="text-base font-display font-bold mt-1">
+                              {selectedUserDetail.workFrequency.totalMissions} missions
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {selectedUserDetail.workFrequency.completedMissions} terminées ·{' '}
+                              {selectedUserDetail.workFrequency.totalDeskMessages} échanges Bureau IA
+                            </div>
+                          </div>
+
+                          <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                            <div className="text-slate-500 inline-flex items-center gap-1">
+                              <Coins className="w-3.5 h-3.5 text-indigo-600" /> Crédits & Stockage
+                            </div>
+                            <div className="text-base font-display font-bold mt-1 font-mono">
+                              {selectedUserDetail.user.walletCredits} cr. dispo
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {selectedUserDetail.workFrequency.storageAssetsCount} fichier(s) (
+                              {(selectedUserDetail.workFrequency.storageBytes / (1024 * 1024)).toFixed(2)} Mo)
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2">
+                          <div className="font-bold text-sm">Profil & Préférences enregistrées</div>
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-slate-600 dark:text-slate-300">
+                            <div>
+                              <span className="text-slate-400">Identifiant :</span>{' '}
+                              <span className="font-mono">{selectedUserDetail.user.id}</span>
+                            </div>
+                            <div>
+                              <span className="text-slate-400">Poste / Entreprise :</span>{' '}
+                              {[selectedUserDetail.user.jobTitle, selectedUserDetail.user.companyName]
+                                .filter(Boolean)
+                                .join(' · ') || 'Non renseigné'}
+                            </div>
+                            <div>
+                              <span className="text-slate-400">Dernière activité :</span>{' '}
+                              {selectedUserDetail.workFrequency.lastActivityAt
+                                ? new Date(selectedUserDetail.workFrequency.lastActivityAt).toLocaleString('fr-FR')
+                                : 'Aucune activité récente'}
+                            </div>
+                          </div>
+                          {selectedUserDetail.user.bio && (
+                            <p className="text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-950 p-2.5 rounded-lg">
+                              {selectedUserDetail.user.bio}
+                            </p>
+                          )}
+                          <div className="flex flex-wrap gap-2 pt-1">
+                            <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
+                              Alertes missions : {selectedUserDetail.user.notifyMissions ? 'Oui' : 'Non'}
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
+                              Alertes sécurité : {selectedUserDetail.user.notifySecurity ? 'Oui' : 'Non'}
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
+                              Alertes approbations : {selectedUserDetail.user.notifyApprovals ? 'Oui' : 'Non'}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                          <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2.5">
+                            <div className="font-bold text-sm">Dernières Missions ({selectedUserDetail.recentMissions.length})</div>
+                            {selectedUserDetail.recentMissions.length === 0 ? (
+                              <div className="text-slate-400">Aucune mission exécutée.</div>
+                            ) : (
+                              <div className="space-y-2">
+                                {selectedUserDetail.recentMissions.map((m) => (
+                                  <div
+                                    key={m.id}
+                                    className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200/70 dark:border-slate-800 flex items-center justify-between gap-2"
+                                  >
+                                    <div className="min-w-0">
+                                      <div className="font-semibold truncate">{m.title}</div>
+                                      <div className="text-[11px] text-slate-500">
+                                        {m.modelUsed || 'Modèle auto'} · {new Date(m.createdAt).toLocaleString('fr-FR')}
+                                      </div>
+                                    </div>
+                                    <div className="text-right shrink-0">
+                                      <span className="px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-[10px] font-semibold">
+                                        {m.status}
+                                      </span>
+                                      <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+                                        -{m.creditsSpent} cr.
+                                      </div>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2.5">
+                            <div className="font-bold text-sm">Journal d’Audit Récent ({selectedUserDetail.recentAuditLogs.length})</div>
+                            {selectedUserDetail.recentAuditLogs.length === 0 ? (
+                              <div className="text-slate-400">Aucun événement d’audit.</div>
+                            ) : (
+                              <div className="space-y-1.5">
+                                {selectedUserDetail.recentAuditLogs.map((al) => (
+                                  <div
+                                    key={al.id}
+                                    className="p-2 rounded-lg bg-slate-50 dark:bg-slate-950 flex items-center justify-between gap-2"
+                                  >
+                                    <div className="min-w-0">
+                                      <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                                        {al.action}
+                                      </span>
+                                      <span className="ml-2 text-[11px] text-slate-500">({al.actorType})</span>
+                                    </div>
+                                    <div className="text-[11px] text-slate-400 shrink-0">
+                                      {new Date(al.createdAt).toLocaleString('fr-FR')}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* TAB 2: PLAN, ORGS & CREDITS */}
+                    {userDetailTab === 'plan_credits' && (
+                      <div className="space-y-5">
+                        <div className="space-y-3">
+                          <div className="font-bold text-sm">Espaces & Forfaits rattachés ({selectedUserDetail.organizations.length})</div>
+                          {selectedUserDetail.organizations.length === 0 ? (
+                            <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-500">
+                              Aucune organisation rattachée.
+                            </div>
+                          ) : (
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                              {selectedUserDetail.organizations.map((org) => (
+                                <div
+                                  key={org.id}
+                                  className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 space-y-1.5"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <div className="font-bold text-sm">{org.name}</div>
+                                    <span className="px-2 py-0.5 rounded bg-sky-100 dark:bg-sky-900 text-sky-800 dark:text-sky-200 font-semibold">
+                                      {org.planName}
+                                    </span>
+                                  </div>
+                                  <div className="text-slate-500">
+                                    Rôle : <strong>{org.role}</strong> · Secteur : {org.sector} · {org.country} ({org.currency})
+                                  </div>
+                                  <div className="text-slate-600 dark:text-slate-300 font-mono">
+                                    Solde : <strong>{org.totalCredits} cr.</strong> ({org.monthlyCredits} mensuels + {org.purchasedCredits} achetés)
+                                  </div>
+                                  <div className="text-[11px] text-slate-500">
+                                    {org.agentsCount} agent(s) · +{org.extraAgentSlots} slot(s) extra · Créée le{' '}
+                                    {new Date(org.createdAt).toLocaleDateString('fr-FR')}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                          <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+                            <div className="font-bold text-sm">Mouvements de Crédits ({selectedUserDetail.recentCreditLedger.length})</div>
+                            {selectedUserDetail.recentCreditLedger.length === 0 ? (
+                              <div className="text-slate-400">Aucun mouvement de crédits.</div>
+                            ) : (
+                              <div className="space-y-1.5">
+                                {selectedUserDetail.recentCreditLedger.map((l) => (
+                                  <div
+                                    key={l.id}
+                                    className="p-2 rounded-lg bg-slate-50 dark:bg-slate-950 flex items-center justify-between gap-2"
+                                  >
+                                    <div className="min-w-0">
+                                      <div className="font-medium truncate">{l.description || l.resourceType}</div>
+                                      <div className="text-[11px] text-slate-400">
+                                        {new Date(l.createdAt).toLocaleString('fr-FR')}
+                                      </div>
+                                    </div>
+                                    <span
+                                      className={`font-mono font-bold shrink-0 ${
+                                        l.deltaCredits >= 0 ? 'text-emerald-600' : 'text-rose-600'
+                                      }`}
+                                    >
+                                      {l.deltaCredits >= 0 ? `+${l.deltaCredits}` : l.deltaCredits} cr.
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+                            <div className="font-bold text-sm">Commandes & Paiements ({selectedUserDetail.recentPaymentOrders.length})</div>
+                            {selectedUserDetail.recentPaymentOrders.length === 0 ? (
+                              <div className="text-slate-400">Aucun paiement enregistré.</div>
+                            ) : (
+                              <div className="space-y-1.5">
+                                {selectedUserDetail.recentPaymentOrders.map((po) => (
+                                  <div
+                                    key={po.id}
+                                    className="p-2 rounded-lg bg-slate-50 dark:bg-slate-950 flex items-center justify-between gap-2"
+                                  >
+                                    <div>
+                                      <div className="font-semibold">
+                                        {po.planOrPack} · {po.amount} {po.currency}
+                                      </div>
+                                      <div className="text-[11px] text-slate-500">
+                                        {po.rail} · {new Date(po.createdAt).toLocaleDateString('fr-FR')}
+                                      </div>
+                                    </div>
+                                    <span className="px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-[10px] font-semibold">
+                                      {po.status}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* TAB 3: AGENTS & WORK SCHEDULES */}
+                    {userDetailTab === 'agents' && (
+                      <div className="space-y-3">
+                        <div className="font-bold text-sm">
+                          Agents IA déployés & Horaires de travail ({selectedUserDetail.agents.length})
+                        </div>
+                        {selectedUserDetail.agents.length === 0 ? (
+                          <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 text-center text-slate-500">
+                            Cet utilisateur n’a encore recruté aucun agent IA.
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            {selectedUserDetail.agents.map((ag) => (
+                              <div
+                                key={ag.id}
+                                className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 space-y-2"
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div>
+                                    <div className="font-bold text-sm text-slate-900 dark:text-slate-100">{ag.name}</div>
+                                    <div className="text-slate-600 dark:text-slate-300">{ag.roleTitle}</div>
+                                    <div className="text-[11px] text-slate-500">
+                                      {ag.department} · {ag.organizationName}
+                                    </div>
+                                  </div>
+                                  <span
+                                    className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
+                                      ag.status === 'active'
+                                        ? 'bg-emerald-100 text-emerald-700'
+                                        : 'bg-slate-200 text-slate-700'
+                                    }`}
+                                  >
+                                    {ag.status}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap gap-1.5 text-[11px]">
+                                  <span className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                                    Autonomie N{ag.autonomyLevel}
+                                  </span>
+                                  <span className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                                    Risque max {ag.riskCeiling}
+                                  </span>
+                                  <span className="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300">
+                                    Palier {ag.preferredModelTier}
+                                  </span>
+                                </div>
+                                <div className="text-[11px] text-slate-500 pt-1 border-t border-slate-200/70 dark:border-slate-800">
+                                  Horaires : <strong>{ag.startTime} – {ag.endTime}</strong> ({ag.timezone}) ·{' '}
+                                  {ag.workDays.join(', ')} ({ag.availabilityMode})
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* TAB 4: MODELS USED & BYOM */}
+                    {userDetailTab === 'models' && (
+                      <div className="space-y-5">
+                        <div className="space-y-2.5">
+                          <div className="font-bold text-sm">
+                            Modèles IA consommés ({selectedUserDetail.modelsUsed.length})
+                          </div>
+                          {selectedUserDetail.modelsUsed.length === 0 ? (
+                            <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-500">
+                              Aucune exécution de modèle enregistrée pour cet utilisateur.
+                            </div>
+                          ) : (
+                            <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto">
+                              <table className="w-full text-xs">
+                                <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                                  <tr>
+                                    <th className="p-3 text-left">Modèle IA</th>
+                                    <th className="p-3 text-right">Missions</th>
+                                    <th className="p-3 text-right">Messages Bureau IA</th>
+                                    <th className="p-3 text-right">Crédits dépensés</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                                  {selectedUserDetail.modelsUsed.map((mu) => (
+                                    <tr key={mu.model}>
+                                      <td className="p-3 font-mono font-semibold text-indigo-700 dark:text-indigo-300">
+                                        {mu.model}
+                                      </td>
+                                      <td className="p-3 text-right font-mono">{mu.missionsCount}</td>
+                                      <td className="p-3 text-right font-mono">{mu.deskMessagesCount}</td>
+                                      <td className="p-3 text-right font-mono font-semibold">{mu.creditsSpent} cr.</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="space-y-2.5">
+                          <div className="font-bold text-sm flex items-center gap-1.5">
+                            <KeyRound className="w-4 h-4 text-sky-600" /> Modèles BYOM connectés (
+                            {selectedUserDetail.byomConfigs.length})
+                          </div>
+                          {selectedUserDetail.byomConfigs.length === 0 ? (
+                            <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-500">
+                              Aucun fournisseur BYOM personnel configuré.
+                            </div>
+                          ) : (
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                              {selectedUserDetail.byomConfigs.map((bc) => (
+                                <div
+                                  key={bc.id}
+                                  className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 space-y-1"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="font-bold">{bc.label}</span>
+                                    <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[10px] font-semibold">
+                                      {bc.status}
+                                    </span>
+                                  </div>
+                                  <div className="font-mono text-indigo-700 dark:text-indigo-300">
+                                    {bc.provider} · {bc.modelName}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500">
+                                    Organisation : {bc.organizationName} {bc.isDefault ? '· Par défaut' : ''}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* TAB 5: FULL USER EDIT FORM */}
+                    {userDetailTab === 'edit' && userEditDraft && (
+                      <form onSubmit={handleSaveUserFullEdit} className="space-y-5">
+                        <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3">
+                          <div className="font-bold text-sm">Identité, Coordonnées & Entreprise</div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                            <label className="space-y-1">
+                              <span className="text-[11px] font-semibold text-slate-500">Nom complet</span>
+                              <input
+                                type="text"
+                                required
+                                value={userEditDraft.fullName}
+                                onChange={(e) => setUserEditDraft({ ...userEditDraft, fullName: e.target.value })}
+                                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                              />
+                            </label>
+                            <label className="space-y-1">
+                              <span className="text-[11px] font-semibold text-slate-500">Adresse e-mail</span>
+                              <input
+                                type="email"
+                                required
+                                value={userEditDraft.email}
+                                onChange={(e) => setUserEditDraft({ ...userEditDraft, email: e.target.value })}
+                                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                              />
+                            </label>
+                            <label className="space-y-1">
+                              <span className="text-[11px] font-semibold text-slate-500">Téléphone</span>
+                              <input
+                                type="text"
+                                value={userEditDraft.phone}
+                                onChange={(e) => setUserEditDraft({ ...userEditDraft, phone: e.target.value })}
+                                placeholder="+33 6 ..."
+                                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                              />
+                            </label>
+                            <label className="space-y-1">
+                              <span className="text-[11px] font-semibold text-slate-500">Pays (ISO 2)</span>
+                              <input
+                                type="text"
+                                value={userEditDraft.country}
+                                onChange={(e) => setUserEditDraft({ ...userEditDraft, country: e.target.value.toUpperCase() })}
+                                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                              />
+                            </label>
+                            <label className="space-y-1">
+                              <span className="text-[11px] font-semibold text-slate-500">Ville</span>
+                              <input
+                                type="text"
+                                value={userEditDraft.city}
+                                onChange={(e) => setUserEditDraft({ ...userEditDraft, city: e.target.value })}
+                                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                              />
+                            </label>
+                            <label className="space-y-1">
+                              <span className="text-[11px] font-semibold text-slate-500">Fonction / Métier</span>
+                              <input
+                                type="text"
+                                value={userEditDraft.jobTitle}
+                                onChange={(e) => setUserEditDraft({ ...userEditDraft, jobTitle: e.target.value })}
+                                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                              />
+                            </label>
+                            <label className="space-y-1 sm:col-span-2 lg:col-span-3">
+                              <span className="text-[11px] font-semibold text-slate-500">Entreprise / Organisation affichée</span>
+                              <input
+                                type="text"
+                                value={userEditDraft.companyName}
+                                onChange={(e) => setUserEditDraft({ ...userEditDraft, companyName: e.target.value })}
+                                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                              />
+                            </label>
+                            <label className="space-y-1 sm:col-span-2 lg:col-span-3">
+                              <span className="text-[11px] font-semibold text-slate-500">Notes / Biographie</span>
+                              <textarea
+                                rows={2}
+                                value={userEditDraft.bio}
+                                onChange={(e) => setUserEditDraft({ ...userEditDraft, bio: e.target.value })}
+                                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                              />
+                            </label>
+                          </div>
+                        </div>
+
+                        <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3">
+                          <div className="font-bold text-sm">Droits, Statut, Sécurité & Notifications</div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                            <label className="flex items-center gap-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={userEditDraft.isPlatformAdmin}
+                                onChange={(e) => setUserEditDraft({ ...userEditDraft, isPlatformAdmin: e.target.checked })}
+                              />
+                              <span className="font-semibold">Droits Super-Admin</span>
+                            </label>
+                            <label className="flex items-center gap-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={userEditDraft.isSuspended}
+                                onChange={(e) => setUserEditDraft({ ...userEditDraft, isSuspended: e.target.checked })}
+                              />
+                              <span className="font-semibold text-red-600">Compte suspendu / bloqué</span>
+                            </label>
+                            <label className="flex items-center gap-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={userEditDraft.resetTwoFactor}
+                                onChange={(e) => setUserEditDraft({ ...userEditDraft, resetTwoFactor: e.target.checked })}
+                              />
+                              <span className="font-semibold text-indigo-700 dark:text-indigo-300">Réinitialiser la 2FA</span>
+                            </label>
+                            <label className="flex items-center gap-2 p-2 rounded-lg border border-slate-200 dark:border-slate-800 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={userEditDraft.notifyMissions}
+                                onChange={(e) => setUserEditDraft({ ...userEditDraft, notifyMissions: e.target.checked })}
+                              />
+                              <span>Notifications missions</span>
+                            </label>
+                            <label className="flex items-center gap-2 p-2 rounded-lg border border-slate-200 dark:border-slate-800 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={userEditDraft.notifySecurity}
+                                onChange={(e) => setUserEditDraft({ ...userEditDraft, notifySecurity: e.target.checked })}
+                              />
+                              <span>Alertes sécurité</span>
+                            </label>
+                            <label className="flex items-center gap-2 p-2 rounded-lg border border-slate-200 dark:border-slate-800 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={userEditDraft.notifyApprovals}
+                                onChange={(e) => setUserEditDraft({ ...userEditDraft, notifyApprovals: e.target.checked })}
+                              />
+                              <span>Alertes approbations</span>
+                            </label>
+                          </div>
+                        </div>
+
+                        {selectedUserDetail.organizations.length > 0 && (
+                          <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3">
+                            <div className="font-bold text-sm">Forfait, Quota Agents & Ajustement Crédits</div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                              <label className="space-y-1">
+                                <span className="text-[11px] font-semibold text-slate-500">Organisation cible</span>
+                                <select
+                                  value={userEditDraft.targetOrganizationId}
+                                  onChange={(e) => {
+                                    const orgObj = selectedUserDetail.organizations.find(
+                                      (o) => o.id === e.target.value,
+                                    );
+                                    setUserEditDraft({
+                                      ...userEditDraft,
+                                      targetOrganizationId: e.target.value,
+                                      planTier: orgObj?.planTier || userEditDraft.planTier,
+                                      extraAgentSlots: orgObj?.extraAgentSlots ?? 0,
+                                    });
+                                  }}
+                                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                                >
+                                  {selectedUserDetail.organizations.map((org) => (
+                                    <option key={org.id} value={org.id}>
+                                      {org.name} ({org.totalCredits} cr.)
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                              <label className="space-y-1">
+                                <span className="text-[11px] font-semibold text-slate-500">Forfait appliqué</span>
+                                <select
+                                  value={userEditDraft.planTier}
+                                  onChange={(e) => setUserEditDraft({ ...userEditDraft, planTier: e.target.value })}
+                                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                                >
+                                  {plans.map((pl) => (
+                                    <option key={pl.id} value={pl.id}>
+                                      {pl.name} ({pl.maxAgents} agents)
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                              <label className="space-y-1">
+                                <span className="text-[11px] font-semibold text-slate-500">Slots agents supplémentaires</span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={userEditDraft.extraAgentSlots}
+                                  onChange={(e) =>
+                                    setUserEditDraft({
+                                      ...userEditDraft,
+                                      extraAgentSlots: Math.max(0, Number(e.target.value || 0)),
+                                    })
+                                  }
+                                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                                />
+                              </label>
+                              <label className="space-y-1">
+                                <span className="text-[11px] font-semibold text-slate-500">Ajustement crédits (+/-)</span>
+                                <input
+                                  type="number"
+                                  placeholder="ex: +500 ou -100"
+                                  value={userEditDraft.creditDelta}
+                                  onChange={(e) => setUserEditDraft({ ...userEditDraft, creditDelta: e.target.value })}
+                                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                                />
+                              </label>
+                              <label className="space-y-1 sm:col-span-2 lg:col-span-4">
+                                <span className="text-[11px] font-semibold text-slate-500">Motif de l’ajustement crédits</span>
+                                <input
+                                  type="text"
+                                  value={userEditDraft.creditReason}
+                                  onChange={(e) => setUserEditDraft({ ...userEditDraft, creditReason: e.target.value })}
+                                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                                />
+                              </label>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleDeleteUser(selectedUserDetail.user)}
+                            className="px-4 py-2 rounded-lg border border-red-300 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 font-semibold inline-flex items-center gap-1.5"
+                          >
+                            <Trash2 className="w-4 h-4" /> Supprimer définitivement le compte
+                          </button>
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setUserDetailTab('overview')}
+                              className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 font-medium"
+                            >
+                              Annuler
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={busy}
+                              className="px-5 py-2 rounded-lg bg-sky-700 hover:bg-sky-800 text-white font-semibold inline-flex items-center gap-1.5"
+                            >
+                              {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                              Enregistrer toutes les modifications
+                            </button>
+                          </div>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                </>
+              )
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

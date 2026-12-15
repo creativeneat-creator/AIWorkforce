@@ -504,7 +504,7 @@ export class AuthSecurityStore {
       providerType: input.providerType,
       label: input.label.trim(),
       fromEmail: input.fromEmail.trim(),
-      fromName: input.fromName.trim() || 'Universal AI Workforce',
+      fromName: input.fromName.trim() || 'Geniis',
       smtpHost: input.smtpHost?.trim() || null,
       smtpPort: input.smtpPort ? Number(input.smtpPort) : 587,
       smtpSecure: Boolean(input.smtpSecure),

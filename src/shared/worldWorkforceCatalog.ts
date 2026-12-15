@@ -1,5 +1,5 @@
 // ============================================================================
-// Universal AI Workforce Platform (Groupe Genuis Box)
+// Geniis (Groupe Genuis Box)
 // Catalogue Mondial Exhaustif des Départements & Postes Préexistants
 // 24 Départements Internationaux & Plus de 180 Postes Métiers Préconfigurés
 // ============================================================================
@@ -1527,7 +1527,7 @@ export const WORLD_JOB_POSITIONS: WorldJobPositionTemplate[] = [
     ],
     "responsibilities": [
       "Prospection active auprès des directions générales, DRH et DSI",
-      "Démonstration personnalisée de la plateforme Universal AI Workforce",
+      "Démonstration personnalisée de la plateforme Geniis",
       "Élaboration de propositions commerciales sur mesure et closing"
     ],
     "domain": "Vente B2B",
@@ -5123,7 +5123,7 @@ export const WORLD_JOB_POSITIONS: WorldJobPositionTemplate[] = [
     "responsibilities": [
       "Réalisation d’enquêtes de fond, reportages photographiques et portraits de collaborateurs",
       "Édition de revues périodiques imprimées et numériques valorisant l’expertise métier",
-      "Récit inspirant des réalisations d’Universal AI Workforce dans le monde"
+      "Récit inspirant des réalisations de Geniis dans le monde"
     ],
     "domain": "Journalisme de Marque",
     "sector": "Communication",

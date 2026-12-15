@@ -187,9 +187,9 @@ function inferRecommendedAppNames(
 
 function getDefaultFoldersForPlatform(platform: RuntimePlatform): string[] {
   if (platform === 'android' || platform === 'ios' || platform === 'tablet') {
-    return ['Documents/AIWorkforce', 'Téléchargements/A_Traiter'];
+    return ['Documents/Geniis', 'Téléchargements/A_Traiter'];
   }
-  return ['Documents/AIWorkforce_Projets', 'Téléchargements/A_Traiter', 'Bureau/Livrables_IA'];
+  return ['Documents/Geniis_Projets', 'Téléchargements/A_Traiter', 'Bureau/Livrables_IA'];
 }
 
 function getOsSupportNote(platform: RuntimePlatform): string {
@@ -549,7 +549,7 @@ export const deviceAutopilotEngine = {
 
     const appSample = input.selectedApps.slice(0, 2).join(' & ') || 'vos outils sélectionnés';
     const nextActions = [
-      `Préparer l’espace de travail dans ${input.allowedFolders[0] || 'Documents/AIWorkforce'}`,
+      `Préparer l’espace de travail dans ${input.allowedFolders[0] || 'Documents/Geniis'}`,
       `Initialiser l’adaptateur sécurisé pour ${appSample}`,
       input.autonomyMode === 'absence_delegation'
         ? `Exécuter les tâches en autonomie pendant votre absence avec sauvegarde avant chaque modification`
@@ -627,13 +627,13 @@ export const deviceAutopilotEngine = {
     const safeUrl = input.baseUrl.replace(/\/+$/, '');
     return `#!/usr/bin/env node
 /**
- * Pont Compagnon Sécurisé — AIWorkforce
+ * Pont Compagnon Sécurisé — Geniis
  * Compatible Windows / macOS / Linux (Node.js 18+, zéro dépendance externe)
  *
  * Fonctionnalités de production :
  * 1. Scan réel et sécurisé des logiciels installés sans shell destructif.
  * 2. Confinement strict : lecture et écriture uniquement dans vos dossiers autorisés.
- * 3. Snapshots pré-modification automatiques dans ~/.aiworkforce_snapshots/ avec empreinte SHA-256.
+ * 3. Snapshots pré-modification automatiques dans ~/.geniis_snapshots/ avec empreinte SHA-256.
  * 4. Déroulé pas-à-pas (Guided Handoff) pour les programmes graphiques externes.
  * 5. Restauration en 1 clic (Rollback) directement depuis le Bureau web ou la Timeline.
  * 6. Révocation rouge instantanée dès coupure de la liaison dans l'interface web.
@@ -759,9 +759,9 @@ async function main() {
   const platform = detectPlatformKey();
   const deviceName = os.hostname() || \`Poste \${platform}\`;
   const osVersion = \`\${os.type()} \${os.release()}\`;
-  console.log('[AIWorkforce Companion] Analyse des programmes installés sur', deviceName, '...');
+  console.log('[Geniis Companion] Analyse des programmes installés sur', deviceName, '...');
   const detectedSoftware = scanInstalledSoftware();
-  console.log('[AIWorkforce Companion]', detectedSoftware.length, 'application(s) détectée(s). Envoi au Passeport...');
+  console.log('[Geniis Companion]', detectedSoftware.length, 'application(s) détectée(s). Envoi au Passeport...');
 
   const pairRes = await fetch(\`\${BASE_URL}/api/devices/autopilot/pair/complete\`, {
     method: 'POST',
@@ -778,12 +778,12 @@ async function main() {
   });
   const pairJson = await pairRes.json();
   if (!pairRes.ok || !pairJson.ok) {
-    console.error('[AIWorkforce Companion] Échec appairage:', pairJson.error || pairRes.status);
+    console.error('[Geniis Companion] Échec appairage:', pairJson.error || pairRes.status);
     process.exit(1);
   }
 
-  console.log('[AIWorkforce Companion] Inventaire envoyé ! Finalisez le Passeport d’Autorisations dans votre navigateur.');
-  console.log('[AIWorkforce Companion] En attente d’activation de la liaison...');
+  console.log('[Geniis Companion] Inventaire envoyé ! Finalisez le Passeport d’Autorisations dans votre navigateur.');
+  console.log('[Geniis Companion] En attente d’activation de la liaison...');
 
   let deviceId = null;
   let deviceToken = null;
@@ -800,15 +800,15 @@ async function main() {
       break;
     }
     if (statusJson.expired) {
-      console.error('[AIWorkforce Companion] Jeton expiré.');
+      console.error('[Geniis Companion] Jeton expiré.');
       process.exit(1);
     }
   }
 
-  console.log('[AIWorkforce Companion] Liaison active ! ID appareil:', deviceId);
-  console.log('[AIWorkforce Companion] Contrôle prêt. Appuyez sur Ctrl+C ou cliquez sur « Couper la liaison » pour arrêter.');
+  console.log('[Geniis Companion] Liaison active ! ID appareil:', deviceId);
+  console.log('[Geniis Companion] Contrôle prêt. Appuyez sur Ctrl+C ou cliquez sur « Couper la liaison » pour arrêter.');
 
-  const bakDir = path.join(os.homedir(), '.aiworkforce_snapshots');
+  const bakDir = path.join(os.homedir(), '.geniis_snapshots');
   fs.mkdirSync(bakDir, { recursive: true });
 
   while (true) {
@@ -822,7 +822,7 @@ async function main() {
         body: JSON.stringify({ organizationId, deviceId }),
       });
       if (hb.status === 401 || hb.status === 404) {
-        console.log('[AIWorkforce Companion] Liaison révoquée / coupée par le patron. Arrêt sécurisé immédiat.');
+        console.log('[Geniis Companion] Liaison révoquée / coupée par le patron. Arrêt sécurisé immédiat.');
         process.exit(0);
       }
       const hbJson = await hb.json().catch(() => ({}));
@@ -858,11 +858,11 @@ async function main() {
           }
         } else if (task.integrationLayer === 'gui_automation' || task.integrationLayer === 'extension') {
           // Guided handoff for external GUI software
-          const defaultFolder = allowedFolders[0] || 'Documents/AIWorkforce';
+          const defaultFolder = allowedFolders[0] || 'Documents/Geniis';
           const handoffDir = path.resolve(os.homedir(), defaultFolder);
           fs.mkdirSync(handoffDir, { recursive: true });
           const handoffPath = path.join(handoffDir, \`consigne_\${Date.now()}.md\`);
-          const guidance = \`# Instruction AIWorkforce pour \${task.softwareName}\\n\\nAction : \${task.actionSummary}\\nDate : \${new Date().toISOString()}\\n\\nCommandes / Données préparées :\\n\${task.proposedCommand || '(Prêt dans le presse-papiers)'}\\n\`;
+          const guidance = \`# Instruction Geniis pour \${task.softwareName}\\n\\nAction : \${task.actionSummary}\\nDate : \${new Date().toISOString()}\\n\\nCommandes / Données préparées :\\n\${task.proposedCommand || '(Prêt dans le presse-papiers)'}\\n\`;
           fs.writeFileSync(handoffPath, guidance, 'utf8');
           snapshotNote = \`Tâche préparée en Guided Handoff dans \${path.basename(handoffPath)} (Dossier confiné : \${defaultFolder})\`;
         }
@@ -884,10 +884,10 @@ async function main() {
             snapshotFile,
           }),
         });
-        console.log('[AIWorkforce Companion] Tâche traitée avec succès :', task.softwareName, '—', task.actionSummary);
+        console.log('[Geniis Companion] Tâche traitée avec succès :', task.softwareName, '—', task.actionSummary);
       }
     } catch (err) {
-      console.warn('[AIWorkforce Companion] Reconnexion au hub...', err?.message || '');
+      console.warn('[Geniis Companion] Reconnexion au hub...', err?.message || '');
     }
     await new Promise((r) => setTimeout(r, 3000));
   }

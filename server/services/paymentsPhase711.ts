@@ -110,49 +110,236 @@ export function verifyUnifiedPaymentWebhookSignature(
   }
 }
 
-export async function initiateFeexPayPayment(input: {
+export interface FeexPayInitInput {
   amount: number;
   currency: string;
   referenceCode: string;
   description: string;
-  callbackUrl: string;
-}): Promise<{ ok: boolean; transactionId?: string; paymentUrl?: string; error?: string }> {
-  const apiKey = (process.env.FEEXPAY_API_KEY || '').trim();
-  const shopId = (process.env.FEEXPAY_SHOP_ID || '').trim();
+  callbackUrl?: string;
+  paymentType?: 'mobile_money' | 'card';
+  phoneNumber?: string;
+  countryCode?: string;
+  operator?: string;
+  customerName?: string;
+  customerEmail?: string;
+  returnUrl?: string;
+  cancelUrl?: string;
+  apiKey?: string;
+  shopId?: string;
+}
+
+export function resolveFeexPayBaseUrls(apiKey?: string, shopId?: string) {
+  const effectiveKey = (apiKey || process.env.FEEXPAY_API_KEY || '').trim();
+  const effectiveShop = (shopId || process.env.FEEXPAY_SHOP_ID || '').trim();
+  const isSandbox =
+    effectiveKey.startsWith('test_key_') ||
+    effectiveShop.startsWith('test_') ||
+    process.env.FEEXPAY_SANDBOX === 'true';
+
+  return {
+    isSandbox,
+    primaryBaseUrl: isSandbox ? 'https://sandbox-api.feexpay.me' : 'https://api-v2.feexpay.me',
+    fallbackBaseUrl: isSandbox ? 'https://sandbox-api.feexpay.me' : 'https://api.feexpay.me',
+    apiKey: effectiveKey,
+    shopId: effectiveShop,
+  };
+}
+
+export async function initiateFeexPayPayment(
+  input: FeexPayInitInput,
+): Promise<{
+  ok: boolean;
+  transactionId?: string;
+  paymentUrl?: string;
+  status?: string;
+  isSandbox?: boolean;
+  error?: string;
+}> {
+  const { isSandbox, primaryBaseUrl, fallbackBaseUrl, apiKey, shopId } = resolveFeexPayBaseUrls(
+    input.apiKey,
+    input.shopId,
+  );
+
   if (!apiKey || !shopId) {
     return {
       ok: false,
-      error: 'Passerelle de paiement mobile et carte en cours d’activation.',
+      error: 'Passerelle FeexPay : Clé API ou Shop ID non configuré.',
     };
   }
 
+  const nameParts = (input.customerName || '').trim().split(/\s+/);
+  const firstName = nameParts[0] || 'Client';
+  const lastName = nameParts.slice(1).join(' ') || 'Workforce';
+
+  const payload: Record<string, any> = {
+    shop: shopId,
+    amount: input.amount,
+    currency: (input.currency || 'XOF').toUpperCase(),
+    custom_id: input.referenceCode,
+    description: input.description,
+    callback_info: input.callbackUrl,
+    callback_url: input.callbackUrl,
+    mode: input.paymentType === 'card' ? 'CARD' : 'MOBILE',
+  };
+
+  if (input.phoneNumber) {
+    payload.phoneNumber = input.phoneNumber.trim();
+    payload.phone = input.phoneNumber.trim();
+  }
+  if (input.customerEmail) {
+    payload.email = input.customerEmail.trim();
+  }
+  if (firstName) payload.first_name = firstName;
+  if (lastName) payload.last_name = lastName;
+  if (input.returnUrl) payload.return_url = input.returnUrl;
+  if (input.cancelUrl) payload.cancel_url = input.cancelUrl;
+
+  // 1. Try V2 RequestToPay Integration endpoint
   try {
-    const res = await fetch('https://api.feexpay.me/api/transactions/public/init', {
+    const v2Url = `${primaryBaseUrl}/api/transactions/requesttopay/integration`;
+    const res = await fetch(v2Url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`,
       },
-      body: JSON.stringify({
-        shop: shopId,
-        amount: input.amount,
-        currency: input.currency,
-        custom_id: input.referenceCode,
-        description: input.description,
-        callback_info: input.callbackUrl,
-      }),
-      signal: AbortSignal.timeout(10000),
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(12000),
     });
+
     const json: any = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      return { ok: false, error: json?.message || `Erreur passerelle FeexPay (${res.status})` };
+    if (res.ok) {
+      return {
+        ok: true,
+        transactionId: json?.reference || json?.id || input.referenceCode,
+        paymentUrl: json?.payment_url || json?.url,
+        status: json?.status || 'PENDING',
+        isSandbox,
+      };
     }
+
+    // 2. Fallback to public RequestToPay init or standard init if v2 endpoint is unavailable or returns 404
+    if (res.status === 404 || res.status === 502) {
+      const fallbackUrl = `${fallbackBaseUrl}/api/transactions/public/init`;
+      const fallbackRes = await fetch(fallbackUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(10000),
+      });
+      const fbJson: any = await fallbackRes.json().catch(() => ({}));
+      if (fallbackRes.ok) {
+        return {
+          ok: true,
+          transactionId: fbJson?.reference || fbJson?.id || input.referenceCode,
+          paymentUrl: fbJson?.payment_url || fbJson?.url,
+          status: fbJson?.status || 'PENDING',
+          isSandbox,
+        };
+      }
+    }
+
     return {
-      ok: true,
-      transactionId: json?.reference || json?.id || input.referenceCode,
-      paymentUrl: json?.url || json?.payment_url,
+      ok: false,
+      error:
+        json?.message ||
+        json?.error ||
+        `Erreur passerelle FeexPay (${res.status}). Vérifiez vos identifiants Shop ID et clé API.`,
+      isSandbox,
     };
   } catch (err: any) {
-    return { ok: false, error: err?.message || 'Passerelle FeexPay injoignable.' };
+    return {
+      ok: false,
+      error: err?.message || 'Passerelle FeexPay temporairement injoignable.',
+      isSandbox,
+    };
   }
 }
+
+export async function getFeexPayPaymentStatus(
+  reference: string,
+  credentials?: { apiKey?: string; shopId?: string },
+): Promise<{
+  ok: boolean;
+  status: 'SUCCESSFUL' | 'PENDING' | 'FAILED' | 'UNKNOWN';
+  rawStatus?: string;
+  amount?: number;
+  currency?: string;
+  message?: string;
+  error?: string;
+}> {
+  const { primaryBaseUrl, fallbackBaseUrl, apiKey } = resolveFeexPayBaseUrls(
+    credentials?.apiKey,
+    credentials?.shopId,
+  );
+
+  if (!apiKey || !reference) {
+    return {
+      ok: false,
+      status: 'UNKNOWN',
+      error: 'Clé API ou référence FeexPay manquante.',
+    };
+  }
+
+  try {
+    const statusUrl = `${primaryBaseUrl}/api/transactions/public/single/status/${encodeURIComponent(reference)}`;
+    let res = await fetch(statusUrl, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+      },
+      signal: AbortSignal.timeout(10000),
+    });
+
+    if (res.status === 404 && primaryBaseUrl !== fallbackBaseUrl) {
+      res = await fetch(
+        `${fallbackBaseUrl}/api/transactions/public/single/status/${encodeURIComponent(reference)}`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+          },
+          signal: AbortSignal.timeout(10000),
+        },
+      );
+    }
+
+    const json: any = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: 'UNKNOWN',
+        error: json?.message || `Impossible de récupérer le statut (${res.status})`,
+      };
+    }
+
+    const rawStatus = String(json?.status || json?.transaction?.status || '').toUpperCase();
+    let status: 'SUCCESSFUL' | 'PENDING' | 'FAILED' | 'UNKNOWN' = 'PENDING';
+    if (['SUCCESSFUL', 'SUCCESS', 'PAID', 'CONFIRMED'].includes(rawStatus)) {
+      status = 'SUCCESSFUL';
+    } else if (['FAILED', 'CANCELLED', 'REJECTED', 'EXPIRED'].includes(rawStatus)) {
+      status = 'FAILED';
+    } else if (['PENDING', 'PROCESSING', 'INITIATED', 'AWAITING'].includes(rawStatus)) {
+      status = 'PENDING';
+    }
+
+    return {
+      ok: true,
+      status,
+      rawStatus,
+      amount: Number(json?.amount || json?.transaction?.amount || 0) || undefined,
+      currency: json?.currency || json?.transaction?.currency,
+      message: json?.message || json?.description,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      status: 'UNKNOWN',
+      error: err?.message || 'Erreur lors de la vérification du statut FeexPay.',
+    };
+  }
+}
+

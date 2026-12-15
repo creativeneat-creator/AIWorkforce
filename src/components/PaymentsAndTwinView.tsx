@@ -14,6 +14,7 @@ import {
   Users,
 } from 'lucide-react';
 import type {
+  CreditPackSpec,
   CreditWallet,
   DigitalTwinScenario,
   InvoiceRecord,
@@ -31,6 +32,9 @@ import {
   isActionCancelled,
 } from '../lib/supabaseClient';
 import { formatCurrencyAmount, type SupportedCurrency } from '../lib/localeCurrency';
+import { GeneralPaymentForm, type PaymentItemType } from './GeneralPaymentForm';
+import { GeneralPaymentModal } from './GeneralPaymentModal';
+import type { FeexPayGatewayInfo } from '../shared/types';
 
 interface PaymentsAndTwinProps {
   uiMode: UiMode;
@@ -42,21 +46,13 @@ interface PaymentsAndTwinProps {
   onRefreshWorkspace: () => Promise<void>;
 }
 
-interface CreditPackSpec {
-  id: string;
-  label: string;
-  credits: number;
-  bonusCredits?: number;
-  amountXof: number;
-  amountEur: number;
-  badge?: string;
-}
-
 interface Phase711PayTwinPayload {
   paymentOrders: PaymentOrder[];
   paymentReadiness: PaymentGatewayReadiness;
+  feexpayInfo?: FeexPayGatewayInfo | null;
   treasury: {
     bankAccountHolder: string | null;
+    bankName?: string | null;
     bankIbanMasked: string | null;
     bankBic: string | null;
     cryptoNetwork: string;
@@ -108,6 +104,15 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
   const [scenarioName, setScenarioName] = useState('Croissance T2');
   const [targetMissions, setTargetMissions] = useState(40);
   const [headcountDelta, setHeadcountDelta] = useState(2);
+
+  // Modal checkout state
+  const [checkoutModalOpen, setCheckoutModalOpen] = useState(false);
+  const [checkoutTarget, setCheckoutTarget] = useState<{
+    itemType: PaymentItemType;
+    packId?: string;
+    planId?: string;
+    invoice?: InvoiceRecord;
+  }>({ itemType: 'plan' });
 
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -359,106 +364,23 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
             })}
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <form
-              onSubmit={handleCreatePayment}
-              className="lg:col-span-5 p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4"
-            >
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  Acheter des crédits permanents
-                </h2>
-                <span className="font-mono-tabular text-xs text-slate-600 dark:text-slate-400">
-                  Solde : {(wallet.purchasedCredits + wallet.monthlyIncludedCredits).toFixed(1)}
-                </span>
-              </div>
+          {/* General Unified Payment Form */}
+          <GeneralPaymentForm
+            organizationId={organizationId}
+            defaultCurrency={globalCurrency === 'XOF' ? 'XOF' : globalCurrency === 'USD' ? 'USD' : 'EUR'}
+            itemType="pack"
+            packs={data.packs}
+            plans={plans}
+            feexpayInfo={data.feexpayInfo}
+            paymentReadiness={data.paymentReadiness}
+            treasury={data.treasury}
+            onSuccess={async () => {
+              await Promise.all([loadData(), onRefreshWorkspace()]);
+            }}
+          />
 
-              <select
-                value={packId}
-                onChange={(e) => setPackId(e.target.value)}
-                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-              >
-                {data.packs.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label}
-                    {p.bonusCredits && p.bonusCredits > 0 ? ` (+${p.bonusCredits} bonus)` : ''} —{' '}
-                    {currency === 'EUR' ? `${p.amountEur} EUR` : `${p.amountXof} XOF`}
-                  </option>
-                ))}
-              </select>
-
-              <div className="grid grid-cols-2 gap-3">
-                <select
-                  value={rail}
-                  onChange={(e) => setRail(e.target.value as PaymentRail)}
-                  className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                >
-                  <option value="feexpay">FeexPay (Mobile Money / Carte)</option>
-                  <option value="bank_transfer">Virement bancaire</option>
-                  <option value="crypto">Crypto on-chain</option>
-                </select>
-                <select
-                  value={currency}
-                  onChange={(e) => setCurrency(e.target.value as 'XOF' | 'EUR')}
-                  className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                >
-                  <option value="XOF">XOF (FCFA)</option>
-                  <option value="EUR">EUR (€)</option>
-                </select>
-              </div>
-
-              {rail === 'bank_transfer' && (
-                <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 text-xs text-slate-600 dark:text-slate-300">
-                  {data.treasury.bankIbanMasked ? (
-                    <>
-                      <div>Titulaire : {data.treasury.bankAccountHolder || 'Trésorerie'}</div>
-                      <div className="font-mono-tabular">IBAN : {data.treasury.bankIbanMasked}</div>
-                    </>
-                  ) : (
-                    <span>Les coordonnées bancaires de facturation sont en cours d’activation par l’administration.</span>
-                  )}
-                </div>
-              )}
-
-              {rail === 'crypto' && (
-                <div className="space-y-2">
-                  <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 text-xs text-slate-600 dark:text-slate-300">
-                    {data.treasury.cryptoAddress ? (
-                      <>
-                        <div>Réseau : {data.treasury.cryptoNetwork}</div>
-                        <div className="font-mono-tabular break-all">{data.treasury.cryptoAddress}</div>
-                      </>
-                    ) : (
-                      <span>L’adresse de trésorerie vérifiée sera affichée après activation administrateur.</span>
-                    )}
-                  </div>
-                  <input
-                    type="text"
-                    value={cryptoNetwork}
-                    onChange={(e) => setCryptoNetwork(e.target.value)}
-                    placeholder="Réseau (Polygon USDC, Base, BTC...)"
-                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                  />
-                  <input
-                    type="text"
-                    value={cryptoTxHash}
-                    onChange={(e) => setCryptoTxHash(e.target.value)}
-                    placeholder="Hash de transaction on-chain (0x...)"
-                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono-tabular"
-                  />
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={busy}
-                className="w-full px-4 py-2 text-xs font-medium rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white"
-              >
-                Créer l’ordre de paiement
-              </button>
-            </form>
-
-            <div className="lg:col-span-7 p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+          <div className="space-y-6 pt-2">
+            <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
               <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                 Ordres de paiement & vérifications ({data.paymentOrders.length})
               </h3>
@@ -608,10 +530,14 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => handleUpgradePlan(p.id)}
-                  className="w-full py-2 px-3 text-xs font-semibold rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white"
+                  onClick={() => {
+                    setCheckoutTarget({ itemType: 'plan', planId: p.id });
+                    setCheckoutModalOpen(true);
+                  }}
+                  className="w-full py-2.5 px-3 text-xs font-semibold rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white flex items-center justify-center gap-1.5 transition shadow-xs"
                 >
-                  Activer le forfait {p.name}
+                  <CreditCard className="w-3.5 h-3.5" />
+                  <span>Choisir & Payer le forfait {p.name}</span>
                 </button>
               </div>
             );
@@ -746,6 +672,26 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
           </div>
         </div>
       )}
+
+      {/* General Payment Modal for Plans, Invoices & Custom Checkouts */}
+      <GeneralPaymentModal
+        isOpen={checkoutModalOpen}
+        onClose={() => setCheckoutModalOpen(false)}
+        organizationId={organizationId}
+        defaultCurrency={globalCurrency === 'XOF' ? 'XOF' : globalCurrency === 'USD' ? 'USD' : 'EUR'}
+        itemType={checkoutTarget.itemType}
+        selectedPackId={checkoutTarget.packId}
+        selectedPlanId={checkoutTarget.planId}
+        selectedInvoice={checkoutTarget.invoice}
+        packs={data.packs}
+        plans={plans}
+        feexpayInfo={data.feexpayInfo}
+        paymentReadiness={data.paymentReadiness}
+        treasury={data.treasury}
+        onSuccess={async () => {
+          await Promise.all([loadData(), onRefreshWorkspace()]);
+        }}
+      />
     </div>
   );
 };

@@ -1,4 +1,4 @@
--- Universal AI Workforce Platform — Phase 2 & Phase 3 PostgreSQL / Supabase Migration
+-- Geniis (Groupe Genuis Box) — Phase 2 & Phase 3 PostgreSQL / Supabase Migration
 -- Covers: AI Company Builder, Universal Recruitment Engine, Org Chart & Escalation, Avatar Studio,
 -- AI Home Tutor, AI Teacher Assistant, Deterministic Gradebook, and Consent-Gated Tutor<->Teacher Link
 
@@ -162,33 +162,43 @@ ALTER TABLE public.teacher_assessments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.gradebook_entries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.tutor_teacher_links ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Members access job_positions" ON public.job_positions;
 CREATE POLICY "Members access job_positions" ON public.job_positions FOR ALL USING (
   EXISTS (SELECT 1 FROM public.organization_members m WHERE m.organization_id = job_positions.organization_id AND m.user_id = auth.uid())
 );
+DROP POLICY IF EXISTS "Members access agent_assignments" ON public.agent_assignments;
 CREATE POLICY "Members access agent_assignments" ON public.agent_assignments FOR ALL USING (
   EXISTS (SELECT 1 FROM public.organization_members m WHERE m.organization_id = agent_assignments.organization_id AND m.user_id = auth.uid())
 );
+DROP POLICY IF EXISTS "Members access workforce_movements" ON public.workforce_movements;
 CREATE POLICY "Members access workforce_movements" ON public.workforce_movements FOR ALL USING (
   EXISTS (SELECT 1 FROM public.organization_members m WHERE m.organization_id = workforce_movements.organization_id AND m.user_id = auth.uid())
 );
+DROP POLICY IF EXISTS "Members access avatar_profiles" ON public.avatar_profiles;
 CREATE POLICY "Members access avatar_profiles" ON public.avatar_profiles FOR ALL USING (
   EXISTS (SELECT 1 FROM public.organization_members m WHERE m.organization_id = avatar_profiles.organization_id AND m.user_id = auth.uid())
 );
+DROP POLICY IF EXISTS "Members access student_profiles" ON public.student_profiles;
 CREATE POLICY "Members access student_profiles" ON public.student_profiles FOR ALL USING (
   EXISTS (SELECT 1 FROM public.organization_members m WHERE m.organization_id = student_profiles.organization_id AND m.user_id = auth.uid())
 );
+DROP POLICY IF EXISTS "Members access tutor_sessions" ON public.tutor_sessions;
 CREATE POLICY "Members access tutor_sessions" ON public.tutor_sessions FOR ALL USING (
   EXISTS (SELECT 1 FROM public.organization_members m WHERE m.organization_id = tutor_sessions.organization_id AND m.user_id = auth.uid())
 );
+DROP POLICY IF EXISTS "Members access teacher_classes" ON public.teacher_classes;
 CREATE POLICY "Members access teacher_classes" ON public.teacher_classes FOR ALL USING (
   EXISTS (SELECT 1 FROM public.organization_members m WHERE m.organization_id = teacher_classes.organization_id AND m.user_id = auth.uid())
 );
+DROP POLICY IF EXISTS "Members access teacher_assessments" ON public.teacher_assessments;
 CREATE POLICY "Members access teacher_assessments" ON public.teacher_assessments FOR ALL USING (
   EXISTS (SELECT 1 FROM public.organization_members m WHERE m.organization_id = teacher_assessments.organization_id AND m.user_id = auth.uid())
 );
+DROP POLICY IF EXISTS "Members access gradebook_entries" ON public.gradebook_entries;
 CREATE POLICY "Members access gradebook_entries" ON public.gradebook_entries FOR ALL USING (
   EXISTS (SELECT 1 FROM public.organization_members m WHERE m.organization_id = gradebook_entries.organization_id AND m.user_id = auth.uid())
 );
+DROP POLICY IF EXISTS "Members access tutor_teacher_links" ON public.tutor_teacher_links;
 CREATE POLICY "Members access tutor_teacher_links" ON public.tutor_teacher_links FOR ALL USING (
   EXISTS (SELECT 1 FROM public.organization_members m WHERE m.organization_id = tutor_teacher_links.organization_id AND m.user_id = auth.uid())
 );

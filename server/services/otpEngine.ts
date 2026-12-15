@@ -112,7 +112,7 @@ export async function dispatchTransactionalEmail(
         greetingTimeout: 8000,
       });
       await transporter.sendMail({
-        from: `"${provider.fromName || 'Universal AI Workforce'}" <${provider.fromEmail}>`,
+        from: `"${provider.fromName || 'Geniis'}" <${provider.fromEmail}>`,
         to: params.to,
         subject: params.subject,
         text: params.text,
@@ -142,7 +142,7 @@ export async function dispatchTransactionalEmail(
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          from: `${provider.fromName || 'Universal AI Workforce'} <${provider.fromEmail}>`,
+          from: `${provider.fromName || 'Geniis'} <${provider.fromEmail}>`,
           to: [params.to],
           subject: params.subject,
           html: params.html,
@@ -180,7 +180,7 @@ export async function dispatchTransactionalEmail(
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          sender: { name: provider.fromName || 'Universal AI Workforce', email: provider.fromEmail },
+          sender: { name: provider.fromName || 'Geniis', email: provider.fromEmail },
           to: [{ email: params.to }],
           subject: params.subject,
           htmlContent: params.html,
@@ -219,7 +219,7 @@ export async function dispatchTransactionalEmail(
         },
         body: JSON.stringify({
           personalizations: [{ to: [{ email: params.to }] }],
-          from: { email: provider.fromEmail, name: provider.fromName || 'Universal AI Workforce' },
+          from: { email: provider.fromEmail, name: provider.fromName || 'Geniis' },
           subject: params.subject,
           content: [
             { type: 'text/plain', value: params.text },
@@ -309,8 +309,8 @@ export async function dispatchOtpEmail(
   },
 ): Promise<DispatchEmailResult> {
   const subjectMap: Record<OtpPurpose, string> = {
-    signup_verify: 'Votre code de vérification à 6 chiffres — Universal AI Workforce',
-    login_2fa: 'Code de sécurité double facteur (2FA) — Universal AI Workforce',
+    signup_verify: 'Votre code de vérification à 6 chiffres — Geniis',
+    login_2fa: 'Code de sécurité double facteur (2FA) — Geniis',
     email_change: 'Confirmation de votre nouvelle adresse e-mail',
     password_reset: 'Réinitialisation sécurisée de votre accès',
   };
@@ -324,12 +324,12 @@ export async function dispatchOtpEmail(
     `Ce code est valable pendant ${params.expiryMinutes} minutes et à usage unique.`,
     `Ne le partagez jamais avec quiconque (pas même avec un membre du support).`,
     ``,
-    `Universal AI Workforce Platform`,
+    `Geniis · Groupe Genuis Box`,
   ].join('\n');
 
   const html = `
   <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff; color: #0f172a;">
-    <p style="font-size: 13px; color: #0369a1; font-weight: 600; margin: 0 0 8px;">Universal AI Workforce · Sécurité</p>
+    <p style="font-size: 13px; color: #0369a1; font-weight: 600; margin: 0 0 8px;">Geniis · Sécurité</p>
     <h1 style="font-size: 20px; margin: 0 0 12px;">Votre code de vérification</h1>
     <p style="font-size: 14px; line-height: 1.5; color: #334155;">Saisissez ce code à 6 chiffres pour confirmer votre identité. Il expire dans <strong>${params.expiryMinutes} minutes</strong> et reste strictement à usage unique.</p>
     <div style="margin: 24px 0; padding: 18px; text-align: center; background: #f1f5f9; border-radius: 10px; letter-spacing: 8px; font-size: 32px; font-weight: 700; font-family: monospace; color: #0f172a;">

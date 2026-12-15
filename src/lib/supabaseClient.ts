@@ -125,7 +125,7 @@ export async function apiFetch<T = any>(
     }
   }
   if (!response.ok) {
-    const msg = json?.error || `Erreur serveur (${response.status})`;
+    const msg = json?.error || json?.message || `Erreur serveur (${response.status})`;
     if (needsConfirmation) {
       emitGlobalToast({ type: 'error', title: 'Action non aboutie', message: msg });
     }

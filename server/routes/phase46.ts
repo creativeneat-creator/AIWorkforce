@@ -19,6 +19,7 @@ import {
 } from '../services/geminiPhase46.ts';
 import {
   assertSafeExternalHttpsUrl,
+  commitDevPatchToGithubRepo,
   createWordPressDraftOrPost,
   evaluateCommandSafety,
   EXTENSIBLE_SOFTWARE_CATALOG,
@@ -41,10 +42,12 @@ import {
   runRealSeoAudit,
 } from '../services/seoAndDevEngine.ts';
 import { getSupabaseAdmin, isMissingSchemaTableError } from '../services/supabase.ts';
-import { GoogleGenAI, Type } from '@google/genai';
+import { Type } from '@google/genai';
 import crypto from 'node:crypto';
 import type { WorkstyleWorkflow } from '../../src/shared/types.ts';
 import { adminPlatformStore } from '../services/adminPlatformStore.ts';
+import { getSchedulerStatus, runSchedulerTickManually } from '../services/schedulerEngine.ts';
+import { generateUnifiedAiTextOrJson, parseJsonSafely } from '../services/unifiedAiBrain.ts';
 
 const previewWorkstyles: WorkstyleWorkflow[] = [];
 
@@ -135,6 +138,7 @@ router.post('/phase46/creative/generate', verifySupabaseAuth, async (req: Authen
     await ensureAccess(req, String(organizationId));
 
     const generated = await generateCreativeArtifactWithUAIE({
+      organizationId: String(organizationId),
       modality: safeModality,
       title: String(title).trim(),
       brief: String(brief).trim(),
@@ -473,6 +477,7 @@ router.post('/phase46/software/plan-action', verifySupabaseAuth, async (req: Aut
     const safePlatform: RuntimePlatform = validPlatforms.includes(platform) ? platform : 'windows';
 
     const planned = await planSoftwareControlWithUAIE({
+      organizationId: String(organizationId),
       softwareName: String(softwareName).trim(),
       platform: safePlatform,
       objective: String(objective).trim(),
@@ -795,35 +800,111 @@ router.post('/phase46/dev/patches/:id/apply', verifySupabaseAuth, async (req: Au
       res.status(400).json({ error: 'organizationId requis.' });
       return;
     }
-    await assertTechStudioAccess(req, String(organizationId), 'dev');
+    const orgId = String(organizationId);
+    await assertTechStudioAccess(req, orgId, 'dev');
     const admin = getSupabaseAdmin();
+
+    const tryGithubPush = async (patchRow: {
+      id: string;
+      title: string;
+      filePath: string;
+      proposedContent: string;
+      existingResult?: string | null;
+    }) => {
+      const state46 = await phase46Repo.getState(orgId).catch(() => ({ cmsConnections: [] as any[] }));
+      const ghConn = (state46.cmsConnections || []).find((c) => c.provider === 'github_repo');
+      if (!ghConn) {
+        return {
+          githubResult: null,
+          nextTestResult:
+            `${patchRow.existingResult || ''} [LOCAL_STAGED] Correctif validé localement (aucun connecteur github_repo lié pour pousser une PR).`.trim(),
+        };
+      }
+      const token = await phase46Repo.getCmsSecretToken(orgId, ghConn.id);
+      if (!token) {
+        return {
+          githubResult: { ok: false, details: 'Jeton GitHub absent du coffre-fort.' },
+          nextTestResult:
+            `${patchRow.existingResult || ''} [GITHUB_SKIPPED] Connecteur GitHub sans jeton valide.`.trim(),
+        };
+      }
+      const gh = await commitDevPatchToGithubRepo({
+        siteUrl: ghConn.siteUrl,
+        secretToken: token,
+        patchId: patchRow.id,
+        title: patchRow.title,
+        filePath: patchRow.filePath,
+        proposedContent: patchRow.proposedContent,
+      });
+      return {
+        githubResult: gh,
+        nextTestResult: `${patchRow.existingResult || ''} ${gh.ok ? `[GITHUB_PR_LIVE] ${gh.details}` : `[GITHUB_ERROR] ${gh.details}`}`.trim(),
+      };
+    };
+
     if (!admin) {
-      const idx = previewDevPatches.findIndex((p) => p.id === req.params.id && p.organizationId === organizationId);
+      const idx = previewDevPatches.findIndex((p) => p.id === req.params.id && p.organizationId === orgId);
       if (idx === -1) {
         res.status(404).json({ error: 'Patch introuvable.' });
         return;
       }
+      const p = previewDevPatches[idx];
+      const { githubResult, nextTestResult } = await tryGithubPush({
+        id: p.id,
+        title: p.title,
+        filePath: p.filePath,
+        proposedContent: p.proposedContent,
+        existingResult: p.testResult,
+      });
       previewDevPatches[idx].status = 'applied';
-      res.json({ patch: previewDevPatches[idx] });
+      previewDevPatches[idx].testResult = nextTestResult;
+      res.json({ patch: previewDevPatches[idx], githubResult });
       return;
     }
+
+    const { data: existing, error: fetchErr } = await admin
+      .from('dev_patches')
+      .select('*')
+      .eq('id', req.params.id)
+      .eq('organization_id', orgId)
+      .maybeSingle();
+
+    if (fetchErr && isMissingSchemaTableError(fetchErr)) {
+      const idx = previewDevPatches.findIndex((p) => p.id === req.params.id && p.organizationId === orgId);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Patch introuvable.' });
+        return;
+      }
+      const p = previewDevPatches[idx];
+      const { githubResult, nextTestResult } = await tryGithubPush({
+        id: p.id,
+        title: p.title,
+        filePath: p.filePath,
+        proposedContent: p.proposedContent,
+        existingResult: p.testResult,
+      });
+      previewDevPatches[idx].status = 'applied';
+      previewDevPatches[idx].testResult = nextTestResult;
+      res.json({ patch: previewDevPatches[idx], githubResult });
+      return;
+    }
+    if (fetchErr || !existing) throw new Error(fetchErr?.message || 'Patch introuvable.');
+
+    const { githubResult, nextTestResult } = await tryGithubPush({
+      id: existing.id,
+      title: existing.title,
+      filePath: existing.file_path,
+      proposedContent: existing.proposed_content,
+      existingResult: existing.test_result,
+    });
+
     const { data, error } = await admin
       .from('dev_patches')
-      .update({ status: 'applied' })
+      .update({ status: 'applied', test_result: nextTestResult })
       .eq('id', req.params.id)
-      .eq('organization_id', String(organizationId))
+      .eq('organization_id', orgId)
       .select('*')
       .single();
-    if (error && isMissingSchemaTableError(error)) {
-      const idx = previewDevPatches.findIndex((p) => p.id === req.params.id && p.organizationId === organizationId);
-      if (idx === -1) {
-        res.status(404).json({ error: 'Patch introuvable.' });
-        return;
-      }
-      previewDevPatches[idx].status = 'applied';
-      res.json({ patch: previewDevPatches[idx] });
-      return;
-    }
     if (error || !data) throw new Error(error?.message || 'Patch introuvable.');
     res.json({
       patch: {
@@ -840,6 +921,7 @@ router.post('/phase46/dev/patches/:id/apply', verifySupabaseAuth, async (req: Au
         status: data.status,
         createdAt: data.created_at,
       },
+      githubResult,
     });
   } catch (err: any) {
     const status = err instanceof StudioAccessError ? 403 : 500;
@@ -972,40 +1054,36 @@ router.post('/phase46/workstyle/learn', verifySupabaseAuth, async (req: Authenti
     }
     await ensureAccess(req, String(organizationId));
 
-    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
-    if (!apiKey) {
-      res.status(503).json({ error: 'Le moteur d’analyse comportementale est momentanément indisponible.' });
-      return;
-    }
-    const ai = new GoogleGenAI({ apiKey, httpOptions: { headers: { 'User-Agent': 'aistudio-build' } } });
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: `Titre procédure : ${title}\nLangue : ${language}\nObservation humaine à structurer :\n${observation}`,
-      config: {
-        systemInstruction:
-          'Transforme cette observation humaine en une procédure réutilisable structurée en exactement 11 étapes claires (stepNumber 1..11, phase, title, detail), couvrant : déclencheur, collecte de contexte, vérifications, exécution outillée, contrôle qualité, validation humaine et archivage.',
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              stepNumber: { type: Type.INTEGER },
-              phase: { type: Type.STRING },
-              title: { type: Type.STRING },
-              detail: { type: Type.STRING },
-            },
-            required: ['stepNumber', 'phase', 'title', 'detail'],
+    const aiRes = await generateUnifiedAiTextOrJson({
+      organizationId: String(organizationId),
+      includeOrgMemory: true,
+      prompt: `Titre procédure : ${title}\nLangue : ${language}\nObservation humaine à structurer :\n${observation}`,
+      systemInstruction:
+        'Transforme cette observation humaine en une procédure réutilisable structurée en exactement 11 étapes claires (stepNumber 1..11, phase, title, detail), couvrant : déclencheur, collecte de contexte, vérifications, exécution outillée, contrôle qualité, validation humaine et archivage. Réponds en JSON (tableau d’objets {stepNumber, phase, title, detail}).',
+      jsonMode: true,
+      responseSchema: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            stepNumber: { type: Type.INTEGER },
+            phase: { type: Type.STRING },
+            title: { type: Type.STRING },
+            detail: { type: Type.STRING },
           },
+          required: ['stepNumber', 'phase', 'title', 'detail'],
         },
       },
     });
-    const rawSteps = JSON.parse((response.text || '[]').trim()) as Array<{
-      stepNumber: number;
-      phase: string;
-      title: string;
-      detail: string;
-    }>;
+    const parsedSteps = parseJsonSafely<
+      | Array<{ stepNumber: number; phase: string; title: string; detail: string }>
+      | { steps?: Array<{ stepNumber: number; phase: string; title: string; detail: string }> }
+    >(aiRes.text, []);
+    const rawSteps = Array.isArray(parsedSteps)
+      ? parsedSteps
+      : Array.isArray(parsedSteps?.steps)
+        ? parsedSteps.steps
+        : [];
 
     const workflow: WorkstyleWorkflow = {
       id: crypto.randomUUID(),
@@ -1110,6 +1188,26 @@ router.post('/phase46/workstyle/:id/validate', verifySupabaseAuth, async (req: A
     });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur validation Workstyle.' });
+  }
+});
+
+// ==================== WORKFORCE BACKGROUND SCHEDULER ====================
+
+router.get('/phase46/scheduler/status', verifySupabaseAuth, async (_req: AuthenticatedRequest, res) => {
+  try {
+    const status = getSchedulerStatus();
+    res.json({ status });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur statut ordonnanceur.' });
+  }
+});
+
+router.post('/phase46/scheduler/run-now', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const result = await runSchedulerTickManually();
+    res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur exécution ordonnanceur.' });
   }
 });
 

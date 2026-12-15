@@ -129,6 +129,7 @@ export default function App() {
   const [siteSettings, setSiteSettings] = useState<SitePublicSettings | null>(null);
   const [publicFaqs, setPublicFaqs] = useState<SiteFaqItem[]>([]);
   const [publicLocalPages, setPublicLocalPages] = useState<SeoLocalPage[]>([]);
+  const [publicPlans, setPublicPlans] = useState<any[]>([]);
 
   const [language, setLanguage] = useState<SupportedLanguage>(() => {
     try {
@@ -326,6 +327,7 @@ export default function App() {
         settings: SitePublicSettings;
         faqs: SiteFaqItem[];
         localPages: SeoLocalPage[];
+        plans?: any[];
       };
       if (json.settings) {
         setSiteSettings(json.settings);
@@ -342,6 +344,7 @@ export default function App() {
       }
       if (Array.isArray(json.faqs)) setPublicFaqs(json.faqs);
       if (Array.isArray(json.localPages)) setPublicLocalPages(json.localPages);
+      if (Array.isArray(json.plans) && json.plans.length > 0) setPublicPlans(json.plans);
     } catch {
       // keep fallback defaults
     }
@@ -562,6 +565,7 @@ export default function App() {
         siteSettings={siteSettings}
         faqs={publicFaqs}
         localPages={publicLocalPages}
+        plans={publicPlans}
         onOpenLocalPage={handleOpenLocalPage}
         onSignOut={handleSignOut}
       />
@@ -1006,6 +1010,7 @@ export default function App() {
                       agents={data.agents}
                       missions={data.missions}
                       onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
+                      onOpenAgentDesk={handleOpenAgentDesk}
                     />
                   )}
                   {activeSection === 'network' && (

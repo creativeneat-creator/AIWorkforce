@@ -1,19 +1,9 @@
 import crypto from 'node:crypto';
-import { GoogleGenAI, Type } from '@google/genai';
+import { Type } from '@google/genai';
 import type { DevPatchProposal, SeoAuditReport, SeoCheckItem, SupportedLanguage } from '../../src/shared/types.ts';
 import { assertSafeExternalHttpsUrl } from './cmsAndRuntime.ts';
 import { getSupabaseAdmin, isMissingSchemaTableError } from './supabase.ts';
-
-function getAiClient(): GoogleGenAI {
-  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
-  if (!apiKey) {
-    throw new Error('Le moteur d’audit et d’analyse technique est momentanément indisponible.');
-  }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-  });
-}
+import { generateUnifiedAiTextOrJson, parseJsonSafely } from './unifiedAiBrain.ts';
 
 function extractTagContent(html: string, regex: RegExp): string {
   const m = html.match(regex);
@@ -160,34 +150,31 @@ export async function runRealSeoAudit(input: {
   let jsonLdSuggested = '';
 
   try {
-    const ai = getAiClient();
     const failedOrWarn = checks
       .filter((c) => c.status !== 'pass')
       .map((c) => `- ${c.label}: ${c.status} (${c.observedValue})`)
       .join('\n');
 
-    const aiRes = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: `URL auditée : ${parsedUrl.toString()}\nLangue : ${input.language}\nTitle observé : ${title || '(vide)'}\nMeta description : ${metaDesc || '(vide)'}\nH1 observé : ${h1Matches[0] || '(vide)'}\nPoints non validés :\n${failedOrWarn}`,
-      config: {
-        systemInstruction:
-          'Tu es l’expert SEO Technique du moteur UAIE. Rédige une synthèse concrète et priorisée basée EXCLUSIVEMENT sur les contrôles observés ci-dessus (ne fabrique AUCUN volume de recherche, trafic ou position Google), ainsi qu’un bloc JSON-LD Schema.org prêt à intégrer.',
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            summary: { type: Type.STRING },
-            jsonLdSuggested: { type: Type.STRING },
-          },
-          required: ['summary', 'jsonLdSuggested'],
+    const aiRes = await generateUnifiedAiTextOrJson({
+      organizationId: input.organizationId,
+      prompt: `URL auditée : ${parsedUrl.toString()}\nLangue : ${input.language}\nTitle observé : ${title || '(vide)'}\nMeta description : ${metaDesc || '(vide)'}\nH1 observé : ${h1Matches[0] || '(vide)'}\nPoints non validés :\n${failedOrWarn}`,
+      systemInstruction:
+        'Tu es l’expert SEO Technique du moteur UAIE. Rédige une synthèse concrète et priorisée basée EXCLUSIVEMENT sur les contrôles observés ci-dessus (ne fabrique AUCUN volume de recherche, trafic ou position Google), ainsi qu’un bloc JSON-LD Schema.org prêt à intégrer. Réponds uniquement en JSON valide.',
+      jsonMode: true,
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          summary: { type: Type.STRING },
+          jsonLdSuggested: { type: Type.STRING },
         },
+        required: ['summary', 'jsonLdSuggested'],
       },
     });
-    const parsed = JSON.parse((aiRes.text || '{}').trim());
+    const parsed = parseJsonSafely<{ summary?: string; jsonLdSuggested?: string }>(aiRes.text, {});
     if (parsed.summary) summary = parsed.summary;
     if (parsed.jsonLdSuggested) jsonLdSuggested = parsed.jsonLdSuggested;
   } catch {
-    // Keep deterministic summary if Gemini unavailable
+    // Keep deterministic summary if AI providers unavailable
   }
 
   const report: SeoAuditReport = {
@@ -253,33 +240,31 @@ export async function generateDevPatchProposal(input: {
   instruction: string;
   language: SupportedLanguage;
 }): Promise<DevPatchProposal> {
-  const ai = getAiClient();
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: `Fichier : ${input.filePath}\nLangue explications : ${input.language}\nInstruction : ${input.instruction}\n\nContenu actuel :\n${input.originalContent}`,
-    config: {
-      systemInstruction:
-        'Tu es l’Ingénieur Logiciel du moteur UAIE. Propose une version améliorée complète du fichier (proposedContent), un titre court, une commande de test suggérée et le résultat d’analyse de risque 12 points (injections, secrets en dur, régressions). Ne triche jamais sur les tests : précise que les tests automatisés doivent être exécutés avant application.',
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          title: { type: Type.STRING },
-          proposedContent: { type: Type.STRING },
-          testCommand: { type: Type.STRING },
-          riskReview: { type: Type.STRING },
-        },
-        required: ['title', 'proposedContent', 'testCommand', 'riskReview'],
+  const aiRes = await generateUnifiedAiTextOrJson({
+    organizationId: input.organizationId,
+    includeOrgMemory: true,
+    prompt: `Fichier : ${input.filePath}\nLangue explications : ${input.language}\nInstruction : ${input.instruction}\n\nContenu actuel :\n${input.originalContent}`,
+    systemInstruction:
+      'Tu es l’Ingénieur Logiciel du moteur UAIE. Propose une version améliorée complète du fichier (proposedContent), un titre court, une commande de test suggérée et le résultat d’analyse de risque 12 points (injections, secrets en dur, régressions). Ne triche jamais sur les tests : précise que les tests automatisés doivent être exécutés avant application. Réponds uniquement en JSON valide.',
+    jsonMode: true,
+    responseSchema: {
+      type: Type.OBJECT,
+      properties: {
+        title: { type: Type.STRING },
+        proposedContent: { type: Type.STRING },
+        testCommand: { type: Type.STRING },
+        riskReview: { type: Type.STRING },
       },
+      required: ['title', 'proposedContent', 'testCommand', 'riskReview'],
     },
   });
 
-  const parsed = JSON.parse((response.text || '{}').trim()) as {
+  const parsed = parseJsonSafely<{
     title?: string;
     proposedContent?: string;
     testCommand?: string;
     riskReview?: string;
-  };
+  }>(aiRes.text, {});
 
   const proposedContent = parsed.proposedContent || input.originalContent;
   const unifiedDiff = computeUnifiedDiff(input.filePath, input.originalContent, proposedContent);

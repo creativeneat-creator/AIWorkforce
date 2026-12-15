@@ -330,6 +330,12 @@ export interface MissionRecord {
   modelUsed?: string | null;
   creditsSpent: number;
   interventionCountry?: string | null;
+  dueAt?: string | null;
+  resumeAt?: string | null;
+  blockerCategory?: 'credit_exhausted' | 'missing_access' | 'human_approval' | 'external_error' | 'meeting_pause' | null;
+  penalizeAgent?: boolean;
+  delayMinutes?: number;
+  loggedMinutes?: number;
   createdAt: string;
 }
 
@@ -760,6 +766,9 @@ export interface SiteDetectedStack {
   sitemapUrl?: string | null;
   hasRss: boolean;
   rssUrl?: string | null;
+  adminUrl?: string | null;
+  formsCount?: number;
+  scanMode?: 'live_http' | 'heuristic_fallback';
   discoveredEndpoints: string[];
   detectedPlugins: string[];
   pageTitle: string;
@@ -773,6 +782,7 @@ export interface SiteDryRunResult {
   readTested: boolean;
   writeSandboxTested: boolean;
   reportSummary: string;
+  warningMessage?: string | null;
   verifiedCapabilities: string[];
   nextActions: string[];
 }
@@ -782,6 +792,7 @@ export interface SiteAutopilotAnalysisPayload {
   agentId?: string | null;
   agentName?: string | null;
   agentRole?: string | null;
+  roleSynthesis: string;
   stack: SiteDetectedStack;
   permissionsMatrix: AgentSitePermissionItem[];
   recommendedAutonomyLevel: SiteAutonomyLevel;
@@ -791,6 +802,7 @@ export interface SiteAutopilotAnalysisPayload {
     credentialLabel: string;
     credentialPlaceholder: string;
     quickHelpLink?: string;
+    webhookSnippet?: string;
     steps: string[];
   };
 }
@@ -842,10 +854,81 @@ export type RuntimePlatform =
   | 'tablet';
 
 export interface DetectedSoftwareItem {
+  id?: string;
   name: string;
   category: string;
   version: string;
   layerSupported: IntegrationLayer;
+  installPath?: string | null;
+  executableOrBundle?: string | null;
+  selectedForAgent?: boolean;
+  supportsFullWorkflow?: boolean;
+}
+
+export type DevicePermissionCategory = 'apps' | 'folders' | 'automation' | 'forbidden';
+
+export interface AgentDevicePermissionItem {
+  id: string;
+  category: DevicePermissionCategory;
+  label: string;
+  description: string;
+  granted: boolean;
+  requiredForRole: boolean;
+  isSensitive: boolean;
+}
+
+export type DeviceAutonomyMode = 'assistant' | 'semi_autonomous' | 'absence_delegation';
+export type DeviceDelegationScope = 'selected_apps' | 'full_workspace';
+
+export interface DeviceDelegationMandate {
+  active: boolean;
+  scope: DeviceDelegationScope;
+  grantedAt?: string | null;
+  expiresAt?: string | null;
+  durationLabel?: string | null;
+  autoSnapshotEnabled: boolean;
+  emergencyFreezeKey: string;
+  revokedAt?: string | null;
+  reason?: string | null;
+}
+
+export interface DeviceTimelineEntry {
+  id: string;
+  softwareName: string;
+  actionSummary: string;
+  status: 'completed' | 'awaiting_approval' | 'blocked' | 'rolled_back';
+  snapshotAvailable: boolean;
+  snapshotNote?: string | null;
+  duringAbsence?: boolean;
+  createdAt: string;
+}
+
+export interface DeviceDryRunResult {
+  success: boolean;
+  testedAt: string;
+  companionReachable: boolean;
+  latencyMs: number;
+  reportSummary: string;
+  warningMessage?: string | null;
+  verifiedCapabilities: string[];
+  nextActions: string[];
+}
+
+export interface DeviceAutopilotAnalysisPayload {
+  deviceName: string;
+  platform: RuntimePlatform;
+  osVersion: string;
+  scanSource: 'live_companion' | 'browser_os_profile';
+  agentId?: string | null;
+  agentName?: string | null;
+  agentRole?: string | null;
+  roleSynthesis: string;
+  osSupportNote: string;
+  detectedSoftware: DetectedSoftwareItem[];
+  recommendedAppNames: string[];
+  recommendedFolders: string[];
+  permissionsMatrix: AgentDevicePermissionItem[];
+  recommendedAutonomyMode: DeviceAutonomyMode;
 }
 
 export interface CompanionDevice {
@@ -862,6 +945,15 @@ export interface CompanionDevice {
   status: 'online' | 'idle' | 'offline';
   lastHeartbeatAt: string;
   createdAt: string;
+  assignedAgentId?: string | null;
+  assignedAgentName?: string | null;
+  autonomyMode?: DeviceAutonomyMode;
+  permissionsMatrix?: AgentDevicePermissionItem[];
+  allowedFolders?: string[];
+  delegationMandate?: DeviceDelegationMandate | null;
+  actionTimeline?: DeviceTimelineEntry[];
+  dryRunResult?: DeviceDryRunResult | null;
+  scanSource?: 'live_companion' | 'browser_os_profile';
 }
 
 export interface MissionHandoff {
@@ -929,15 +1021,30 @@ export interface AgentPerformanceSummary {
   agentId: string;
   agentName: string;
   roleTitle: string;
+  department?: string;
   status: AgentStatus;
   totalMissions: number;
   completedMissions: number;
   awaitingApprovalMissions: number;
+  inProgressTasks?: number;
+  remainingUnfinishedTasks?: number;
   failedOrCancelledMissions: number;
   softwareActionsBlocked: number;
+  creditBlockedCount?: number;
   creditsSpent: number;
+  serviceHoursLogged?: number;
+  scheduleSummary?: string;
+  activeTaskTitle?: string | null;
+  overdueTasksCount?: number;
+  totalDelayMinutes?: number;
+  onTimeRatePercent?: number | null;
   hasSufficientData: boolean;
   completionRatePercent: number | null;
+  globalScore?: number | null;
+  annualRewardTier?: 'or' | 'argent' | 'bronze' | 'encouragement' | 'non_evalue';
+  grantedRewardLabel?: string | null;
+  grantedRewardNote?: string | null;
+  grantedRewardAt?: string | null;
 }
 
 export type PaymentRail = 'feexpay' | 'bank_transfer' | 'crypto';
@@ -1543,6 +1650,7 @@ export interface UserProfileDetails {
   notifyMissions?: boolean;
   notifySecurity?: boolean;
   notifyApprovals?: boolean;
+  securityKeys?: { id: string; label: string; registeredAt: string; type: string }[];
   isPlatformAdmin?: boolean;
   updatedAt?: string;
 }
@@ -1601,9 +1709,88 @@ export interface DeskChatAttachment {
 export type DeskTaskStatus =
   | 'planned'
   | 'in_progress'
+  | 'paused_for_meeting'
   | 'awaiting_approval'
+  | 'blocked'
   | 'completed'
   | 'rejected';
+
+export type DeskDeliverableFormat =
+  | 'pdf'
+  | 'docx'
+  | 'xlsx'
+  | 'pptx'
+  | 'png'
+  | 'svg'
+  | 'zip'
+  | 'html'
+  | 'md'
+  | 'csv';
+
+export interface DeskDeliverablePreviewPayload {
+  sections?: { heading?: string; body: string }[];
+  headers?: string[];
+  rows?: (string | number | boolean | null)[][];
+  slides?: { title: string; bullets: string[] }[];
+  codeFiles?: { path: string; language?: string; content: string }[];
+  imageDataUrl?: string;
+}
+
+export interface DeskDeliverableFile {
+  id: string;
+  fileKey: string;
+  filename: string;
+  format: DeskDeliverableFormat;
+  mimeType: string;
+  sizeBytes: number;
+  viewUrl: string;
+  downloadUrl: string;
+  previewUrl: string;
+  previewTitle: string;
+  previewKind: 'document' | 'table' | 'slides' | 'image' | 'code_zip' | 'text';
+  previewSummary?: string;
+  previewPayload?: DeskDeliverablePreviewPayload;
+  createdAt: string;
+}
+
+export interface DeskTaskProgressReport {
+  accomplished: string;
+  ongoingPercent: number;
+  resumeAt?: string | null;
+  blockerCategory?:
+    | 'credit_exhausted'
+    | 'missing_access'
+    | 'human_approval'
+    | 'external_error'
+    | 'meeting_pause'
+    | null;
+  blockerReason?: string | null;
+  requiredUserAction?: string | null;
+  penalizeAgent?: boolean;
+}
+
+export interface DeskLinkPrompt {
+  kind: 'site' | 'device' | 'both';
+  reason: string;
+  siteSuggestedUrl?: string | null;
+}
+
+export interface DeskTaskSiteAction {
+  connectionId: string;
+  connectionLabel: string;
+  provider: CmsProvider;
+  actionType: 'publish_post' | 'create_draft' | 'update_catalog' | 'sync_webhook' | 'github_commit';
+  title: string;
+  contentHtml: string;
+  publishMode: 'draft' | 'publish';
+  impactSummary: string;
+  executionStatus: 'pending_approval' | 'executed' | 'rolled_back' | 'failed';
+  remoteResourceId?: string | null;
+  remoteUrl?: string | null;
+  executedAt?: string | null;
+  rolledBackAt?: string | null;
+  error?: string | null;
+}
 
 export interface DeskTaskStep {
   id: string;
@@ -1624,6 +1811,23 @@ export interface DeskTaskStep {
   verifiedByBoss: boolean;
   verifiedAt?: string | null;
   bossFeedback?: string | null;
+  siteAction?: DeskTaskSiteAction | null;
+  dueAt?: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  resumeAt?: string | null;
+  loggedMinutes?: number;
+  delayMinutes?: number;
+  blockerCategory?:
+    | 'credit_exhausted'
+    | 'missing_access'
+    | 'human_approval'
+    | 'external_error'
+    | 'meeting_pause'
+    | null;
+  penalizeAgent?: boolean;
+  progressReport?: DeskTaskProgressReport | null;
+  deliverableFiles?: DeskDeliverableFile[];
   createdAt: string;
   updatedAt: string;
 }
@@ -1654,6 +1858,8 @@ export interface DeskChatMessage {
   senderAvatarUrl?: string | null;
   content: string;
   attachments: DeskChatAttachment[];
+  deliverableFiles?: DeskDeliverableFile[];
+  linkPrompt?: DeskLinkPrompt | null;
   taskIds: string[];
   modelUsed?: string | null;
   createdAt: string;
@@ -1667,10 +1873,32 @@ export interface DeskChatThread {
   topic?: string;
   participantAgentIds: string[];
   interactionMode: AgentInteractionMode;
+  scheduledAt?: string | null;
+  meetingStatus?: 'scheduled' | 'active' | 'closed' | null;
+  agendaItems?: string[];
+  meetingStartedAt?: string | null;
+  meetingClosedAt?: string | null;
+  meetingSummary?: string | null;
+  meetingDecisions?: string[];
+  reportReaderAgentIds?: string[];
+  meetingMinutesFiles?: DeskDeliverableFile[];
   messages: DeskChatMessage[];
   tasks: DeskTaskStep[];
   createdAt: string;
   updatedAt: string;
+}
+
+export interface EnterpriseMemoryEntry {
+  id: string;
+  organizationId: string;
+  sourceType: 'meeting_minutes' | 'boss_order' | 'task_outcome' | 'mission_result';
+  sourceId?: string | null;
+  title: string;
+  content: string;
+  tags: string[];
+  allowedAgentIds: string[];
+  createdBy?: string;
+  createdAt: string;
 }
 
 // --- Super-Admin A-Z Command Center Types ---

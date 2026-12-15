@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { GoogleGenAI, Type } from '@google/genai';
+import { Type } from '@google/genai';
 import type {
   SeoAuditSnapshot,
   SeoCompetitorRecord,
@@ -15,15 +15,7 @@ import type {
 } from '../../src/shared/types.ts';
 import { assertSafeExternalHttpsUrl } from './cmsAndRuntime.ts';
 import { siteSeoStore, slugifySeo } from './siteSeoStore.ts';
-
-function getAiClient(): GoogleGenAI | null {
-  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
-  if (!apiKey) return null;
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-  });
-}
+import { generateUnifiedAiTextOrJson, parseJsonSafely } from './unifiedAiBrain.ts';
 
 const COUNTRY_META: Record<string, { label: string; lang: string; cities: string[] }> = {
   BJ: { label: 'Bénin', lang: 'fr', cities: ['Cotonou', 'Porto-Novo', 'Parakou'] },
@@ -229,82 +221,77 @@ export async function discoverKeywordsForCountryAndPeriod(input: {
       };
     });
 
-  // Refine, filter off-topic/wrong-country items, and generate predictive insight using Gemini if available
-  const ai = getAiClient();
-  if (ai) {
-    try {
-      sourcesUsed.push('gemini_lab_filter');
-      const settings = await siteSeoStore.getAdminSettings();
-      const rawList = candidates.map((c) => `${c.keyword} [source:${c.source}]`).join('\n');
-      const aiRes = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: `Site cible : ${settings.siteName} — ${settings.slogan}
+  // Refine, filter off-topic/wrong-country items, and generate predictive insight via unifiedAiBrain
+  try {
+    const settings = await siteSeoStore.getAdminSettings();
+    const rawList = candidates.map((c) => `${c.keyword} [source:${c.source}]`).join('\n');
+    const aiRes = await generateUnifiedAiTextOrJson({
+      prompt: `Site cible : ${settings.siteName} — ${settings.slogan}
 Pays ciblé : ${meta.label} (${cc}) · Langue : ${meta.lang}
 Service / Secteur : ${service}
 Fenêtre d'analyse : ${PERIOD_LABELS[input.periodWindow]}
 Graine utilisateur : ${seed || '(aucune)'}
 Candidats collectés :
 ${rawList}`,
-        config: {
-          systemInstruction:
-            'Tu es le Directeur SEO du Laboratoire Genuis SEO. Filtre strictement les mots-clés hors-sujet ou d’un autre pays. Enrichis jusqu’à 10 mots-clés ultra-pertinents adaptés aux services d’Universal AI Workforce dans ce pays et cette période (notamment en anticipation de tendance si forecast_30d). Scores entre 0 et 100.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              keywords: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    keyword: { type: Type.STRING },
-                    source: { type: Type.STRING },
-                    volumeScore: { type: Type.INTEGER },
-                    difficultyScore: { type: Type.INTEGER },
-                    opportunityScore: { type: Type.INTEGER },
-                    trendLabel: { type: Type.STRING },
-                    intent: { type: Type.STRING },
-                    recommendedAction: { type: Type.STRING },
-                  },
-                  required: ['keyword', 'volumeScore', 'difficultyScore', 'opportunityScore', 'trendLabel', 'recommendedAction'],
-                },
+      systemInstruction:
+        'Tu es le Directeur SEO du Laboratoire Genuis SEO. Filtre strictement les mots-clés hors-sujet ou d’un autre pays. Enrichis jusqu’à 10 mots-clés ultra-pertinents adaptés aux services d’Universal AI Workforce dans ce pays et cette période (notamment en anticipation de tendance si forecast_30d). Scores entre 0 et 100. Réponds uniquement en JSON valide.',
+      jsonMode: true,
+      recordLedger: false,
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          keywords: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                keyword: { type: Type.STRING },
+                source: { type: Type.STRING },
+                volumeScore: { type: Type.INTEGER },
+                difficultyScore: { type: Type.INTEGER },
+                opportunityScore: { type: Type.INTEGER },
+                trendLabel: { type: Type.STRING },
+                intent: { type: Type.STRING },
+                recommendedAction: { type: Type.STRING },
               },
+              required: ['keyword', 'volumeScore', 'difficultyScore', 'opportunityScore', 'trendLabel', 'recommendedAction'],
             },
-            required: ['keywords'],
           },
         },
-      });
-      const parsed = JSON.parse((aiRes.text || '{}').trim()) as {
-        keywords?: {
-          keyword: string;
-          source?: string;
-          volumeScore: number;
-          difficultyScore: number;
-          opportunityScore: number;
-          trendLabel: string;
-          intent?: string;
-          recommendedAction: string;
-        }[];
-      };
-      if (Array.isArray(parsed.keywords) && parsed.keywords.length > 0) {
-        candidates = parsed.keywords.slice(0, 12).map((k) => ({
-          keyword: k.keyword.trim(),
-          countryCode: cc,
-          serviceCategory: service,
-          periodWindow: input.periodWindow,
-          source: k.source || (input.periodWindow === 'forecast_30d' ? 'gemini_forecast' : 'google_suggest'),
-          volumeScore: Math.min(99, Math.max(20, Math.round(k.volumeScore || 75))),
-          difficultyScore: Math.min(95, Math.max(8, Math.round(k.difficultyScore || 24))),
-          opportunityScore: Math.min(99, Math.max(30, Math.round(k.opportunityScore || 86))),
-          trendLabel: k.trendLabel || PERIOD_LABELS[input.periodWindow],
-          intent: k.intent || 'commercial',
-          recommendedAction: k.recommendedAction || `Page /secteur/${cc.toLowerCase()}/${slugifySeo(k.keyword)}`,
-          status: 'pending',
-        }));
-      }
-    } catch {
-      // keep deterministic candidates
+        required: ['keywords'],
+      },
+    });
+    const parsed = parseJsonSafely<{
+      keywords?: {
+        keyword: string;
+        source?: string;
+        volumeScore: number;
+        difficultyScore: number;
+        opportunityScore: number;
+        trendLabel: string;
+        intent?: string;
+        recommendedAction: string;
+      }[];
+    }>(aiRes.text, {});
+    if (Array.isArray(parsed.keywords) && parsed.keywords.length > 0) {
+      sourcesUsed.push('ai_lab_filter');
+      candidates = parsed.keywords.slice(0, 12).map((k) => ({
+        keyword: k.keyword.trim(),
+        countryCode: cc,
+        serviceCategory: service,
+        periodWindow: input.periodWindow,
+        source: k.source || (input.periodWindow === 'forecast_30d' ? 'ai_forecast' : 'google_suggest'),
+        volumeScore: Math.min(99, Math.max(20, Math.round(k.volumeScore || 75))),
+        difficultyScore: Math.min(95, Math.max(8, Math.round(k.difficultyScore || 24))),
+        opportunityScore: Math.min(99, Math.max(30, Math.round(k.opportunityScore || 86))),
+        trendLabel: k.trendLabel || PERIOD_LABELS[input.periodWindow],
+        intent: k.intent || 'commercial',
+        recommendedAction: k.recommendedAction || `Page /secteur/${cc.toLowerCase()}/${slugifySeo(k.keyword)}`,
+        status: 'pending',
+      }));
     }
+  } catch {
+    // keep deterministic candidates
   }
 
   const inserted = await siteSeoStore.saveDiscoveredKeywords(candidates);
@@ -363,32 +350,27 @@ export async function generateFaqFromKeyword(kw: {
   let question = `Comment ${settings.siteName} aide-t-il sur « ${kw.keyword} » (${countryLabel}) ?`;
   let answer = `${settings.siteName} met à disposition des équipes et assistants spécialisés adaptés aux réglementations et usages de ${countryLabel}, avec validation humaine obligatoire, coffre documentaire chiffré et tarifs ajustés à votre devise locale.`;
 
-  const ai = getAiClient();
-  if (ai) {
-    try {
-      const res = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: `Site : ${settings.siteName}\nMot-clé SEO cible : ${kw.keyword}\nPays : ${countryLabel} (${cc})\nSecteur : ${kw.serviceCategory}`,
-        config: {
-          systemInstruction:
-            'Rédige 1 question FAQ claire et naturelle intégrant le mot-clé cible et 1 réponse experte de 2 à 3 phrases valorisant Universal AI Workforce, sa souveraineté et la validation humaine.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              question: { type: Type.STRING },
-              answer: { type: Type.STRING },
-            },
-            required: ['question', 'answer'],
-          },
+  try {
+    const res = await generateUnifiedAiTextOrJson({
+      prompt: `Site : ${settings.siteName}\nMot-clé SEO cible : ${kw.keyword}\nPays : ${countryLabel} (${cc})\nSecteur : ${kw.serviceCategory}`,
+      systemInstruction:
+        'Rédige 1 question FAQ claire et naturelle intégrant le mot-clé cible et 1 réponse experte de 2 à 3 phrases valorisant Universal AI Workforce, sa souveraineté et la validation humaine. Réponds uniquement en JSON valide.',
+      jsonMode: true,
+      recordLedger: false,
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          question: { type: Type.STRING },
+          answer: { type: Type.STRING },
         },
-      });
-      const parsed = JSON.parse((res.text || '{}').trim());
-      if (parsed.question) question = parsed.question;
-      if (parsed.answer) answer = parsed.answer;
-    } catch {
-      // keep fallback
-    }
+        required: ['question', 'answer'],
+      },
+    });
+    const parsed = parseJsonSafely<{ question?: string; answer?: string }>(res.text, {});
+    if (parsed.question) question = parsed.question;
+    if (parsed.answer) answer = parsed.answer;
+  } catch {
+    // keep fallback
   }
 
   return siteSeoStore.createFaq({
@@ -421,40 +403,41 @@ export async function generateLocalPageFromKeyword(kw: {
     'Support multilingue, tarification adaptée et traçabilité complète',
   ];
 
-  const ai = getAiClient();
-  if (ai) {
-    try {
-      const res = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: `Site : ${settings.siteName}\nMot-clé cible : ${kw.keyword}\nPays : ${countryLabel} (${cc})\nSecteur : ${kw.serviceCategory}`,
-        config: {
-          systemInstruction:
-            'Génère les métadonnées et le contenu d’une page d’atterrissage SEO locale optimisée (title <= 65 car., metaDescription <= 155 car., h1 percutant, heroSummary, 3 highlights concrets).',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              title: { type: Type.STRING },
-              h1: { type: Type.STRING },
-              metaDescription: { type: Type.STRING },
-              heroSummary: { type: Type.STRING },
-              highlights: { type: Type.ARRAY, items: { type: Type.STRING } },
-            },
-            required: ['title', 'h1', 'metaDescription', 'heroSummary', 'highlights'],
-          },
+  try {
+    const res = await generateUnifiedAiTextOrJson({
+      prompt: `Site : ${settings.siteName}\nMot-clé cible : ${kw.keyword}\nPays : ${countryLabel} (${cc})\nSecteur : ${kw.serviceCategory}`,
+      systemInstruction:
+        'Génère les métadonnées et le contenu d’une page d’atterrissage SEO locale optimisée (title <= 65 car., metaDescription <= 155 car., h1 percutant, heroSummary, 3 highlights concrets). Réponds uniquement en JSON valide.',
+      jsonMode: true,
+      recordLedger: false,
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          title: { type: Type.STRING },
+          h1: { type: Type.STRING },
+          metaDescription: { type: Type.STRING },
+          heroSummary: { type: Type.STRING },
+          highlights: { type: Type.ARRAY, items: { type: Type.STRING } },
         },
-      });
-      const parsed = JSON.parse((res.text || '{}').trim());
-      if (parsed.title) title = parsed.title;
-      if (parsed.h1) h1 = parsed.h1;
-      if (parsed.metaDescription) metaDescription = parsed.metaDescription;
-      if (parsed.heroSummary) heroSummary = parsed.heroSummary;
-      if (Array.isArray(parsed.highlights) && parsed.highlights.length > 0) {
-        highlights = parsed.highlights.slice(0, 4);
-      }
-    } catch {
-      // keep fallback
+        required: ['title', 'h1', 'metaDescription', 'heroSummary', 'highlights'],
+      },
+    });
+    const parsed = parseJsonSafely<{
+      title?: string;
+      h1?: string;
+      metaDescription?: string;
+      heroSummary?: string;
+      highlights?: string[];
+    }>(res.text, {});
+    if (parsed.title) title = parsed.title;
+    if (parsed.h1) h1 = parsed.h1;
+    if (parsed.metaDescription) metaDescription = parsed.metaDescription;
+    if (parsed.heroSummary) heroSummary = parsed.heroSummary;
+    if (Array.isArray(parsed.highlights) && parsed.highlights.length > 0) {
+      highlights = parsed.highlights.slice(0, 4);
     }
+  } catch {
+    // keep fallback
   }
 
   return siteSeoStore.upsertLocalPage({
@@ -599,48 +582,49 @@ export async function inspectAndSpyCompetitor(input: {
     `meilleur outil multi metiers ia ${cc.toLowerCase()}`,
   ];
 
-  const ai = getAiClient();
-  if (ai) {
-    try {
-      const settings = await siteSeoStore.getAdminSettings();
-      const res = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: `Notre site : ${settings.siteName} (${settings.slogan})
+  try {
+    const settings = await siteSeoStore.getAdminSettings();
+    const res = await generateUnifiedAiTextOrJson({
+      prompt: `Notre site : ${settings.siteName} (${settings.slogan})
 Concurrent observé : ${cleanName} (${parsedUrl.toString()}, pays ${cc})
 TTFB : ${ttfbMs} ms · Schema JSON-LD : ${hasSchema ? 'oui' : 'non'}
 Title observé : ${lastTitle || '(vide)'}
 H1 observé : ${lastH1 || '(vide)'}
 Meta Description : ${lastMetaDesc || '(vide)'}
 Sous-titres / mots extraits : ${extractedRaw.join(' | ')}`,
-        config: {
-          systemInstruction:
-            'Tu es analyste SEO concurrentiel. Fournis une analyse stratégique sans inventer de trafic privé : Forces (strengths), Faiblesses exploitables (weaknesses), Chevauchement de mots-clés (overlapKeywords), Prochains mouvements anticipés du concurrent (anticipatedMoves), et Mots-clés de riposte prêts à injecter sur notre site (counterKeywords).',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              strengths: { type: Type.ARRAY, items: { type: Type.STRING } },
-              weaknesses: { type: Type.ARRAY, items: { type: Type.STRING } },
-              overlapKeywords: { type: Type.ARRAY, items: { type: Type.STRING } },
-              anticipatedMoves: { type: Type.ARRAY, items: { type: Type.STRING } },
-              counterKeywords: { type: Type.ARRAY, items: { type: Type.STRING } },
-            },
-            required: ['strengths', 'weaknesses', 'overlapKeywords', 'anticipatedMoves', 'counterKeywords'],
-          },
+      systemInstruction:
+        'Tu es analyste SEO concurrentiel. Fournis une analyse stratégique sans inventer de trafic privé : Forces (strengths), Faiblesses exploitables (weaknesses), Chevauchement de mots-clés (overlapKeywords), Prochains mouvements anticipés du concurrent (anticipatedMoves), et Mots-clés de riposte prêts à injecter sur notre site (counterKeywords). Réponds uniquement en JSON valide.',
+      jsonMode: true,
+      recordLedger: false,
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          strengths: { type: Type.ARRAY, items: { type: Type.STRING } },
+          weaknesses: { type: Type.ARRAY, items: { type: Type.STRING } },
+          overlapKeywords: { type: Type.ARRAY, items: { type: Type.STRING } },
+          anticipatedMoves: { type: Type.ARRAY, items: { type: Type.STRING } },
+          counterKeywords: { type: Type.ARRAY, items: { type: Type.STRING } },
         },
-      });
-      const parsed = JSON.parse((res.text || '{}').trim());
-      if (Array.isArray(parsed.strengths) && parsed.strengths.length) strengths = parsed.strengths.slice(0, 4);
-      if (Array.isArray(parsed.weaknesses) && parsed.weaknesses.length) weaknesses = parsed.weaknesses.slice(0, 4);
-      if (Array.isArray(parsed.overlapKeywords) && parsed.overlapKeywords.length)
-        overlapKeywords = parsed.overlapKeywords.slice(0, 6);
-      if (Array.isArray(parsed.anticipatedMoves) && parsed.anticipatedMoves.length)
-        anticipatedMoves = parsed.anticipatedMoves.slice(0, 4);
-      if (Array.isArray(parsed.counterKeywords) && parsed.counterKeywords.length)
-        counterKeywords = parsed.counterKeywords.slice(0, 5);
-    } catch {
-      // keep deterministic spy data
-    }
+        required: ['strengths', 'weaknesses', 'overlapKeywords', 'anticipatedMoves', 'counterKeywords'],
+      },
+    });
+    const parsed = parseJsonSafely<{
+      strengths?: string[];
+      weaknesses?: string[];
+      overlapKeywords?: string[];
+      anticipatedMoves?: string[];
+      counterKeywords?: string[];
+    }>(res.text, {});
+    if (Array.isArray(parsed.strengths) && parsed.strengths.length) strengths = parsed.strengths.slice(0, 4);
+    if (Array.isArray(parsed.weaknesses) && parsed.weaknesses.length) weaknesses = parsed.weaknesses.slice(0, 4);
+    if (Array.isArray(parsed.overlapKeywords) && parsed.overlapKeywords.length)
+      overlapKeywords = parsed.overlapKeywords.slice(0, 6);
+    if (Array.isArray(parsed.anticipatedMoves) && parsed.anticipatedMoves.length)
+      anticipatedMoves = parsed.anticipatedMoves.slice(0, 4);
+    if (Array.isArray(parsed.counterKeywords) && parsed.counterKeywords.length)
+      counterKeywords = parsed.counterKeywords.slice(0, 5);
+  } catch {
+    // keep deterministic spy data
   }
 
   const record: SeoCompetitorRecord = {
@@ -868,15 +852,68 @@ export async function runFullWarRoomAudit(baseUrl: string): Promise<SeoAuditSnap
     behavior,
   });
 
+  let lcpMs: number | null = null;
+  let inpMs: number | null = null;
+  let clsScore: number | null = null;
+
+  // Try real Google PageSpeed Insights v5 API if baseUrl is a public HTTPS URL
+  const cleanBase = baseUrl.replace(/\/+$/, '');
+  let isPublicHttps = false;
+  try {
+    const u = new URL(cleanBase);
+    const host = u.hostname.toLowerCase();
+    isPublicHttps =
+      u.protocol === 'https:' &&
+      host !== 'localhost' &&
+      !host.startsWith('127.') &&
+      !host.startsWith('192.168.') &&
+      !host.startsWith('10.') &&
+      !host.endsWith('.local') &&
+      !host.endsWith('.internal');
+  } catch {
+    isPublicHttps = false;
+  }
+
+  if (isPublicHttps) {
+    try {
+      const psiKey = (process.env.PAGESPEED_API_KEY || '').trim();
+      const psiUrl = `https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=${encodeURIComponent(cleanBase)}&strategy=mobile${psiKey ? `&key=${encodeURIComponent(psiKey)}` : ''}`;
+      const psiRes = await fetch(psiUrl, {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(12000),
+      });
+      if (psiRes.ok) {
+        const psiJson: any = await psiRes.json().catch(() => ({}));
+        const audits = psiJson?.lighthouseResult?.audits || {};
+        if (typeof audits['largest-contentful-paint']?.numericValue === 'number') {
+          lcpMs = Math.round(audits['largest-contentful-paint'].numericValue);
+        }
+        if (typeof audits['interactive']?.numericValue === 'number') {
+          inpMs = Math.round(audits['interactive'].numericValue);
+        } else if (typeof audits['total-blocking-time']?.numericValue === 'number') {
+          inpMs = Math.round(audits['total-blocking-time'].numericValue);
+        }
+        if (typeof audits['cumulative-layout-shift']?.numericValue === 'number') {
+          clsScore = Math.round(audits['cumulative-layout-shift'].numericValue * 1000) / 1000;
+        }
+      }
+    } catch {
+      // Graceful fallback to null when PageSpeed rate limits or URL is not reachable from Google
+      lcpMs = null;
+      inpMs = null;
+      clsScore = null;
+    }
+  }
+
   const snapshot: SeoAuditSnapshot = {
     id: crypto.randomUUID(),
     globalScore: scores.globalScore,
     techScore: scores.techScore,
     speedScore: scores.speedScore,
     indexabilityScore: scores.indexabilityScore,
-    lcpMs: 1180,
-    inpMs: 42,
-    clsScore: 0.01,
+    lcpMs,
+    inpMs,
+    clsScore,
     ttfbMs,
     heavyMediaCount: 0,
     decisions,

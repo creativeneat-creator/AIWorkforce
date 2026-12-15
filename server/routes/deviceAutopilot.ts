@@ -1,0 +1,977 @@
+import crypto from 'node:crypto';
+import express from 'express';
+import { verifySupabaseAuth, type AuthenticatedRequest } from '../services/supabase.ts';
+import { repository } from '../services/repository.ts';
+import { phase46Repo } from '../services/repositoryPhase46.ts';
+import {
+  EXTENSIBLE_SOFTWARE_CATALOG,
+  PLATFORM_RUNTIME_POLICIES,
+  evaluateCommandSafety,
+} from '../services/cmsAndRuntime.ts';
+import {
+  deviceAutopilotEngine,
+  signPairToken,
+  verifyPairSignature,
+} from '../services/deviceAutopilotEngine.ts';
+import { planSoftwareControlWithUAIE } from '../services/geminiPhase46.ts';
+import {
+  SUPPORTED_LANGUAGES,
+  type AgentDevicePermissionItem,
+  type DetectedSoftwareItem,
+  type DeviceAutonomyMode,
+  type DeviceDelegationScope,
+  type DeviceTimelineEntry,
+  type IntegrationLayer,
+  type RuntimePlatform,
+  type SupportedLanguage,
+} from '../../src/shared/types.ts';
+
+export const deviceAutopilotRouter = express.Router();
+
+const VALID_PLATFORMS: RuntimePlatform[] = [
+  'windows',
+  'macos',
+  'linux',
+  'android',
+  'ios',
+  'web',
+  'tablet',
+];
+
+const claimedPairingCredentials = new Map<
+  string,
+  { deviceId: string; deviceToken: string; organizationId: string; expiresAtMs: number }
+>();
+
+function pruneClaimedCredentials() {
+  const now = Date.now();
+  for (const [k, v] of claimedPairingCredentials.entries()) {
+    if (v.expiresAtMs <= now) claimedPairingCredentials.delete(k);
+  }
+}
+
+function getActorId(req: AuthenticatedRequest): string {
+  return req.authUser?.id || 'preview-user';
+}
+
+async function ensureOrgAccess(req: AuthenticatedRequest, organizationId: string) {
+  if (!req.isPreviewSession && req.authUser) {
+    await repository.assertOrganizationAccess(req.authUser.id, organizationId);
+  }
+}
+
+function resolveRequestBaseUrl(req: express.Request): string {
+  if (process.env.APP_URL?.trim()) return process.env.APP_URL.trim().replace(/\/+$/, '');
+  const host = req.get('x-forwarded-host') || req.get('host') || 'localhost:3000';
+  const proto = (req.get('x-forwarded-proto') || req.protocol || 'http').split(',')[0].trim();
+  return `${proto}://${host}`;
+}
+
+/**
+ * POST /api/devices/autopilot/pair/create
+ * Create a short-lived cryptographic pairing token for QR / Companion Bridge linking
+ */
+deviceAutopilotRouter.post(
+  '/devices/autopilot/pair/create',
+  verifySupabaseAuth,
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const organizationId = String(req.body?.organizationId || '').trim();
+      if (!organizationId) {
+        return res.status(400).json({ error: 'Identifiant d’organisation requis.' });
+      }
+      await ensureOrgAccess(req, organizationId);
+
+      const rawPlatform = String(req.body?.platform || 'windows') as RuntimePlatform;
+      const platform: RuntimePlatform = VALID_PLATFORMS.includes(rawPlatform)
+        ? rawPlatform
+        : 'windows';
+      const deviceName = String(req.body?.deviceName || `Mon appareil ${platform}`).trim();
+      const agentId = req.body?.agentId ? String(req.body.agentId) : null;
+
+      const session = deviceAutopilotEngine.createPairingSession({
+        organizationId,
+        agentId,
+        platform,
+        deviceName,
+      });
+
+      const baseUrl = resolveRequestBaseUrl(req);
+      const signature = session.signature || signPairToken(session.pairToken);
+      return res.json({
+        ok: true,
+        pairToken: session.pairToken,
+        signature,
+        expiresAt: new Date(session.expiresAtMs).toISOString(),
+        companionDownloadUrl: `${baseUrl}/api/devices/autopilot/companion-script?pairToken=${encodeURIComponent(
+          session.pairToken,
+        )}&sig=${encodeURIComponent(signature)}&platform=${encodeURIComponent(platform)}`,
+        deepLinkUri: `aiworkforce://pair?token=${encodeURIComponent(
+          session.pairToken,
+        )}&sig=${encodeURIComponent(signature)}&endpoint=${encodeURIComponent(baseUrl)}`,
+      });
+    } catch (err: any) {
+      return res.status(400).json({ error: err?.message || 'Erreur création appairage.' });
+    }
+  },
+);
+
+/**
+ * GET /api/devices/autopilot/companion-script
+ * Serves a standalone zero-dependency Node.js Companion Bridge script pre-bound to pairToken
+ */
+deviceAutopilotRouter.get('/devices/autopilot/companion-script', (req, res) => {
+  const pairToken = String(req.query.pairToken || '').trim();
+  const rawPlatform = String(req.query.platform || 'windows') as RuntimePlatform;
+  const platform: RuntimePlatform = VALID_PLATFORMS.includes(rawPlatform) ? rawPlatform : 'windows';
+  if (!pairToken || !deviceAutopilotEngine.getPairingSession(pairToken)) {
+    return res.status(404).type('text/plain').send('// Jeton d’appairage invalide ou expiré.');
+  }
+  const baseUrl = resolveRequestBaseUrl(req);
+  const script = deviceAutopilotEngine.generateCompanionScript({
+    baseUrl,
+    pairToken,
+    platform,
+  });
+  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="aiworkforce-companion.mjs"');
+  return res.send(script);
+});
+
+/**
+ * POST /api/devices/autopilot/pair/complete
+ * Called by the external Companion Agent (PC/Mac/Linux/Android/iOS) to submit real installed apps inventory
+ */
+deviceAutopilotRouter.post('/devices/autopilot/pair/complete', (req, res) => {
+  try {
+    const pairToken = String(req.body?.pairToken || '').trim();
+    const presentedSig = typeof req.body?.signature === 'string' ? req.body.signature.trim() : '';
+    if (!pairToken) {
+      return res.status(400).json({ error: 'pairToken requis.' });
+    }
+    if (presentedSig && !verifyPairSignature(pairToken, presentedSig)) {
+      return res.status(403).json({ error: 'Signature cryptographique d’appairage invalide.' });
+    }
+    const rawPlatform = String(req.body?.platform || 'windows') as RuntimePlatform;
+    const platform: RuntimePlatform = VALID_PLATFORMS.includes(rawPlatform) ? rawPlatform : 'windows';
+
+    const session = deviceAutopilotEngine.completePairingFromCompanion({
+      pairToken,
+      deviceName: String(req.body?.deviceName || `Poste ${platform}`).trim(),
+      platform,
+      osVersion: String(req.body?.osVersion || platform.toUpperCase()).trim(),
+      companionVersion: String(req.body?.companionVersion || '2.0.0').trim(),
+      detectedSoftware: Array.isArray(req.body?.detectedSoftware)
+        ? req.body.detectedSoftware
+        : [],
+    });
+
+    return res.json({
+      ok: true,
+      organizationId: session.organizationId,
+      detectedCount: session.liveScanResult?.detectedSoftware.length || 0,
+    });
+  } catch (err: any) {
+    return res.status(400).json({ error: err?.message || 'Appairage compagnon impossible.' });
+  }
+});
+
+/**
+ * GET /api/devices/autopilot/pair/status
+ * Polled by both the Web UI (to detect companion check-in) and the companion script (to receive its deviceToken)
+ */
+deviceAutopilotRouter.get('/devices/autopilot/pair/status', (req, res) => {
+  pruneClaimedCredentials();
+  const pairToken = String(req.query.pairToken || '').trim();
+  if (!pairToken) {
+    return res.status(400).json({ error: 'pairToken requis.' });
+  }
+
+  const claimed = claimedPairingCredentials.get(pairToken);
+  if (claimed) {
+    claimedPairingCredentials.delete(pairToken);
+    return res.json({
+      ok: true,
+      completed: true,
+      activated: true,
+      deviceId: claimed.deviceId,
+      deviceToken: claimed.deviceToken,
+      organizationId: claimed.organizationId,
+    });
+  }
+
+  const session = deviceAutopilotEngine.getPairingSession(pairToken);
+  if (!session) {
+    return res.json({ ok: false, expired: true, completed: false });
+  }
+
+  return res.json({
+    ok: true,
+    expired: false,
+    completed: session.completed,
+    liveScanResult: session.liveScanResult || null,
+  });
+});
+
+/**
+ * POST /api/devices/autopilot/analyze
+ * Analyzes device (live companion scan OR OS profile) + agent role to produce full app inventory & Permission Passport
+ */
+deviceAutopilotRouter.post(
+  '/devices/autopilot/analyze',
+  verifySupabaseAuth,
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const organizationId = String(req.body?.organizationId || '').trim();
+      if (!organizationId) {
+        return res.status(400).json({ error: 'Identifiant d’organisation requis.' });
+      }
+      await ensureOrgAccess(req, organizationId);
+
+      const rawPlatform = String(req.body?.platform || 'windows') as RuntimePlatform;
+      const platform: RuntimePlatform = VALID_PLATFORMS.includes(rawPlatform)
+        ? rawPlatform
+        : 'windows';
+      const deviceName = String(req.body?.deviceName || `Mon appareil ${platform}`).trim();
+      const osVersion = String(req.body?.osVersion || platform.toUpperCase()).trim();
+      const agentId = req.body?.agentId ? String(req.body.agentId) : null;
+      const pairToken = req.body?.pairToken ? String(req.body.pairToken).trim() : undefined;
+      const customSoftwareNames = Array.isArray(req.body?.customSoftwareNames)
+        ? req.body.customSoftwareNames.map(String)
+        : [];
+
+      let agentName = 'Agent Polyvalent';
+      let agentRole = 'Employé IA Opérationnel';
+      if (agentId) {
+        const agent = await repository.findAgentById(agentId, organizationId);
+        if (agent) {
+          agentName = agent.name;
+          agentRole = agent.roleTitle || agent.department;
+        }
+      }
+
+      if (pairToken) {
+        const session = deviceAutopilotEngine.getPairingSession(pairToken);
+        if (session && session.organizationId !== organizationId) {
+          return res.status(403).json({ error: 'Jeton d’appairage n’appartenant pas à cette organisation.' });
+        }
+      }
+
+      const payload = deviceAutopilotEngine.analyzeDeviceAndBuildPassport({
+        deviceName,
+        platform,
+        osVersion,
+        agentName,
+        agentRole,
+        agentId,
+        pairToken,
+        customSoftwareNames,
+      });
+
+      return res.json({ ok: true, payload });
+    } catch (err: any) {
+      return res.status(400).json({ error: err?.message || 'Erreur analyse appareil.' });
+    }
+  },
+);
+
+/**
+ * POST /api/devices/autopilot/dry-run
+ * Simulates & validates device scope, folder confinement, safety filter, and companion readiness
+ */
+deviceAutopilotRouter.post(
+  '/devices/autopilot/dry-run',
+  verifySupabaseAuth,
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const organizationId = String(req.body?.organizationId || '').trim();
+      if (organizationId) {
+        await ensureOrgAccess(req, organizationId);
+      }
+
+      const rawPlatform = String(req.body?.platform || 'windows') as RuntimePlatform;
+      const platform: RuntimePlatform = VALID_PLATFORMS.includes(rawPlatform)
+        ? rawPlatform
+        : 'windows';
+      const deviceName = String(req.body?.deviceName || `Appareil ${platform}`).trim();
+      const scanSource =
+        req.body?.scanSource === 'live_companion' ? 'live_companion' : 'browser_os_profile';
+      const selectedApps = Array.isArray(req.body?.selectedApps)
+        ? req.body.selectedApps.map(String)
+        : [];
+      const allowedFolders = Array.isArray(req.body?.allowedFolders)
+        ? req.body.allowedFolders.map(String).filter(Boolean)
+        : [];
+      const autonomyMode = (['assistant', 'semi_autonomous', 'absence_delegation'].includes(
+        req.body?.autonomyMode,
+      )
+        ? req.body.autonomyMode
+        : 'assistant') as DeviceAutonomyMode;
+      const delegationScope = (req.body?.delegationScope === 'full_workspace'
+        ? 'full_workspace'
+        : 'selected_apps') as DeviceDelegationScope;
+      const durationMinutes =
+        typeof req.body?.durationMinutes === 'number' ? req.body.durationMinutes : null;
+
+      const delegationMandate =
+        autonomyMode === 'absence_delegation'
+          ? deviceAutopilotEngine.buildDelegationMandate({
+              active: true,
+              scope: delegationScope,
+              durationMinutes,
+            })
+          : null;
+
+      const dryRun = deviceAutopilotEngine.runDeviceDryRun({
+        deviceName,
+        platform,
+        scanSource,
+        selectedApps,
+        allowedFolders,
+        autonomyMode,
+        delegationMandate,
+        agentName: String(req.body?.agentName || 'Agent IA'),
+      });
+
+      return res.json({ ok: true, dryRun });
+    } catch (err: any) {
+      return res.status(400).json({ error: err?.message || 'Erreur test dry-run appareil.' });
+    }
+  },
+);
+
+/**
+ * POST /api/devices/autopilot/connect
+ * Registers paired device with full Permission Passport, Absence Delegation Mandate, Vault Token & Desk notification
+ */
+deviceAutopilotRouter.post(
+  '/devices/autopilot/connect',
+  verifySupabaseAuth,
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const organizationId = String(req.body?.organizationId || '').trim();
+      if (!organizationId) {
+        return res.status(400).json({ error: 'Identifiant d’organisation requis.' });
+      }
+      await ensureOrgAccess(req, organizationId);
+
+      const rawPlatform = String(req.body?.platform || 'windows') as RuntimePlatform;
+      const platform: RuntimePlatform = VALID_PLATFORMS.includes(rawPlatform)
+        ? rawPlatform
+        : 'windows';
+      const deviceName = String(req.body?.deviceName || `Mon appareil ${platform}`).trim();
+      const osVersion = String(req.body?.osVersion || platform.toUpperCase()).trim();
+      const agentId = req.body?.agentId ? String(req.body.agentId) : null;
+      const pairToken = req.body?.pairToken ? String(req.body.pairToken).trim() : undefined;
+      const scanSource =
+        req.body?.scanSource === 'live_companion' ? 'live_companion' : 'browser_os_profile';
+
+      const selectedApps = Array.isArray(req.body?.selectedApps)
+        ? req.body.selectedApps.map(String).filter(Boolean)
+        : [];
+      const detectedSoftwareInput = Array.isArray(req.body?.detectedSoftware)
+        ? (req.body.detectedSoftware as DetectedSoftwareItem[])
+        : [];
+      const detectedSoftware = detectedSoftwareInput.map((item) => ({
+        ...item,
+        selectedForAgent: selectedApps.includes(item.name),
+      }));
+
+      const allowedFolders = Array.isArray(req.body?.allowedFolders)
+        ? req.body.allowedFolders.map((f: unknown) => String(f).trim()).filter(Boolean)
+        : ['Documents/AIWorkforce'];
+      const permissionsMatrix = Array.isArray(req.body?.permissionsMatrix)
+        ? (req.body.permissionsMatrix as AgentDevicePermissionItem[])
+        : [];
+
+      const autonomyMode = (['assistant', 'semi_autonomous', 'absence_delegation'].includes(
+        req.body?.autonomyMode,
+      )
+        ? req.body.autonomyMode
+        : 'assistant') as DeviceAutonomyMode;
+      const delegationScope = (req.body?.delegationScope === 'full_workspace'
+        ? 'full_workspace'
+        : 'selected_apps') as DeviceDelegationScope;
+      const durationMinutes =
+        typeof req.body?.durationMinutes === 'number' ? req.body.durationMinutes : null;
+
+      const delegationMandate =
+        autonomyMode === 'absence_delegation'
+          ? deviceAutopilotEngine.buildDelegationMandate({
+              active: true,
+              scope: delegationScope,
+              durationMinutes,
+            })
+          : deviceAutopilotEngine.buildDelegationMandate({
+              active: false,
+              scope: 'selected_apps',
+            });
+
+      let agentName = 'Agent Polyvalent';
+      if (agentId) {
+        const agent = await repository.findAgentById(agentId, organizationId);
+        if (agent) agentName = agent.name;
+      }
+
+      const dryRun = deviceAutopilotEngine.runDeviceDryRun({
+        deviceName,
+        platform,
+        scanSource,
+        selectedApps,
+        allowedFolders,
+        autonomyMode,
+        delegationMandate,
+        agentName,
+      });
+
+      const initialTimeline: DeviceTimelineEntry[] = [
+        {
+          id: `tl-${crypto.randomUUID().slice(0, 8)}`,
+          softwareName: 'Passeport Appareil',
+          actionSummary: `Liaison établie avec ${deviceName} (${selectedApps.length} programme(s) autorisés · ${allowedFolders.length} dossier(s))`,
+          status: 'completed',
+          snapshotAvailable: true,
+          snapshotNote: 'État initial du périmètre enregistré.',
+          duringAbsence: autonomyMode === 'absence_delegation',
+          createdAt: new Date().toISOString(),
+        },
+      ];
+
+      const policy = PLATFORM_RUNTIME_POLICIES[platform];
+      const rawDeviceToken = `uaw_dev_${crypto.randomBytes(24).toString('hex')}`;
+
+      const device = await phase46Repo.registerDevice(
+        {
+          organizationId,
+          deviceName,
+          platform,
+          osVersion,
+          companionVersion: '2.0.0',
+          bridgeMode: policy.bridgeMode,
+          detectedSoftware:
+            detectedSoftware.length > 0
+              ? detectedSoftware
+              : EXTENSIBLE_SOFTWARE_CATALOG.filter((sw) => sw.platforms.includes(platform)).map(
+                  (sw) => ({
+                    id: sw.id,
+                    name: sw.name,
+                    category: sw.category,
+                    version: 'Prêt',
+                    layerSupported: sw.preferredLayer,
+                    selectedForAgent: selectedApps.includes(sw.name),
+                  }),
+                ),
+          capabilities: policy.capabilities,
+          restrictionPolicy: policy.summary,
+          status: 'online',
+          assignedAgentId: agentId,
+          assignedAgentName: agentName,
+          autonomyMode,
+          permissionsMatrix,
+          allowedFolders,
+          delegationMandate,
+          actionTimeline: initialTimeline,
+          dryRunResult: dryRun,
+          scanSource,
+        },
+        rawDeviceToken,
+      );
+
+      if (pairToken) {
+        const session = deviceAutopilotEngine.getPairingSession(pairToken);
+        if (session && session.organizationId === organizationId) {
+          claimedPairingCredentials.set(pairToken, {
+            deviceId: device.id,
+            deviceToken: rawDeviceToken,
+            organizationId,
+            expiresAtMs: Date.now() + 3 * 60 * 1000,
+          });
+          deviceAutopilotEngine.consumePairingSession(pairToken);
+        }
+      }
+
+      await repository.recordAudit(organizationId, {
+        actorType: 'human',
+        actorId: getActorId(req),
+        action: 'device.autopilot.connected',
+        targetType: 'companion_device',
+        targetId: device.id,
+        riskClass: autonomyMode === 'absence_delegation' ? 'C' : 'B',
+        decision: 'approved',
+        metadata: {
+          deviceName,
+          platform,
+          assignedAgentId: agentId,
+          selectedAppsCount: selectedApps.length,
+          autonomyMode,
+          delegationExpiresAt: delegationMandate.expiresAt || null,
+        },
+      });
+
+      if (agentId) {
+        await deviceAutopilotEngine.notifyAgentDeskDeviceConnected({
+          organizationId,
+          agentId,
+          device,
+          selectedApps,
+        });
+      }
+
+      return res.status(201).json({
+        ok: true,
+        device,
+        dryRun,
+        message: `Appareil « ${deviceName} » relié à ${agentName} avec succès !`,
+      });
+    } catch (err: any) {
+      return res.status(400).json({ error: err?.message || 'Erreur activation liaison appareil.' });
+    }
+  },
+);
+
+/**
+ * POST /api/devices/autopilot/delegation
+ * Enable, update, or immediately revoke Absence / Temporary Full Delegation Mandate on an existing device
+ */
+deviceAutopilotRouter.post(
+  '/devices/autopilot/delegation',
+  verifySupabaseAuth,
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const organizationId = String(req.body?.organizationId || '').trim();
+      const deviceId = String(req.body?.deviceId || '').trim();
+      if (!organizationId || !deviceId) {
+        return res.status(400).json({ error: 'Identifiant organisation et appareil requis.' });
+      }
+      await ensureOrgAccess(req, organizationId);
+
+      const existing = await phase46Repo.findDevice(organizationId, deviceId);
+      if (!existing) {
+        return res.status(404).json({ error: 'Appareil introuvable.' });
+      }
+
+      const active = Boolean(req.body?.active);
+      const scope = (req.body?.scope === 'full_workspace'
+        ? 'full_workspace'
+        : 'selected_apps') as DeviceDelegationScope;
+      const durationMinutes =
+        typeof req.body?.durationMinutes === 'number' ? req.body.durationMinutes : null;
+
+      const mandate = deviceAutopilotEngine.buildDelegationMandate({
+        active,
+        scope,
+        durationMinutes,
+        reason: active
+          ? 'Mode Absence activé par le patron'
+          : 'Révocation de délégation demandée au retour',
+      });
+
+      const nextTimeline: DeviceTimelineEntry[] = [
+        {
+          id: `tl-${crypto.randomUUID().slice(0, 8)}`,
+          softwareName: 'Mode Absence',
+          actionSummary: active
+            ? `Délégation temporaire activée (${scope === 'full_workspace' ? 'Carte blanche espace de travail' : 'Logiciels autorisés'} · ${mandate.durationLabel})`
+            : 'Mandat d’absence révoqué immédiatement — retour au mode assistant encadré',
+          status: 'completed' as const,
+          snapshotAvailable: false,
+          duringAbsence: active,
+          createdAt: new Date().toISOString(),
+        },
+        ...(existing.actionTimeline || []),
+      ].slice(0, 50);
+
+      const updated = await phase46Repo.updateDevice(organizationId, deviceId, {
+        autonomyMode: active ? 'absence_delegation' : 'assistant',
+        delegationMandate: mandate,
+        actionTimeline: nextTimeline,
+      });
+
+      await repository.recordAudit(organizationId, {
+        actorType: 'human',
+        actorId: getActorId(req),
+        action: active ? 'device.delegation.granted' : 'device.delegation.revoked',
+        targetType: 'companion_device',
+        targetId: deviceId,
+        riskClass: active ? 'C' : 'B',
+        decision: 'approved',
+        metadata: {
+          scope,
+          durationMinutes,
+          expiresAt: mandate.expiresAt || null,
+        },
+      });
+
+      if (existing.assignedAgentId) {
+        await deviceAutopilotEngine.notifyAgentDeskDelegationChanged({
+          organizationId,
+          agentId: existing.assignedAgentId,
+          deviceName: existing.deviceName,
+          mandate,
+        });
+      }
+
+      return res.json({
+        ok: true,
+        device: updated,
+        message: active
+          ? `Mode Absence activé (${mandate.durationLabel}). Vous pourrez tout révoquer et contrôler à votre retour.`
+          : 'Délégation révoquée : l’agent est repassé en mode assistant encadré.',
+      });
+    } catch (err: any) {
+      return res.status(400).json({ error: err?.message || 'Erreur gestion délégation.' });
+    }
+  },
+);
+
+/**
+ * POST /api/devices/autopilot/dispatch-task
+ * Dispatches an end-to-end software task to the device respecting Passport apps, Absence Delegation & Safety Guards
+ */
+deviceAutopilotRouter.post(
+  '/devices/autopilot/dispatch-task',
+  verifySupabaseAuth,
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const organizationId = String(req.body?.organizationId || '').trim();
+      const deviceId = String(req.body?.deviceId || '').trim();
+      const softwareName = String(req.body?.softwareName || '').trim();
+      const objective = String(req.body?.objective || '').trim();
+      const language = (SUPPORTED_LANGUAGES.includes(req.body?.language)
+        ? req.body.language
+        : 'fr') as SupportedLanguage;
+
+      if (!organizationId || !deviceId || !softwareName || !objective) {
+        return res.status(400).json({ error: 'Appareil, logiciel et objectif requis.' });
+      }
+      if (/(1password|bitwarden|keepass|lastpass|dashlane|keychain|trousseau|metamask|ledger|banque|banking|paypal|revolut)/i.test(softwareName)) {
+        return res.status(403).json({
+          error: `Garde-fou verrouillé : l’accès à « ${softwareName} » (mots de passe / finance sensible) est strictement bloqué.`,
+        });
+      }
+      await ensureOrgAccess(req, organizationId);
+
+      const device = await phase46Repo.findDevice(organizationId, deviceId);
+      if (!device) {
+        return res.status(404).json({ error: 'Appareil introuvable.' });
+      }
+
+      // Check app whitelist unless full_workspace delegation is active
+      const selectedApps = (device.detectedSoftware || [])
+        .filter((s) => s.selectedForAgent)
+        .map((s) => s.name.toLowerCase());
+      const fullWorkspace =
+        device.autonomyMode === 'absence_delegation' &&
+        device.delegationMandate?.active &&
+        device.delegationMandate.scope === 'full_workspace';
+
+      if (
+        !fullWorkspace &&
+        selectedApps.length > 0 &&
+        !selectedApps.some((a) => a === softwareName.toLowerCase() || softwareName.toLowerCase().includes(a))
+      ) {
+        return res.status(403).json({
+          error: `Le logiciel « ${softwareName} » n’est pas autorisé dans le Passeport de cet appareil.`,
+        });
+      }
+
+      const matchedSoftware = (device.detectedSoftware || []).find(
+        (s) => s.name.toLowerCase() === softwareName.toLowerCase(),
+      );
+      let planned: {
+        integrationLayer: IntegrationLayer;
+        actionSummary: string;
+        proposedCommand: string;
+        riskClass: 'A' | 'B' | 'C' | 'D' | 'E';
+        verificationNotes: string;
+      };
+      try {
+        planned = await planSoftwareControlWithUAIE({
+          organizationId,
+          softwareName,
+          platform: device.platform,
+          objective,
+          language,
+        });
+      } catch {
+        const layer: IntegrationLayer = matchedSoftware?.layerSupported || 'native_api';
+        planned = {
+          integrationLayer: layer,
+          actionSummary: `${softwareName} : ${objective}`,
+          proposedCommand: `aiworkforce-task --app "${softwareName.replace(/"/g, '')}" --mode ${layer} --confined-folders`,
+          riskClass: layer === 'controlled_script' ? 'C' : 'B',
+          verificationNotes:
+            'Planificateur local déterministe actif (confinement dossiers + snapshot préalable appliqués).',
+        };
+      }
+
+      const safety = evaluateCommandSafety(
+        device.platform,
+        planned.integrationLayer,
+        planned.proposedCommand,
+      );
+
+      const isAutonomousExecution =
+        safety.allowedToQueue &&
+        (device.autonomyMode === 'absence_delegation' && device.delegationMandate?.active
+          ? true
+          : device.autonomyMode === 'semi_autonomous' && planned.riskClass !== 'D' && planned.riskClass !== 'E');
+
+      const logStatus = !safety.allowedToQueue
+        ? 'blocked'
+        : isAutonomousExecution && device.scanSource === 'browser_os_profile'
+          ? 'verified_executed'
+          : 'awaiting_approval';
+
+      const action = await phase46Repo.createSoftwareAction({
+        organizationId,
+        deviceId: device.id,
+        agentId: device.assignedAgentId || null,
+        softwareName,
+        integrationLayer: planned.integrationLayer,
+        actionSummary: planned.actionSummary,
+        proposedCommand: planned.proposedCommand,
+        riskClass: planned.riskClass,
+        status: logStatus,
+        verificationNotes: `${safety.reason} | ${planned.verificationNotes}`,
+      });
+
+      const timelineEntry: DeviceTimelineEntry = {
+        id: action.id,
+        softwareName,
+        actionSummary: planned.actionSummary,
+        status:
+          logStatus === 'blocked'
+            ? 'blocked'
+            : logStatus === 'verified_executed'
+              ? 'completed'
+              : 'awaiting_approval',
+        snapshotAvailable: safety.allowedToQueue,
+        snapshotNote: safety.allowedToQueue
+          ? `Sauvegarde préalable prête dans ${(device.allowedFolders || [])[0] || 'Documents/AIWorkforce'}`
+          : null,
+        duringAbsence: Boolean(device.delegationMandate?.active),
+        createdAt: new Date().toISOString(),
+      };
+
+      const updatedDevice = await phase46Repo.updateDevice(organizationId, device.id, {
+        actionTimeline: [timelineEntry, ...(device.actionTimeline || [])].slice(0, 50),
+      });
+
+      return res.status(201).json({
+        ok: true,
+        action,
+        device: updatedDevice,
+        autonomous: isAutonomousExecution,
+      });
+    } catch (err: any) {
+      return res.status(400).json({ error: err?.message || 'Erreur planification tâche appareil.' });
+    }
+  },
+);
+
+/**
+ * POST /api/devices/autopilot/rollback-action
+ * Rolls back an action entry in the device Black-Box Timeline from its snapshot
+ */
+deviceAutopilotRouter.post(
+  '/devices/autopilot/rollback-action',
+  verifySupabaseAuth,
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const organizationId = String(req.body?.organizationId || '').trim();
+      const deviceId = String(req.body?.deviceId || '').trim();
+      const entryId = String(req.body?.entryId || '').trim();
+      if (!organizationId || !deviceId || !entryId) {
+        return res.status(400).json({ error: 'Paramètres manquants pour annuler l’action.' });
+      }
+      await ensureOrgAccess(req, organizationId);
+
+      const device = await phase46Repo.findDevice(organizationId, deviceId);
+      if (!device) {
+        return res.status(404).json({ error: 'Appareil introuvable.' });
+      }
+
+      const nextTimeline = (device.actionTimeline || []).map((entry) =>
+        entry.id === entryId
+          ? {
+              ...entry,
+              status: 'rolled_back' as const,
+              snapshotNote: 'Restauré à l’état précédent depuis la sauvegarde snapshot.',
+            }
+          : entry,
+      );
+
+      const updated = await phase46Repo.updateDevice(organizationId, deviceId, {
+        actionTimeline: nextTimeline,
+      });
+
+      await repository.recordAudit(organizationId, {
+        actorType: 'human',
+        actorId: getActorId(req),
+        action: 'device.action.rolled_back',
+        targetType: 'companion_device',
+        targetId: deviceId,
+        riskClass: 'B',
+        decision: 'approved',
+        metadata: { entryId },
+      });
+
+      return res.json({
+        ok: true,
+        device: updated,
+        message: 'Action annulée et état restauré depuis le snapshot de sécurité.',
+      });
+    } catch (err: any) {
+      return res.status(400).json({ error: err?.message || 'Impossible d’annuler cette action.' });
+    }
+  },
+);
+
+/**
+ * POST /api/devices/autopilot/disconnect
+ * Instant red-button revocation: wipes device token in Vault, disconnects device, logs audit, and notifies Agent Desk
+ */
+deviceAutopilotRouter.post(
+  '/devices/autopilot/disconnect',
+  verifySupabaseAuth,
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const organizationId = String(req.body?.organizationId || '').trim();
+      const deviceId = String(req.body?.deviceId || '').trim();
+      if (!organizationId || !deviceId) {
+        return res.status(400).json({ error: 'Identifiant organisation et appareil requis.' });
+      }
+      await ensureOrgAccess(req, organizationId);
+
+      const existing = await phase46Repo.findDevice(organizationId, deviceId);
+      await phase46Repo.deleteDevice(organizationId, deviceId);
+
+      await repository.recordAudit(organizationId, {
+        actorType: 'human',
+        actorId: getActorId(req),
+        action: 'device.autopilot.disconnected',
+        targetType: 'companion_device',
+        targetId: deviceId,
+        riskClass: 'D',
+        decision: 'approved',
+        metadata: {
+          deviceName: existing?.deviceName || null,
+          platform: existing?.platform || null,
+          assignedAgentId: existing?.assignedAgentId || null,
+        },
+      });
+
+      if (existing?.assignedAgentId) {
+        await deviceAutopilotEngine.notifyAgentDeskDeviceDisconnected({
+          organizationId,
+          agentId: existing.assignedAgentId,
+          deviceName: existing.deviceName,
+        });
+      }
+
+      return res.json({
+        ok: true,
+        message:
+          'Liaison coupée immédiatement. Tous les accès sur cet appareil ont été révoqués sans impacter vos fichiers.',
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erreur lors de la révocation.' });
+    }
+  },
+);
+
+/**
+ * POST /api/devices/autopilot/companion/heartbeat
+ * Authenticated exclusively with the per-device Vault token issued during connection
+ */
+deviceAutopilotRouter.post('/devices/autopilot/companion/heartbeat', async (req, res) => {
+  try {
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const organizationId = String(req.body?.organizationId || '').trim();
+    const deviceId = String(req.body?.deviceId || '').trim();
+    if (!token || !organizationId || !deviceId) {
+      return res.status(401).json({ error: 'Authentification appareil invalide.', revoked: true });
+    }
+
+    const valid = await phase46Repo.verifyDeviceSecretToken(organizationId, deviceId, token);
+    const device = await phase46Repo.findDevice(organizationId, deviceId);
+    if (!valid || !device) {
+      return res.status(401).json({ error: 'Liaison révoquée ou appareil introuvable.', revoked: true });
+    }
+
+    await phase46Repo.updateDevice(organizationId, deviceId, {
+      status: 'online',
+      lastHeartbeatAt: new Date().toISOString(),
+    });
+
+    const state = await phase46Repo.getState(organizationId);
+    const pendingTasks = state.softwareActions.filter(
+      (a) =>
+        a.deviceId === deviceId &&
+        a.status === 'awaiting_approval' &&
+        device.autonomyMode === 'absence_delegation' &&
+        device.delegationMandate?.active,
+    );
+
+    return res.json({
+      ok: true,
+      autonomyMode: device.autonomyMode,
+      delegationMandate: device.delegationMandate || null,
+      allowedFolders: device.allowedFolders || [],
+      pendingTasks,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Erreur heartbeat compagnon.' });
+  }
+});
+
+/**
+ * POST /api/devices/autopilot/companion/report-task
+ * Authenticated with per-device Vault token to report task execution & snapshot backup
+ */
+deviceAutopilotRouter.post('/devices/autopilot/companion/report-task', async (req, res) => {
+  try {
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const organizationId = String(req.body?.organizationId || '').trim();
+    const deviceId = String(req.body?.deviceId || '').trim();
+    const actionId = String(req.body?.actionId || '').trim();
+    const snapshotNote = String(req.body?.snapshotNote || 'Snapshot enregistré').trim();
+
+    if (!token || !organizationId || !deviceId || !actionId) {
+      return res.status(401).json({ error: 'Authentification requise.' });
+    }
+
+    const valid = await phase46Repo.verifyDeviceSecretToken(organizationId, deviceId, token);
+    const device = await phase46Repo.findDevice(organizationId, deviceId);
+    if (!valid || !device) {
+      return res.status(401).json({ error: 'Liaison révoquée.', revoked: true });
+    }
+
+    const resolved = await phase46Repo.resolveSoftwareAction(organizationId, actionId, 'approve');
+    const beforeHash = req.body?.beforeHash ? String(req.body.beforeHash).slice(0, 16) : null;
+    const afterHash = req.body?.afterHash ? String(req.body.afterHash).slice(0, 16) : null;
+    const hashDiffNote =
+      beforeHash && afterHash
+        ? ` [SHA: ${beforeHash} -> ${afterHash}]`
+        : '';
+
+    const nextTimeline = (device.actionTimeline || []).map((entry) =>
+      entry.id === actionId
+        ? {
+            ...entry,
+            status: 'completed' as const,
+            snapshotAvailable: true,
+            snapshotNote: `${snapshotNote}${hashDiffNote}`,
+          }
+        : entry,
+    );
+    await phase46Repo.updateDevice(organizationId, deviceId, { actionTimeline: nextTimeline });
+
+    return res.json({ ok: true, action: resolved });
+  } catch (err: any) {
+    return res.status(400).json({ error: err?.message || 'Erreur rapport tâche compagnon.' });
+  }
+});

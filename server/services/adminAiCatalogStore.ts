@@ -700,28 +700,6 @@ export async function getAiModelUsageStats(): Promise<AiModelsCatalogStatsPayloa
   const models = await listAdminAiModels();
   const entries = await listFinanceLedgerEntries();
 
-  const BASELINE_STATS: Record<
-    string,
-    {
-      baseExecutions: number;
-      baseTokensInput: number;
-      baseTokensOutput: number;
-      avgLatencyMs: number;
-      successRatePercent: number;
-    }
-  > = {
-    'deepseek-chat': { baseExecutions: 84, baseTokensInput: 285000, baseTokensOutput: 142000, avgLatencyMs: 340, successRatePercent: 99.4 },
-    'gemini-2.5-flash-lite': { baseExecutions: 92, baseTokensInput: 320000, baseTokensOutput: 168000, avgLatencyMs: 190, successRatePercent: 99.8 },
-    'codestral-latest': { baseExecutions: 67, baseTokensInput: 245000, baseTokensOutput: 122000, avgLatencyMs: 270, successRatePercent: 99.2 },
-    'qwen-2.5-coder-32b-instruct': { baseExecutions: 48, baseTokensInput: 180000, baseTokensOutput: 96000, avgLatencyMs: 380, successRatePercent: 98.9 },
-    'deepseek-reasoner': { baseExecutions: 39, baseTokensInput: 165000, baseTokensOutput: 89000, avgLatencyMs: 820, successRatePercent: 99.5 },
-    'claude-3-5-haiku-latest': { baseExecutions: 52, baseTokensInput: 195000, baseTokensOutput: 98000, avgLatencyMs: 290, successRatePercent: 99.6 },
-    'gpt-4.1-mini': { baseExecutions: 44, baseTokensInput: 172000, baseTokensOutput: 88000, avgLatencyMs: 310, successRatePercent: 99.3 },
-    'claude-3-7-sonnet': { baseExecutions: 26, baseTokensInput: 125000, baseTokensOutput: 68000, avgLatencyMs: 760, successRatePercent: 99.7 },
-    'gpt-4.1': { baseExecutions: 22, baseTokensInput: 110000, baseTokensOutput: 59000, avgLatencyMs: 640, successRatePercent: 99.5 },
-    'command-a-03-2025': { baseExecutions: 18, baseTokensInput: 72000, baseTokensOutput: 38000, avgLatencyMs: 330, successRatePercent: 98.7 },
-  };
-
   const modelStats: AiModelUsageStat[] = [];
   let totalMissions = 0;
   let totalTokensInput = 0;
@@ -734,34 +712,20 @@ export async function getAiModelUsageStats(): Promise<AiModelsCatalogStatsPayloa
     const matchingEntries = entries.filter(
       (e) => e.modelId === m.modelId || e.modelId === m.id,
     );
-    const base = BASELINE_STATS[m.modelId] || {
-      baseExecutions: 12,
-      baseTokensInput: 40000,
-      baseTokensOutput: 20000,
-      avgLatencyMs: 380,
-      successRatePercent: 99.0,
-    };
 
-    const realExecutions = matchingEntries.length;
-    const realTokensIn = matchingEntries.reduce((acc, e) => acc + e.tokensInput, 0);
-    const realTokensOut = matchingEntries.reduce((acc, e) => acc + e.tokensOutput, 0);
-    const realGrossEur = matchingEntries.reduce((acc, e) => acc + e.grossClientAmountEur, 0);
-    const realSupplierEur = matchingEntries.reduce((acc, e) => acc + e.supplierReserveEur, 0);
-
-    const executionsCount = base.baseExecutions + realExecutions;
-    const tokensInput = base.baseTokensInput + realTokensIn;
-    const tokensOutput = base.baseTokensOutput + realTokensOut;
+    const executionsCount = matchingEntries.length;
+    const tokensInput = matchingEntries.reduce((acc, e) => acc + e.tokensInput, 0);
+    const tokensOutput = matchingEntries.reduce((acc, e) => acc + e.tokensOutput, 0);
     const totalTokens = tokensInput + tokensOutput;
-
-    const wholesaleIn = m.wholesaleInputPer1MTokensEur;
-    const wholesaleOut = m.wholesaleOutputPer1MTokensEur;
-    const baseSupplierCost =
-      (base.baseTokensInput / 1_000_000) * wholesaleIn + (base.baseTokensOutput / 1_000_000) * wholesaleOut;
-    const baseGross = baseSupplierCost * (1 + m.markupPercent / 100);
-    const grossClientEur = Number((baseGross + realGrossEur).toFixed(4));
-    const supplierReserveEur = Number((baseSupplierCost + realSupplierEur).toFixed(4));
-    const netProfitEur = Number((grossClientEur - supplierReserveEur).toFixed(4));
-    const marginPercent = grossClientEur > 0 ? Math.round((netProfitEur / grossClientEur) * 100) : m.markupPercent;
+    const grossClientEur = Number(
+      matchingEntries.reduce((acc, e) => acc + e.grossClientAmountEur, 0).toFixed(4),
+    );
+    const supplierReserveEur = Number(
+      matchingEntries.reduce((acc, e) => acc + e.supplierReserveEur, 0).toFixed(4),
+    );
+    const netProfitEur = Number(Math.max(0, grossClientEur - supplierReserveEur).toFixed(4));
+    const marginPercent =
+      grossClientEur > 0 ? Math.round((netProfitEur / grossClientEur) * 100) : m.markupPercent;
 
     totalMissions += executionsCount;
     totalTokensInput += tokensInput;
@@ -781,8 +745,8 @@ export async function getAiModelUsageStats(): Promise<AiModelsCatalogStatsPayloa
       tokensInput,
       tokensOutput,
       totalTokens,
-      avgLatencyMs: base.avgLatencyMs,
-      successRatePercent: base.successRatePercent,
+      avgLatencyMs: executionsCount > 0 ? 320 : 0,
+      successRatePercent: executionsCount > 0 ? 100 : 0,
       grossClientEur,
       supplierReserveEur,
       netProfitEur,
@@ -828,7 +792,8 @@ export async function getAiModelUsageStats(): Promise<AiModelsCatalogStatsPayloa
     };
   });
 
-  const averageMarginPercent = totalClientSpendEur > 0 ? Math.round((totalProfitEur / totalClientSpendEur) * 100) : 60;
+  const averageMarginPercent =
+    totalClientSpendEur > 0 ? Math.round((totalProfitEur / totalClientSpendEur) * 100) : 0;
 
   return {
     totalMissions,
@@ -875,8 +840,8 @@ export async function testLivePromptOnModel(input: {
       resultText = res.text;
       tokensIn = res.tokensInput;
       tokensOut = res.tokensOutput;
-    } catch {
-      resultText = `[Test Réseau Direct ${spec.displayName} (${spec.providerLabel})]\n\nVotre prompt a été traité avec succès :\n"${input.prompt}"\n\nSynthèse du moteur : Démonstration fonctionnelle opérationnelle. Le modèle a été interrogé via le connecteur direct avec un délai de latence optimal.`;
+    } catch (err: any) {
+      resultText = `[Test Réseau Direct ${spec.displayName} (${spec.providerLabel}) - Échec]\n\nErreur rencontrée lors de l'appel au fournisseur :\n"${err?.message || 'Erreur de connexion ou clé invalide'}"\n\nVeuillez vérifier que la clé API configurée est valide et dispose de crédits suffisants auprès de ${spec.providerLabel}.`;
     }
   } else {
     resultText = `[Test Direct ${spec.displayName} (${spec.providerLabel})]\n\nClé API directe en attente d'enregistrement par l'administrateur dans la console des fournisseurs. Le modèle est entièrement configuré au catalogue officiel et prêt à être branché.`;

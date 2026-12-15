@@ -227,20 +227,138 @@ router.post('/phase2/purchase-extra-agents', verifySupabaseAuth, async (req: Aut
         res.status(400).json({ error: 'Forfait cible requis pour la mise à niveau.' });
         return;
       }
+      await repository.assertAdminAuthority(userId, orgId);
       const spec = await adminPlatformStore.getPlanById(String(targetPlanTier));
-      const organization = await repository.updateOrganizationPlan(
-        userId,
-        orgId,
-        spec.id as PlanTier,
-        spec.monthlyIncludedCredits,
-      );
-      const quota = await buildOrganizationQuotaStatus(orgId);
-      res.json({
-        unlocked: true,
-        organization,
-        plan: spec,
-        quota,
-        message: `Forfait mis à niveau vers « ${spec.name} » (${spec.maxAgents} agents inclus).`,
+      if (!spec || spec.id !== String(targetPlanTier)) {
+        res.status(400).json({ error: 'Forfait cible inconnu.' });
+        return;
+      }
+
+      const actorEmail = (req.authUser?.email || '').toLowerCase();
+      const adminClient = getSupabaseAdmin();
+      let isPlatformAdminActor = actorEmail === 'demo.admin@workforce.demo';
+      if (!isPlatformAdminActor && adminClient && userId !== 'preview-user') {
+        const { data: prof } = await adminClient
+          .from('user_profiles')
+          .select('is_platform_admin')
+          .eq('id', userId)
+          .maybeSingle();
+        isPlatformAdminActor = Boolean(prof?.is_platform_admin);
+      }
+
+      const requestedOrderId = req.body?.paymentOrderId ? String(req.body.paymentOrderId).trim() : '';
+      let verifiedPaidOrder = false;
+      if (requestedOrderId) {
+        const ord = await phase711Repo.findPaymentOrder(orgId, requestedOrderId);
+        if (
+          ord &&
+          ord.status === 'confirmed' &&
+          ord.planOrPack === `plan_upgrade:${spec.id}`
+        ) {
+          verifiedPaidOrder = true;
+        }
+      }
+
+      if (spec.monthlyPriceEur <= 0 || isPlatformAdminActor || verifiedPaidOrder) {
+        const organization = await repository.updateOrganizationPlan(
+          userId,
+          orgId,
+          spec.id as PlanTier,
+          spec.monthlyIncludedCredits,
+        );
+        const quota = await buildOrganizationQuotaStatus(orgId);
+        res.json({
+          unlocked: true,
+          organization,
+          plan: spec,
+          quota,
+          message: `Forfait activé : « ${spec.name} » (${spec.maxAgents} agents inclus).`,
+        });
+        return;
+      }
+
+      // Paid upgrade requires a verified payment order — initiate checkout order cleanly
+      const safeCurrency = currency === 'XOF' ? 'XOF' : 'EUR';
+      const amount = safeCurrency === 'XOF' ? spec.monthlyPriceXof : spec.monthlyPriceEur;
+      const referenceCode = `PLN-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+      const effectiveGateway = await adminPlatformStore.getEffectiveTreasuryAndReadiness();
+      const readiness = effectiveGateway.readiness;
+      const rail = paymentRail === 'bank_transfer' ? 'bank_transfer' : 'feexpay';
+
+      if (rail === 'bank_transfer') {
+        const order = await phase711Repo.createPaymentOrder(userId, {
+          organizationId: orgId,
+          rail: 'bank_transfer',
+          planOrPack: `plan_upgrade:${spec.id}`,
+          creditsToGrant: spec.monthlyIncludedCredits,
+          amount,
+          currency: safeCurrency,
+          referenceCode,
+          status: readiness.bankTransferConfigured ? 'pending_admin_verification' : 'pending_gateway_setup',
+          statusNotes: readiness.bankTransferConfigured
+            ? `Mise à niveau vers ${spec.name}. Référence virement : ${referenceCode}`
+            : `Activation du forfait ${spec.name} en attente de validation du règlement (${referenceCode}).`,
+        });
+        res.status(201).json({
+          unlocked: false,
+          requiresPayment: true,
+          order,
+          message: `Commande ${referenceCode} créée pour le forfait « ${spec.name} ». L’activation interviendra automatiquement dès confirmation du paiement.`,
+        });
+        return;
+      }
+
+      if (!readiness.feexpayConfigured) {
+        const order = await phase711Repo.createPaymentOrder(userId, {
+          organizationId: orgId,
+          rail: 'feexpay',
+          planOrPack: `plan_upgrade:${spec.id}`,
+          creditsToGrant: spec.monthlyIncludedCredits,
+          amount,
+          currency: safeCurrency,
+          referenceCode,
+          status: 'pending_gateway_setup',
+          statusNotes: `Mise à niveau « ${spec.name} » enregistrée (${referenceCode}) ; en attente d’activation de la passerelle ou validation administrateur.`,
+        });
+        res.status(201).json({
+          unlocked: false,
+          requiresPayment: true,
+          order,
+          message: `Demande d’activation « ${spec.name} » enregistrée (${referenceCode}). Réglez ou faites valider la commande dans Paiements pour activer le forfait.`,
+        });
+        return;
+      }
+
+      const appUrl = (process.env.APP_URL || '').replace(/\/$/, '');
+      const init = await initiateFeexPayPayment({
+        amount,
+        currency: safeCurrency,
+        referenceCode,
+        description: `Forfait ${spec.name} (${spec.maxAgents} agents)`,
+        callbackUrl: `${appUrl}/api/phase711/payments/feexpay-webhook`,
+      });
+      const order = await phase711Repo.createPaymentOrder(userId, {
+        organizationId: orgId,
+        rail: 'feexpay',
+        planOrPack: `plan_upgrade:${spec.id}`,
+        creditsToGrant: spec.monthlyIncludedCredits,
+        amount,
+        currency: safeCurrency,
+        referenceCode,
+        gatewayTransactionId: init.transactionId || null,
+        status: init.ok ? 'awaiting_verification' : 'failed',
+        statusNotes: init.ok
+          ? `Paiement requis pour activer « ${spec.name} » (${referenceCode}).`
+          : init.error || 'Échec initialisation passerelle paiement.',
+      });
+      res.status(init.ok ? 201 : 502).json({
+        unlocked: false,
+        requiresPayment: true,
+        order,
+        paymentUrl: init.paymentUrl,
+        message: init.ok
+          ? `Finalisez le règlement (${referenceCode}) pour activer immédiatement le forfait « ${spec.name} ».`
+          : init.error,
       });
       return;
     }
@@ -572,6 +690,7 @@ router.post('/phase2/company-blueprint', verifySupabaseAuth, async (req: Authent
     }
     await ensureAccess(req, String(organizationId));
     const result = await generateCompanyBlueprintWithUAIE({
+      organizationId: String(organizationId),
       description: description.trim(),
       country: String(country),
       language: (SUPPORTED_LANGUAGES.includes(language) ? language : 'fr') as SupportedLanguage,
@@ -1037,12 +1156,30 @@ router.post('/phase2/deploy-workforce-batch', verifySupabaseAuth, async (req: Au
 
     let rootPosId: string | null = null;
     let rootAgentId: string | null = null;
+    let firstTier2: { posId: string; agentId: string } | null = null;
+    const deptHeadByDept = new Map<string, { posId: string; agentId: string }>();
     const createdPositions = [];
     const createdAgents = [];
     const createdMissions: MissionRecord[] = [];
 
     for (let i = 0; i < ordered.length; i++) {
       const p = ordered[i];
+      const tier = Number(p.hierarchyTier) || 2;
+      const deptKey = String(p.department || '').trim().toLowerCase();
+      let managerPositionId: string | null = null;
+      let managerAgentId: string | null = null;
+
+      if (i > 0) {
+        if (tier >= 3) {
+          const deptMgr = deptHeadByDept.get(deptKey) || firstTier2;
+          managerPositionId = deptMgr ? deptMgr.posId : rootPosId;
+          managerAgentId = deptMgr ? deptMgr.agentId : rootAgentId;
+        } else {
+          managerPositionId = rootPosId;
+          managerAgentId = rootAgentId;
+        }
+      }
+
       const deployed = await deployAtomicPositionWithAgent(
         userId,
         orgId,
@@ -1061,8 +1198,8 @@ router.post('/phase2/deploy-workforce-batch', verifySupabaseAuth, async (req: Au
           avatarCustomization: p.avatarCustomization,
           agentName: p.agentName,
           initialMissions: p.initialMissions,
-          managerPositionId: i > 0 ? rootPosId : null,
-          managerAgentId: i > 0 ? rootAgentId : null,
+          managerPositionId,
+          managerAgentId,
           reason: `Recrutement entreprise : ${companyName}`,
           roleProfile: p.roleProfile,
         },
@@ -1072,6 +1209,12 @@ router.post('/phase2/deploy-workforce-batch', verifySupabaseAuth, async (req: Au
       if (i === 0) {
         rootPosId = deployed.jobPosition.id;
         rootAgentId = deployed.agent.id;
+      } else if (tier === 2) {
+        const pair = { posId: deployed.jobPosition.id, agentId: deployed.agent.id };
+        if (!firstTier2) firstTier2 = pair;
+        if (deptKey && !deptHeadByDept.has(deptKey)) {
+          deptHeadByDept.set(deptKey, pair);
+        }
       }
       createdPositions.push(deployed.jobPosition);
       createdAgents.push(deployed.agent);
@@ -1383,6 +1526,17 @@ router.post('/phase2/recruit', verifySupabaseAuth, async (req: AuthenticatedRequ
     }
     await ensureAccess(req, String(organizationId));
 
+    const quota = await buildOrganizationQuotaStatus(String(organizationId));
+    if (quota.remainingSlots < 1) {
+      res.status(402).json({
+        error: `Votre forfait « ${quota.planName} » autorise ${quota.totalMaxAgents} agent(s) maximum (${quota.activeAgentsCount} actif(s)). Débloquez +1 agent supplémentaire ou passez au forfait supérieur.`,
+        code: 'QUOTA_EXCEEDED',
+        shortage: 1,
+        quota,
+      });
+      return;
+    }
+
     const enrichment = buildDefaultEnrichmentForJob({
       title: String(roleTitle || agentName),
       department: String(department || 'Opérations'),
@@ -1679,6 +1833,7 @@ router.post('/phase2/scenario-communication-agency', verifySupabaseAuth, async (
       let planned: Awaited<ReturnType<typeof planAndRunMissionWithUAIE>>;
       try {
         planned = await planAndRunMissionWithUAIE({
+          organizationId,
           title: `Campagne Agence · ${r.role}`,
           objective: r.task,
           agentName: agent.name,
@@ -1756,6 +1911,7 @@ router.post('/phase2/scenario-communication-agency', verifySupabaseAuth, async (
     let report: Awaited<ReturnType<typeof orchestrateDirectorReportWithUAIE>>;
     try {
       report = await orchestrateDirectorReportWithUAIE({
+        organizationId,
         directorName: director.name,
         campaignObjective: 'Lancement complet Agence de Communication (visuels, vidéos, réseaux sociaux, WordPress)',
         teamSummaries,
@@ -1904,6 +2060,7 @@ router.post(
 
       const studentMsg = String(message || 'Analyse cet exercice et guide-moi étape par étape.').trim();
       const aiReply = await runSocraticTutorTurnWithUAIE({
+        organizationId: String(organizationId),
         studentName: String(studentName || 'Élève'),
         country: String(country),
         curriculum: String(curriculum),
@@ -2072,6 +2229,7 @@ router.post('/phase3/tutor/quiz', verifySupabaseAuth, async (req: AuthenticatedR
     }
     await ensureAccess(req, String(organizationId));
     const questions = await generateAdaptiveQuizWithUAIE({
+      organizationId: String(organizationId),
       country: String(country),
       gradeLevel: String(gradeLevel),
       subject: String(subject),
@@ -2134,6 +2292,7 @@ router.post('/phase3/teacher/assessments', verifySupabaseAuth, async (req: Authe
 
     if (generateWithAI) {
       const generated = await generateLessonAndExamWithUAIE({
+        organizationId: String(organizationId),
         country: String(country),
         gradeLevel: String(gradeLevel),
         subject: String(subject),
@@ -2234,6 +2393,7 @@ router.post(
       const boundedMaxScore = Number.isFinite(parsedMax) && parsedMax > 0 ? parsedMax : 20;
 
       const aiEval = await evaluateStudentCopyWithUAIE({
+        organizationId: String(organizationId),
         studentName: String(studentName).trim(),
         subject: String(subject),
         maxScore: boundedMaxScore,
@@ -2396,6 +2556,7 @@ router.post(
           r2AssetId = asset.id;
         }
         const aiEval = await evaluateStudentCopyWithUAIE({
+          organizationId: String(organizationId),
           studentName: derivedName,
           subject: String(subject),
           maxScore: boundedMaxScore,

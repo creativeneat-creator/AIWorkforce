@@ -455,6 +455,17 @@ CREATE TABLE IF NOT EXISTS public.companion_devices (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE public.companion_devices
+  ADD COLUMN IF NOT EXISTS assigned_agent_id UUID REFERENCES public.agents(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS autonomy_mode TEXT NOT NULL DEFAULT 'assistant',
+  ADD COLUMN IF NOT EXISTS permissions_matrix JSONB NOT NULL DEFAULT '[]'::jsonb,
+  ADD COLUMN IF NOT EXISTS allowed_folders JSONB NOT NULL DEFAULT '[]'::jsonb,
+  ADD COLUMN IF NOT EXISTS delegation_mandate JSONB NOT NULL DEFAULT '{}'::jsonb,
+  ADD COLUMN IF NOT EXISTS action_timeline JSONB NOT NULL DEFAULT '[]'::jsonb,
+  ADD COLUMN IF NOT EXISTS dry_run_result JSONB NOT NULL DEFAULT '{}'::jsonb,
+  ADD COLUMN IF NOT EXISTS scan_source TEXT NOT NULL DEFAULT 'browser_os_profile',
+  ADD COLUMN IF NOT EXISTS token_hash TEXT;
+
 CREATE TABLE IF NOT EXISTS public.software_action_logs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,

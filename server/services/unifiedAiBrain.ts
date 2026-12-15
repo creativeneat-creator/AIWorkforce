@@ -1,0 +1,340 @@
+import { GoogleGenAI } from '@google/genai';
+import type { AgentAiModelPreference, DirectAiProvider } from '../../src/shared/types.ts';
+import { computeModelMissionEconomics } from '../../src/shared/aiModelsCatalog.ts';
+import {
+  listPublicActiveAiModels,
+  readAdminProviderSecret,
+  recordFinanceSplitEntry,
+} from './adminAiCatalogStore.ts';
+import {
+  callDirectProviderCompletionWithUsage,
+  listByomConfigs,
+} from './byomRouter.ts';
+import { readVaultSecret } from './vault.ts';
+import { fetchOrganizationMemoryDigest } from './enterpriseMemory.ts';
+
+export interface UnifiedAiRequest {
+  organizationId?: string;
+  preference?: AgentAiModelPreference;
+  prompt: string;
+  contentsParts?: Array<
+    | { text: string }
+    | { inlineData: { mimeType: string; data: string } }
+  >;
+  systemInstruction?: string;
+  jsonMode?: boolean;
+  responseMimeType?: string;
+  responseSchema?: Record<string, unknown>;
+  maxTokens?: number;
+  fallbackGeminiModel?: 'gemini-4-hydrogen' | 'gemini-3.5-flash-lite';
+  includeOrgMemory?: boolean;
+  missionId?: string | null;
+  agentName?: string | null;
+  operationLabel?: string;
+  recordLedger?: boolean;
+}
+
+export interface UnifiedAiResponse {
+  text: string;
+  provider: DirectAiProvider | 'byom';
+  modelId: string;
+  modelUsed?: string;
+  modelDisplayName: string;
+  tokensInput: number;
+  tokensOutput: number;
+  creditsCharged: number;
+  grossClientAmountEur: number;
+  supplierReserveEur: number;
+}
+
+export function parseJsonSafely<T>(rawText: string | undefined | null, fallback: T): T {
+  const cleaned = String(rawText || '')
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/```$/i, '')
+    .trim();
+  if (!cleaned) return fallback;
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    const firstObj = cleaned.indexOf('{');
+    const lastObj = cleaned.lastIndexOf('}');
+    const firstArr = cleaned.indexOf('[');
+    const lastArr = cleaned.lastIndexOf(']');
+    const isArrayFirst =
+      firstArr >= 0 && (firstObj === -1 || firstArr < firstObj) && lastArr > firstArr;
+    const slice = isArrayFirst
+      ? cleaned.slice(firstArr, lastArr + 1)
+      : firstObj >= 0 && lastObj > firstObj
+        ? cleaned.slice(firstObj, lastObj + 1)
+        : '';
+    if (!slice) return fallback;
+    try {
+      return JSON.parse(slice) as T;
+    } catch {
+      return fallback;
+    }
+  }
+}
+
+async function runGoogleNativeWithParts(input: {
+  apiKey: string;
+  modelName: string;
+  prompt: string;
+  contentsParts?: UnifiedAiRequest['contentsParts'];
+  systemInstruction?: string;
+  jsonMode?: boolean;
+  responseSchema?: Record<string, unknown>;
+}): Promise<{ text: string; tokensInput: number; tokensOutput: number }> {
+  const ai = new GoogleGenAI({
+    apiKey: input.apiKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+  const contents =
+    input.contentsParts && input.contentsParts.length > 0
+      ? { parts: input.contentsParts }
+      : input.prompt;
+  const response = await ai.models.generateContent({
+    model: input.modelName || 'gemini-4-hydrogen',
+    contents,
+    config: {
+      ...(input.systemInstruction ? { systemInstruction: input.systemInstruction } : {}),
+      ...(input.jsonMode || input.responseSchema ? { responseMimeType: 'application/json' } : {}),
+      ...(input.responseSchema ? { responseSchema: input.responseSchema } : {}),
+    },
+  });
+  const text = (response.text || '').trim();
+  const usage = (response as any)?.usageMetadata;
+  return {
+    text,
+    tokensInput: Number(usage?.promptTokenCount) || Math.ceil(input.prompt.length / 4),
+    tokensOutput: Number(usage?.candidatesTokenCount) || Math.ceil(text.length / 4),
+  };
+}
+
+/**
+ * Unified "One Brain Router":
+ * 1) User's own BYOM connector (when text-only & configured)
+ * 2) Enabled Admin AI Catalog models with valid keys (ordered by explicit choice -> default -> priorityRank)
+ * 3) Built-in GEMINI_API_KEY fallback
+ * Transparently falls through if any provider errors out mid-chain and logs real usage into the finance ledger.
+ */
+export async function generateUnifiedAiTextOrJson(
+  req: UnifiedAiRequest,
+): Promise<UnifiedAiResponse> {
+  const hasBinaryAttachment = Boolean(
+    req.contentsParts?.some((p) => 'inlineData' in p && p.inlineData?.data),
+  );
+
+  let effectiveSystem = req.systemInstruction || '';
+  if (req.includeOrgMemory && req.organizationId) {
+    const digest = await fetchOrganizationMemoryDigest(req.organizationId);
+    if (digest) {
+      effectiveSystem = `${effectiveSystem}\n\nMémoire partagée de l'organisation :\n${digest}`.trim();
+    }
+  }
+
+  const errors: string[] = [];
+
+  // 1) User BYOM route (text-only workloads)
+  if (!hasBinaryAttachment && req.organizationId) {
+    try {
+      const configs = await listByomConfigs(req.organizationId);
+      const chosenByom =
+        (req.preference?.mode === 'user_byom' && req.preference.byomConfigId
+          ? configs.find((c) => c.id === req.preference?.byomConfigId)
+          : undefined) ||
+        (req.preference?.mode === 'user_byom'
+          ? configs.find((c) => c.isDefault) || configs[0]
+          : undefined);
+
+      if (chosenByom) {
+        const userKey = await readVaultSecret({
+          organizationId: req.organizationId,
+          kind: 'byom_api_key',
+          targetId: chosenByom.id,
+        });
+        if (userKey || chosenByom.provider === 'ollama_compatible') {
+          const out = await callDirectProviderCompletionWithUsage({
+            provider: chosenByom.provider,
+            modelName: chosenByom.modelName,
+            apiKey: userKey || '',
+            prompt: req.prompt,
+            systemInstruction: effectiveSystem || undefined,
+            endpointUrl: chosenByom.endpointUrl,
+            maxTokens: req.maxTokens || 2600,
+            jsonMode: Boolean(req.jsonMode || req.responseSchema),
+          });
+          if (req.recordLedger !== false && req.organizationId) {
+            await recordFinanceSplitEntry({
+              organizationId: req.organizationId,
+              missionId: req.missionId || null,
+              agentName: req.agentName || null,
+              provider: 'byom',
+              modelId: chosenByom.modelName,
+              modelDisplayName: `${chosenByom.label} (BYOM)`,
+              tokensInput: out.tokensInput,
+              tokensOutput: out.tokensOutput,
+              creditsCharged: 0,
+              grossClientAmountEur: 0,
+              supplierReserveEur: 0,
+            });
+          }
+          return {
+            text: out.text,
+            provider: 'byom',
+            modelId: chosenByom.modelName,
+            modelDisplayName: `${chosenByom.label} (${chosenByom.modelName}) · BYOM`,
+            tokensInput: out.tokensInput,
+            tokensOutput: out.tokensOutput,
+            creditsCharged: 0,
+            grossClientAmountEur: 0,
+            supplierReserveEur: 0,
+          };
+        }
+      }
+    } catch (err: any) {
+      errors.push(`BYOM: ${err?.message || 'error'}`);
+    }
+  }
+
+  // 2) Admin Catalog configured models (sorted by requested -> default -> priorityRank)
+  try {
+    const catalog = await listPublicActiveAiModels();
+    const sorted = [...catalog].sort((a, b) => {
+      const aRequested =
+        req.preference?.mode === 'admin_catalog' && req.preference.catalogModelId === a.id ? -1000 : 0;
+      const bRequested =
+        req.preference?.mode === 'admin_catalog' && req.preference.catalogModelId === b.id ? -1000 : 0;
+      const aDefault = a.isDefaultPlatform ? -100 : 0;
+      const bDefault = b.isDefaultPlatform ? -100 : 0;
+      return aRequested + aDefault + (a.priorityRank || 99) - (bRequested + bDefault + (b.priorityRank || 99));
+    });
+
+    for (const modelSpec of sorted) {
+      // Binary/multimodal requests require Google native model
+      if (hasBinaryAttachment && modelSpec.provider !== 'google') continue;
+      const secret = await readAdminProviderSecret(modelSpec.provider);
+      if (!secret.apiKey) continue;
+
+      try {
+        const completion =
+          modelSpec.provider === 'google'
+            ? await runGoogleNativeWithParts({
+                apiKey: secret.apiKey,
+                modelName: hasBinaryAttachment ? 'gemini-4-hydrogen' : modelSpec.modelId,
+                prompt: req.prompt,
+                contentsParts: req.contentsParts,
+                systemInstruction: effectiveSystem || undefined,
+                jsonMode: req.jsonMode,
+                responseSchema: req.responseSchema,
+              })
+            : await callDirectProviderCompletionWithUsage({
+                provider: modelSpec.provider,
+                modelName: modelSpec.modelId,
+                apiKey: secret.apiKey,
+                prompt: req.prompt,
+                systemInstruction: effectiveSystem || undefined,
+                maxTokens: req.maxTokens || 2600,
+                jsonMode: Boolean(req.jsonMode || req.responseSchema),
+              });
+
+        const economics = computeModelMissionEconomics(modelSpec, 40);
+        const actualWholesaleEur =
+          (completion.tokensInput / 1_000_000) * modelSpec.wholesaleInputPer1MTokensEur +
+          (completion.tokensOutput / 1_000_000) * modelSpec.wholesaleOutputPer1MTokensEur;
+        const supplierReserveEur = Number(Math.max(0.0001, actualWholesaleEur).toFixed(5));
+        const grossClientAmountEur = Number(
+          Math.max(supplierReserveEur, supplierReserveEur * (1 + modelSpec.markupPercent / 100)).toFixed(5),
+        );
+
+        if (req.recordLedger !== false && req.organizationId) {
+          await recordFinanceSplitEntry({
+            organizationId: req.organizationId,
+            missionId: req.missionId || null,
+            agentName: req.agentName || null,
+            provider: modelSpec.provider,
+            modelId: modelSpec.modelId,
+            modelDisplayName: modelSpec.displayName,
+            tokensInput: completion.tokensInput,
+            tokensOutput: completion.tokensOutput,
+            creditsCharged: economics.creditsPerMission,
+            grossClientAmountEur,
+            supplierReserveEur,
+          });
+        }
+
+        return {
+          text: completion.text,
+          provider: modelSpec.provider,
+          modelId: modelSpec.modelId,
+          modelUsed: modelSpec.modelId,
+          modelDisplayName: `${modelSpec.displayName} (${modelSpec.modelId})`,
+          tokensInput: completion.tokensInput,
+          tokensOutput: completion.tokensOutput,
+          creditsCharged: economics.creditsPerMission,
+          grossClientAmountEur,
+          supplierReserveEur,
+        };
+      } catch (err: any) {
+        errors.push(`${modelSpec.provider}/${modelSpec.modelId}: ${err?.message || 'error'}`);
+      }
+    }
+  } catch (err: any) {
+    errors.push(`Catalog: ${err?.message || 'error'}`);
+  }
+
+  // 3) Server built-in Gemini fallback
+  const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+  if (!geminiKey) {
+    throw new Error(
+      errors[0] ||
+        'Aucun fournisseur IA n’est actuellement disponible. Configurez une clé API dans le catalogue ou votre profil.',
+    );
+  }
+
+  const fallbackModel = req.fallbackGeminiModel || 'gemini-4-hydrogen';
+  const out = await runGoogleNativeWithParts({
+    apiKey: geminiKey,
+    modelName: fallbackModel,
+    prompt: req.prompt,
+    contentsParts: req.contentsParts,
+    systemInstruction: effectiveSystem || undefined,
+    jsonMode: Boolean(req.jsonMode || req.responseSchema || req.responseMimeType === 'application/json'),
+    responseSchema: req.responseSchema,
+  });
+
+  const supplierReserveEur = Number(
+    ((out.tokensInput / 1_000_000) * 0.45 + (out.tokensOutput / 1_000_000) * 1.65).toFixed(5),
+  );
+  const grossClientAmountEur = Number((supplierReserveEur * 2.5).toFixed(5));
+
+  if (req.recordLedger !== false && req.organizationId) {
+    await recordFinanceSplitEntry({
+      organizationId: req.organizationId,
+      missionId: req.missionId || null,
+      agentName: req.agentName || null,
+      provider: 'google',
+      modelId: fallbackModel,
+      modelDisplayName: `Gemini (${fallbackModel})`,
+      tokensInput: out.tokensInput,
+      tokensOutput: out.tokensOutput,
+      creditsCharged: 1,
+      grossClientAmountEur,
+      supplierReserveEur,
+    });
+  }
+
+  return {
+    text: out.text,
+    provider: 'google',
+    modelId: fallbackModel,
+    modelUsed: fallbackModel,
+    modelDisplayName: fallbackModel,
+    tokensInput: out.tokensInput,
+    tokensOutput: out.tokensOutput,
+    creditsCharged: 1,
+    grossClientAmountEur,
+    supplierReserveEur,
+  };
+}

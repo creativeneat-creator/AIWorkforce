@@ -1,7 +1,8 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import multer from 'multer';
-import { GoogleGenAI, Type } from '@google/genai';
+import { Type } from '@google/genai';
+import { generateUnifiedAiTextOrJson, parseJsonSafely } from '../services/unifiedAiBrain.ts';
 import {
   SUPPORTED_LANGUAGES,
   type ByomProvider,
@@ -19,7 +20,13 @@ import {
 } from '../services/supabase.ts';
 import { repository } from '../services/repository.ts';
 import { phase46Repo } from '../services/repositoryPhase46.ts';
-import { computeRealPerformance, phase711Repo } from '../services/repositoryPhase711.ts';
+import {
+  computeRealPerformance,
+  listAnnualRewardGrants,
+  phase711Repo,
+  saveAnnualRewardGrant,
+} from '../services/repositoryPhase711.ts';
+import { listThreadsForOrganization } from '../services/agentDeskEngine.ts';
 import { reviewPerformanceWithUAIE, simulateDigitalTwinWithUAIE } from '../services/geminiPhase711.ts';
 import {
   CREDIT_PACKS,
@@ -28,6 +35,7 @@ import {
   initiateFeexPayPayment,
   isValidCryptoTxHash,
   verifyFeexPayWebhookSignature,
+  verifyUnifiedPaymentWebhookSignature,
 } from '../services/paymentsPhase711.ts';
 import {
   PLAN_CATALOG,
@@ -68,15 +76,25 @@ router.get('/phase711/state', verifySupabaseAuth, async (req: AuthenticatedReque
       email: req.authUser?.email || 'session@locale.privee',
     };
 
-    const [boot, p46, p711, dynamicPacks, effectiveGateway] = await Promise.all([
+    const [boot, p46, p711, dynamicPacks, effectiveGateway, rewardGrants] = await Promise.all([
       repository.getBootstrapData(userId, email, orgId),
       phase46Repo.getState(orgId),
       phase711Repo.getState(orgId),
       adminPlatformStore.listCreditPacks(false),
       adminPlatformStore.getEffectiveTreasuryAndReadiness(),
+      listAnnualRewardGrants(orgId),
     ]);
+    const threads = await listThreadsForOrganization(orgId, boot.agents).catch(() => []);
+    const deskTasks = threads.flatMap((t) => t.tasks || []);
 
-    const performance = computeRealPerformance(boot.agents, boot.missions, p46.softwareActions);
+    const performance = computeRealPerformance(
+      boot.agents,
+      boot.missions,
+      p46.softwareActions,
+      deskTasks,
+      boot.schedules,
+      rewardGrants,
+    );
 
     res.json({
       ...p711,
@@ -218,13 +236,24 @@ router.post('/phase711/performance/review', verifySupabaseAuth, async (req: Auth
 
     const userId = getActorId(req);
     const email = req.authUser?.email || 'session@locale.privee';
-    const [boot, p46] = await Promise.all([
+    const [boot, p46, rewardGrants] = await Promise.all([
       repository.getBootstrapData(userId, email, String(organizationId)),
       phase46Repo.getState(String(organizationId)),
+      listAnnualRewardGrants(String(organizationId)),
     ]);
+    const threads = await listThreadsForOrganization(String(organizationId), boot.agents).catch(() => []);
+    const deskTasks = threads.flatMap((t) => t.tasks || []);
 
-    const summaries = computeRealPerformance(boot.agents, boot.missions, p46.softwareActions);
+    const summaries = computeRealPerformance(
+      boot.agents,
+      boot.missions,
+      p46.softwareActions,
+      deskTasks,
+      boot.schedules,
+      rewardGrants,
+    );
     const review = await reviewPerformanceWithUAIE({
+      organizationId: String(organizationId),
       summaries,
       language: (SUPPORTED_LANGUAGES.includes(language) ? language : 'fr') as SupportedLanguage,
     });
@@ -232,6 +261,42 @@ router.post('/phase711/performance/review', verifySupabaseAuth, async (req: Auth
     res.json({ summaries, review });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur revue de performance.' });
+  }
+});
+
+router.post('/phase711/performance/reward', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId, agentId, rewardLabel, rewardNote } = req.body || {};
+    if (!organizationId || !agentId || !rewardLabel) {
+      res.status(400).json({ error: 'Organisation, agent et libellé de récompense requis.' });
+      return;
+    }
+    await ensureAccess(req, String(organizationId));
+    const userId = getActorId(req);
+    const email = req.authUser?.email || 'session@locale.privee';
+    const [boot, p46, grants] = await Promise.all([
+      repository.getBootstrapData(userId, email, String(organizationId)),
+      phase46Repo.getState(String(organizationId)),
+      saveAnnualRewardGrant(String(organizationId), {
+        agentId: String(agentId),
+        rewardLabel: String(rewardLabel).trim().slice(0, 120),
+        rewardNote: typeof rewardNote === 'string' ? rewardNote.trim().slice(0, 300) : undefined,
+        grantedAt: new Date().toISOString(),
+      }),
+    ]);
+    const threads = await listThreadsForOrganization(String(organizationId), boot.agents).catch(() => []);
+    const deskTasks = threads.flatMap((t) => t.tasks || []);
+    const performance = computeRealPerformance(
+      boot.agents,
+      boot.missions,
+      p46.softwareActions,
+      deskTasks,
+      boot.schedules,
+      grants,
+    );
+    res.status(201).json({ grants, performance });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur attribution récompense.' });
   }
 });
 
@@ -399,7 +464,7 @@ router.post(
         order.id,
         `Réception vérifiée par administrateur (${userId})`,
       );
-      if (order.creditsToGrant > 0) {
+      if (order.creditsToGrant > 0 && !order.planOrPack.startsWith('plan_upgrade:')) {
         await repository.meterCredits(
           order.organizationId,
           'purchase',
@@ -411,6 +476,15 @@ router.post(
       if (order.planOrPack.startsWith('extra_slots:')) {
         const slots = Math.max(1, Number(order.planOrPack.split(':')[1] || 1));
         await repository.incrementExtraAgentSlots(userId, order.organizationId, slots);
+      } else if (order.planOrPack.startsWith('plan_upgrade:')) {
+        const planTier = order.planOrPack.slice('plan_upgrade:'.length).trim() as PlanTier;
+        const spec = await adminPlatformStore.getPlanById(planTier);
+        await repository.updateOrganizationPlan(
+          userId,
+          order.organizationId,
+          spec.id as PlanTier,
+          spec.monthlyIncludedCredits,
+        );
       }
       await repository.recordAudit(order.organizationId, {
         actorType: 'human',
@@ -441,6 +515,43 @@ router.post(
   },
 );
 
+async function settleOrderFromVerifiedWebhook(order: any, railLabel: string) {
+  await phase711Repo.markPaymentConfirmed(order.id, `Confirmé par webhook ${railLabel} vérifié`);
+  if (order.creditsToGrant > 0 && !order.planOrPack.startsWith('plan_upgrade:')) {
+    await repository.meterCredits(
+      order.organizationId,
+      'purchase',
+      order.creditsToGrant,
+      `${railLabel} · ${order.referenceCode}`,
+      `order:${order.referenceCode}`,
+    );
+  }
+  if (order.planOrPack.startsWith('extra_slots:')) {
+    const slots = Math.max(1, Number(order.planOrPack.split(':')[1] || 1));
+    await repository.incrementExtraAgentSlots(`${railLabel}-webhook`, order.organizationId, slots);
+  } else if (order.planOrPack.startsWith('plan_upgrade:')) {
+    const planTier = order.planOrPack.slice('plan_upgrade:'.length).trim() as PlanTier;
+    const spec = await adminPlatformStore.getPlanById(planTier);
+    await repository.updateOrganizationPlan(
+      `${railLabel}-webhook`,
+      order.organizationId,
+      spec.id as PlanTier,
+      spec.monthlyIncludedCredits,
+    );
+  }
+  await adminPlatformStore.createInvoice({
+    organizationId: order.organizationId,
+    organizationName: order.organizationId,
+    paymentOrderId: order.id,
+    type: 'invoice',
+    description: `${order.planOrPack} (${order.referenceCode})`,
+    subtotal: order.amount,
+    taxRatePercent: 0,
+    currency: order.currency,
+    status: 'paid',
+  });
+}
+
 router.post('/phase711/payments/feexpay-webhook', async (req, res) => {
   try {
     const rawBody = JSON.stringify(req.body || {});
@@ -462,25 +573,45 @@ router.post('/phase711/payments/feexpay-webhook', async (req, res) => {
     }
 
     if (status === 'SUCCESSFUL' && order.status !== 'confirmed') {
-      await phase711Repo.markPaymentConfirmed(order.id, 'Confirmé par webhook FeexPay vérifié');
-      if (order.creditsToGrant > 0) {
-        await repository.meterCredits(
-          order.organizationId,
-          'purchase',
-          order.creditsToGrant,
-          `FeexPay · ${order.referenceCode}`,
-          `order:${order.referenceCode}`,
-        );
-      }
-      if (order.planOrPack.startsWith('extra_slots:')) {
-        const slots = Math.max(1, Number(order.planOrPack.split(':')[1] || 1));
-        await repository.incrementExtraAgentSlots('feexpay-webhook', order.organizationId, slots);
-      }
+      await settleOrderFromVerifiedWebhook(order, 'FeexPay');
     }
 
     res.json({ received: true });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur webhook.' });
+  }
+});
+
+router.post('/phase711/payments/webhook/:rail', async (req, res) => {
+  try {
+    const rail = String(req.params.rail || '').trim();
+    const rawBody = JSON.stringify(req.body || {});
+    const sig =
+      (req.headers['x-payment-signature'] as string | undefined) ||
+      (req.headers['x-feexpay-signature'] as string | undefined) ||
+      (req.headers['x-webhook-signature'] as string | undefined);
+    if (!verifyUnifiedPaymentWebhookSignature(rawBody, sig)) {
+      res.status(401).json({ error: 'Signature webhook de paiement invalide.' });
+      return;
+    }
+
+    const referenceCode = String(req.body?.referenceCode || req.body?.custom_id || '').trim();
+    const status = String(req.body?.status || '').toUpperCase();
+    if (!referenceCode) {
+      res.status(400).json({ error: 'referenceCode requis.' });
+      return;
+    }
+    const order = await phase711Repo.findPaymentByReference(referenceCode);
+    if (!order) {
+      res.status(404).json({ error: 'Commande introuvable.' });
+      return;
+    }
+    if (['SUCCESSFUL', 'CONFIRMED', 'PAID', 'SETTLED'].includes(status) && order.status !== 'confirmed') {
+      await settleOrderFromVerifiedWebhook(order, rail || order.rail);
+    }
+    res.json({ received: true, orderId: order.id, status: order.status });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur traitement webhook paiement.' });
   }
 });
 
@@ -525,6 +656,7 @@ router.post('/phase711/twin/simulate', verifySupabaseAuth, async (req: Authentic
     const pendingApprovals = boot.missions.filter((m) => m.status === 'awaiting_approval').length;
 
     const aiAdvice = await simulateDigitalTwinWithUAIE({
+      organizationId: String(organizationId),
       scenarioName: String(name).trim(),
       activeAgentsCount: effectiveAgents,
       weeklyCapacityHours,
@@ -747,46 +879,41 @@ router.post('/phase711/expansion/propose', verifySupabaseAuth, async (req: Authe
     }
     await ensureAccess(req, String(organizationId));
     const boot = await repository.getBootstrapData(userId, email, String(organizationId));
-    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
-    if (!apiKey) {
-      res.status(503).json({ error: 'Le moteur d’analyse est momentanément indisponible.' });
-      return;
-    }
-    const ai = new GoogleGenAI({ apiKey, httpOptions: { headers: { 'User-Agent': 'aistudio-build' } } });
     const context = `Secteur : ${boot.activeOrganization.sector}. Agents actuels (${boot.agents.length}) : ${boot.agents
       .map((a) => `${a.name} (${a.roleTitle})`)
       .join(', ') || 'Aucun'}. Missions récentes : ${boot.missions.slice(0, 6).map((m) => m.title).join(', ') || 'Aucune'}.`;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: `Langue : ${language}\n${context}`,
-      config: {
-        systemInstruction:
-          'Analyse les lacunes de cette équipe IA et propose exactement 2 améliorations concrètes (un nouveau métier manquant ou une nouvelle compétence critique) sous forme JSON. Toute création reste en attente de validation humaine.',
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              proposalType: { type: Type.STRING },
-              title: { type: Type.STRING },
-              rationale: { type: Type.STRING },
-              domain: { type: Type.STRING },
-              description: { type: Type.STRING },
-            },
-            required: ['proposalType', 'title', 'rationale', 'domain', 'description'],
+    const aiRes = await generateUnifiedAiTextOrJson({
+      organizationId: String(organizationId),
+      includeOrgMemory: true,
+      prompt: `Langue : ${language}\n${context}`,
+      systemInstruction:
+        'Analyse les lacunes de cette équipe IA et propose exactement 2 améliorations concrètes (un nouveau métier manquant ou une nouvelle compétence critique) sous forme JSON (tableau d’objets {proposalType, title, rationale, domain, description}). Toute création reste en attente de validation humaine.',
+      jsonMode: true,
+      responseSchema: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            proposalType: { type: Type.STRING },
+            title: { type: Type.STRING },
+            rationale: { type: Type.STRING },
+            domain: { type: Type.STRING },
+            description: { type: Type.STRING },
           },
+          required: ['proposalType', 'title', 'rationale', 'domain', 'description'],
         },
       },
     });
-    const items = JSON.parse((response.text || '[]').trim()) as Array<{
-      proposalType: string;
-      title: string;
-      rationale: string;
-      domain: string;
-      description: string;
-    }>;
+    const parsedItems = parseJsonSafely<
+      | Array<{ proposalType: string; title: string; rationale: string; domain: string; description: string }>
+      | { proposals?: Array<{ proposalType: string; title: string; rationale: string; domain: string; description: string }> }
+    >(aiRes.text, []);
+    const items = Array.isArray(parsedItems)
+      ? parsedItems
+      : Array.isArray(parsedItems?.proposals)
+        ? parsedItems.proposals
+        : [];
 
     const created: ExpansionProposal[] = [];
     const admin = getSupabaseAdmin();

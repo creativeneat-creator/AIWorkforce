@@ -372,16 +372,19 @@ async function issueOtpAndSend(params: {
     riskReason: dispatch.dispatched ? 'E-mail OTP envoyé' : dispatch.error || 'Mode aperçu sans SMTP',
   });
 
+  const allowOtpPreview =
+    process.env.ALLOW_OTP_PREVIEW === 'true' || process.env.NODE_ENV !== 'production';
+
   return {
     challengeId,
     expiresInMinutes: settings.otpExpiryMinutes,
     cooldownSeconds: settings.otpResendCooldownSeconds,
     emailMasked: maskEmailAddress(canon.normalizedEmail),
     realEmailDispatched: dispatch.dispatched,
-    previewMode: dispatch.previewMode,
+    previewMode: dispatch.previewMode && allowOtpPreview,
     dispatchError: dispatch.error,
-    // Expose preview code ONLY when no email provider is configured yet so admins/testers can test without dead-end
-    previewCode: dispatch.previewMode ? code : undefined,
+    // Expose preview code ONLY in non-production / explicit preview mode when no email provider is configured
+    previewCode: dispatch.previewMode && allowOtpPreview ? code : undefined,
   };
 }
 
@@ -1783,7 +1786,13 @@ authSecurityApiRouter.patch('/user/profile', verifySupabaseAuth, async (req: Aut
 authSecurityApiRouter.post('/user/change-password', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const userId = req.authUser?.id;
-    const email = req.authUser?.email;
+    const email = (req.authUser?.email || '').toLowerCase();
+    if (email.endsWith('@workforce.demo') || Boolean((req.authUser as any)?.demoKey)) {
+      res.status(403).json({
+        error: 'La modification du mot de passe est désactivée pour les comptes de démonstration partagés.',
+      });
+      return;
+    }
     const { newPassword } = req.body || {};
     if (!newPassword || typeof newPassword !== 'string' || newPassword.length < 6) {
       res.status(400).json({ error: 'Le nouveau mot de passe doit comporter au moins 6 caractères.' });
@@ -1818,32 +1827,46 @@ authSecurityApiRouter.get('/organizations/:id/members', verifySupabaseAuth, asyn
       res.status(400).json({ error: 'Identifiant organisation requis.' });
       return;
     }
+    if (!req.isPreviewSession && req.authUser) {
+      await repository.assertOrganizationAccess(req.authUser.id, orgId);
+    }
     const members = await authSecurityStore.getOrganizationMembers(orgId);
     res.json({ members });
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Erreur chargement équipe.' });
+    res.status(403).json({ error: err?.message || 'Accès refusé à cette équipe.' });
   }
 });
 
 authSecurityApiRouter.post('/organizations/:id/members', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const orgId = String(req.params.id || '').trim();
+    if (!orgId) {
+      res.status(400).json({ error: 'Identifiant organisation requis.' });
+      return;
+    }
+    if (!req.isPreviewSession && req.authUser) {
+      await repository.assertOrganizationAccess(req.authUser.id, orgId);
+      await repository.assertAdminAuthority(req.authUser.id, orgId);
+    }
     const { email, fullName, role, department } = req.body || {};
     if (!email || !fullName) {
       res.status(400).json({ error: 'E-mail et nom complet requis.' });
       return;
     }
+    const safeRole = ['admin', 'manager', 'viewer'].includes(String(role))
+      ? (String(role) as 'admin' | 'manager' | 'viewer')
+      : 'manager';
     const member = await authSecurityStore.addOrganizationMember({
       organizationId: orgId,
       email: String(email).trim().toLowerCase(),
       fullName: String(fullName).trim(),
-      role: role || 'manager',
-      department: department || 'Général',
+      role: safeRole,
+      department: department ? String(department).trim() : 'Général',
     });
     const members = await authSecurityStore.getOrganizationMembers(orgId);
     res.status(201).json({ member, members, message: 'Nouveau collaborateur invité avec succès.' });
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Erreur ajout collaborateur.' });
+    res.status(403).json({ error: err?.message || 'Erreur ajout collaborateur.' });
   }
 });
 
@@ -1851,6 +1874,14 @@ authSecurityApiRouter.patch('/organizations/:id/members/:memberId', verifySupaba
   try {
     const orgId = String(req.params.id || '').trim();
     const memberId = String(req.params.memberId || '').trim();
+    if (!orgId || !memberId) {
+      res.status(400).json({ error: 'Identifiant organisation et membre requis.' });
+      return;
+    }
+    if (!req.isPreviewSession && req.authUser) {
+      await repository.assertOrganizationAccess(req.authUser.id, orgId);
+      await repository.assertAdminAuthority(req.authUser.id, orgId);
+    }
     const { role } = req.body || {};
     if (!['admin', 'manager', 'viewer'].includes(String(role))) {
       res.status(400).json({ error: 'Rôle invalide (admin, manager ou viewer requis).' });
@@ -1860,7 +1891,7 @@ authSecurityApiRouter.patch('/organizations/:id/members/:memberId', verifySupaba
     const members = await authSecurityStore.getOrganizationMembers(orgId);
     res.json({ members, message: 'Rôle du collaborateur mis à jour.' });
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Erreur mise à jour collaborateur.' });
+    res.status(403).json({ error: err?.message || 'Erreur mise à jour collaborateur.' });
   }
 });
 
@@ -1868,11 +1899,19 @@ authSecurityApiRouter.delete('/organizations/:id/members/:memberId', verifySupab
   try {
     const orgId = String(req.params.id || '').trim();
     const memberId = String(req.params.memberId || '').trim();
+    if (!orgId || !memberId) {
+      res.status(400).json({ error: 'Identifiant organisation et membre requis.' });
+      return;
+    }
+    if (!req.isPreviewSession && req.authUser) {
+      await repository.assertOrganizationAccess(req.authUser.id, orgId);
+      await repository.assertAdminAuthority(req.authUser.id, orgId);
+    }
     await authSecurityStore.removeOrganizationMember(orgId, memberId);
     const members = await authSecurityStore.getOrganizationMembers(orgId);
     res.json({ members, message: 'Collaborateur retiré de l’équipe.' });
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Erreur suppression collaborateur.' });
+    res.status(403).json({ error: err?.message || 'Erreur suppression collaborateur.' });
   }
 });
 

@@ -1,14 +1,17 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  Award,
   BookOpen,
   Bot,
   BriefcaseBusiness,
   Building2,
   CheckCircle2,
   Clapperboard,
+  Clock,
   Code2,
+  Download,
   FolderArchive,
   Globe2,
   GraduationCap,
@@ -25,6 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AgentPerformanceSummary,
   AgentRecord,
   AuditLogRecord,
   CreditLedgerEntry,
@@ -40,6 +44,7 @@ import type {
 import type { NavSectionId } from '../lib/i18n';
 import { RISK_LABELS } from '../lib/i18n';
 import { computeUnlockedRoleCapabilities } from '../shared/roleIntelligence';
+import { apiFetch } from '../lib/supabaseClient';
 
 interface OverviewProps {
   uiMode: UiMode;
@@ -146,6 +151,25 @@ export const OverviewView: React.FC<OverviewProps> = ({
 }) => {
   const [goalQuery, setGoalQuery] = useState('');
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
+  const [perfList, setPerfList] = useState<AgentPerformanceSummary[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    apiFetch<{ performance?: AgentPerformanceSummary[] }>(
+      `/api/phase711/state?organizationId=${encodeURIComponent(organization.id)}`,
+    )
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.performance)) {
+          setPerfList(res.performance);
+        }
+      })
+      .catch(() => {
+        // non-blocking telemetry
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [organization.id, agents.length, missions.length]);
 
   const caps = useMemo(
     () => computeUnlockedRoleCapabilities(agents, isPlatformAdmin),
@@ -446,13 +470,22 @@ export const OverviewView: React.FC<OverviewProps> = ({
               Vue instantanée de vos collaborateurs IA déployés, leur avatar et le nombre de missions liées.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('workforce')}
-            className="text-xs font-semibold text-sky-700 dark:text-sky-400 hover:underline inline-flex items-center gap-1 shrink-0"
-          >
-            Ouvrir le studio d’équipe <ArrowRight className="w-3.5 h-3.5" />
-          </button>
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => onNavigate('personnel')}
+              className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:underline inline-flex items-center gap-1"
+            >
+              <Download className="w-3.5 h-3.5" /> Exporter Évaluations RH
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('workforce')}
+              className="text-xs font-semibold text-sky-700 dark:text-sky-400 hover:underline inline-flex items-center gap-1"
+            >
+              Ouvrir le studio d’équipe <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
 
         {agents.length === 0 ? (
@@ -475,6 +508,21 @@ export const OverviewView: React.FC<OverviewProps> = ({
               const linkedMissions = missions.filter((m) => m.agentId === ag.id);
               const pendingForAgent = linkedMissions.filter((m) => m.status === 'awaiting_approval').length;
               const imgUrl = (ag.avatarConfig as { imageUrl?: string } | undefined)?.imageUrl;
+              const perf = perfList.find((p) => p.agentId === ag.id);
+              const remainingCount =
+                perf?.remainingUnfinishedTasks ??
+                linkedMissions.filter((m) => m.status !== 'completed' && m.status !== 'cancelled').length;
+              const rewardText =
+                perf?.grantedRewardLabel ||
+                (perf?.annualRewardTier === 'or'
+                  ? 'Excellence Or'
+                  : perf?.annualRewardTier === 'argent'
+                    ? 'Tableau Argent'
+                    : perf?.annualRewardTier === 'bronze'
+                      ? 'Mention Bronze'
+                      : perf?.annualRewardTier === 'encouragement'
+                        ? 'En progression'
+                        : null);
               return (
                 <button
                   key={ag.id}
@@ -499,17 +547,51 @@ export const OverviewView: React.FC<OverviewProps> = ({
                       <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
                         {ag.name}
                       </span>
-                      <span className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400 shrink-0">
-                        {linkedMissions.length} mission(s)
+                      <span className="text-[11px] font-mono-tabular text-slate-600 dark:text-slate-300 shrink-0">
+                        {perf?.globalScore != null ? `${perf.globalScore}/100` : `${linkedMissions.length} mission(s)`}
                       </span>
                     </div>
                     <div className="text-xs text-slate-600 dark:text-slate-400 truncate">
                       {ag.roleTitle} · {ag.department}
                     </div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    <div className="text-[11px] text-slate-700 dark:text-slate-300 truncate">
                       {pendingForAgent > 0
-                        ? `${pendingForAgent} validation(s) en attente`
-                        : linkedMissions[0]?.title || ag.missionSummary}
+                        ? `En attente : ${pendingForAgent} validation(s)`
+                        : perf?.activeTaskTitle
+                          ? `En cours : ${perf.activeTaskTitle}`
+                          : linkedMissions[0]?.title || ag.missionSummary}
+                    </div>
+                    <div className="pt-1 border-t border-slate-200/70 dark:border-slate-800/70 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="w-3 h-3 text-sky-600 dark:text-sky-400" />
+                        {(perf?.serviceHoursLogged ?? 0).toFixed(1)}h · {perf?.scheduleSummary || '09:00–18:00'}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{remainingCount} restante(s)</span>
+                      {perf && (perf.overdueTasksCount ?? 0) > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-amber-700 dark:text-amber-400">
+                            {perf.overdueTasksCount} retard ({perf.totalDelayMinutes ?? 0} min)
+                          </span>
+                        </>
+                      )}
+                      {perf && (perf.creditBlockedCount ?? 0) > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-slate-600 dark:text-slate-300">
+                            Crédit épuisé (non pénalisé)
+                          </span>
+                        </>
+                      )}
+                      {rewardText && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
+                            <Award className="w-3 h-3" /> {rewardText}
+                          </span>
+                        </>
+                      )}
                     </div>
                   </div>
                 </button>

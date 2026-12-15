@@ -2,17 +2,22 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowRightLeft,
   CheckCircle2,
+  Clock,
   Cpu,
   Globe,
   KeyRound,
   Laptop,
   Loader2,
   Play,
+  RotateCcw,
   ShieldAlert,
   ShieldBan,
+  ShieldCheck,
   Sparkles,
   Terminal,
+  Timer,
   Trash2,
+  Unlink,
   XCircle,
 } from 'lucide-react';
 import type {
@@ -38,7 +43,9 @@ import {
   getConnectorSpec,
 } from '../shared/roleIntelligence';
 import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
+import { confirmAndRunAction } from '../lib/actionConfirmBus';
 import { AgentSiteAutopilotModal } from './AgentSiteAutopilotModal';
+import { AgentDeviceAutopilotModal } from './AgentDeviceAutopilotModal';
 
 interface SoftwareAndRuntimeProps {
   uiMode: UiMode;
@@ -47,6 +54,7 @@ interface SoftwareAndRuntimeProps {
   agents: AgentRecord[];
   missions: MissionRecord[];
   onRefreshWorkspace: () => Promise<void>;
+  onOpenAgentDesk?: (agentId: string) => void;
 }
 
 interface SoftwareSpec {
@@ -78,9 +86,17 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
   agents,
   missions,
   onRefreshWorkspace,
+  onOpenAgentDesk,
 }) => {
   const [tab, setTab] = useState<'cms' | 'software' | 'runtime' | 'browser' | 'workstyle'>('cms');
   const [autopilotModalOpen, setAutopilotModalOpen] = useState(false);
+  const [deviceAutopilotOpen, setDeviceAutopilotOpen] = useState(false);
+  const [expandedTimelineDeviceId, setExpandedTimelineDeviceId] = useState<string | null>(null);
+  const [quickTaskDeviceId, setQuickTaskDeviceId] = useState<string | null>(null);
+  const [quickTaskSoftware, setQuickTaskSoftware] = useState('');
+  const [quickTaskObjective, setQuickTaskObjective] = useState('');
+  const [absenceDurationMins, setAbsenceDurationMins] = useState<number>(240);
+  const [absenceScope, setAbsenceScope] = useState<'selected_apps' | 'full_workspace'>('selected_apps');
   const [data, setData] = useState<Phase46StatePayload>({
     cmsConnections: [],
     devices: [],
@@ -314,6 +330,190 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
     }
   }
 
+  async function handleDisconnectAutopilot(id: string, label: string) {
+    await confirmAndRunAction(
+      {
+        title: `Couper la liaison avec « ${label} »`,
+        description:
+          'Révocation instantanée : tous les accès de l’agent et la clé chiffrée associée seront immédiatement supprimés, sans aucun impact sur votre site web.',
+        confirmLabel: 'Couper la liaison maintenant',
+        tone: 'danger',
+        successMessage: `Liaison coupée avec « ${label} ». L’agent n’a plus aucun accès.`,
+      },
+      async () => {
+        setBusy(true);
+        setError(null);
+        setNotice(null);
+        try {
+          await apiFetch('/api/agents/site-autopilot/disconnect', {
+            method: 'POST',
+            skipConfirm: true,
+            body: JSON.stringify({ organizationId, connectionId: id }),
+          });
+          setNotice(`Liaison coupée immédiatement avec « ${label} ».`);
+          await loadPhase46();
+        } catch (err: any) {
+          if (isActionCancelled(err)) return;
+          setError(err?.message || 'Impossible de couper la liaison.');
+          throw err;
+        } finally {
+          setBusy(false);
+        }
+      },
+    );
+  }
+
+  async function handleDisconnectDevice(deviceId: string, deviceName: string) {
+    await confirmAndRunAction(
+      {
+        title: `Couper la liaison avec « ${deviceName} »`,
+        description:
+          'Révocation instantanée : tous les accès sur votre PC/téléphone et son jeton d’appairage seront immédiatement révoqués, sans impacter vos fichiers.',
+        confirmLabel: 'Couper la liaison maintenant',
+        tone: 'danger',
+        successMessage: `Liaison coupée avec « ${deviceName} ».`,
+      },
+      async () => {
+        setBusy(true);
+        setError(null);
+        setNotice(null);
+        try {
+          await apiFetch('/api/devices/autopilot/disconnect', {
+            method: 'POST',
+            skipConfirm: true,
+            body: JSON.stringify({ organizationId, deviceId }),
+          });
+          setNotice(`Liaison coupée immédiatement avec « ${deviceName} ».`);
+          await loadPhase46();
+        } catch (err: any) {
+          if (isActionCancelled(err)) return;
+          setError(err?.message || 'Impossible de couper la liaison appareil.');
+          throw err;
+        } finally {
+          setBusy(false);
+        }
+      },
+    );
+  }
+
+  async function handleToggleDeviceDelegation(
+    device: CompanionDevice,
+    active: boolean,
+  ) {
+    await confirmAndRunAction(
+      {
+        title: active
+          ? `Activer le Mode Absence sur « ${device.deviceName} »`
+          : `Révoquer le Mode Absence sur « ${device.deviceName} »`,
+        description: active
+          ? `Confirmez la délégation autonome temporaire (${
+              absenceScope === 'full_workspace' ? 'carte blanche espace de travail' : 'logiciels sélectionnés'
+            } · ${absenceDurationMins > 0 ? `${absenceDurationMins / 60}h` : 'jusqu’à révocation'}). Chaque action sera sauvegardée par snapshot.`
+          : 'L’agent repassera immédiatement en mode assistant encadré et ne pourra plus agir sans votre clic de validation.',
+        confirmLabel: active ? 'Activer le Mode Absence' : 'Révoquer la délégation',
+        tone: active ? 'primary' : 'danger',
+        successMessage: active
+          ? `Mode Absence activé sur « ${device.deviceName} ».`
+          : `Délégation révoquée sur « ${device.deviceName} ».`,
+      },
+      async () => {
+        setBusy(true);
+        setError(null);
+        try {
+          await apiFetch('/api/devices/autopilot/delegation', {
+            method: 'POST',
+            skipConfirm: true,
+            body: JSON.stringify({
+              organizationId,
+              deviceId: device.id,
+              active,
+              scope: absenceScope,
+              durationMinutes: absenceDurationMins > 0 ? absenceDurationMins : null,
+            }),
+          });
+          setNotice(
+            active
+              ? `Mode Absence activé sur « ${device.deviceName} ». Vous pourrez tout révoquer et contrôler à votre retour.`
+              : `Délégation révoquée sur « ${device.deviceName} ».`,
+          );
+          await loadPhase46();
+        } catch (err: any) {
+          if (isActionCancelled(err)) return;
+          setError(err?.message || 'Erreur lors de la mise à jour du mandat.');
+          throw err;
+        } finally {
+          setBusy(false);
+        }
+      },
+    );
+  }
+
+  async function handleDispatchDeviceTask(device: CompanionDevice) {
+    if (!quickTaskSoftware.trim() || !quickTaskObjective.trim()) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiFetch<{ ok: boolean; autonomous: boolean }>(
+        '/api/devices/autopilot/dispatch-task',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            organizationId,
+            deviceId: device.id,
+            softwareName: quickTaskSoftware.trim(),
+            objective: quickTaskObjective.trim(),
+            language,
+          }),
+        },
+      );
+      setQuickTaskObjective('');
+      setQuickTaskDeviceId(null);
+      setNotice(
+        res.autonomous
+          ? `Tâche lancée en autonomie dans « ${quickTaskSoftware} » (snapshot enregistré).`
+          : `Tâche préparée pour « ${quickTaskSoftware} » et soumise à validation.`,
+      );
+      await loadPhase46();
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Impossible de lancer cette tâche logicielle.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRollbackTimelineEntry(deviceId: string, entryId: string) {
+    await confirmAndRunAction(
+      {
+        title: 'Annuler l’action & restaurer le snapshot',
+        description:
+          'Restaure l’état précédent enregistré avant cette opération sur l’appareil.',
+        confirmLabel: 'Restaurer l’état précédent',
+        successMessage: 'Action annulée et snapshot restauré.',
+      },
+      async () => {
+        setBusy(true);
+        setError(null);
+        try {
+          await apiFetch('/api/devices/autopilot/rollback-action', {
+            method: 'POST',
+            skipConfirm: true,
+            body: JSON.stringify({ organizationId, deviceId, entryId }),
+          });
+          setNotice('Action annulée et état restauré depuis la sauvegarde.');
+          await loadPhase46();
+        } catch (err: any) {
+          if (isActionCancelled(err)) return;
+          setError(err?.message || 'Impossible de restaurer cette action.');
+          throw err;
+        } finally {
+          setBusy(false);
+        }
+      },
+    );
+  }
+
   async function handleSendWordPress(e: React.FormEvent) {
     e.preventDefault();
     if (!wpTargetId || !wpTitle.trim() || !wpHtml.trim()) return;
@@ -533,14 +733,24 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setAutopilotModalOpen(true)}
-              className="px-4 py-2.5 text-xs font-semibold rounded-xl bg-sky-600 hover:bg-sky-700 text-white flex items-center justify-center gap-2 shadow-xs shrink-0 transition-colors"
-            >
-              <Globe className="w-4 h-4" />
-              Scanner & Lier un site web
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setAutopilotModalOpen(true)}
+                className="px-4 py-2.5 text-xs font-semibold rounded-xl bg-sky-600 hover:bg-sky-700 text-white flex items-center justify-center gap-2 shadow-xs transition-colors"
+              >
+                <Globe className="w-4 h-4" />
+                Scanner & Lier un site web
+              </button>
+              <button
+                type="button"
+                onClick={() => setDeviceAutopilotOpen(true)}
+                className="px-4 py-2.5 text-xs font-semibold rounded-xl border border-sky-300 dark:border-sky-700 bg-white dark:bg-slate-900 hover:bg-sky-50 dark:hover:bg-sky-950/40 text-sky-700 dark:text-sky-300 flex items-center justify-center gap-2 shadow-2xs transition-colors"
+              >
+                <Laptop className="w-4 h-4" />
+                Lier un PC / Téléphone
+              </button>
+            </div>
           </div>
 
           {/* Category Filter Strip */}
@@ -667,6 +877,9 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
                   <div className="divide-y divide-slate-200 dark:divide-slate-800">
                     {data.cmsConnections.map((c) => {
                       const spec = resolveConnectorSpec(c.provider);
+                      const assignedAgent = c.assignedAgentId
+                        ? agents.find((ag) => ag.id === c.assignedAgentId)
+                        : null;
                       const grantedAgents = agents.filter((ag) => {
                         if (ag.status !== 'active') return false;
                         const prof = extractAgentRoleProfile(ag);
@@ -674,28 +887,54 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
                           (g) => g.enabled && g.provider === c.provider,
                         );
                       });
+                      const allowedPermsCount = (c.permissionsMatrix || []).filter(
+                        (p) => p.category !== 'forbidden' && p.granted,
+                      ).length;
+                      const forbiddenPermsCount = (c.permissionsMatrix || []).filter(
+                        (p) => p.category === 'forbidden',
+                      ).length;
+                      const autonomyBadge =
+                        c.autonomyLevel === 'autopilot'
+                          ? 'Autopilot Complet'
+                          : c.autonomyLevel === 'semi_autonomous'
+                            ? 'Semi-Autonome'
+                            : c.autonomyLevel === 'assistant'
+                              ? 'Assistant & Brouillons'
+                              : null;
+
                       return (
                         <div
                           key={c.id}
                           className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
                         >
                           <div className="min-w-0 space-y-1">
-                            <div className="font-semibold text-slate-900 dark:text-slate-100">
-                              {c.label}{' '}
+                            <div className="font-semibold text-slate-900 dark:text-slate-100 flex flex-wrap items-center gap-2">
+                              <span>{c.label}</span>
                               <span className="font-normal text-slate-500 dark:text-slate-400">
-                                · {spec.label}
+                                · {c.detectedStack?.cmsLabel || spec.label}
                               </span>
+                              {autonomyBadge && (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-100 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300">
+                                  {autonomyBadge}
+                                </span>
+                              )}
                             </div>
                             <div className="text-slate-500 dark:text-slate-400 font-mono-tabular truncate">
                               {c.siteUrl} · Statut : {c.status}
                             </div>
                             <div className="text-[11px] text-sky-800 dark:text-sky-300">
-                              {grantedAgents.length > 0
-                                ? `Agents autorisés : ${grantedAgents.map((a) => a.name).join(', ')}`
-                                : 'Aucun agent encore autorisé — activez l’accès dans « Entreprises, Postes & Agents ».'}
+                              {assignedAgent || c.assignedAgentName
+                                ? `Agent Autopilot : ${assignedAgent?.name || c.assignedAgentName}${
+                                    allowedPermsCount > 0 || forbiddenPermsCount > 0
+                                      ? ` · Passeport (${allowedPermsCount} autorisés · ${forbiddenPermsCount} interdits)`
+                                      : ''
+                                  }`
+                                : grantedAgents.length > 0
+                                  ? `Agents autorisés : ${grantedAgents.map((a) => a.name).join(', ')}`
+                                  : 'Aucun agent encore autorisé — activez l’accès dans « Entreprises, Postes & Agents ».'}
                             </div>
                           </div>
-                          <div className="flex items-center gap-2 shrink-0">
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
                             <button
                               type="button"
                               onClick={() => handleTestCms(c.id)}
@@ -704,15 +943,28 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
                             >
                               Tester connexion
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteCms(c.id, c.label)}
-                              disabled={busy}
-                              title="Supprimer ce connecteur"
-                              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                            {c.assignedAgentId ? (
+                              <button
+                                type="button"
+                                onClick={() => handleDisconnectAutopilot(c.id, c.label)}
+                                disabled={busy}
+                                className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shadow-2xs transition-colors"
+                                title="Révoquer immédiatement tous les accès de l’agent au site"
+                              >
+                                <Unlink className="w-3.5 h-3.5" />
+                                Couper la liaison
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteCms(c.id, c.label)}
+                                disabled={busy}
+                                title="Supprimer ce connecteur"
+                                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
                           </div>
                         </div>
                       );
@@ -941,7 +1193,36 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
       )}
 
       {tab === 'runtime' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="space-y-6">
+          {/* Device Autopilot & Absence Delegation Banner */}
+          <div className="p-5 rounded-2xl border border-sky-200 dark:border-sky-800 bg-linear-to-r from-sky-50/90 via-white to-emerald-50/60 dark:from-sky-950/40 dark:via-slate-900 dark:to-emerald-950/20 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="flex items-start gap-3.5">
+              <div className="p-3 rounded-xl bg-sky-600 text-white shrink-0 shadow-xs">
+                <Laptop className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <div className="font-display text-sm font-bold text-slate-900 dark:text-slate-100 flex flex-wrap items-center gap-2">
+                  Pilote Automatique PC & Téléphone (Passeport & Mode Absence)
+                  <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300">
+                    Scan Compagnon & Snapshots
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-400 max-w-2xl">
+                  Scannez les programmes installés sur votre PC ou mobile, générez le Passeport de droits et activez le <strong>Mode Absence</strong> pour déléguer vos tâches de A à Z quand vous êtes occupé, avec révocation instantanée au retour.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDeviceAutopilotOpen(true)}
+              className="px-4 py-2.5 text-xs font-semibold rounded-xl bg-sky-600 hover:bg-sky-700 text-white flex items-center justify-center gap-2 shadow-xs shrink-0 transition-colors"
+            >
+              <Sparkles className="w-4 h-4" />
+              Lier un PC ou Téléphone (Passeport)
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-6 space-y-6">
             <form
               onSubmit={handleRegisterDevice}
@@ -950,7 +1231,7 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
               <div className="flex items-center gap-2">
                 <Laptop className="w-5 h-5 text-sky-700 dark:text-sky-400" />
                 <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  Associer un appareil (Compagnon Local / Mobile / Web)
+                  Associer manuellement un appareil (Mode rapide)
                 </h2>
               </div>
               <input
@@ -999,7 +1280,7 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
 
             <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
               <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Appareils enregistrés ({data.devices.length})
+                Appareils connectés & Mandats ({data.devices.length})
               </h3>
               {data.devices.length === 0 ? (
                 <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -1007,24 +1288,251 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
                 </p>
               ) : (
                 <div className="space-y-3">
-                  {data.devices.map((d) => (
-                    <div key={d.id} className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 text-xs space-y-1">
-                      <div className="flex items-center justify-between font-semibold text-slate-900 dark:text-slate-100">
-                        <span className="inline-flex items-center gap-1.5">
-                          <Cpu className="w-3.5 h-3.5 text-sky-700 dark:text-sky-400" />
-                          {d.deviceName}
-                        </span>
-                        <span className="font-mono-tabular">
-                          {d.platform} · {d.bridgeMode}
-                        </span>
+                  {data.devices.map((d) => {
+                    const assignedAgent = d.assignedAgentId
+                      ? agents.find((ag) => ag.id === d.assignedAgentId)
+                      : null;
+                    const selectedApps = (d.detectedSoftware || []).filter((s) => s.selectedForAgent);
+                    const isAbsenceActive = Boolean(
+                      d.autonomyMode === 'absence_delegation' && d.delegationMandate?.active,
+                    );
+                    const timeline = d.actionTimeline || [];
+                    const isExpanded = expandedTimelineDeviceId === d.id;
+                    const isQuickTaskOpen = quickTaskDeviceId === d.id;
+
+                    return (
+                      <div
+                        key={d.id}
+                        className={`p-4 rounded-xl border text-xs space-y-2.5 ${
+                          isAbsenceActive
+                            ? 'border-amber-300 dark:border-amber-800 bg-amber-50/40 dark:bg-amber-950/15'
+                            : 'border-slate-200 dark:border-slate-800'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
+                            <Cpu className="w-4 h-4 text-sky-700 dark:text-sky-400" />
+                            {d.deviceName}
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                              {d.platform.toUpperCase()} · {d.scanSource === 'live_companion' ? 'Compagnon Live' : 'Profil OS'}
+                            </span>
+                            {isAbsenceActive ? (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 inline-flex items-center gap-1">
+                                <Timer className="w-3 h-3" />
+                                Mode Absence · {d.delegationMandate?.durationLabel || 'Actif'}
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300">
+                                {d.autonomyMode === 'semi_autonomous' ? 'Semi-Autonome' : 'Assistant Encadré'}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {(assignedAgent || d.assignedAgentName) && (
+                          <div className="text-[11px] font-semibold text-sky-700 dark:text-sky-300 inline-flex items-center gap-1.5">
+                            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                            Employé lié : {assignedAgent?.name || d.assignedAgentName}
+                            {assignedAgent?.roleTitle ? ` (${assignedAgent.roleTitle})` : ''}
+                          </div>
+                        )}
+
+                        <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                          Programmes autorisés :{' '}
+                          <strong>
+                            {selectedApps.length > 0
+                              ? selectedApps.map((a) => a.name).slice(0, 4).join(', ') +
+                                (selectedApps.length > 4 ? ` (+${selectedApps.length - 4})` : '')
+                              : `${d.detectedSoftware.length} compatibles`}
+                          </strong>
+                          {d.allowedFolders && d.allowedFolders.length > 0 && (
+                            <span> · Dossiers : {d.allowedFolders.join(', ')}</span>
+                          )}
+                        </div>
+
+                        {isAbsenceActive && d.delegationMandate?.expiresAt && (
+                          <div className="text-[11px] text-amber-800 dark:text-amber-300 inline-flex items-center gap-1.5">
+                            <Clock className="w-3.5 h-3.5" />
+                            Expiration automatique prévue le{' '}
+                            {new Date(d.delegationMandate.expiresAt).toLocaleString('fr-FR')} · Arrêt : {d.delegationMandate.emergencyFreezeKey}
+                          </div>
+                        )}
+
+                        {/* Action Buttons Row */}
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          {isAbsenceActive ? (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleToggleDeviceDelegation(d, false)}
+                              className="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold inline-flex items-center gap-1"
+                            >
+                              <Clock className="w-3 h-3" />
+                              Révoquer le Mode Absence
+                            </button>
+                          ) : (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <select
+                                value={absenceDurationMins}
+                                onChange={(e) => setAbsenceDurationMins(Number(e.target.value))}
+                                className="px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px]"
+                              >
+                                <option value={60}>1h</option>
+                                <option value={240}>4h</option>
+                                <option value={480}>8h</option>
+                                <option value={0}>Manuel</option>
+                              </select>
+                              <select
+                                value={absenceScope}
+                                onChange={(e) =>
+                                  setAbsenceScope(e.target.value as 'selected_apps' | 'full_workspace')
+                                }
+                                className="px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px]"
+                              >
+                                <option value="selected_apps">Logiciels cochés</option>
+                                <option value="full_workspace">Carte blanche espace</option>
+                              </select>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleToggleDeviceDelegation(d, true)}
+                                className="px-2.5 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 hover:bg-amber-100 font-semibold inline-flex items-center gap-1"
+                              >
+                                <Timer className="w-3 h-3" />
+                                Mode Absence
+                              </button>
+                            </div>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setQuickTaskDeviceId(isQuickTaskOpen ? null : d.id);
+                              setQuickTaskSoftware(
+                                selectedApps[0]?.name || d.detectedSoftware[0]?.name || 'Microsoft Excel',
+                              );
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1"
+                          >
+                            <Play className="w-3 h-3" />
+                            Tâche A→Z
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setExpandedTimelineDeviceId(isExpanded ? null : d.id)}
+                            className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            Journal ({timeline.length})
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleDisconnectDevice(d.id, d.deviceName)}
+                            className="px-2.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-semibold inline-flex items-center gap-1"
+                            title="Révoquer immédiatement tous les accès sur cet appareil"
+                          >
+                            <Unlink className="w-3 h-3" />
+                            Couper la liaison
+                          </button>
+                        </div>
+
+                        {/* Quick A-to-Z Task Launcher */}
+                        {isQuickTaskOpen && (
+                          <div className="p-3 rounded-lg border border-sky-200 dark:border-sky-800 bg-sky-50/50 dark:bg-sky-950/20 space-y-2">
+                            <div className="font-semibold text-slate-900 dark:text-slate-100">
+                              Lancer une tâche dans un logiciel autorisé :
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                              <select
+                                value={quickTaskSoftware}
+                                onChange={(e) => setQuickTaskSoftware(e.target.value)}
+                                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                              >
+                                {(selectedApps.length > 0 ? selectedApps : d.detectedSoftware).map((sw) => (
+                                  <option key={sw.name} value={sw.name}>
+                                    {sw.name}
+                                  </option>
+                                ))}
+                              </select>
+                              <input
+                                type="text"
+                                value={quickTaskObjective}
+                                onChange={(e) => setQuickTaskObjective(e.target.value)}
+                                placeholder="Ex. : Trier les factures et exporter le PDF"
+                                className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                              />
+                            </div>
+                            <div className="flex justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setQuickTaskDeviceId(null)}
+                                className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700"
+                              >
+                                Fermer
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy || !quickTaskObjective.trim()}
+                                onClick={() => void handleDispatchDeviceTask(d)}
+                                className="px-3 py-1 rounded bg-sky-700 hover:bg-sky-800 text-white font-semibold"
+                              >
+                                Envoyer sur l’appareil
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Black-Box Timeline & Snapshot Rollback */}
+                        {isExpanded && (
+                          <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 space-y-2">
+                            <div className="font-semibold text-slate-800 dark:text-slate-200">
+                              Journal Boîte Noire & Snapshots ({timeline.length})
+                            </div>
+                            {timeline.length === 0 ? (
+                              <p className="text-[11px] text-slate-500">Aucune action enregistrée.</p>
+                            ) : (
+                              <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                                {timeline.map((entry) => (
+                                  <div
+                                    key={entry.id}
+                                    className="p-2 rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-start justify-between gap-2 text-[11px]"
+                                  >
+                                    <div>
+                                      <div className="font-semibold text-slate-900 dark:text-slate-100">
+                                        {entry.softwareName} · {entry.status}
+                                        {entry.duringAbsence && ' · (Mode Absence)'}
+                                      </div>
+                                      <div className="text-slate-600 dark:text-slate-300">
+                                        {entry.actionSummary}
+                                      </div>
+                                      {entry.snapshotNote && (
+                                        <div className="text-slate-400">{entry.snapshotNote}</div>
+                                      )}
+                                    </div>
+                                    {entry.snapshotAvailable && entry.status !== 'rolled_back' && (
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleRollbackTimelineEntry(d.id, entry.id)}
+                                        className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0 inline-flex items-center gap-1"
+                                      >
+                                        <RotateCcw className="w-3 h-3" />
+                                        Annuler
+                                      </button>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
-                      <div className="text-slate-500 dark:text-slate-400">{d.restrictionPolicy}</div>
-                      <div className="text-slate-600 dark:text-slate-300">
-                        Adaptateurs compatibles : {d.detectedSoftware.length} · Capacités :{' '}
-                        {d.capabilities.join(', ')}
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1118,6 +1626,7 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
                 </div>
               )}
             </div>
+          </div>
           </div>
         </div>
       )}
@@ -1274,6 +1783,20 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
           await loadPhase46();
           await onRefreshWorkspace();
         }}
+        onOpenAgentDesk={onOpenAgentDesk}
+      />
+
+      <AgentDeviceAutopilotModal
+        isOpen={deviceAutopilotOpen}
+        onClose={() => setDeviceAutopilotOpen(false)}
+        organizationId={organizationId}
+        agents={agents}
+        onConnectionSuccess={async () => {
+          setTab('runtime');
+          await loadPhase46();
+          await onRefreshWorkspace();
+        }}
+        onOpenAgentDesk={onOpenAgentDesk}
       />
     </div>
   );

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   ArrowDown,
   ArrowUp,
+  Award,
   BriefcaseBusiness,
   CheckCircle2,
   Clock,
@@ -26,6 +27,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type {
+  AgentPerformanceSummary,
   AgentRecord,
   AssetCategory,
   IntegrationReadiness,
@@ -99,6 +101,27 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
   const [editSteps, setEditSteps] = useState<MissionStep[]>([]);
   const [editReplan, setEditReplan] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
+  const [perfMap, setPerfMap] = useState<Record<string, AgentPerformanceSummary>>({});
+
+  useEffect(() => {
+    let cancelled = false;
+    apiFetch<{ performance?: AgentPerformanceSummary[] }>(
+      `/api/phase711/state?organizationId=${encodeURIComponent(organizationId)}`,
+    )
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.performance)) {
+          const next: Record<string, AgentPerformanceSummary> = {};
+          for (const p of res.performance) next[p.agentId] = p;
+          setPerfMap(next);
+        }
+      })
+      .catch(() => {
+        // non blocking
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [organizationId, agents.length, missions.length]);
 
   useEffect(() => {
     if (!agentId && agents[0]) setAgentId(agents[0].id);
@@ -513,6 +536,14 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
           {mission.objective}
         </p>
 
+        {(mission.resultSummary?.toLowerCase().includes('credit_exhausted') ||
+          mission.resultSummary?.toLowerCase().includes('crédits épuisés') ||
+          mission.resultSummary?.toLowerCase().includes('non pénalisé')) && (
+          <div className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/60 text-xs text-slate-700 dark:text-slate-300">
+            Crédit utilisateur épuisé · Agent non pénalisé dans son score, sa ponctualité et son évaluation annuelle.
+          </div>
+        )}
+
         {mission.resultSummary && (
           <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 whitespace-pre-line bg-slate-50/70 dark:bg-slate-950/50 p-3 rounded-lg border border-slate-200/60 dark:border-slate-800">
             {mission.resultSummary}
@@ -720,9 +751,24 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
           {missionsByAgent.map(({ agent, items }) => {
             if (items.length === 0) return null;
             const imgUrl = (agent?.avatarConfig as { imageUrl?: string } | undefined)?.imageUrl;
+            const perf = agent ? perfMap[agent.id] : undefined;
+            const remainingTasks =
+              perf?.remainingUnfinishedTasks ??
+              items.filter((m) => m.status !== 'completed' && m.status !== 'cancelled').length;
+            const rewardLabel =
+              perf?.grantedRewardLabel ||
+              (perf?.annualRewardTier === 'or'
+                ? 'Excellence Or'
+                : perf?.annualRewardTier === 'argent'
+                  ? 'Tableau Argent'
+                  : perf?.annualRewardTier === 'bronze'
+                    ? 'Mention Bronze'
+                    : perf?.annualRewardTier === 'encouragement'
+                      ? 'En progression'
+                      : null);
             return (
               <section key={agent?.id || 'unassigned'} className="space-y-3">
-                <div className="flex items-center justify-between gap-3 px-1">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-1">
                   <div className="flex items-center gap-3">
                     {imgUrl ? (
                       <img
@@ -741,8 +787,52 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
                         {agent ? `${agent.name} — ${agent.roleTitle}` : 'Missions générales'}
                       </div>
                       {agent && (
-                        <div className="text-xs text-slate-500 dark:text-slate-400">
-                          {agent.department} · {items.length} mission(s) affichée(s)
+                        <div className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono-tabular">
+                          <span>{agent.department} · {items.length} mission(s)</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{(perf?.serviceHoursLogged ?? 0).toFixed(1)}h de service ({perf?.scheduleSummary || '09:00–18:00'})</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{remainingTasks} non terminée(s)</span>
+                          {perf?.activeTaskTitle && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-slate-700 dark:text-slate-300 font-sans">
+                                En cours : {perf.activeTaskTitle}
+                              </span>
+                            </>
+                          )}
+                          {perf && (perf.overdueTasksCount ?? 0) > 0 && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-amber-700 dark:text-amber-400">
+                                {perf.overdueTasksCount} retard(s) ({perf.totalDelayMinutes ?? 0} min)
+                              </span>
+                            </>
+                          )}
+                          {perf && (perf.creditBlockedCount ?? 0) > 0 && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-slate-600 dark:text-slate-300">
+                                {perf.creditBlockedCount} blocage crédit (non pénalisé)
+                              </span>
+                            </>
+                          )}
+                          {perf?.globalScore != null && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-sky-700 dark:text-sky-400 font-semibold">
+                                Score {perf.globalScore}/100
+                              </span>
+                            </>
+                          )}
+                          {rewardLabel && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-semibold">
+                                <Award className="w-3 h-3" /> {rewardLabel}
+                              </span>
+                            </>
+                          )}
                         </div>
                       )}
                     </div>

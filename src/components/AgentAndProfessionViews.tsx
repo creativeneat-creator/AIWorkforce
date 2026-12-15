@@ -528,14 +528,23 @@ export const ProfessionsView: React.FC<ProfessionsViewProps> = ({
                 {prof.softwareRequired.join(', ') || 'Aucun logiciel spécifique'}
               </div>
               {onLaunchProfessionWorkspace &&
-                (prof.id === 'sys-prof-home-tutor' || prof.id === 'sys-prof-teacher-assistant') && (
+                (prof.id === 'sys-prof-home-tutor' ||
+                  prof.id === 'sys-prof-teacher-assistant' ||
+                  prof.slug?.toLowerCase().includes('tutor') ||
+                  prof.slug?.toLowerCase().includes('teacher') ||
+                  prof.slug?.toLowerCase().includes('repetiteur') ||
+                  prof.slug?.toLowerCase().includes('enseignant') ||
+                  prof.domain?.toLowerCase().includes('educat') ||
+                  prof.domain?.toLowerCase().includes('pedagog') ||
+                  prof.title?.toLowerCase().includes('répétiteur') ||
+                  prof.title?.toLowerCase().includes('enseignant')) && (
                   <div className="pt-2">
                     <button
                       type="button"
                       onClick={() => onLaunchProfessionWorkspace(prof.id)}
                       className="px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
                     >
-                      Ouvrir l’espace métier →
+                      Ouvrir l’espace métier & pédagogique →
                     </button>
                   </div>
                 )}

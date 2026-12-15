@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
   Bot,
+  Check,
   CheckCircle2,
+  Copy,
   ExternalLink,
   Flame,
   Globe,
@@ -13,12 +15,9 @@ import {
   Radio,
   RefreshCw,
   Search,
-  Server,
   Shield,
-  ShieldAlert,
   ShieldCheck,
   Sparkles,
-  UserCheck,
   X,
   Zap,
 } from 'lucide-react';
@@ -75,6 +74,23 @@ export const AgentSiteAutopilotModal: React.FC<AgentSiteAutopilotModalProps> = (
   // Dry run result
   const [dryRun, setDryRun] = useState<SiteDryRunResult | null>(null);
   const [createdConnection, setCreatedConnection] = useState<CmsConnection | null>(null);
+  const [copiedWebhook, setCopiedWebhook] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setStep(1);
+    setSiteUrl('');
+    setSelectedAgentId(initialAgentId || agents[0]?.id || '');
+    setError(null);
+    setAnalysis(null);
+    setUsername('');
+    setSecretToken('');
+    setAutonomyLevel('assistant');
+    setPermissions([]);
+    setDryRun(null);
+    setCreatedConnection(null);
+    setCopiedWebhook(false);
+  }, [isOpen, initialAgentId]);
 
   if (!isOpen) return null;
 
@@ -96,6 +112,7 @@ export const AgentSiteAutopilotModal: React.FC<AgentSiteAutopilotModalProps> = (
         '/api/agents/site-autopilot/analyze',
         {
           method: 'POST',
+          skipConfirm: true,
           body: JSON.stringify({
             url: cleanUrl,
             agentId: selectedAgentId || undefined,
@@ -147,6 +164,7 @@ export const AgentSiteAutopilotModal: React.FC<AgentSiteAutopilotModalProps> = (
         '/api/agents/site-autopilot/dry-run',
         {
           method: 'POST',
+          skipConfirm: true,
           body: JSON.stringify({
             organizationId,
             siteUrl: analysis.stack.normalizedUrl,
@@ -176,7 +194,7 @@ export const AgentSiteAutopilotModal: React.FC<AgentSiteAutopilotModalProps> = (
 
     await confirmAndRunAction(
       {
-        title: `Activer la liaison pour ${selectedAgent?.displayName || 'l’agent'}`,
+        title: `Activer la liaison pour ${selectedAgent?.name || 'l’agent'}`,
         description: `Confirmez la liaison sécurisée avec « ${analysis.stack.pageTitle || analysis.stack.normalizedUrl} » en mode ${
           autonomyLevel === 'assistant'
             ? 'Assistant (validation requise)'
@@ -184,8 +202,8 @@ export const AgentSiteAutopilotModal: React.FC<AgentSiteAutopilotModalProps> = (
               ? 'Semi-autonome'
               : 'Autopilot complet'
         }. L'agent recevra immédiatement sa notification de prise de poste.`,
-        confirmButtonText: 'Activer la liaison maintenant',
-        successMessage: `Site relié avec succès ! ${selectedAgent?.displayName || 'L’agent'} a pris le contrôle en toute sécurité.`,
+        confirmLabel: 'Activer la liaison maintenant',
+        successMessage: `Site relié avec succès ! ${selectedAgent?.name || 'L’agent'} a pris le contrôle en toute sécurité.`,
       },
       async () => {
         setIsConnecting(true);
@@ -198,6 +216,7 @@ export const AgentSiteAutopilotModal: React.FC<AgentSiteAutopilotModalProps> = (
             message: string;
           }>('/api/agents/site-autopilot/connect', {
             method: 'POST',
+            skipConfirm: true,
             body: JSON.stringify({
               organizationId,
               agentId: selectedAgentId,
@@ -218,10 +237,13 @@ export const AgentSiteAutopilotModal: React.FC<AgentSiteAutopilotModalProps> = (
           if (res.ok && res.connection) {
             setCreatedConnection(res.connection);
             if (onConnectionSuccess) onConnectionSuccess(res.connection);
+          } else {
+            throw new Error('La liaison n’a pas pu être confirmée.');
           }
         } catch (err: any) {
           if (isActionCancelled(err)) return;
           setError(err?.message || 'Erreur lors de la validation finale.');
+          throw err;
         } finally {
           setIsConnecting(false);
         }
@@ -307,10 +329,10 @@ export const AgentSiteAutopilotModal: React.FC<AgentSiteAutopilotModalProps> = (
               {/* Agent Selection */}
               <div className="space-y-2">
                 <label className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
-                  Quel employé IA souhaitez-vous lier à ce site ?
+                  Quel employé IA souhaitez-vous lier à ce site ? ({agents.length})
                 </label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {agents.slice(0, 6).map((agent) => {
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-56 overflow-y-auto pr-1">
+                  {agents.map((agent) => {
                     const isSelected = selectedAgentId === agent.id;
                     return (
                       <button
@@ -324,22 +346,22 @@ export const AgentSiteAutopilotModal: React.FC<AgentSiteAutopilotModalProps> = (
                         }`}
                       >
                         <div className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center font-bold text-xs text-sky-600 shrink-0">
-                          {agent.avatarProfile?.avatarUrl ? (
+                          {agent.avatarConfig?.imageUrl ? (
                             <img
-                              src={agent.avatarProfile.avatarUrl}
+                              src={agent.avatarConfig.imageUrl}
                               alt=""
                               className="w-full h-full rounded-full object-cover"
                             />
                           ) : (
-                            agent.displayName.slice(0, 2).toUpperCase()
+                            agent.name.slice(0, 2).toUpperCase()
                           )}
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="font-medium text-xs text-slate-900 dark:text-slate-100 truncate">
-                            {agent.displayName}
+                            {agent.name}
                           </div>
                           <div className="text-[11px] text-slate-500 truncate">
-                            {agent.roleTitle || agent.systemRole}
+                            {agent.roleTitle || agent.department}
                           </div>
                         </div>
                         {isSelected && (
@@ -505,14 +527,14 @@ export const AgentSiteAutopilotModal: React.FC<AgentSiteAutopilotModalProps> = (
               <div className="p-3.5 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/40 dark:bg-sky-950/20 flex items-center justify-between gap-3 text-xs">
                 <div className="flex items-center gap-2.5">
                   <div className="p-2 rounded-lg bg-sky-600 text-white font-bold text-xs">
-                    {selectedAgent?.displayName.slice(0, 2).toUpperCase()}
+                    {selectedAgent?.name.slice(0, 2).toUpperCase()}
                   </div>
                   <div>
                     <div className="font-semibold text-slate-900 dark:text-slate-100">
-                      Employé assigné : {selectedAgent?.displayName}
+                      Employé assigné : {selectedAgent?.name}
                     </div>
                     <div className="text-[11px] text-slate-500">
-                      Rôle métier : {selectedAgent?.roleTitle || selectedAgent?.systemRole}
+                      Rôle métier : {selectedAgent?.roleTitle || selectedAgent?.department}
                     </div>
                   </div>
                 </div>
@@ -545,6 +567,19 @@ export const AgentSiteAutopilotModal: React.FC<AgentSiteAutopilotModalProps> = (
           {/* ================= STEP 3 : PERMISSION PASSPORT & CREDENTIALS ================= */}
           {step === 3 && analysis && (
             <div className="space-y-6">
+              {/* Role Synthesis Banner */}
+              <div className="p-4 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/60 dark:bg-emerald-950/25 flex items-start gap-3 text-xs">
+                <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <div className="font-semibold text-slate-900 dark:text-slate-100">
+                    Synthèse claire du Passeport d’Autorisations
+                  </div>
+                  <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
+                    « {analysis.roleSynthesis} »
+                  </p>
+                </div>
+              </div>
+
               {/* Autonomy Level Selector */}
               <div className="space-y-2">
                 <label className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
@@ -683,32 +718,68 @@ export const AgentSiteAutopilotModal: React.FC<AgentSiteAutopilotModalProps> = (
 
               {/* Tailored Setup Instructions & Credentials */}
               <div className="p-4 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/50 dark:bg-sky-950/30 space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="font-semibold text-xs text-slate-900 dark:text-slate-100 flex items-center gap-2">
                     <Key className="w-3.5 h-3.5 text-sky-600" />
                     {analysis.setupInstructions.title}
                   </div>
-                  {analysis.setupInstructions.quickHelpLink && (
-                    <a
-                      href={analysis.setupInstructions.quickHelpLink}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-[11px] font-semibold text-sky-600 dark:text-sky-400 hover:underline flex items-center gap-1"
-                    >
-                      Ouvrir la page WordPress
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                  )}
+                  {analysis.setupInstructions.quickHelpLink &&
+                    analysis.setupInstructions.quickHelpLink.startsWith('https://') && (
+                      <a
+                        href={analysis.setupInstructions.quickHelpLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 shadow-2xs transition-colors"
+                      >
+                        {analysis.stack.detectedCms === 'wordpress' ||
+                        analysis.stack.detectedCms === 'woocommerce'
+                          ? 'Créer le mot de passe d’application (pré-rempli)'
+                          : 'Ouvrir l’espace d’accès du site'}
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
                 </div>
                 <p className="text-[11px] text-slate-600 dark:text-slate-400">
                   {analysis.setupInstructions.description}
                 </p>
 
-                <div className="space-y-1.5 text-[11px] text-slate-600 dark:text-slate-400 list-decimal pl-4">
+                <div className="space-y-1.5 text-[11px] text-slate-600 dark:text-slate-400 list-decimal pl-1">
                   {analysis.setupInstructions.steps.map((st, idx) => (
                     <div key={idx}>• {st}</div>
                   ))}
                 </div>
+
+                {analysis.setupInstructions.webhookSnippet && (
+                  <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-950 text-slate-100 p-3 space-y-1.5">
+                    <div className="flex items-center justify-between text-[10px] text-slate-400">
+                      <span className="font-mono uppercase">Connecteur Webhook Universel (JSON)</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(
+                            analysis.setupInstructions.webhookSnippet || '',
+                          );
+                          setCopiedWebhook(true);
+                          setTimeout(() => setCopiedWebhook(false), 2000);
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200"
+                      >
+                        {copiedWebhook ? (
+                          <>
+                            <Check className="w-3 h-3 text-emerald-400" /> Copié
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3 h-3" /> Copier
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    <pre className="text-[10px] font-mono overflow-x-auto leading-relaxed">
+                      {analysis.setupInstructions.webhookSnippet}
+                    </pre>
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
                   <div className="space-y-1">
@@ -783,7 +854,7 @@ export const AgentSiteAutopilotModal: React.FC<AgentSiteAutopilotModalProps> = (
                       Liaison Autopilot activée avec succès !
                     </h3>
                     <p className="text-xs text-slate-600 dark:text-slate-400 max-w-md mx-auto">
-                      <strong>{selectedAgent?.displayName}</strong> est maintenant connecté à votre site « {analysis.stack.pageTitle} ». Il a été notifié dans son Bureau et a préparé ses premières missions.
+                      <strong>{selectedAgent?.name}</strong> est maintenant connecté à votre site « {analysis.stack.pageTitle} ». Il a été notifié dans son Bureau et a préparé ses premières missions.
                     </p>
                   </div>
 
@@ -813,11 +884,30 @@ export const AgentSiteAutopilotModal: React.FC<AgentSiteAutopilotModalProps> = (
               ) : (
                 /* Dry-run validation summary */
                 <div className="space-y-4">
-                  <div className="p-4 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/20 text-xs text-emerald-800 dark:text-emerald-300 flex items-start gap-2.5">
-                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+                  <div
+                    className={`p-4 rounded-xl border text-xs flex items-start gap-2.5 ${
+                      dryRun.success
+                        ? 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/20 text-emerald-800 dark:text-emerald-300'
+                        : 'border-amber-200 dark:border-amber-900/60 bg-amber-50/60 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300'
+                    }`}
+                  >
+                    {dryRun.success ? (
+                      <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+                    ) : (
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                    )}
                     <div>
-                      <span className="font-semibold">Test à blanc (Dry-Run) validé !</span>
+                      <span className="font-semibold">
+                        {dryRun.success
+                          ? 'Test à blanc (Dry-Run) validé !'
+                          : 'Test à blanc : attention requise sur le jeton'}
+                      </span>
                       <p className="mt-0.5 text-[11px] opacity-90">{dryRun.reportSummary}</p>
+                      {dryRun.warningMessage && dryRun.success && (
+                        <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">
+                          {dryRun.warningMessage}
+                        </p>
+                      )}
                     </div>
                   </div>
 

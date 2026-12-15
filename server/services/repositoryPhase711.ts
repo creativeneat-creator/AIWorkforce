@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import type {
   AgentPerformanceSummary,
   AgentRecord,
+  AgentSchedule,
+  DeskTaskStep,
   DigitalTwinScenario,
   MissionRecord,
   PaymentOrder,
@@ -43,42 +45,259 @@ const preview711: Phase711PreviewState = {
   twinScenarios: [],
 };
 
+export interface AnnualRewardGrant {
+  agentId: string;
+  rewardLabel: string;
+  rewardNote?: string;
+  grantedAt: string;
+}
+
+const rewardStoreMem = new Map<string, AnnualRewardGrant[]>();
+
+function isMissionCreditBlocked(m: MissionRecord): boolean {
+  const hay = `${m.resultSummary || ''} ${(m.steps || []).map((s) => s.output || '').join(' ')}`.toLowerCase();
+  return hay.includes('credit_exhausted') || hay.includes('crédits épuisés') || hay.includes('non pénalisé');
+}
+
 export function computeRealPerformance(
   agents: AgentRecord[],
   missions: MissionRecord[],
   softwareActions: SoftwareActionLog[],
+  deskTasks: DeskTaskStep[] = [],
+  schedules: AgentSchedule[] = [],
+  rewardGrants: AnnualRewardGrant[] = [],
 ): AgentPerformanceSummary[] {
+  const nowMs = Date.now();
   return agents.map((agent) => {
     const agentMissions = missions.filter((m) => m.agentId === agent.id);
-    const total = agentMissions.length;
-    const completed = agentMissions.filter((m) => m.status === 'completed').length;
-    const awaiting = agentMissions.filter((m) => m.status === 'awaiting_approval').length;
-    const failed = agentMissions.filter((m) => m.status === 'failed' || m.status === 'cancelled').length;
+    const agentDeskTasks = deskTasks.filter(
+      (t) => t.agentId === agent.id && !t.title.startsWith('Point d’orientation du jour'),
+    );
+
+    const creditBlockedMissions = agentMissions.filter(isMissionCreditBlocked);
+    const creditBlockedTasks = agentDeskTasks.filter(
+      (t) => t.blockerCategory === 'credit_exhausted' || (t.status === 'blocked' && t.penalizeAgent === false),
+    );
+    const creditBlockedCount = creditBlockedMissions.length + creditBlockedTasks.length;
+
+    const pausedForMeetingTasks = agentDeskTasks.filter((t) => t.status === 'paused_for_meeting').length;
+
+    const completedMissions = agentMissions.filter((m) => m.status === 'completed').length;
+    const completedDesk = agentDeskTasks.filter((t) => t.status === 'completed').length;
+    const awaitingMissions = agentMissions.filter(
+      (m) => m.status === 'awaiting_approval' && !isMissionCreditBlocked(m),
+    ).length;
+    const awaitingDesk = agentDeskTasks.filter((t) => t.status === 'awaiting_approval').length;
+    const inProgressMissions = agentMissions.filter(
+      (m) => (m.status === 'running' || m.status === 'queued') && !isMissionCreditBlocked(m),
+    ).length;
+    const inProgressDesk = agentDeskTasks.filter(
+      (t) => t.status === 'in_progress' || t.status === 'planned' || t.status === 'paused_for_meeting',
+    ).length;
+
+    // Exclude user credit exhaustion from agent failure metrics!
+    const failedMissions = agentMissions.filter(
+      (m) => (m.status === 'failed' || m.status === 'cancelled') && !isMissionCreditBlocked(m),
+    ).length;
+    const failedDesk = agentDeskTasks.filter(
+      (t) =>
+        (t.status === 'rejected' || (t.status === 'blocked' && t.blockerCategory !== 'credit_exhausted' && t.penalizeAgent !== false)),
+    ).length;
+
+    const total = agentMissions.length + agentDeskTasks.length;
+    const completed = completedMissions + completedDesk;
+    const awaiting = awaitingMissions + awaitingDesk;
+    const inProgressTasks = inProgressMissions + inProgressDesk;
+    const failed = failedMissions + failedDesk;
+    const remainingUnfinishedTasks = awaiting + inProgressTasks + creditBlockedCount;
+
     const creditsSpent = agentMissions.reduce((sum, m) => sum + Number(m.creditsSpent || 0), 0);
     const blockedSoftware = softwareActions.filter(
       (s) => s.agentId === agent.id && s.status === 'blocked',
     ).length;
 
-    const hasSufficientData = total > 0;
+    // Service hours logged
+    const deskMinutes = agentDeskTasks.reduce((sum, t) => {
+      if (t.blockerCategory === 'credit_exhausted') return sum;
+      if (typeof t.loggedMinutes === 'number' && t.loggedMinutes > 0) return sum + t.loggedMinutes;
+      return sum + (t.status === 'completed' ? 25 : 15);
+    }, 0);
+    const missionMinutes = agentMissions.reduce((sum, m) => {
+      if (isMissionCreditBlocked(m)) return sum;
+      return sum + (m.status === 'completed' ? 35 : 20);
+    }, 0);
+    const serviceHoursLogged = Number(((deskMinutes + missionMinutes) / 60).toFixed(1));
+
+    const sched = schedules.find((s) => s.agentId === agent.id);
+    const scheduleSummary = sched
+      ? `${sched.startTime}–${sched.endTime} · ${sched.workDays.length || 5}j/sem`
+      : '09:00–18:00 · 5j/sem';
+
+    const activeDeskTask =
+      agentDeskTasks.find((t) => t.status === 'in_progress') ||
+      agentDeskTasks.find((t) => t.status === 'paused_for_meeting') ||
+      agentDeskTasks.find((t) => t.status === 'awaiting_approval');
+    const activeMission = agentMissions.find((m) => m.status === 'running' || m.status === 'awaiting_approval');
+    const activeTaskTitle = activeDeskTask?.title || activeMission?.title || null;
+
+    // SLA delay calculation (credit-blocked and paused-for-meeting tasks are NEVER penalized!)
+    let overdueTasksCount = 0;
+    let totalDelayMinutes = 0;
+    let onTimeEligible = 0;
+    let onTimeCompleted = 0;
+    for (const t of agentDeskTasks) {
+      if (t.blockerCategory === 'credit_exhausted' || t.status === 'paused_for_meeting' || t.penalizeAgent === false) {
+        continue;
+      }
+      if (typeof t.delayMinutes === 'number' && t.delayMinutes > 0) {
+        overdueTasksCount++;
+        totalDelayMinutes += t.delayMinutes;
+        onTimeEligible++;
+      } else if (t.dueAt && !Number.isNaN(Date.parse(t.dueAt))) {
+        const dueMs = Date.parse(t.dueAt);
+        const endMs = t.completedAt && !Number.isNaN(Date.parse(t.completedAt)) ? Date.parse(t.completedAt) : nowMs;
+        onTimeEligible++;
+        if (endMs > dueMs && t.status !== 'completed') {
+          const lagMin = Math.round((endMs - dueMs) / 60000);
+          overdueTasksCount++;
+          totalDelayMinutes += lagMin;
+        } else if (t.completedAt && Date.parse(t.completedAt) > dueMs) {
+          overdueTasksCount++;
+          totalDelayMinutes += Math.round((Date.parse(t.completedAt) - dueMs) / 60000);
+        } else {
+          onTimeCompleted++;
+        }
+      } else if (t.status === 'completed') {
+        onTimeEligible++;
+        onTimeCompleted++;
+      }
+    }
+
+    const evaluableTotal = Math.max(0, total - creditBlockedCount - pausedForMeetingTasks);
+    const hasSufficientData = evaluableTotal > 0;
     const completionRatePercent = hasSufficientData
-      ? Number(((completed / total) * 100).toFixed(1))
+      ? Number(Math.min(100, (completed / evaluableTotal) * 100).toFixed(1))
       : null;
+    const onTimeRatePercent =
+      onTimeEligible > 0 ? Number(((onTimeCompleted / onTimeEligible) * 100).toFixed(1)) : hasSufficientData ? 100 : null;
+
+    const verifiedCount = agentDeskTasks.filter((t) => t.verifiedByBoss).length;
+    const verifiedBonus = completedDesk > 0 ? Math.min(15, Math.round((verifiedCount / completedDesk) * 15)) : 10;
+
+    let globalScore: number | null = null;
+    let annualRewardTier: AgentPerformanceSummary['annualRewardTier'] = 'non_evalue';
+    if (hasSufficientData && completionRatePercent !== null) {
+      const rawScore =
+        completionRatePercent * 0.6 +
+        (onTimeRatePercent ?? 100) * 0.25 +
+        verifiedBonus -
+        failed * 8 -
+        blockedSoftware * 3;
+      globalScore = Number(Math.max(10, Math.min(100, rawScore)).toFixed(1));
+      annualRewardTier =
+        globalScore >= 90
+          ? 'or'
+          : globalScore >= 78
+            ? 'argent'
+            : globalScore >= 65
+              ? 'bronze'
+              : 'encouragement';
+    }
+
+    const grant = rewardGrants.find((g) => g.agentId === agent.id);
 
     return {
       agentId: agent.id,
       agentName: agent.name,
       roleTitle: agent.roleTitle,
+      department: agent.department,
       status: agent.status,
       totalMissions: total,
       completedMissions: completed,
       awaitingApprovalMissions: awaiting,
+      inProgressTasks,
+      remainingUnfinishedTasks,
       failedOrCancelledMissions: failed,
       softwareActionsBlocked: blockedSoftware,
+      creditBlockedCount,
       creditsSpent: Number(creditsSpent.toFixed(2)),
+      serviceHoursLogged,
+      scheduleSummary,
+      activeTaskTitle,
+      overdueTasksCount,
+      totalDelayMinutes,
+      onTimeRatePercent,
       hasSufficientData,
       completionRatePercent,
+      globalScore,
+      annualRewardTier,
+      grantedRewardLabel: grant?.rewardLabel || null,
+      grantedRewardNote: grant?.rewardNote || null,
+      grantedRewardAt: grant?.grantedAt || null,
     };
   });
+}
+
+export async function saveAnnualRewardGrant(
+  organizationId: string,
+  grant: AnnualRewardGrant,
+): Promise<AnnualRewardGrant[]> {
+  const existing = rewardStoreMem.get(organizationId) || [];
+  const next = [grant, ...existing.filter((g) => g.agentId !== grant.agentId)];
+  rewardStoreMem.set(organizationId, next);
+
+  const admin = getSupabaseAdmin();
+  if (admin) {
+    try {
+      await admin
+        .from('shared_workforce_resources')
+        .delete()
+        .eq('source_organization_id', organizationId)
+        .eq('domain', `annual_reward:${grant.agentId}`);
+
+      await admin.from('shared_workforce_resources').insert({
+        id: crypto.randomUUID(),
+        source_organization_id: organizationId,
+        creator_attribution: 'Direction RH',
+        resource_type: 'procedure',
+        title: `Récompense annuelle : ${grant.rewardLabel}`,
+        domain: `annual_reward:${grant.agentId}`,
+        description: grant.rewardNote || grant.rewardLabel,
+        payload: { kind: 'annual_reward', grant },
+        version: 1,
+        license_type: 'organization_share',
+        moderation_status: 'approved',
+        moderation_notes: 'granted',
+      });
+    } catch {
+      // Fallback kept in rewardStoreMem
+    }
+  }
+  return next;
+}
+
+export async function listAnnualRewardGrants(organizationId: string): Promise<AnnualRewardGrant[]> {
+  const mem = rewardStoreMem.get(organizationId) || [];
+  const byAgent = new Map<string, AnnualRewardGrant>(mem.map((g) => [g.agentId, g]));
+  const admin = getSupabaseAdmin();
+  if (admin) {
+    try {
+      const { data } = await admin
+        .from('shared_workforce_resources')
+        .select('payload')
+        .eq('source_organization_id', organizationId)
+        .like('domain', 'annual_reward:%');
+      for (const row of data || []) {
+        const grant = (row.payload as any)?.grant as AnnualRewardGrant | undefined;
+        if (grant && grant.agentId && !byAgent.has(grant.agentId)) {
+          byAgent.set(grant.agentId, grant);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return Array.from(byAgent.values());
 }
 
 export class Phase711Repository {

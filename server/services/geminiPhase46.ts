@@ -1,47 +1,20 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import { Type } from '@google/genai';
 import type {
   CreativeModality,
   IntegrationLayer,
   RiskClass,
   SupportedLanguage,
 } from '../../src/shared/types.ts';
-
-function getAiClient(): GoogleGenAI {
-  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
-  if (!apiKey) {
-    throw new Error('Le moteur créatif et opérationnel est momentanément indisponible.');
-  }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-}
-
-const MODEL = 'gemini-4-hydrogen';
-
-function safeParseJson<T>(rawText: string | undefined, fallback: T): T {
-  const cleaned = (rawText || '').trim();
-  if (!cleaned) return fallback;
-  try {
-    return JSON.parse(cleaned) as T;
-  } catch {
-    return fallback;
-  }
-}
+import { generateUnifiedAiTextOrJson, parseJsonSafely } from './unifiedAiBrain.ts';
 
 export async function generateCreativeArtifactWithUAIE(input: {
+  organizationId?: string;
   modality: CreativeModality;
   title: string;
   brief: string;
   brandTone?: string;
   language: SupportedLanguage;
 }) {
-  const ai = getAiClient();
-
   const modalityInstructions: Record<CreativeModality, { format: 'svg' | 'html' | 'md'; rule: string }> = {
     image_svg: {
       format: 'svg',
@@ -83,25 +56,24 @@ export async function generateCreativeArtifactWithUAIE(input: {
 
   const spec = modalityInstructions[input.modality] || modalityInstructions.document;
 
-  const response = await ai.models.generateContent({
-    model: MODEL,
-    contents: `Modalité : ${input.modality}\nTitre : ${input.title}\nTon / Marque : ${input.brandTone || 'Professionnel'}\nLangue : ${input.language}\nBrief :\n${input.brief}`,
-    config: {
-      systemInstruction: `Tu es le Universal Creative, SEO & Dev Engine du moteur UAIE. ${spec.rule} Renseigne sourceSpec (recette source, calques, dépendances ou plan d'assemblage) et exportContent (le livrable final complet).`,
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          sourceSpec: { type: Type.STRING },
-          exportContent: { type: Type.STRING },
-          verificationPassed: { type: Type.BOOLEAN },
-        },
-        required: ['sourceSpec', 'exportContent', 'verificationPassed'],
+  const res = await generateUnifiedAiTextOrJson({
+    organizationId: input.organizationId,
+    includeOrgMemory: true,
+    prompt: `Modalité : ${input.modality}\nTitre : ${input.title}\nTon / Marque : ${input.brandTone || 'Professionnel'}\nLangue : ${input.language}\nBrief :\n${input.brief}`,
+    systemInstruction: `Tu es le Universal Creative, SEO & Dev Engine du moteur UAIE. ${spec.rule} Renseigne sourceSpec (recette source, calques, dépendances ou plan d'assemblage) et exportContent (le livrable final complet). Réponds uniquement en JSON valide.`,
+    jsonMode: true,
+    responseSchema: {
+      type: Type.OBJECT,
+      properties: {
+        sourceSpec: { type: Type.STRING },
+        exportContent: { type: Type.STRING },
+        verificationPassed: { type: Type.BOOLEAN },
       },
+      required: ['sourceSpec', 'exportContent', 'verificationPassed'],
     },
   });
 
-  const parsed = safeParseJson(response.text, {
+  const parsed = parseJsonSafely(res.text, {
     sourceSpec: 'Spécification générée',
     exportContent: '',
     verificationPassed: false,
@@ -123,39 +95,37 @@ export async function generateCreativeArtifactWithUAIE(input: {
     verificationStatus: (hasContent && isValidSvg && parsed.verificationPassed ? 'verified' : 'needs_review') as
       | 'verified'
       | 'needs_review',
-    modelUsed: MODEL,
+    modelUsed: res.modelDisplayName,
   };
 }
 
 export async function planSoftwareControlWithUAIE(input: {
+  organizationId?: string;
   softwareName: string;
   platform: string;
   objective: string;
   language: SupportedLanguage;
 }) {
-  const ai = getAiClient();
-  const response = await ai.models.generateContent({
-    model: MODEL,
-    contents: `Logiciel : ${input.softwareName}\nSystème : ${input.platform}\nLangue : ${input.language}\nObjectif : ${input.objective}`,
-    config: {
-      systemInstruction:
-        "Tu es l'orchestrateur Universal Software Control. Choisis en priorité une intégration native ou extension documentée ('native_api' ou 'extension'), et n'utilise 'gui_automation' ou 'controlled_script' que si nécessaire. Classe le risque entre A et E (C/D/E exigent validation humaine). Décris actionSummary, proposedCommand (court et non destructif) et verificationNotes.",
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          integrationLayer: { type: Type.STRING },
-          actionSummary: { type: Type.STRING },
-          proposedCommand: { type: Type.STRING },
-          riskClass: { type: Type.STRING },
-          verificationNotes: { type: Type.STRING },
-        },
-        required: ['integrationLayer', 'actionSummary', 'proposedCommand', 'riskClass', 'verificationNotes'],
+  const res = await generateUnifiedAiTextOrJson({
+    organizationId: input.organizationId,
+    prompt: `Logiciel : ${input.softwareName}\nSystème : ${input.platform}\nLangue : ${input.language}\nObjectif : ${input.objective}`,
+    systemInstruction:
+      "Tu es l'orchestrateur Universal Software Control. Choisis en priorité une intégration native ou extension documentée ('native_api' ou 'extension'), et n'utilise 'gui_automation' ou 'controlled_script' que si nécessaire. Classe le risque entre A et E (C/D/E exigent validation humaine). Décris actionSummary, proposedCommand (court et non destructif) et verificationNotes. Réponds uniquement en JSON valide.",
+    jsonMode: true,
+    responseSchema: {
+      type: Type.OBJECT,
+      properties: {
+        integrationLayer: { type: Type.STRING },
+        actionSummary: { type: Type.STRING },
+        proposedCommand: { type: Type.STRING },
+        riskClass: { type: Type.STRING },
+        verificationNotes: { type: Type.STRING },
       },
+      required: ['integrationLayer', 'actionSummary', 'proposedCommand', 'riskClass', 'verificationNotes'],
     },
   });
 
-  const parsed = safeParseJson(response.text, {
+  const parsed = parseJsonSafely(res.text, {
     integrationLayer: 'native_api',
     actionSummary: input.objective,
     proposedCommand: '',
@@ -179,6 +149,6 @@ export async function planSoftwareControlWithUAIE(input: {
     proposedCommand: parsed.proposedCommand || '',
     riskClass: validRisk,
     verificationNotes: parsed.verificationNotes || '',
-    modelUsed: MODEL,
+    modelUsed: res.modelDisplayName,
   };
 }

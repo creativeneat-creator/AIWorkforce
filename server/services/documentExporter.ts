@@ -1,3 +1,4 @@
+import zlib from 'node:zlib';
 import PDFDocument from 'pdfkit';
 import { Document, HeadingLevel, Packer, Paragraph, TextRun } from 'docx';
 import ExcelJS from 'exceljs';
@@ -100,7 +101,7 @@ export async function exportToXlsxBuffer(input: {
   }
 
   sheet.columns.forEach((col) => {
-    col.width = 22;
+    col.width = 24;
   });
 
   const arrayBuffer = await wb.xlsx.writeBuffer();
@@ -165,4 +166,157 @@ export async function exportToPptxBuffer(input: {
 
   const output = await pptx.write({ outputType: 'nodebuffer' });
   return Buffer.isBuffer(output) ? output : Buffer.from(output as ArrayBuffer);
+}
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) {
+      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(buf: Buffer): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    crc = CRC32_TABLE[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+/** Pure-Node standard ZIP archive builder (Store/Deflate compatible, opens cleanly in macOS/Windows/Linux). */
+export function buildZipBuffer(entries: { path: string; content: string | Buffer }[]): Buffer {
+  const localParts: Buffer[] = [];
+  const centralParts: Buffer[] = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const cleanName = entry.path.replace(/^\/+/, '').replace(/\.\./g, '_');
+    const nameBuf = Buffer.from(cleanName, 'utf8');
+    const raw = Buffer.isBuffer(entry.content)
+      ? entry.content
+      : Buffer.from(entry.content || '', 'utf8');
+    const compressed = zlib.deflateRawSync(raw);
+    const checksum = crc32(raw);
+
+    const localHeader = Buffer.alloc(30);
+    localHeader.writeUInt32LE(0x04034b50, 0);
+    localHeader.writeUInt16LE(20, 4);
+    localHeader.writeUInt16LE(0x0800, 6);
+    localHeader.writeUInt16LE(8, 8); // deflate
+    localHeader.writeUInt16LE(0, 10);
+    localHeader.writeUInt16LE(0, 12);
+    localHeader.writeUInt32LE(checksum, 14);
+    localHeader.writeUInt32LE(compressed.length, 18);
+    localHeader.writeUInt32LE(raw.length, 22);
+    localHeader.writeUInt16LE(nameBuf.length, 26);
+    localHeader.writeUInt16LE(0, 28);
+
+    const localRecord = Buffer.concat([localHeader, nameBuf, compressed]);
+    localParts.push(localRecord);
+
+    const centralHeader = Buffer.alloc(46);
+    centralHeader.writeUInt32LE(0x02014b50, 0);
+    centralHeader.writeUInt16LE(20, 4);
+    centralHeader.writeUInt16LE(20, 6);
+    centralHeader.writeUInt16LE(0x0800, 8);
+    centralHeader.writeUInt16LE(8, 10);
+    centralHeader.writeUInt16LE(0, 12);
+    centralHeader.writeUInt16LE(0, 14);
+    centralHeader.writeUInt32LE(checksum, 16);
+    centralHeader.writeUInt32LE(compressed.length, 20);
+    centralHeader.writeUInt32LE(raw.length, 24);
+    centralHeader.writeUInt16LE(nameBuf.length, 28);
+    centralHeader.writeUInt16LE(0, 30);
+    centralHeader.writeUInt16LE(0, 32);
+    centralHeader.writeUInt16LE(0, 34);
+    centralHeader.writeUInt16LE(0, 36);
+    centralHeader.writeUInt32LE(0, 38);
+    centralHeader.writeUInt32LE(offset, 42);
+
+    centralParts.push(Buffer.concat([centralHeader, nameBuf]));
+    offset += localRecord.length;
+  }
+
+  const centralDir = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralDir.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+
+  return Buffer.concat([...localParts, centralDir, eocd]);
+}
+
+function makePngChunk(type: string, data: Buffer): Buffer {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length, 0);
+  const typeBuf = Buffer.from(type, 'ascii');
+  const crcBuf = Buffer.alloc(4);
+  crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
+  return Buffer.concat([len, typeBuf, data, crcBuf]);
+}
+
+/** Pure-Node geometric studio PNG card fallback when external raster image generation is unavailable. */
+export function buildProceduralGraphicPngBuffer(width = 640, height = 360, primaryHex = '#0369A1'): Buffer {
+  const cleanHex = primaryHex.replace('#', '');
+  const rBase = Number.parseInt(cleanHex.slice(0, 2) || '03', 16) || 3;
+  const gBase = Number.parseInt(cleanHex.slice(2, 4) || '69', 16) || 105;
+  const bBase = Number.parseInt(cleanHex.slice(4, 6) || 'A1', 16) || 161;
+
+  const stride = 1 + width * 4;
+  const raw = Buffer.alloc(stride * height);
+  for (let y = 0; y < height; y++) {
+    const rowStart = y * stride;
+    raw[rowStart] = 0;
+    const fy = y / height;
+    for (let x = 0; x < width; x++) {
+      const fx = x / width;
+      const inCard = x > 36 && x < width - 36 && y > 36 && y < height - 36;
+      const inAccentBar = x > 56 && x < 180 && y > 62 && y < 74;
+      const p = rowStart + 1 + x * 4;
+      if (inAccentBar) {
+        raw[p] = rBase;
+        raw[p + 1] = gBase;
+        raw[p + 2] = bBase;
+        raw[p + 3] = 255;
+      } else if (inCard) {
+        raw[p] = 248;
+        raw[p + 1] = 250;
+        raw[p + 2] = 252;
+        raw[p + 3] = 255;
+      } else {
+        raw[p] = Math.min(255, Math.round(15 + fx * rBase * 0.45));
+        raw[p + 1] = Math.min(255, Math.round(23 + fy * gBase * 0.45));
+        raw[p + 2] = Math.min(255, Math.round(42 + (fx + fy) * bBase * 0.3));
+        raw[p + 3] = 255;
+      }
+    }
+  }
+
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 6; // RGBA
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
+
+  const idat = zlib.deflateSync(raw);
+  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  return Buffer.concat([
+    signature,
+    makePngChunk('IHDR', ihdr),
+    makePngChunk('IDAT', idat),
+    makePngChunk('IEND', Buffer.alloc(0)),
+  ]);
 }

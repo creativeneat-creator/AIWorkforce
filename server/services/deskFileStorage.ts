@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { AssetCategory } from '../../src/shared/types.ts';
+import type { AssetCategory, DeskDeliverablePreviewPayload } from '../../src/shared/types.ts';
 import {
   createSignedReadUrlR2,
   isR2Configured,
@@ -10,6 +10,12 @@ import {
 } from './r2.ts';
 
 const DESK_UPLOAD_DIR = path.resolve(process.cwd(), 'uploads', 'desk-files');
+const previewSidecarMem = new Map<string, {
+  title: string;
+  previewKind: 'document' | 'table' | 'slides' | 'image' | 'code_zip' | 'text';
+  summary?: string;
+  payload: DeskDeliverablePreviewPayload;
+}>();
 
 function getDeskFileSigningKey(): Buffer {
   const seed = (
@@ -36,21 +42,28 @@ export function verifyDeskFileSignature(fileKey: string, signature: string): boo
   return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signature));
 }
 
-export function buildDeskFileUrl(fileKey: string): string {
+export function buildDeskFileUrl(fileKey: string, download = false): string {
   const sig = signDeskFileKey(fileKey);
-  return `/api/desk/files/${encodeURIComponent(fileKey)}?sig=${sig}`;
+  return `/api/desk/files/${encodeURIComponent(fileKey)}?sig=${sig}${download ? '&download=1' : ''}`;
+}
+
+export function buildDeskPreviewUrl(fileKey: string): string {
+  const sig = signDeskFileKey(fileKey);
+  return `/api/desk/files/${encodeURIComponent(fileKey)}/preview?sig=${sig}`;
 }
 
 export interface StoredDeskBinaryResult {
   storageBackend: 'r2' | 'local_file';
   fileKey: string;
   fileUrl: string;
+  downloadUrl: string;
+  previewUrl: string;
   r2ObjectKey: string | null;
 }
 
 /**
- * Stores uploaded media, PDF, Office, and text files OUTSIDE Supabase Postgres.
- * Uses Cloudflare R2 when configured, or local disk storage (`uploads/desk-files/`) otherwise.
+ * Stores uploaded media, PDF, Office, visual, ZIP and text files OUTSIDE Supabase Postgres.
+ * Also persists lightweight JSON preview metadata so the boss can click "Voir" before downloading.
  */
 export async function storeDeskBinaryFile(params: {
   organizationId: string;
@@ -58,6 +71,12 @@ export async function storeDeskBinaryFile(params: {
   filename: string;
   mimeType: string;
   buffer: Buffer;
+  previewMeta?: {
+    title: string;
+    previewKind: 'document' | 'table' | 'slides' | 'image' | 'code_zip' | 'text';
+    summary?: string;
+    payload: DeskDeliverablePreviewPayload;
+  };
 }): Promise<StoredDeskBinaryResult> {
   if (isR2Configured()) {
     try {
@@ -69,10 +88,20 @@ export async function storeDeskBinaryFile(params: {
         buffer: params.buffer,
       });
       const encodedKey = `r2:${Buffer.from(uploaded.r2ObjectKey, 'utf8').toString('base64url')}`;
+      if (params.previewMeta) {
+        previewSidecarMem.set(encodedKey, params.previewMeta);
+        await fs.mkdir(DESK_UPLOAD_DIR, { recursive: true }).catch(() => undefined);
+        const r2Hash = crypto.createHash('sha1').update(encodedKey).digest('hex').slice(0, 24);
+        await fs
+          .writeFile(path.join(DESK_UPLOAD_DIR, `r2p-${r2Hash}.preview.json`), JSON.stringify(params.previewMeta), 'utf8')
+          .catch(() => undefined);
+      }
       return {
         storageBackend: 'r2',
         fileKey: encodedKey,
-        fileUrl: buildDeskFileUrl(encodedKey),
+        fileUrl: buildDeskFileUrl(encodedKey, false),
+        downloadUrl: buildDeskFileUrl(encodedKey, true),
+        previewUrl: buildDeskPreviewUrl(encodedKey),
         r2ObjectKey: uploaded.r2ObjectKey,
       };
     } catch (err) {
@@ -99,10 +128,18 @@ export async function storeDeskBinaryFile(params: {
     'utf8',
   );
 
+  if (params.previewMeta) {
+    previewSidecarMem.set(fileKey, params.previewMeta);
+    const previewPath = path.join(DESK_UPLOAD_DIR, `${fileKey}.preview.json`);
+    await fs.writeFile(previewPath, JSON.stringify(params.previewMeta), 'utf8').catch(() => undefined);
+  }
+
   return {
     storageBackend: 'local_file',
     fileKey,
-    fileUrl: buildDeskFileUrl(fileKey),
+    fileUrl: buildDeskFileUrl(fileKey, false),
+    downloadUrl: buildDeskFileUrl(fileKey, true),
+    previewUrl: buildDeskPreviewUrl(fileKey),
     r2ObjectKey: null,
   };
 }
@@ -120,7 +157,6 @@ export async function resolveDeskStoredFile(fileKey: string): Promise<
     return { kind: 'r2_redirect', signedUrl };
   }
 
-  // Strict basename guard against path traversal
   const cleanKey = path.basename(fileKey);
   if (cleanKey !== fileKey || !cleanKey.startsWith('loc-')) {
     return null;
@@ -140,6 +176,40 @@ export async function resolveDeskStoredFile(fileKey: string): Promise<
       mimeType: meta.mimeType || 'application/octet-stream',
       filename: meta.filename || cleanKey,
     };
+  } catch {
+    return null;
+  }
+}
+
+export async function resolveDeskFilePreview(fileKey: string): Promise<{
+  title: string;
+  previewKind: 'document' | 'table' | 'slides' | 'image' | 'code_zip' | 'text';
+  summary?: string;
+  payload: DeskDeliverablePreviewPayload;
+} | null> {
+  if (previewSidecarMem.has(fileKey)) {
+    return previewSidecarMem.get(fileKey)!;
+  }
+  if (fileKey.startsWith('r2:')) {
+    try {
+      const r2Hash = crypto.createHash('sha1').update(fileKey).digest('hex').slice(0, 24);
+      const raw = await fs.readFile(path.join(DESK_UPLOAD_DIR, `r2p-${r2Hash}.preview.json`), 'utf8');
+      const parsed = JSON.parse(raw);
+      previewSidecarMem.set(fileKey, parsed);
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+  const cleanKey = path.basename(fileKey);
+  if (cleanKey !== fileKey || !cleanKey.startsWith('loc-')) {
+    return null;
+  }
+  try {
+    const raw = await fs.readFile(path.join(DESK_UPLOAD_DIR, `${cleanKey}.preview.json`), 'utf8');
+    const parsed = JSON.parse(raw);
+    previewSidecarMem.set(fileKey, parsed);
+    return parsed;
   } catch {
     return null;
   }

@@ -7,7 +7,55 @@ import type {
   SoftwareActionLog,
 } from '../../src/shared/types.ts';
 import { getSupabaseAdmin, isMissingSchemaTableError } from './supabase.ts';
-import { readVaultSecret, storeVaultSecret } from './vault.ts';
+import { deleteVaultSecret, readVaultSecret, storeVaultSecret } from './vault.ts';
+
+function normalizeDeviceDelegation(device: CompanionDevice): CompanionDevice {
+  const mandate = device.delegationMandate;
+  if (
+    mandate?.active &&
+    mandate.expiresAt &&
+    !Number.isNaN(Date.parse(mandate.expiresAt)) &&
+    Date.parse(mandate.expiresAt) <= Date.now()
+  ) {
+    return {
+      ...device,
+      autonomyMode: 'assistant',
+      delegationMandate: {
+        ...mandate,
+        active: false,
+        revokedAt: mandate.expiresAt,
+        reason: 'Expiration automatique du minuteur d’absence',
+      },
+    };
+  }
+  return device;
+}
+
+function mapDeviceRow(r: any): CompanionDevice {
+  return normalizeDeviceDelegation({
+    id: r.id,
+    organizationId: r.organization_id,
+    deviceName: r.device_name,
+    platform: r.platform,
+    osVersion: r.os_version,
+    companionVersion: r.companion_version,
+    bridgeMode: r.bridge_mode,
+    detectedSoftware: r.detected_software || [],
+    capabilities: r.capabilities || [],
+    restrictionPolicy: r.restriction_policy,
+    status: r.status,
+    lastHeartbeatAt: r.last_heartbeat_at,
+    createdAt: r.created_at,
+    assignedAgentId: r.assigned_agent_id || null,
+    autonomyMode: r.autonomy_mode || 'assistant',
+    permissionsMatrix: r.permissions_matrix || [],
+    allowedFolders: r.allowed_folders || [],
+    delegationMandate: r.delegation_mandate && Object.keys(r.delegation_mandate).length > 0 ? r.delegation_mandate : null,
+    actionTimeline: r.action_timeline || [],
+    dryRunResult: r.dry_run_result && Object.keys(r.dry_run_result).length > 0 ? r.dry_run_result : null,
+    scanSource: r.scan_source || 'browser_os_profile',
+  });
+}
 
 interface Phase46PreviewState {
   artifacts: CreativeArtifact[];
@@ -45,13 +93,45 @@ export class Phase46Repository {
     });
   }
 
+  async setDeviceSecretToken(organizationId: string, deviceId: string, token: string) {
+    if (token.trim()) {
+      await storeVaultSecret({
+        organizationId,
+        kind: 'platform_secret',
+        targetId: `device:${deviceId}`,
+        plaintext: token.trim(),
+      });
+    }
+  }
+
+  async getDeviceSecretToken(organizationId: string, deviceId: string): Promise<string | undefined> {
+    return readVaultSecret({
+      organizationId,
+      kind: 'platform_secret',
+      targetId: `device:${deviceId}`,
+    });
+  }
+
+  async verifyDeviceSecretToken(organizationId: string, deviceId: string, presentedToken: string): Promise<boolean> {
+    const clean = presentedToken.trim();
+    if (!clean) return false;
+    const expected = await this.getDeviceSecretToken(organizationId, deviceId);
+    if (!expected) return false;
+    const a = Buffer.from(clean, 'utf8');
+    const b = Buffer.from(expected, 'utf8');
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+  }
+
   async getState(organizationId: string) {
     const admin = getSupabaseAdmin();
     if (!admin) {
       return {
         artifacts: preview46.artifacts.filter((a) => a.organizationId === organizationId),
         cmsConnections: preview46.cmsConnections.filter((c) => c.organizationId === organizationId),
-        devices: preview46.devices.filter((d) => d.organizationId === organizationId),
+        devices: preview46.devices
+          .filter((d) => d.organizationId === organizationId)
+          .map(normalizeDeviceDelegation),
         softwareActions: preview46.softwareActions.filter((s) => s.organizationId === organizationId),
         handoffs: preview46.handoffs.filter((h) => h.organizationId === organizationId),
       };
@@ -113,21 +193,7 @@ export class Phase46Repository {
     const dbDevices =
       devRes.error && isMissingSchemaTableError(devRes.error)
         ? []
-        : (devRes.data || []).map((r) => ({
-            id: r.id,
-            organizationId: r.organization_id,
-            deviceName: r.device_name,
-            platform: r.platform,
-            osVersion: r.os_version,
-            companionVersion: r.companion_version,
-            bridgeMode: r.bridge_mode,
-            detectedSoftware: r.detected_software || [],
-            capabilities: r.capabilities || [],
-            restrictionPolicy: r.restriction_policy,
-            status: r.status,
-            lastHeartbeatAt: r.last_heartbeat_at,
-            createdAt: r.created_at,
-          }));
+        : (devRes.data || []).map(mapDeviceRow);
     const dbActions =
       actRes.error && isMissingSchemaTableError(actRes.error)
         ? []
@@ -170,7 +236,7 @@ export class Phase46Repository {
         ...dbCms,
       ],
       devices: [
-        ...memDevices.filter((m) => !dbDevices.some((d) => d.id === m.id)),
+        ...memDevices.filter((m) => !dbDevices.some((d) => d.id === m.id)).map(normalizeDeviceDelegation),
         ...dbDevices,
       ],
       softwareActions: [
@@ -412,6 +478,11 @@ export class Phase46Repository {
     preview46.cmsConnections = preview46.cmsConnections.filter(
       (c) => !(c.organizationId === organizationId && c.id === id),
     );
+    await deleteVaultSecret({
+      organizationId,
+      kind: 'cms_token',
+      targetId: id,
+    }).catch(() => null);
     const admin = getSupabaseAdmin();
     if (!admin) return;
     const { error } = await admin
@@ -426,20 +497,28 @@ export class Phase46Repository {
 
   async registerDevice(
     input: Omit<CompanionDevice, 'id' | 'createdAt' | 'lastHeartbeatAt'>,
+    rawDeviceToken?: string,
   ): Promise<CompanionDevice> {
     const now = new Date().toISOString();
-    const createMem = (): CompanionDevice => {
-      const dev: CompanionDevice = {
+    const createMem = async (): Promise<CompanionDevice> => {
+      const dev: CompanionDevice = normalizeDeviceDelegation({
         ...input,
         id: crypto.randomUUID(),
         lastHeartbeatAt: now,
         createdAt: now,
-      };
+      });
       preview46.devices.unshift(dev);
+      if (rawDeviceToken) {
+        await this.setDeviceSecretToken(input.organizationId, dev.id, rawDeviceToken);
+      }
       return dev;
     };
     const admin = getSupabaseAdmin();
     if (!admin) return createMem();
+
+    const tokenHash = rawDeviceToken
+      ? crypto.createHash('sha256').update(rawDeviceToken).digest('hex')
+      : null;
 
     const { data, error } = await admin
       .from('companion_devices')
@@ -455,26 +534,136 @@ export class Phase46Repository {
         restriction_policy: input.restrictionPolicy,
         status: input.status,
         last_heartbeat_at: now,
+        assigned_agent_id: input.assignedAgentId || null,
+        autonomy_mode: input.autonomyMode || 'assistant',
+        permissions_matrix: input.permissionsMatrix || [],
+        allowed_folders: input.allowedFolders || [],
+        delegation_mandate: input.delegationMandate || {},
+        action_timeline: input.actionTimeline || [],
+        dry_run_result: input.dryRunResult || {},
+        scan_source: input.scanSource || 'browser_os_profile',
+        token_hash: tokenHash,
       })
       .select('*')
       .single();
     if (error && isMissingSchemaTableError(error)) return createMem();
     if (error || !data) throw new Error(error?.message || 'Erreur enregistrement appareil.');
+    if (rawDeviceToken) {
+      await this.setDeviceSecretToken(input.organizationId, data.id, rawDeviceToken);
+    }
     return {
-      id: data.id,
-      organizationId: data.organization_id,
-      deviceName: data.device_name,
-      platform: data.platform,
-      osVersion: data.os_version,
-      companionVersion: data.companion_version,
-      bridgeMode: data.bridge_mode,
-      detectedSoftware: data.detected_software || [],
-      capabilities: data.capabilities || [],
-      restrictionPolicy: data.restriction_policy,
-      status: data.status,
-      lastHeartbeatAt: data.last_heartbeat_at,
-      createdAt: data.created_at,
+      ...mapDeviceRow(data),
+      assignedAgentName: input.assignedAgentName ?? undefined,
     };
+  }
+
+  getMemoryDevices(): CompanionDevice[] {
+    return preview46.devices;
+  }
+
+  async findDevice(organizationId: string, deviceId: string): Promise<CompanionDevice | null> {
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      const found = preview46.devices.find(
+        (d) => d.organizationId === organizationId && d.id === deviceId,
+      );
+      return found ? normalizeDeviceDelegation(found) : null;
+    }
+    const { data, error } = await admin
+      .from('companion_devices')
+      .select('*')
+      .eq('organization_id', organizationId)
+      .eq('id', deviceId)
+      .maybeSingle();
+    if ((error && isMissingSchemaTableError(error)) || !data) {
+      const found = preview46.devices.find(
+        (d) => d.organizationId === organizationId && d.id === deviceId,
+      );
+      return found ? normalizeDeviceDelegation(found) : null;
+    }
+    return mapDeviceRow(data);
+  }
+
+  async updateDevice(
+    organizationId: string,
+    deviceId: string,
+    patch: Partial<Omit<CompanionDevice, 'id' | 'organizationId' | 'createdAt'>>,
+  ): Promise<CompanionDevice | null> {
+    const idx = preview46.devices.findIndex(
+      (d) => d.organizationId === organizationId && d.id === deviceId,
+    );
+    if (idx !== -1) {
+      preview46.devices[idx] = normalizeDeviceDelegation({
+        ...preview46.devices[idx],
+        ...patch,
+      });
+    }
+
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      return idx !== -1 ? preview46.devices[idx] : null;
+    }
+
+    const updates: Record<string, unknown> = {};
+    if (patch.deviceName !== undefined) updates.device_name = patch.deviceName;
+    if (patch.platform !== undefined) updates.platform = patch.platform;
+    if (patch.osVersion !== undefined) updates.os_version = patch.osVersion;
+    if (patch.companionVersion !== undefined) updates.companion_version = patch.companionVersion;
+    if (patch.bridgeMode !== undefined) updates.bridge_mode = patch.bridgeMode;
+    if (patch.detectedSoftware !== undefined) updates.detected_software = patch.detectedSoftware;
+    if (patch.capabilities !== undefined) updates.capabilities = patch.capabilities;
+    if (patch.restrictionPolicy !== undefined) updates.restriction_policy = patch.restrictionPolicy;
+    if (patch.status !== undefined) updates.status = patch.status;
+    if (patch.lastHeartbeatAt !== undefined) updates.last_heartbeat_at = patch.lastHeartbeatAt;
+    if (patch.assignedAgentId !== undefined) updates.assigned_agent_id = patch.assignedAgentId;
+    if (patch.autonomyMode !== undefined) updates.autonomy_mode = patch.autonomyMode;
+    if (patch.permissionsMatrix !== undefined) updates.permissions_matrix = patch.permissionsMatrix;
+    if (patch.allowedFolders !== undefined) updates.allowed_folders = patch.allowedFolders;
+    if (patch.delegationMandate !== undefined) updates.delegation_mandate = patch.delegationMandate || {};
+    if (patch.actionTimeline !== undefined) updates.action_timeline = patch.actionTimeline;
+    if (patch.dryRunResult !== undefined) updates.dry_run_result = patch.dryRunResult || {};
+    if (patch.scanSource !== undefined) updates.scan_source = patch.scanSource;
+
+    if (Object.keys(updates).length === 0) {
+      return this.findDevice(organizationId, deviceId);
+    }
+
+    const { data, error } = await admin
+      .from('companion_devices')
+      .update(updates)
+      .eq('id', deviceId)
+      .eq('organization_id', organizationId)
+      .select('*')
+      .maybeSingle();
+
+    if (error && isMissingSchemaTableError(error)) {
+      return idx !== -1 ? preview46.devices[idx] : null;
+    }
+    if (error) throw new Error(error.message || 'Erreur mise à jour appareil.');
+    if (!data) return idx !== -1 ? preview46.devices[idx] : null;
+    return mapDeviceRow(data);
+  }
+
+  async deleteDevice(organizationId: string, deviceId: string): Promise<void> {
+    preview46.devices = preview46.devices.filter(
+      (d) => !(d.organizationId === organizationId && d.id === deviceId),
+    );
+    await deleteVaultSecret({
+      organizationId,
+      kind: 'platform_secret',
+      targetId: `device:${deviceId}`,
+    }).catch(() => null);
+
+    const admin = getSupabaseAdmin();
+    if (!admin) return;
+    const { error } = await admin
+      .from('companion_devices')
+      .delete()
+      .eq('id', deviceId)
+      .eq('organization_id', organizationId);
+    if (error && !isMissingSchemaTableError(error)) {
+      throw new Error(error.message || 'Erreur suppression appareil.');
+    }
   }
 
   async createSoftwareAction(

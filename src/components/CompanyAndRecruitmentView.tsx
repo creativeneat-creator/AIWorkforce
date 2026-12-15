@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   ArrowRightLeft,
+  Award,
   BookOpen,
   Briefcase,
   Building,
@@ -14,6 +15,7 @@ import {
   ChevronUp,
   Church,
   Clapperboard,
+  Clock,
   Code2,
   Compass,
   CreditCard,
@@ -60,6 +62,7 @@ import {
 import type {
   AgentAssignment,
   AgentAvatarCustomization,
+  AgentPerformanceSummary,
   AgentRecord,
   AgentRoleProfile,
   AgentSchedule,
@@ -252,6 +255,7 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
   onNavigateToPayments,
 }) => {
   const [phase2, setPhase2] = useState<Phase2State>({ positions: [], assignments: [], movements: [] });
+  const [perfMap, setPerfMap] = useState<Record<string, AgentPerformanceSummary>>({});
   const [quota, setQuota] = useState<OrganizationQuotaStatus | null>(null);
   const [planCatalog, setPlanCatalog] = useState<PlanTierSpec[]>([]);
   const [availableConnectors, setAvailableConnectors] = useState<CmsConnection[]>([]);
@@ -380,7 +384,7 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
 
   async function loadPhase2() {
     try {
-      const [stateRes, quotaRes, lib3dRes, runtimeRes] = await Promise.all([
+      const [stateRes, quotaRes, lib3dRes, runtimeRes, p711Res] = await Promise.all([
         apiFetch<Phase2State>(
           `/api/phase2/state?organizationId=${encodeURIComponent(organizationId)}`,
         ),
@@ -393,8 +397,16 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
         apiFetch<{ cmsConnections?: CmsConnection[] }>(
           `/api/phase46/state?organizationId=${encodeURIComponent(organizationId)}`,
         ).catch(() => null),
+        apiFetch<{ performance?: AgentPerformanceSummary[] }>(
+          `/api/phase711/state?organizationId=${encodeURIComponent(organizationId)}`,
+        ).catch(() => null),
       ]);
       setPhase2(stateRes);
+      if (p711Res?.performance) {
+        const nextMap: Record<string, AgentPerformanceSummary> = {};
+        for (const p of p711Res.performance) nextMap[p.agentId] = p;
+        setPerfMap(nextMap);
+      }
       if (quotaRes?.quota) setQuota(quotaRes.quota);
       else if (stateRes.quota) setQuota(stateRes.quota);
       if (quotaRes?.plans) setPlanCatalog(quotaRes.plans);
@@ -2437,6 +2449,24 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
               const roleProf = extractAgentRoleProfile(linkedAgent || pos);
               const countrySpec = findCountrySpec(roleProf.interventionCountry);
               const enabledPlatforms = (roleProf.platformAccessGrants || []).filter((g) => g.enabled);
+              const managerPos = pos.managerPositionId
+                ? phase2.positions.find((p) => p.id === pos.managerPositionId)
+                : undefined;
+              const perf = linkedAgent ? perfMap[linkedAgent.id] : undefined;
+              const remainingTasks =
+                perf?.remainingUnfinishedTasks ??
+                agentMissions.filter((m) => m.status !== 'completed' && m.status !== 'cancelled').length;
+              const rewardText =
+                perf?.grantedRewardLabel ||
+                (perf?.annualRewardTier === 'or'
+                  ? 'Excellence Or'
+                  : perf?.annualRewardTier === 'argent'
+                    ? 'Tableau Argent'
+                    : perf?.annualRewardTier === 'bronze'
+                      ? 'Mention Bronze'
+                      : perf?.annualRewardTier === 'encouragement'
+                        ? 'En progression'
+                        : null);
 
               return (
                 <div
@@ -2464,6 +2494,7 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
                           </h3>
                           <span className="text-xs text-slate-500 dark:text-slate-400 font-mono-tabular">
                             · {pos.department} · Niveau {pos.hierarchyTier}
+                            {managerPos ? ` · Rattachement : ${managerPos.title}` : ''}
                           </span>
                         </div>
                         <div className="text-xs text-slate-700 dark:text-slate-300">
@@ -2476,6 +2507,50 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
                             </span>
                           )}
                         </div>
+                        {linkedAgent && (
+                          <div className="text-[11px] font-mono-tabular text-slate-600 dark:text-slate-300 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span className="inline-flex items-center gap-1">
+                              <Clock className="w-3 h-3 text-sky-600 dark:text-sky-400" />
+                              {(perf?.serviceHoursLogged ?? 0).toFixed(1)}h de service
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-sans">
+                              En cours : <strong>{perf?.activeTaskTitle || 'Disponible'}</strong>
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span>{remainingTasks} non terminée(s)</span>
+                            {perf && (perf.overdueTasksCount ?? 0) > 0 && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="text-amber-700 dark:text-amber-400 font-semibold">
+                                  {perf.overdueTasksCount} retard ({perf.totalDelayMinutes ?? 0} min)
+                                </span>
+                              </>
+                            )}
+                            {perf && (perf.creditBlockedCount ?? 0) > 0 && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span>Crédit épuisé (non pénalisé)</span>
+                              </>
+                            )}
+                            {perf?.globalScore != null && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="text-sky-700 dark:text-sky-400 font-semibold">
+                                  Score {perf.globalScore}/100
+                                </span>
+                              </>
+                            )}
+                            {rewardText && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-semibold">
+                                  <Award className="w-3 h-3" /> {rewardText}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        )}
                         {(countrySpec || roleProf.interventionCountry || enabledPlatforms.length > 0) && (
                           <div className="text-xs text-sky-800 dark:text-sky-300 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                             {(countrySpec || roleProf.interventionCountry) && (

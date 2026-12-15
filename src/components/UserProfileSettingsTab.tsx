@@ -5,6 +5,8 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  Fingerprint,
+  Key,
   KeyRound,
   Lock,
   Mail,
@@ -12,6 +14,7 @@ import {
   Save,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Upload,
   User,
 } from 'lucide-react';
@@ -19,21 +22,31 @@ import type { UserProfileDetails } from '../shared/types';
 import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
 import { CountrySelect } from './CountrySelect';
 
+import avAfrica from '../assets/images/avatar_africa_executive_1797195324855.jpg';
+import avAmericas from '../assets/images/avatar_americas_director_1797195323988.jpg';
+import avEurope from '../assets/images/avatar_europe_strategist_1797195324285.jpg';
+import avAsia from '../assets/images/avatar_asia_engineer_1797195323665.jpg';
+import avExecClassic from '../assets/images/avatar_exec_classic_1797192275768.jpg';
+import avCreativeStudio from '../assets/images/avatar_creative_studio_1797192275289.jpg';
+import avTutorPedagogy from '../assets/images/avatar_tutor_pedagogy_1797192276921.jpg';
+import avFinanceAdvisor from '../assets/images/avatar_3d_finance_advisor_1797252029404.jpg';
+import avMedicalDoctor from '../assets/images/avatar_3d_medical_doctor_1797252029963.jpg';
+
 interface UserProfileSettingsTabProps {
   currentEmail: string;
   onProfileUpdated?: (profile: UserProfileDetails) => void;
 }
 
 const AVATAR_PRESETS = [
-  { id: 'av-1', url: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=256&q=80', label: 'Professionnelle 1' },
-  { id: 'av-2', url: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=256&q=80', label: 'Professionnel 2' },
-  { id: 'av-3', url: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=256&q=80', label: 'Professionnelle 3' },
-  { id: 'av-4', url: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=256&q=80', label: 'Professionnel 4' },
-  { id: 'av-5', url: 'https://images.unsplash.com/photo-1580489944761-15a19d654956?auto=format&fit=crop&w=256&q=80', label: 'Professionnelle 5' },
-  { id: 'av-6', url: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?auto=format&fit=crop&w=256&q=80', label: 'Professionnel 6' },
-  { id: 'av-7', url: 'https://api.dicebear.com/7.x/bottts/svg?seed=WorkforceLeader', label: 'Avatar IA Électro' },
-  { id: 'av-8', url: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Directrice', label: 'Illustrée 1' },
-  { id: 'av-9', url: 'https://api.dicebear.com/7.x/avataaars/svg?seed=DirecteurPro', label: 'Illustré 2' },
+  { id: 'av-1', url: avAfrica, label: 'Direction Afrique' },
+  { id: 'av-2', url: avAmericas, label: 'Direction Amériques' },
+  { id: 'av-3', url: avEurope, label: 'Stratège Europe' },
+  { id: 'av-4', url: avAsia, label: 'Ingénieur Asie' },
+  { id: 'av-5', url: avExecClassic, label: 'Direction Générale' },
+  { id: 'av-6', url: avCreativeStudio, label: 'Directeur Créatif' },
+  { id: 'av-7', url: avTutorPedagogy, label: 'Pédagogue IA' },
+  { id: 'av-8', url: avFinanceAdvisor, label: 'Expert Finance 3D' },
+  { id: 'av-9', url: avMedicalDoctor, label: 'Santé & Conseil 3D' },
 ];
 
 export const UserProfileSettingsTab: React.FC<UserProfileSettingsTabProps> = ({
@@ -69,6 +82,10 @@ export const UserProfileSettingsTab: React.FC<UserProfileSettingsTabProps> = ({
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [passwordNotice, setPasswordNotice] = useState<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
+
+  // WebAuthn / FIDO2 security keys state
+  const [webAuthnBusy, setWebAuthnBusy] = useState(false);
+  const [webAuthnNotice, setWebAuthnNotice] = useState<string | null>(null);
 
   async function loadProfile() {
     setLoading(true);
@@ -171,6 +188,119 @@ export const UserProfileSettingsTab: React.FC<UserProfileSettingsTabProps> = ({
     };
     reader.readAsDataURL(file);
     e.target.value = '';
+  }
+
+  async function handleRegisterSecurityKey() {
+    if (typeof window === 'undefined' || !window.PublicKeyCredential) {
+      setError("Votre navigateur ne prend pas en charge l'API WebAuthn / Clés FIDO2.");
+      return;
+    }
+    setWebAuthnBusy(true);
+    setWebAuthnNotice(null);
+    setError(null);
+    try {
+      const challenge = new Uint8Array(32);
+      window.crypto.getRandomValues(challenge);
+      const userIdBuffer = new Uint8Array(16);
+      window.crypto.getRandomValues(userIdBuffer);
+
+      const credential = (await navigator.credentials.create({
+        publicKey: {
+          challenge,
+          rp: {
+            name: 'Universal AI Workforce',
+            id: window.location.hostname === 'localhost' ? 'localhost' : undefined,
+          },
+          user: {
+            id: userIdBuffer,
+            name: profile.email,
+            displayName: profile.fullName || profile.email,
+          },
+          pubKeyCredParams: [
+            { type: 'public-key', alg: -7 },
+            { type: 'public-key', alg: -257 },
+          ],
+          authenticatorSelection: {
+            authenticatorAttachment: 'cross-platform',
+            userVerification: 'preferred',
+          },
+          timeout: 60000,
+          attestation: 'none',
+        },
+      })) as PublicKeyCredential | null;
+
+      if (credential) {
+        const keyId = credential.id;
+        const newKey = {
+          id: keyId,
+          label: `Clé FIDO2 / YubiKey (${keyId.slice(0, 8)}...)`,
+          registeredAt: new Date().toISOString(),
+          type: 'fido2',
+        };
+        const currentKeys = profile.securityKeys || [];
+        const nextKeys = [...currentKeys, newKey];
+        await apiFetch('/api/user/profile', {
+          method: 'PATCH',
+          body: JSON.stringify({ securityKeys: nextKeys }),
+        });
+        setProfile((prev) => ({ ...prev, securityKeys: nextKeys }));
+        setWebAuthnNotice('Clé de sécurité physique FIDO2 / WebAuthn enregistrée avec succès.');
+      }
+    } catch (err: any) {
+      if (err?.name === 'NotAllowedError') {
+        setError('Enregistrement de la clé annulé ou délai expiré.');
+      } else {
+        setError(err?.message || 'Erreur lors de la détection de la clé de sécurité.');
+      }
+    } finally {
+      setWebAuthnBusy(false);
+    }
+  }
+
+  async function handleRemoveSecurityKey(keyId: string) {
+    const nextKeys = (profile.securityKeys || []).filter((k) => k.id !== keyId);
+    setWebAuthnBusy(true);
+    try {
+      await apiFetch('/api/user/profile', {
+        method: 'PATCH',
+        body: JSON.stringify({ securityKeys: nextKeys }),
+      });
+      setProfile((prev) => ({ ...prev, securityKeys: nextKeys }));
+      setWebAuthnNotice('Clé de sécurité révoquée.');
+    } catch (err: any) {
+      setError(err?.message || 'Erreur révocation clé.');
+    } finally {
+      setWebAuthnBusy(false);
+    }
+  }
+
+  async function handleTestSecurityKey() {
+    if (typeof window === 'undefined' || !window.PublicKeyCredential) {
+      setError("WebAuthn non pris en charge sur ce terminal.");
+      return;
+    }
+    setWebAuthnBusy(true);
+    setWebAuthnNotice(null);
+    try {
+      const challenge = new Uint8Array(32);
+      window.crypto.getRandomValues(challenge);
+      const assertion = await navigator.credentials.get({
+        publicKey: {
+          challenge,
+          timeout: 60000,
+          userVerification: 'preferred',
+        },
+      });
+      if (assertion) {
+        setWebAuthnNotice('Test réussi ! Votre clé matérielle a validé le défi biométrique/FIDO2 avec succès.');
+      }
+    } catch (err: any) {
+      if (err?.name !== 'NotAllowedError') {
+        setError(err?.message || 'Échec du test de la clé.');
+      }
+    } finally {
+      setWebAuthnBusy(false);
+    }
   }
 
   return (
@@ -458,6 +588,94 @@ export const UserProfileSettingsTab: React.FC<UserProfileSettingsTabProps> = ({
               />
             </label>
           </div>
+        </div>
+
+        {/* WebAuthn & Clés de Sécurité Physiques (FIDO2 / YubiKey / Passkey) */}
+        <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Fingerprint className="w-5 h-5 text-sky-700 dark:text-sky-400" />
+              <div>
+                <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Clés de Sécurité Physiques & Passkeys (FIDO2 / WebAuthn)
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Renforcez votre compte avec une clé matérielle (YubiKey, Touch ID, Windows Hello, biométrie mobile).
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {(profile.securityKeys || []).length > 0 && (
+                <button
+                  type="button"
+                  disabled={webAuthnBusy}
+                  onClick={handleTestSecurityKey}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+                >
+                  <Key className="w-3.5 h-3.5 text-sky-600" />
+                  Tester ma clé
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={webAuthnBusy}
+                onClick={handleRegisterSecurityKey}
+                className="px-3.5 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm"
+              >
+                <Fingerprint className="w-3.5 h-3.5" />
+                {webAuthnBusy ? 'Détection...' : '+ Associer une clé FIDO2'}
+              </button>
+            </div>
+          </div>
+
+          {webAuthnNotice && (
+            <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 p-2.5 rounded-lg border border-emerald-200 dark:border-emerald-800">
+              {webAuthnNotice}
+            </p>
+          )}
+
+          {(!profile.securityKeys || profile.securityKeys.length === 0) ? (
+            <div className="p-4 rounded-xl border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400 flex items-center justify-between">
+              <span>Aucune clé de sécurité physique configurée. Cliquez sur « Associer une clé FIDO2 » pour insérer votre clé ou utiliser la biométrie de cet appareil.</span>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {profile.securityKeys.map((k) => (
+                <div
+                  key={k.id}
+                  className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950 flex items-center justify-between gap-3 text-xs"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-lg bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300 flex items-center justify-center font-bold">
+                      <Key className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                        {k.label}
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+                          Active
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 font-mono-tabular">
+                        Enregistrée le {new Date(k.registeredAt).toLocaleDateString('fr-FR')} · ID {k.id.slice(0, 16)}...
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={webAuthnBusy}
+                    onClick={() => handleRemoveSecurityKey(k.id)}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
+                    title="Révoquer cette clé"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Save Button */}

@@ -145,35 +145,10 @@ function resolveDefaultRealistic3dUrl(
   attireType: WorldAvatarItem['attireType'],
   variantIndex: number,
 ): string {
-  const r = role.toLowerCase();
-  if (/btp|ouvrage|architect|géolog|minier|hydr|bim|industr|robot|automation/.test(r)) {
-    return REALISTIC_3D_PORTRAITS.btpEngineer;
-  }
-  if (/santé|clinique|health|biotech|médic/.test(r) || attireType === 'lab_coat') {
-    return REALISTIC_3D_PORTRAITS.medicalDoctor;
-  }
-  if (/tournage|cinéma|film|vidéo|audio|broadcast|vfx|sapeur|artist/.test(r)) {
-    return REALISTIC_3D_PORTRAITS.filmDirector;
-  }
-  if (/répétiteur|enseignant|tutor|professeur|coach|pedagog|sensei|lycée|gymnasium|a-levels|oxbridge|enem|unam|suneung|ncea|hsc|matura|gaokao|iit|cbc/.test(r)) {
-    return REALISTIC_3D_PORTRAITS.tutorPedagogy;
-  }
-  if (/comptab|financ|fintech|banq|bank|wealth|fisc|auditeur|trésor|juriste|legal|avocat|counsel|rgpd|compliance|trader|econom/.test(r)) {
-    return variantIndex % 3 === 0 ? REALISTIC_3D_PORTRAITS.execClassic : REALISTIC_3D_PORTRAITS.financeAdvisor;
-  }
-  if (/agro|agritech|coton|café|vanille|épic|textile|hospital|luxe|luxury|cuisine|chef/.test(r)) {
-    return REALISTIC_3D_PORTRAITS.artisanChef;
-  }
-  if (/design|créat|creat|mode|moda|studio|ui\/ux|content|publicit/.test(r) || attireType === 'creative') {
-    return REALISTIC_3D_PORTRAITS.creativeStudio;
-  }
-
   const regionalPoolByContinent: Record<WorldContinent, string[]> = {
     Afrique: [
       REALISTIC_3D_PORTRAITS.africaExecutive,
       REALISTIC_3D_PORTRAITS.globalHeritage,
-      REALISTIC_3D_PORTRAITS.financeAdvisor,
-      REALISTIC_3D_PORTRAITS.btpEngineer,
       REALISTIC_3D_PORTRAITS.tutorPedagogy,
     ],
     Europe: [
@@ -181,14 +156,15 @@ function resolveDefaultRealistic3dUrl(
       REALISTIC_3D_PORTRAITS.execClassic,
       REALISTIC_3D_PORTRAITS.creativeStudio,
       REALISTIC_3D_PORTRAITS.financeAdvisor,
-      REALISTIC_3D_PORTRAITS.tutorPedagogy,
+      REALISTIC_3D_PORTRAITS.medicalDoctor,
+      REALISTIC_3D_PORTRAITS.filmDirector,
     ],
     Amériques: [
       REALISTIC_3D_PORTRAITS.americasDirector,
       REALISTIC_3D_PORTRAITS.filmDirector,
       REALISTIC_3D_PORTRAITS.creativeStudio,
-      REALISTIC_3D_PORTRAITS.execClassic,
       REALISTIC_3D_PORTRAITS.artisanChef,
+      REALISTIC_3D_PORTRAITS.execClassic,
     ],
     Asie: [
       REALISTIC_3D_PORTRAITS.asiaEngineer,
@@ -207,6 +183,42 @@ function resolveDefaultRealistic3dUrl(
   };
 
   const pool = regionalPoolByContinent[continent] || regionalPoolByContinent.Afrique;
+  const r = role.toLowerCase();
+
+  // Matching métier strictement borné au pool du continent (zéro fuite inter-continentale)
+  if (continent === 'Europe' || continent === 'Océanie') {
+    if (/btp|ouvrage|architect|géolog|minier|hydr|bim|industr|robot/.test(r) && continent === 'Océanie') {
+      return REALISTIC_3D_PORTRAITS.btpEngineer;
+    }
+    if ((/santé|clinique|health|biotech|médic/.test(r) || attireType === 'lab_coat') && pool.includes(REALISTIC_3D_PORTRAITS.medicalDoctor)) {
+      return REALISTIC_3D_PORTRAITS.medicalDoctor;
+    }
+  }
+  if (continent === 'Amériques') {
+    if (/tournage|cinéma|film|vidéo|audio|broadcast|vfx|artist/.test(r)) {
+      return REALISTIC_3D_PORTRAITS.filmDirector;
+    }
+    if (/agro|hospital|cuisine|chef/.test(r)) {
+      return REALISTIC_3D_PORTRAITS.artisanChef;
+    }
+  }
+  if (continent === 'Afrique') {
+    if (/répétiteur|enseignant|tutor|professeur|pedagog|cours/.test(r)) {
+      return REALISTIC_3D_PORTRAITS.tutorPedagogy;
+    }
+    if (/traditional|heritage|wax|bazin|cultur|artisan|coton|café|cacao/.test(r) || attireType === 'traditional') {
+      return REALISTIC_3D_PORTRAITS.globalHeritage;
+    }
+  }
+  if (continent === 'Asie') {
+    if (/santé|clinique|health|biotech|médic/.test(r) || attireType === 'lab_coat') {
+      return REALISTIC_3D_PORTRAITS.medicalDoctor;
+    }
+    if (/comptab|financ|fintech|banq|trader/.test(r)) {
+      return REALISTIC_3D_PORTRAITS.financeAdvisor;
+    }
+  }
+
   return pool[variantIndex % pool.length];
 }
 
@@ -862,6 +874,193 @@ function generate540WorldAvatars(): WorldAvatarItem[] {
 
 export const WORLD_AVATARS_CATALOG: WorldAvatarItem[] = generate540WorldAvatars();
 
+function renderStudio3dAvatarDataUrl(avatar: WorldAvatarItem): string {
+  const uid = `${avatar.id}-3d`;
+  const p = avatar.palettePrimary || '#0F4C81';
+  const a = avatar.paletteAccent || '#38BDF8';
+  const s = avatar.skinTone || '#C68B59';
+  const h = avatar.hairColor || '#18181B';
+
+  let hairBack = '';
+  let hairFront = `<path d="M58 68 C52 34, 108 34, 102 68 C94 50, 66 50, 58 68 Z" fill="url(#hair3d-${uid})" filter="url(#soft3d-${uid})" />`;
+
+  if (avatar.hairStyle === 'afro' || avatar.hairStyle === 'curly') {
+    hairBack = `
+      <circle cx="80" cy="64" r="34" fill="url(#hair3d-${uid})" filter="url(#soft3d-${uid})" />
+      <circle cx="56" cy="68" r="19" fill="url(#hair3d-${uid})" />
+      <circle cx="104" cy="68" r="19" fill="url(#hair3d-${uid})" />
+    `;
+    hairFront = `<ellipse cx="80" cy="46" rx="22" ry="8" fill="#FFFFFF" opacity="0.08" />`;
+  } else if (avatar.hairStyle === 'braids' || avatar.hairStyle === 'long') {
+    hairBack = `
+      <path d="M50 64 C46 32, 114 32, 110 64 C112 96, 114 120, 106 134 L96 130 C98 110, 96 86, 94 72 L66 72 C64 86, 62 110, 64 130 L54 134 C46 120, 48 96, 50 64 Z" fill="url(#hair3d-${uid})" filter="url(#soft3d-${uid})" />
+    `;
+    hairFront = `<path d="M54 64 C56 38, 104 38, 106 64 C96 52, 64 52, 54 64 Z" fill="url(#hair3d-${uid})" />`;
+  } else if (avatar.hairStyle === 'bun') {
+    hairBack = `<circle cx="80" cy="34" r="13" fill="url(#hair3d-${uid})" filter="url(#soft3d-${uid})" />`;
+    hairFront = `<path d="M55 66 C53 38, 107 38, 105 66 C94 50, 66 50, 55 66 Z" fill="url(#hair3d-${uid})" />`;
+  } else if (avatar.hairStyle === 'hijab' || avatar.attireType === 'hijab_pro') {
+    hairBack = `
+      <path d="M47 68 C45 30, 115 30, 113 68 C115 104, 106 132, 98 142 L62 142 C54 132, 45 104, 47 68 Z" fill="url(#fabric3d-${uid})" filter="url(#soft3d-${uid})" />
+    `;
+    hairFront = `<path d="M56 76 C56 49, 104 49, 104 76" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="2" />`;
+  } else if (avatar.hairStyle === 'fade') {
+    hairFront = `
+      <path d="M59 58 C57 42, 103 42, 101 58 C95 49, 65 49, 59 58 Z" fill="url(#hair3d-${uid})" />
+      <path d="M56 68 L58 58 L61 68 Z" fill="${h}" opacity="0.45" />
+      <path d="M104 68 L102 58 L99 68 Z" fill="${h}" opacity="0.45" />
+    `;
+  }
+
+  let attireSvg = `
+    <path d="M30 160 L54 114 L80 124 L106 114 L130 160 Z" fill="url(#suit3d-${uid})" filter="url(#soft3d-${uid})" />
+    <path d="M68 118 L80 156 L92 118 Z" fill="#F8FAFC" />
+    <polygon points="77,122 83,122 82,150 78,150" fill="${a}" />
+    <path d="M54 114 L70 144 L64 120 Z" fill="#0F172A" fill-opacity="0.25" />
+    <path d="M106 114 L90 144 L96 120 Z" fill="#0F172A" fill-opacity="0.25" />
+  `;
+  if (avatar.attireType === 'blazer') {
+    attireSvg = `
+      <path d="M30 160 L54 114 L80 122 L106 114 L130 160 Z" fill="url(#suit3d-${uid})" filter="url(#soft3d-${uid})" />
+      <path d="M68 118 L80 154 L92 118 Z" fill="#FFFFFF" />
+      <path d="M60 115 L74 142 L68 118 Z" fill="${a}" />
+      <path d="M100 115 L86 142 L92 118 Z" fill="${a}" />
+    `;
+  } else if (avatar.attireType === 'traditional') {
+    attireSvg = `
+      <path d="M28 160 L52 114 L80 124 L108 114 L132 160 Z" fill="url(#suit3d-${uid})" filter="url(#soft3d-${uid})" />
+      <path d="M64 116 L80 156 L96 116 Z" fill="${a}" />
+      <line x1="80" y1="122" x2="80" y2="158" stroke="#FFFFFF" stroke-width="2" stroke-dasharray="3,2" />
+      <circle cx="71" cy="128" r="1.8" fill="#FDE047" />
+      <circle cx="89" cy="128" r="1.8" fill="#FDE047" />
+    `;
+  } else if (avatar.attireType === 'lab_coat') {
+    attireSvg = `
+      <path d="M30 160 L54 114 L80 124 L106 114 L130 160 Z" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5" filter="url(#soft3d-${uid})" />
+      <path d="M68 118 L80 156 L92 118 Z" fill="${p}" />
+      <rect x="94" y="130" width="14" height="16" rx="2" fill="#E2E8F0" />
+      <line x1="97" y1="135" x2="105" y2="135" stroke="${a}" stroke-width="2.5" />
+    `;
+  } else if (avatar.attireType === 'safety_vest') {
+    attireSvg = `
+      <path d="M30 160 L54 114 L80 124 L106 114 L130 160 Z" fill="url(#suit3d-${uid})" />
+      <path d="M44 160 L54 114 L70 120 L70 160 Z" fill="#F97316" />
+      <path d="M90 160 L90 120 L106 114 L116 160 Z" fill="#F97316" />
+      <rect x="46" y="135" width="24" height="4" fill="#FDE047" />
+      <rect x="90" y="135" width="24" height="4" fill="#FDE047" />
+    `;
+  } else if (avatar.attireType === 'chef_apron') {
+    attireSvg = `
+      <path d="M30 160 L54 114 L106 114 L130 160 Z" fill="url(#suit3d-${uid})" />
+      <path d="M56 122 L104 122 L110 160 L50 160 Z" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5" />
+    `;
+  } else if (avatar.attireType === 'hijab_pro') {
+    attireSvg = `
+      <path d="M30 160 L54 114 L106 114 L130 160 Z" fill="url(#suit3d-${uid})" />
+      <path d="M56 114 Q80 138 104 114 L98 145 Q80 152 62 145 Z" fill="url(#fabric3d-${uid})" />
+    `;
+  } else if (avatar.attireType === 'tech_casual' || avatar.attireType === 'creative') {
+    attireSvg = `
+      <path d="M30 160 L52 116 C64 124, 96 124, 108 116 L130 160 Z" fill="url(#suit3d-${uid})" filter="url(#soft3d-${uid})" />
+      <ellipse cx="80" cy="117" rx="16" ry="6" fill="${a}" />
+    `;
+  }
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160">
+    <defs>
+      <radialGradient id="studioBg-${uid}" cx="35%" cy="28%" r="75%">
+        <stop offset="0%" stop-color="${a}" stop-opacity="0.45" />
+        <stop offset="45%" stop-color="${p}" />
+        <stop offset="100%" stop-color="#0B1324" />
+      </radialGradient>
+      <radialGradient id="skin3d-${uid}" cx="40%" cy="34%" r="68%">
+        <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.35" />
+        <stop offset="28%" stop-color="${s}" />
+        <stop offset="100%" stop-color="${s}" />
+      </radialGradient>
+      <linearGradient id="skinBase-${uid}" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="${s}" />
+        <stop offset="100%" stop-color="#1E1008" stop-opacity="0.42" />
+      </linearGradient>
+      <linearGradient id="suit3d-${uid}" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="${p}" />
+        <stop offset="55%" stop-color="${p}" />
+        <stop offset="100%" stop-color="#020617" />
+      </linearGradient>
+      <linearGradient id="fabric3d-${uid}" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="${a}" />
+        <stop offset="100%" stop-color="${p}" />
+      </linearGradient>
+      <linearGradient id="hair3d-${uid}" x1="20%" y1="0%" x2="80%" y2="100%">
+        <stop offset="0%" stop-color="${h}" />
+        <stop offset="45%" stop-color="${h}" />
+        <stop offset="100%" stop-color="#09090B" />
+      </linearGradient>
+      <filter id="soft3d-${uid}" x="-20%" y="-20%" width="140%" height="140%">
+        <feDropShadow dx="0" dy="3" stdDeviation="3.5" flood-color="#020617" flood-opacity="0.45" />
+      </filter>
+      <clipPath id="clip3d-${uid}">
+        <circle cx="80" cy="80" r="78" />
+      </clipPath>
+    </defs>
+    <g clip-path="url(#clip3d-${uid})">
+      <rect width="160" height="160" fill="url(#studioBg-${uid})" />
+      <circle cx="80" cy="70" r="56" fill="#FFFFFF" fill-opacity="0.09" />
+      <circle cx="54" cy="48" r="24" fill="${a}" fill-opacity="0.18" />
+
+      <!-- Studio Neck & Rim -->
+      <rect x="68" y="96" width="24" height="28" rx="8" fill="${s}" />
+      <ellipse cx="80" cy="105" rx="13" ry="6" fill="#000000" fill-opacity="0.22" />
+
+      ${hairBack}
+
+      <!-- Ears with Studio 3D Depth -->
+      <ellipse cx="53" cy="80" rx="4.5" ry="7.5" fill="${s}" />
+      <ellipse cx="107" cy="80" rx="4.5" ry="7.5" fill="${s}" />
+      <ellipse cx="53.5" cy="80.5" rx="2" ry="4" fill="#000000" fill-opacity="0.16" />
+      <ellipse cx="106.5" cy="80.5" rx="2" ry="4" fill="#000000" fill-opacity="0.16" />
+
+      <!-- Sculpted 3D Head -->
+      <ellipse cx="80" cy="77" rx="25" ry="30" fill="${s}" filter="url(#soft3d-${uid})" />
+      <ellipse cx="80" cy="77" rx="25" ry="30" fill="url(#skin3d-${uid})" />
+      <path d="M55 77 C55 98, 66 107, 80 107 C94 107, 105 98, 105 77" fill="none" stroke="${a}" stroke-opacity="0.28" stroke-width="1.4" />
+      <!-- Specular Forehead & Cheek Highlights -->
+      <ellipse cx="75" cy="59" rx="10" ry="5" fill="#FFFFFF" fill-opacity="0.16" />
+      <ellipse cx="66" cy="83" rx="6" ry="3.2" fill="#FFFFFF" fill-opacity="0.11" />
+      <ellipse cx="94" cy="83" rx="6" ry="3.2" fill="#FFFFFF" fill-opacity="0.11" />
+
+      ${hairFront}
+
+      <!-- 3D Eyes & Iris Catchlights -->
+      <ellipse cx="70" cy="77" rx="4.5" ry="2.8" fill="#F8FAFC" />
+      <ellipse cx="90" cy="77" rx="4.5" ry="2.8" fill="#F8FAFC" />
+      <circle cx="70.2" cy="77" r="2.2" fill="#1E293B" />
+      <circle cx="90.2" cy="77" r="2.2" fill="#1E293B" />
+      <circle cx="71" cy="76.2" r="0.85" fill="#FFFFFF" />
+      <circle cx="91" cy="76.2" r="0.85" fill="#FFFFFF" />
+      <path d="M64 70.5 Q70 68 76 70.5" stroke="${h}" stroke-width="2" fill="none" stroke-linecap="round" />
+      <path d="M84 70.5 Q90 68 96 70.5" stroke="${h}" stroke-width="2" fill="none" stroke-linecap="round" />
+
+      <!-- Sculpted Nose & Lips -->
+      <path d="M80 77 L82 85 Q80 87 77.5 85.5" stroke="#000000" stroke-opacity="0.28" stroke-width="1.6" stroke-linecap="round" fill="none" />
+      <path d="M72 93.5 Q80 98 88 93.5" stroke="#7F1D1D" stroke-width="2.1" stroke-linecap="round" fill="none" />
+      <path d="M75 95.8 Q80 98.5 85 95.8" stroke="#FFFFFF" stroke-opacity="0.25" stroke-width="1" stroke-linecap="round" fill="none" />
+
+      <!-- Volumetric Attire -->
+      ${attireSvg}
+
+      <!-- Studio 3D Badge + Country -->
+      <g transform="translate(52, 139)">
+        <rect width="56" height="15" rx="7.5" fill="#0F172A" fill-opacity="0.82" stroke="${a}" stroke-opacity="0.45" stroke-width="0.9" />
+        <text x="28" y="10.2" text-anchor="middle" font-family="system-ui, sans-serif" font-weight="700" font-size="8.5" fill="#F8FAFC" letter-spacing="0.5">3D · ${avatar.countryCode}</text>
+      </g>
+    </g>
+    <circle cx="80" cy="80" r="78" fill="none" stroke="${a}" stroke-width="2.5" opacity="0.65" />
+  </svg>`;
+
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
 export function getWorldAvatarDataUrl(
   baseAvatar: WorldAvatarItem,
   mode: AvatarRenderMode = 'cartoon',
@@ -869,9 +1068,21 @@ export function getWorldAvatarDataUrl(
   customization?: AgentAvatarCustomization,
 ): string {
   const avatar = applyAvatarCustomization(baseAvatar, customization);
+  const hasCustomTraits = Boolean(
+    customization &&
+      (customization.skinTone ||
+        customization.attireType ||
+        customization.hairStyle ||
+        customization.hairColor ||
+        customization.palettePrimary ||
+        customization.paletteAccent),
+  );
   if (mode === 'realistic_3d') {
     if (customization?.customImageUrl) {
       return customization.customImageUrl;
+    }
+    if (hasCustomTraits) {
+      return renderStudio3dAvatarDataUrl(avatar);
     }
     return (custom3dOverrides && custom3dOverrides[avatar.id]) || avatar.realistic3dUrl;
   }

@@ -1111,7 +1111,7 @@ export class AuthSecurityStore {
             jobTitle: data.job_title || 'Directeur Général & Fondateur',
             avatarUrl:
               data.avatar_url ||
-              'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=256&q=80',
+              '/src/assets/images/avatar_africa_executive_1797195324855.jpg',
             country: data.country || 'FR',
             city: data.city || 'Paris',
             bio:
@@ -1147,7 +1147,7 @@ export class AuthSecurityStore {
       phone: '+33 6 12 34 56 78',
       jobTitle: 'Directeur Général & Fondateur',
       avatarUrl:
-        'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=256&q=80',
+        '/src/assets/images/avatar_africa_executive_1797195324855.jpg',
       country: 'FR',
       city: 'Paris',
       bio:
@@ -1223,7 +1223,7 @@ export class AuthSecurityStore {
         role: 'owner',
         department: 'Direction Générale',
         avatarUrl:
-          'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=256&q=80',
+          '/src/assets/images/avatar_africa_executive_1797195324855.jpg',
         status: 'active',
         invitedAt: new Date(Date.now() - 30 * 86400000).toISOString(),
         lastActiveAt: new Date().toISOString(),
@@ -1236,7 +1236,7 @@ export class AuthSecurityStore {
         role: 'admin',
         department: 'Opérations & Projets',
         avatarUrl:
-          'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=256&q=80',
+          '/src/assets/images/avatar_exec_classic_1797192275768.jpg',
         status: 'active',
         invitedAt: new Date(Date.now() - 14 * 86400000).toISOString(),
         lastActiveAt: new Date(Date.now() - 3600000).toISOString(),
@@ -1249,7 +1249,7 @@ export class AuthSecurityStore {
         role: 'manager',
         department: 'Finance & Comptabilité',
         avatarUrl:
-          'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=256&q=80',
+          '/src/assets/images/avatar_asia_engineer_1797195323665.jpg',
         status: 'active',
         invitedAt: new Date(Date.now() - 7 * 86400000).toISOString(),
         lastActiveAt: new Date(Date.now() - 7200000).toISOString(),
@@ -1335,7 +1335,7 @@ export class AuthSecurityStore {
       fullName: input.fullName.trim(),
       role: input.role,
       department: input.department || 'Général',
-      avatarUrl: `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(input.fullName)}`,
+      avatarUrl: '/src/assets/images/avatar_exec_classic_1797192275768.jpg',
       status: 'invited',
       invitedAt: new Date().toISOString(),
       lastActiveAt: null,

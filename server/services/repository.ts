@@ -775,6 +775,24 @@ export class WorkforceRepository {
     return this.mapOrg(data);
   }
 
+  async getAllKnownOrganizations(): Promise<{ id: string; name: string }[]> {
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      if (previewStore.organizations.length === 0) {
+        ensurePreviewOrg('preview-user');
+      }
+      return previewStore.organizations.map((o) => ({ id: o.id, name: o.name }));
+    }
+    const { data, error } = await admin.from('organizations').select('id, name').limit(50);
+    if ((error && this.isMissingTableErr(error)) || !data || data.length === 0) {
+      if (previewStore.organizations.length === 0) {
+        ensurePreviewOrg('preview-user');
+      }
+      return previewStore.organizations.map((o) => ({ id: o.id, name: o.name }));
+    }
+    return data;
+  }
+
   async updateOrganizationPlan(
     userId: string,
     orgId: string,
@@ -1293,6 +1311,24 @@ export class WorkforceRepository {
       .single();
     if (error && this.isMissingTableErr(error)) return updateMemory();
     if (error || !data) throw new Error(error?.message || 'Erreur mise à jour agent');
+    return this.mapAgent(data);
+  }
+
+  async findAgentById(agentId: string, organizationId?: string): Promise<AgentRecord | null> {
+    const memMatch = previewStore.agents.find(
+      (a) => a.id === agentId && (!organizationId || a.organizationId === organizationId),
+    );
+    const admin = getSupabaseAdmin();
+    if (!admin) return memMatch || null;
+
+    let query = admin.from('agents').select('*').eq('id', agentId);
+    if (organizationId) {
+      query = query.eq('organization_id', organizationId);
+    }
+    const { data, error } = await query.maybeSingle();
+    if ((error && this.isMissingTableErr(error)) || !data) {
+      return memMatch || null;
+    }
     return this.mapAgent(data);
   }
 

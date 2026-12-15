@@ -8,7 +8,10 @@ import {
 import { verifySupabaseAuth, type AuthenticatedRequest } from '../services/supabase.ts';
 import { repository } from '../services/repository.ts';
 import {
+  activateDueScheduledMeetings,
   addGoalForAgent,
+  autoResumeDueDeskTasks,
+  closeMeetingWithMinutes,
   createMeetingThread,
   decideOnDeskTask,
   deleteGoalForAgent,
@@ -18,11 +21,15 @@ import {
   listAllOrganizationGoals,
   listThreadsForOrganization,
   processUploadedDeskFiles,
+  reviseDeskTaskDeliverable,
+  rollbackDeskTaskSiteAction,
   runAgentDeskMessageTurn,
   updateGoalForAgent,
+  updateMeetingReportReaders,
   updateMeetingThread,
 } from '../services/agentDeskEngine.ts';
 import {
+  resolveDeskFilePreview,
   resolveDeskStoredFile,
   verifyDeskFileSignature,
 } from '../services/deskFileStorage.ts';
@@ -52,7 +59,7 @@ async function resolveOrgData(req: AuthenticatedRequest, orgId: string) {
   return repository.getBootstrapData(userId, email, orgId);
 }
 
-// Serve uploaded media, PDF, Office, and text files from external storage (R2 or disk, never Postgres)
+// Serve uploaded media, PDF, Office, visual, ZIP, and text files from external storage (R2 or disk, never Postgres)
 agentDeskRouter.get('/desk/files/:fileKey', async (req, res) => {
   try {
     const fileKey = String(req.params.fileKey || '').trim();
@@ -73,9 +80,10 @@ agentDeskRouter.get('/desk/files/:fileKey', async (req, res) => {
       return;
     }
 
+    const isDownload = req.query.download === '1' || req.query.download === 'true';
     const safeFilename = resolved.filename.replace(/[\r\n"]/g, '_');
     res.setHeader('Content-Type', resolved.mimeType);
-    res.setHeader('Content-Disposition', `inline; filename="${safeFilename}"`);
+    res.setHeader('Content-Disposition', `${isDownload ? 'attachment' : 'inline'}; filename="${safeFilename}"`);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'private, max-age=3600');
     res.send(resolved.buffer);
@@ -84,11 +92,33 @@ agentDeskRouter.get('/desk/files/:fileKey', async (req, res) => {
   }
 });
 
+// Return structured preview JSON for the "Voir" Deliverable Preview Modal before download
+agentDeskRouter.get('/desk/files/:fileKey/preview', async (req, res) => {
+  try {
+    const fileKey = String(req.params.fileKey || '').trim();
+    const sig = String(req.query.sig || '').trim();
+    if (!verifyDeskFileSignature(fileKey, sig)) {
+      res.status(403).json({ error: 'Signature de prévisualisation invalide ou expirée.' });
+      return;
+    }
+    const preview = await resolveDeskFilePreview(fileKey);
+    if (!preview) {
+      res.status(404).json({ error: 'Aperçu structuré introuvable pour ce fichier.' });
+      return;
+    }
+    res.json({ preview });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur lecture aperçu fichier.' });
+  }
+});
+
 // Get all direct + meeting threads and all J/S/M/A goals for the organization
 agentDeskRouter.get('/desk/state', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const orgId = String(req.query.organizationId || '').trim();
     const boot = await resolveOrgData(req, orgId);
+    await activateDueScheduledMeetings(orgId, boot.agents).catch(() => undefined);
+    await autoResumeDueDeskTasks(orgId, boot.agents).catch(() => undefined);
     const [threads, goals] = await Promise.all([
       listThreadsForOrganization(orgId, boot.agents),
       listAllOrganizationGoals(orgId, boot.agents),
@@ -120,7 +150,7 @@ agentDeskRouter.post('/desk/threads/direct', verifySupabaseAuth, async (req: Aut
   }
 });
 
-// Create a group meeting room with selected AI employees
+// Create a group meeting room with selected AI employees (instant or scheduled)
 agentDeskRouter.post('/desk/threads/meeting', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const orgId = String(req.body?.organizationId || '').trim();
@@ -128,6 +158,15 @@ agentDeskRouter.post('/desk/threads/meeting', verifySupabaseAuth, async (req: Au
     const topic = typeof req.body?.topic === 'string' ? req.body.topic : undefined;
     const participantAgentIds = Array.isArray(req.body?.participantAgentIds)
       ? req.body.participantAgentIds.map(String)
+      : [];
+    const scheduledAt = typeof req.body?.scheduledAt === 'string' && req.body.scheduledAt.trim()
+      ? req.body.scheduledAt.trim()
+      : null;
+    const agendaItems = Array.isArray(req.body?.agendaItems)
+      ? req.body.agendaItems.map(String).filter(Boolean)
+      : [];
+    const reportReaderAgentIds = Array.isArray(req.body?.reportReaderAgentIds)
+      ? req.body.reportReaderAgentIds.map(String).filter(Boolean)
       : [];
 
     if (title.length < 2) {
@@ -141,6 +180,9 @@ agentDeskRouter.post('/desk/threads/meeting', verifySupabaseAuth, async (req: Au
       title,
       topic,
       participantAgentIds,
+      scheduledAt,
+      agendaItems,
+      reportReaderAgentIds,
       agents: boot.agents,
     });
     res.status(201).json({ thread });
@@ -149,7 +191,7 @@ agentDeskRouter.post('/desk/threads/meeting', verifySupabaseAuth, async (req: Au
   }
 });
 
-// Update meeting participants, title, or topic
+// Update meeting participants, title, topic, schedule, agenda, or authorized readers
 agentDeskRouter.patch('/desk/threads/:id', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const orgId = String(req.body?.organizationId || '').trim();
@@ -163,11 +205,88 @@ agentDeskRouter.patch('/desk/threads/:id', verifySupabaseAuth, async (req: Authe
       participantAgentIds: Array.isArray(req.body?.participantAgentIds)
         ? req.body.participantAgentIds.map(String)
         : undefined,
+      scheduledAt: req.body?.scheduledAt !== undefined ? req.body.scheduledAt : undefined,
+      agendaItems: Array.isArray(req.body?.agendaItems)
+        ? req.body.agendaItems.map(String)
+        : undefined,
+      reportReaderAgentIds: Array.isArray(req.body?.reportReaderAgentIds)
+        ? req.body.reportReaderAgentIds.map(String)
+        : undefined,
       agents: boot.agents,
     });
     res.json({ thread });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || 'Impossible de mettre à jour la réunion.' });
+  }
+});
+
+// Explicitly close a meeting and generate automatic PDF + DOCX minutes + persistent active memory
+agentDeskRouter.post('/desk/threads/:id/close-meeting', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.body?.organizationId || '').trim();
+    const threadId = String(req.params.id || '').trim();
+    const conclusionNote = typeof req.body?.conclusionNote === 'string' ? req.body.conclusionNote : undefined;
+    const reportReaderAgentIds = Array.isArray(req.body?.reportReaderAgentIds)
+      ? req.body.reportReaderAgentIds.map(String)
+      : undefined;
+
+    const boot = await resolveOrgData(req, orgId);
+    const result = await closeMeetingWithMinutes({
+      organizationId: orgId,
+      threadId,
+      agents: boot.agents,
+      reportReaderAgentIds,
+      conclusionNote,
+    });
+    res.json(result);
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Impossible de clôturer la réunion.' });
+  }
+});
+
+// Update which absent agents are authorized to read the closed meeting minutes & memory
+agentDeskRouter.post('/desk/threads/:id/report-readers', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.body?.organizationId || '').trim();
+    const threadId = String(req.params.id || '').trim();
+    const reportReaderAgentIds = Array.isArray(req.body?.reportReaderAgentIds)
+      ? req.body.reportReaderAgentIds.map(String)
+      : [];
+
+    const boot = await resolveOrgData(req, orgId);
+    const thread = await updateMeetingReportReaders({
+      organizationId: orgId,
+      threadId,
+      reportReaderAgentIds,
+      agents: boot.agents,
+    });
+    res.json({ thread });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Impossible de mettre à jour les droits de lecture.' });
+  }
+});
+
+// Request deliverable corrections ("Demander des corrections") -> agent revises and regenerates files
+agentDeskRouter.post('/desk/tasks/:taskId/request-revision', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.body?.organizationId || '').trim();
+    const taskId = String(req.params.taskId || '').trim();
+    const correctionRequest = String(req.body?.correctionRequest || '').trim();
+    if (correctionRequest.length < 3) {
+      res.status(400).json({ error: 'Décrivez la correction souhaitée (3 caractères minimum).' });
+      return;
+    }
+
+    const boot = await resolveOrgData(req, orgId);
+    const result = await reviseDeskTaskDeliverable({
+      organizationId: orgId,
+      taskId,
+      correctionRequest,
+      agents: boot.agents,
+    });
+    res.json(result);
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Impossible de demander la correction.' });
   }
 });
 
@@ -217,6 +336,9 @@ agentDeskRouter.post(
         SUPPORTED_LANGUAGES.includes(rawLang as SupportedLanguage) ? rawLang : 'fr'
       ) as SupportedLanguage;
 
+      const availableCredits =
+        Number(boot.wallet?.monthlyIncludedCredits || 0) + Number(boot.wallet?.purchasedCredits || 0);
+
       const result = await runAgentDeskMessageTurn({
         organizationId: orgId,
         thread,
@@ -226,17 +348,21 @@ agentDeskRouter.post(
         uploads,
         horizonHint,
         language: safeLang,
+        availableCredits,
       });
 
-      await repository
-        .meterCredits(
-          orgId,
-          'ai_reasoning',
-          -0.3,
-          `Interaction Bureau IA : ${thread.title}`,
-          `desk-${thread.id}-${Date.now()}`,
-        )
-        .catch(() => undefined);
+      const wasCreditBlocked = result.createdTasks.some((t) => t.blockerCategory === 'credit_exhausted');
+      if (!wasCreditBlocked) {
+        await repository
+          .meterCredits(
+            orgId,
+            'ai_reasoning',
+            -0.3,
+            `Interaction Bureau IA : ${thread.title}`,
+            `desk-${thread.id}-${Date.now()}`,
+          )
+          .catch(() => undefined);
+      }
 
       const goals = await listAllOrganizationGoals(orgId, boot.agents);
       res.status(201).json({
@@ -276,6 +402,22 @@ agentDeskRouter.post('/desk/tasks/:taskId/decision', verifySupabaseAuth, async (
     res.json(out);
   } catch (err: any) {
     res.status(400).json({ error: err?.message || 'Impossible d’enregistrer la validation.' });
+  }
+});
+
+// 1-click Rollback on live CMS action executed from a desk task
+agentDeskRouter.post('/desk/tasks/:taskId/rollback-site', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.body?.organizationId || '').trim();
+    const taskId = String(req.params.taskId || '').trim();
+    await resolveOrgData(req, orgId);
+    const out = await rollbackDeskTaskSiteAction({
+      organizationId: orgId,
+      taskId,
+    });
+    res.json(out);
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Impossible d’annuler l’action sur le site.' });
   }
 });
 

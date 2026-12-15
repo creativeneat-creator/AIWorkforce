@@ -14,6 +14,7 @@ import {
 } from '../services/genuisSeoLab.ts';
 import { detectBotName, injectSeoIntoHtml } from '../services/htmlSeoInjector.ts';
 import type { SeoPeriodWindow } from '../../src/shared/types.ts';
+import { adminPlatformStore } from '../services/adminPlatformStore.ts';
 
 export const sitePublicRouter = express.Router();
 export const siteAndSeoApiRouter = express.Router();
@@ -105,12 +106,13 @@ sitePublicRouter.get('/sitemap.xml', async (req: Request, res: Response) => {
 
 siteAndSeoApiRouter.get('/site/public-config', async (_req: Request, res: Response) => {
   try {
-    const [settings, faqs, localPages] = await Promise.all([
+    const [settings, faqs, localPages, plans] = await Promise.all([
       siteSeoStore.getPublicSettings(),
       siteSeoStore.listFaqs(true),
       siteSeoStore.listLocalPages(true),
+      adminPlatformStore.listPlans(false).catch(() => []),
     ]);
-    res.json({ settings, faqs, localPages });
+    res.json({ settings, faqs, localPages, plans });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur chargement configuration publique.' });
   }

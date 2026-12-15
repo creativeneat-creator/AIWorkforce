@@ -31,6 +31,14 @@ create table if not exists public.cms_connections (
   created_at timestamptz not null default now()
 );
 
+alter table public.cms_connections
+  add column if not exists assigned_agent_id uuid references public.agents(id) on delete set null,
+  add column if not exists detected_stack jsonb not null default '{}'::jsonb,
+  add column if not exists permissions_matrix jsonb not null default '[]'::jsonb,
+  add column if not exists autonomy_level text not null default 'assistant',
+  add column if not exists dry_run_result jsonb not null default '{}'::jsonb,
+  add column if not exists auth_payload_encrypted text;
+
 create table if not exists public.companion_devices (
   id uuid primary key default gen_random_uuid(),
   organization_id uuid not null references public.organizations(id) on delete cascade,
@@ -46,6 +54,17 @@ create table if not exists public.companion_devices (
   last_heartbeat_at timestamptz not null default now(),
   created_at timestamptz not null default now()
 );
+
+alter table public.companion_devices
+  add column if not exists assigned_agent_id uuid references public.agents(id) on delete set null,
+  add column if not exists autonomy_mode text not null default 'assistant',
+  add column if not exists permissions_matrix jsonb not null default '[]'::jsonb,
+  add column if not exists allowed_folders jsonb not null default '[]'::jsonb,
+  add column if not exists delegation_mandate jsonb not null default '{}'::jsonb,
+  add column if not exists action_timeline jsonb not null default '[]'::jsonb,
+  add column if not exists dry_run_result jsonb not null default '{}'::jsonb,
+  add column if not exists scan_source text not null default 'browser_os_profile',
+  add column if not exists token_hash text;
 
 create table if not exists public.software_action_logs (
   id uuid primary key default gen_random_uuid(),

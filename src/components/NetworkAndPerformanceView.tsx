@@ -1,12 +1,16 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
+  Award,
   BarChart3,
   CheckCircle2,
+  Clock,
   Download,
   Loader2,
   Share2,
   ShieldCheck,
   Sparkles,
+  X,
   XCircle,
 } from 'lucide-react';
 import type {
@@ -59,11 +63,15 @@ export const NetworkAndPerformanceView: React.FC<NetworkAndPerfProps> = ({
   const [shareLicense, setShareLicense] = useState<'free_community' | 'organization_share'>('free_community');
   const [shareConsent, setShareConsent] = useState(false);
 
-  // Performance review AI
+  // Performance review AI + Year-End Rewards
   const [reviewing, setReviewing] = useState(false);
   const [aiReview, setAiReview] = useState<{ executiveSummary: string; recommendations: string[] } | null>(
     null,
   );
+  const [rewardTarget, setRewardTarget] = useState<AgentPerformanceSummary | null>(null);
+  const [rewardLabel, setRewardLabel] = useState('Prime d’Excellence Or');
+  const [rewardNote, setRewardNote] = useState('');
+  const [savingReward, setSavingReward] = useState(false);
 
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -243,6 +251,41 @@ export const NetworkAndPerformanceView: React.FC<NetworkAndPerfProps> = ({
     } catch (err: any) {
       if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur mise à jour statut.');
+    }
+  }
+
+  async function handleGrantReward(e: React.FormEvent) {
+    e.preventDefault();
+    if (!rewardTarget || !rewardLabel.trim()) return;
+    setSavingReward(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiFetch<{ performance?: AgentPerformanceSummary[] }>(
+        '/api/phase711/performance/reward',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            organizationId,
+            agentId: rewardTarget.agentId,
+            rewardLabel: rewardLabel.trim(),
+            rewardNote: rewardNote.trim() || undefined,
+          }),
+        },
+      );
+      if (Array.isArray(res.performance)) {
+        setState((prev) => ({ ...prev, performance: res.performance! }));
+      } else {
+        await loadData();
+      }
+      setNotice(`Récompense « ${rewardLabel.trim()} » attribuée à ${rewardTarget.agentName}.`);
+      setRewardTarget(null);
+      setRewardNote('');
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Impossible d’enregistrer la récompense.');
+    } finally {
+      setSavingReward(false);
     }
   }
 
@@ -493,50 +536,125 @@ export const NetworkAndPerformanceView: React.FC<NetworkAndPerfProps> = ({
                   <thead className="bg-slate-50 dark:bg-slate-800/60 text-xs text-slate-500 dark:text-slate-400">
                     <tr>
                       <th className="py-3 px-4 font-medium">Agent & Poste</th>
-                      <th className="py-3 px-4 font-medium text-right">Missions</th>
-                      <th className="py-3 px-4 font-medium text-right">Terminées</th>
-                      <th className="py-3 px-4 font-medium text-right">Taux réel</th>
-                      <th className="py-3 px-4 font-medium text-right">Crédits</th>
-                      <th className="py-3 px-4 font-medium text-right">Action</th>
+                      <th className="py-3 px-4 font-medium">Tâche en cours & Service</th>
+                      <th className="py-3 px-4 font-medium text-right">Avancement</th>
+                      <th className="py-3 px-4 font-medium text-right">Ponctualité & Retards</th>
+                      <th className="py-3 px-4 font-medium text-right">Score & Fin d’année</th>
+                      <th className="py-3 px-4 font-medium text-right">Décisions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-xs">
-                    {state.performance.map((row) => (
-                      <tr key={row.agentId}>
-                        <td className="py-3 px-4">
-                          <div className="font-semibold text-slate-900 dark:text-slate-100">
-                            {row.agentName}
-                          </div>
-                          <div className="text-slate-500 dark:text-slate-400">
-                            {row.roleTitle} · {row.status}
-                          </div>
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono-tabular">
-                          {row.totalMissions}
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono-tabular">
-                          {row.completedMissions} ({row.awaitingApprovalMissions} attente,{' '}
-                          {row.failedOrCancelledMissions} échec)
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono-tabular">
-                          {row.hasSufficientData && row.completionRatePercent !== null
-                            ? `${row.completionRatePercent}%`
-                            : 'Données insuffisantes'}
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono-tabular">
-                          {row.creditsSpent.toFixed(2)}
-                        </td>
-                        <td className="py-3 px-4 text-right">
-                          <button
-                            type="button"
-                            onClick={() => handleToggleAgentStatus(row.agentId, row.status)}
-                            className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium"
-                          >
-                            {row.status === 'suspended' ? 'Réactiver' : 'Suspendre'}
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
+                    {state.performance.map((row) => {
+                      const tierLabel =
+                        row.annualRewardTier === 'or'
+                          ? 'Palier Or'
+                          : row.annualRewardTier === 'argent'
+                            ? 'Palier Argent'
+                            : row.annualRewardTier === 'bronze'
+                              ? 'Palier Bronze'
+                              : row.annualRewardTier === 'encouragement'
+                                ? 'Progression'
+                                : 'Non évalué';
+                      return (
+                        <tr key={row.agentId} className="align-top hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+                          <td className="py-3 px-4">
+                            <div className="font-semibold text-slate-900 dark:text-slate-100">
+                              {row.agentName}
+                            </div>
+                            <div className="text-slate-500 dark:text-slate-400">
+                              {row.roleTitle} · {row.department || 'Opérations'} · {row.status}
+                            </div>
+                            <div className="mt-0.5 text-[11px] font-mono-tabular text-slate-400">
+                              Crédits consommés : {row.creditsSpent.toFixed(2)}
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 max-w-[260px]">
+                            <div className="font-medium text-slate-800 dark:text-slate-200 truncate">
+                              {row.activeTaskTitle || 'Disponible · Aucune tâche active'}
+                            </div>
+                            <div className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400 inline-flex items-center gap-1 mt-0.5">
+                              <Clock className="w-3 h-3 text-sky-600 dark:text-sky-400" />
+                              {(row.serviceHoursLogged ?? 0).toFixed(1)}h loguées · {row.scheduleSummary || '09:00–18:00'}
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono-tabular">
+                            <div className="text-slate-900 dark:text-slate-100 font-semibold">
+                              {row.completedMissions} / {row.totalMissions} terminées
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {row.inProgressTasks ?? 0} en cours · {row.remainingUnfinishedTasks ?? 0} non terminée(s)
+                            </div>
+                            {(row.creditBlockedCount ?? 0) > 0 && (
+                              <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+                                {row.creditBlockedCount} arrêt(s) crédit épuisé (non pénalisé)
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono-tabular">
+                            <div className="font-semibold text-slate-900 dark:text-slate-100">
+                              {row.onTimeRatePercent != null ? `${row.onTimeRatePercent}% à l’heure` : '—'}
+                            </div>
+                            <div
+                              className={`text-[11px] ${
+                                (row.overdueTasksCount ?? 0) > 0
+                                  ? 'text-amber-700 dark:text-amber-400 font-semibold'
+                                  : 'text-emerald-700 dark:text-emerald-400'
+                              }`}
+                            >
+                              {(row.overdueTasksCount ?? 0) > 0
+                                ? `${row.overdueTasksCount} retard(s) · ${row.totalDelayMinutes ?? 0} min`
+                                : 'Aucun retard'}
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <div className="font-mono-tabular font-bold text-slate-900 dark:text-slate-100">
+                              {row.globalScore != null ? `${row.globalScore} / 100` : 'Données insuffisantes'}
+                            </div>
+                            <div className="text-[11px] font-medium text-sky-700 dark:text-sky-400">
+                              {tierLabel}
+                              {row.hasSufficientData && row.completionRatePercent != null
+                                ? ` · ${row.completionRatePercent}% achèv.`
+                                : ''}
+                            </div>
+                            {row.grantedRewardLabel && (
+                              <div className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                                <Award className="w-3 h-3" />
+                                {row.grantedRewardLabel}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <div className="flex flex-col items-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRewardTarget(row);
+                                  setRewardLabel(
+                                    row.grantedRewardLabel ||
+                                      (row.annualRewardTier === 'or'
+                                        ? 'Prime d’Excellence Or'
+                                        : row.annualRewardTier === 'argent'
+                                          ? 'Bonus Productivité Argent'
+                                          : 'Mention Spéciale de Fin d’Année'),
+                                  );
+                                  setRewardNote(row.grantedRewardNote || '');
+                                }}
+                                className="px-2.5 py-1 rounded border border-emerald-300 dark:border-emerald-700 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                              >
+                                <Award className="w-3.5 h-3.5" /> Récompenser
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleAgentStatus(row.agentId, row.status)}
+                                className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium whitespace-nowrap"
+                              >
+                                {row.status === 'suspended' ? 'Réactiver' : 'Suspendre'}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -609,6 +727,124 @@ export const NetworkAndPerformanceView: React.FC<NetworkAndPerfProps> = ({
           </div>
         </div>
       )}
+      {rewardTarget &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Récompenser ${rewardTarget.agentName}`}
+            onClick={() => setRewardTarget(null)}
+            className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm"
+          >
+            <form
+              onSubmit={handleGrantReward}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl p-6 space-y-4 text-xs"
+            >
+              <div className="flex items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1">
+                    <Award className="w-3.5 h-3.5" /> Évaluation & Récompense Fin d’Année
+                  </div>
+                  <h3 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                    {rewardTarget.agentName} · {rewardTarget.roleTitle}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRewardTarget(null)}
+                  className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1 font-mono-tabular">
+                <div>
+                  Score global : <strong>{rewardTarget.globalScore ?? '—'}/100</strong> · Ponctualité :{' '}
+                  <strong>{rewardTarget.onTimeRatePercent != null ? `${rewardTarget.onTimeRatePercent}%` : '—'}</strong>
+                </div>
+                <div>
+                  {rewardTarget.completedMissions} terminées · {(rewardTarget.serviceHoursLogged ?? 0).toFixed(1)}h de service ·{' '}
+                  {rewardTarget.overdueTasksCount ?? 0} retard(s)
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block font-semibold text-slate-700 dark:text-slate-300">
+                  Distinctions rapides
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    'Prime d’Excellence Or',
+                    'Bonus Productivité',
+                    'Diplôme d’Honneur',
+                    'Employé Modèle de l’Année',
+                  ].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setRewardLabel(preset)}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
+                        rewardLabel === preset
+                          ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Intitulé de la récompense
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={rewardLabel}
+                  onChange={(e) => setRewardLabel(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Appréciation officielle de la direction (optionnel)
+                </label>
+                <textarea
+                  rows={2}
+                  value={rewardNote}
+                  onChange={(e) => setRewardNote(e.target.value)}
+                  placeholder="Ex. : Zéro retard sur le trimestre, livrables soignés et économie de crédits exemplaire."
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setRewardTarget(null)}
+                  className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 font-medium"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingReward || !rewardLabel.trim()}
+                  className="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-semibold inline-flex items-center gap-1.5"
+                >
+                  {savingReward ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Award className="w-3.5 h-3.5" />}
+                  Attribuer la récompense
+                </button>
+              </div>
+            </form>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 };

@@ -488,12 +488,12 @@ export const WorldAvatarPickerModal: React.FC<WorldAvatarPickerModalProps> = ({
                         <Sparkles className="w-3.5 h-3.5" />
                       )}
                       {generating3d
-                        ? 'Création du portrait 3D...'
-                        : 'Générer portrait 3D avec ce teint & tenue'}
+                        ? 'Création du portrait photoréaliste...'
+                        : 'Générer portrait photoréaliste (Gemini AI)'}
                     </button>
                     {genError && <p className="text-[11px] text-amber-700 dark:text-amber-400">{genError}</p>}
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Ou basculez sur « Cartoon » pour un rendu instantané de chaque habit et teint (0 crédit).
+                      Aperçu Studio 3D instantané à chaque réglage (0 crédit). Cliquez ci-dessus pour synthétiser un portrait studio photoréaliste.
                     </p>
                   </div>
                 )}
@@ -542,7 +542,6 @@ export const WorldAvatarPickerModal: React.FC<WorldAvatarPickerModalProps> = ({
                             skinTone: tone.hex,
                             customImageUrl: undefined,
                           }));
-                          if (renderMode === 'realistic_3d') setRenderMode('cartoon');
                         }}
                         className={`h-9 rounded-lg border transition-transform flex items-center justify-center ${
                           selected
@@ -578,7 +577,6 @@ export const WorldAvatarPickerModal: React.FC<WorldAvatarPickerModalProps> = ({
                             hairStyle: opt.id === 'hijab_pro' ? 'hijab' : prev.hairStyle,
                             customImageUrl: undefined,
                           }));
-                          if (renderMode === 'realistic_3d') setRenderMode('cartoon');
                         }}
                         className={`px-3 py-2 rounded-lg border text-left transition-colors ${
                           active
@@ -613,7 +611,6 @@ export const WorldAvatarPickerModal: React.FC<WorldAvatarPickerModalProps> = ({
                             paletteAccent: pal.accent,
                             customImageUrl: undefined,
                           }));
-                          if (renderMode === 'realistic_3d') setRenderMode('cartoon');
                         }}
                         className={`px-3 py-2 rounded-lg border flex items-center gap-2 text-left ${
                           active
@@ -648,7 +645,6 @@ export const WorldAvatarPickerModal: React.FC<WorldAvatarPickerModalProps> = ({
                         hairStyle: e.target.value as AgentAvatarCustomization['hairStyle'],
                         customImageUrl: undefined,
                       }));
-                      if (renderMode === 'realistic_3d') setRenderMode('cartoon');
                     }}
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                   >
@@ -679,7 +675,6 @@ export const WorldAvatarPickerModal: React.FC<WorldAvatarPickerModalProps> = ({
                               hairColor: hc.hex,
                               customImageUrl: undefined,
                             }));
-                            if (renderMode === 'realistic_3d') setRenderMode('cartoon');
                           }}
                           className={`w-8 h-8 rounded-full border transition-transform ${
                             active

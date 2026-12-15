@@ -1,0 +1,270 @@
+import { getSupabaseAdmin, isMissingSchemaTableError } from './supabase.ts';
+import { phase46Repo } from './repositoryPhase46.ts';
+import { deviceAutopilotEngine } from './deviceAutopilotEngine.ts';
+import { repository } from './repository.ts';
+import {
+  activateDueScheduledMeetings,
+  autoResumeDueDeskTasks,
+  postSiteAutopilotWelcomeToDesk,
+} from './agentDeskEngine.ts';
+
+export interface SchedulerStatus {
+  active: boolean;
+  intervalMs: number;
+  lastTickAt: string | null;
+  totalTicks: number;
+  delegationsExpiredCount: number;
+  scheduledMissionsCount: number;
+  briefingsDispatchedCount: number;
+  lastError: string | null;
+}
+
+let schedulerInterval: NodeJS.Timeout | null = null;
+let isTickInProgress = false;
+
+const state: SchedulerStatus = {
+  active: false,
+  intervalMs: 60000,
+  lastTickAt: null,
+  totalTicks: 0,
+  delegationsExpiredCount: 0,
+  scheduledMissionsCount: 0,
+  briefingsDispatchedCount: 0,
+  lastError: null,
+};
+
+const dailyBriefingKeys = new Set<string>();
+
+function getTodayKey(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+export async function runSchedulerTick(): Promise<{
+  delegationsExpired: number;
+  briefingsDispatched: number;
+  missionsEvaluated: number;
+}> {
+  if (isTickInProgress) {
+    return { delegationsExpired: 0, briefingsDispatched: 0, missionsEvaluated: 0 };
+  }
+  isTickInProgress = true;
+  state.lastTickAt = new Date().toISOString();
+  state.totalTicks++;
+
+  let delegationsExpired = 0;
+  let briefingsDispatched = 0;
+  let missionsEvaluated = 0;
+
+  try {
+    const admin = getSupabaseAdmin();
+    const now = Date.now();
+    const todayStr = getTodayKey();
+
+    // 1. Scan and auto-expire delegation mandates on companion devices (both Supabase & in-memory)
+    const expiredDeviceIds = new Set<string>();
+
+    if (admin) {
+      const { data: devices, error } = await admin
+        .from('companion_devices')
+        .select('*')
+        .eq('autonomy_mode', 'absence_delegation');
+
+      if (!error && Array.isArray(devices)) {
+        for (const row of devices) {
+          const mandate = row.delegation_mandate;
+          if (
+            mandate?.active &&
+            mandate.expiresAt &&
+            !Number.isNaN(Date.parse(mandate.expiresAt)) &&
+            Date.parse(mandate.expiresAt) <= now
+          ) {
+            const orgId = row.organization_id;
+            const deviceId = row.id;
+            expiredDeviceIds.add(deviceId);
+            const updatedMandate = {
+              ...mandate,
+              active: false,
+              revokedAt: new Date().toISOString(),
+              reason: 'Expiration automatique du minuteur d’absence (Ordonnanceur système)',
+            };
+
+            await admin
+              .from('companion_devices')
+              .update({
+                autonomy_mode: 'assistant',
+                delegation_mandate: updatedMandate,
+              })
+              .eq('id', deviceId)
+              .eq('organization_id', orgId);
+
+            await repository.recordAudit(orgId, {
+              actorType: 'system',
+              actorId: 'scheduler-engine',
+              action: 'device.delegation.auto_expired',
+              targetType: 'companion_device',
+              targetId: deviceId,
+              riskClass: 'B',
+              decision: 'approved',
+              metadata: {
+                reason: updatedMandate.reason,
+                expiredAt: mandate.expiresAt,
+              },
+            });
+
+            if (row.assigned_agent_id) {
+              await deviceAutopilotEngine.notifyAgentDeskDelegationChanged({
+                organizationId: orgId,
+                agentId: row.assigned_agent_id,
+                deviceName: row.device_name,
+                mandate: updatedMandate,
+              });
+            }
+
+            delegationsExpired++;
+            state.delegationsExpiredCount++;
+          }
+        }
+      }
+    }
+
+    // Also scan in-memory companion devices (fallback mode or preview session)
+    const memDevices = phase46Repo.getMemoryDevices();
+    for (const dev of memDevices) {
+      if (dev.autonomyMode === 'absence_delegation' && !expiredDeviceIds.has(dev.id)) {
+        const mandate = dev.delegationMandate;
+        if (
+          mandate?.active &&
+          mandate.expiresAt &&
+          !Number.isNaN(Date.parse(mandate.expiresAt)) &&
+          Date.parse(mandate.expiresAt) <= now
+        ) {
+          const orgId = dev.organizationId;
+          const updatedMandate = {
+            ...mandate,
+            active: false,
+            revokedAt: new Date().toISOString(),
+            reason: 'Expiration automatique du minuteur d’absence (Ordonnanceur système)',
+          };
+
+          await phase46Repo.updateDevice(orgId, dev.id, {
+            autonomyMode: 'assistant',
+            delegationMandate: updatedMandate,
+          });
+
+          if (dev.assignedAgentId) {
+            await deviceAutopilotEngine.notifyAgentDeskDelegationChanged({
+              organizationId: orgId,
+              agentId: dev.assignedAgentId,
+              deviceName: dev.deviceName,
+              mandate: updatedMandate,
+            });
+          }
+
+          delegationsExpired++;
+          state.delegationsExpiredCount++;
+        }
+      }
+    }
+
+    // 2. Evaluate active agents, schedules, scheduled meetings, task auto-resume & Morning Briefings
+    const activeOrgs = await repository.getAllKnownOrganizations();
+
+    for (const org of activeOrgs) {
+      const orgId = org.id;
+      const boot = await repository.getBootstrapData('system-scheduler', 'scheduler@internal', orgId).catch(() => null);
+      if (!boot || !Array.isArray(boot.agents)) continue;
+
+      // Activate scheduled meetings whose start time has arrived & pause participant tasks automatically
+      await activateDueScheduledMeetings(orgId, boot.agents).catch(() => 0);
+      // Auto-resume temporarily paused tasks whose resumeAt timestamp has elapsed
+      await autoResumeDueDeskTasks(orgId, boot.agents).catch(() => 0);
+
+      const dayIdx = new Date().getDay();
+      const frenchDays = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+      const frenchShort = ['dim', 'lun', 'mar', 'mer', 'jeu', 'ven', 'sam'];
+      const englishShort = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+      const englishDays = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+
+      const matchesToday = (dStr: string) => {
+        const clean = dStr.trim().toLowerCase();
+        return (
+          clean === frenchDays[dayIdx] ||
+          clean === frenchShort[dayIdx] ||
+          clean === englishShort[dayIdx] ||
+          clean === englishDays[dayIdx]
+        );
+      };
+
+      for (const agent of boot.agents) {
+        if (agent.status === 'archived') continue;
+        const briefingKey = `${orgId}:${agent.id}:${todayStr}`;
+        if (dailyBriefingKeys.has(briefingKey)) continue;
+
+        const sched = (boot.schedules || []).find((s) => s.agentId === agent.id);
+        const isScheduledToday =
+          !sched || sched.workDays.length === 0 || sched.workDays.some(matchesToday);
+
+        if (isScheduledToday) {
+          dailyBriefingKeys.add(briefingKey);
+          await postSiteAutopilotWelcomeToDesk({
+            organizationId: orgId,
+            agent,
+            messageContent: `Point du jour (${new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}) : Prêt à exécuter vos consignes prioritaires. Horaires de service : ${sched ? `${sched.startTime} à ${sched.endTime}` : '09:00 - 18:00'}. Tous les livrables seront justifiés et soumis à votre contrôle.`,
+            taskTitle: `Point d’orientation du jour : ${agent.roleTitle}`,
+            taskDescription: `Prise de poste et alignement sur les objectifs du jour et de la semaine.`,
+            taskJustification: `Ordonnancement automatique du Bureau IA selon les horaires de travail configurés.`,
+          }).catch(() => undefined);
+
+          briefingsDispatched++;
+          state.briefingsDispatchedCount++;
+        }
+      }
+
+      // Check active missions
+      const missions = (boot.missions || []).filter((m) => m.status === 'running');
+      missionsEvaluated += missions.length;
+      state.scheduledMissionsCount = missionsEvaluated;
+    }
+
+    state.lastError = null;
+    return { delegationsExpired, briefingsDispatched, missionsEvaluated };
+  } catch (err: any) {
+    state.lastError = err?.message || 'Erreur exécution ordonnanceur.';
+    return { delegationsExpired, briefingsDispatched, missionsEvaluated };
+  } finally {
+    isTickInProgress = false;
+  }
+}
+
+export function startWorkforceScheduler(intervalMs = 60000): void {
+  if (schedulerInterval) return;
+  state.active = true;
+  state.intervalMs = intervalMs;
+  // Run first tick after 5s to allow server initialization
+  setTimeout(() => {
+    void runSchedulerTick();
+  }, 5000);
+  schedulerInterval = setInterval(() => {
+    void runSchedulerTick();
+  }, intervalMs);
+}
+
+export function stopWorkforceScheduler(): void {
+  if (schedulerInterval) {
+    clearInterval(schedulerInterval);
+    schedulerInterval = null;
+  }
+  state.active = false;
+}
+
+export function getSchedulerStatus(): SchedulerStatus {
+  return { ...state };
+}
+
+export async function runSchedulerTickManually(): Promise<{
+  status: SchedulerStatus;
+  tickResult: { delegationsExpired: number; briefingsDispatched: number; missionsEvaluated: number };
+}> {
+  const tickResult = await runSchedulerTick();
+  return { status: getSchedulerStatus(), tickResult };
+}

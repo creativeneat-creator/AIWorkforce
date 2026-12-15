@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Globe2,
+  Loader2,
   Palette,
   Search,
   Sparkles,
@@ -115,6 +116,8 @@ export const AvatarStudioView: React.FC<AvatarStudioProps> = ({
   const [worldPage, setWorldPage] = useState(1);
   const WORLD_PAGE_SIZE = 12;
 
+  const [generatingPhoto3d, setGeneratingPhoto3d] = useState(false);
+
   const filteredWorldAvatars = searchWorldAvatars({
     query: worldSearch,
     continent: selectedContinent,
@@ -136,9 +139,49 @@ export const AvatarStudioView: React.FC<AvatarStudioProps> = ({
       paletteAccent: overrides?.paletteAccent ?? paletteAccent,
       culturalAttire: overrides?.culturalAttire ?? culturalAttire,
     };
-    const nextUrl = getWorldAvatarDataUrl(selectedBaseAvatar, 'cartoon', custom3dOverrides, nextCust);
-    setVisualStyle('2D');
+    const effectiveMode: AvatarRenderMode =
+      avatarRenderMode === 'realistic_3d' || visualStyle === '3D' ? 'realistic_3d' : 'cartoon';
+    const nextUrl = getWorldAvatarDataUrl(
+      selectedBaseAvatar,
+      effectiveMode,
+      custom3dOverrides,
+      nextCust,
+    );
+    setVisualStyle(effectiveMode === 'realistic_3d' ? '3D' : '2D');
     setImageUrl(nextUrl);
+  }
+
+  async function handleGeneratePhotorealistic3d() {
+    setGeneratingPhoto3d(true);
+    setSavedMsg(null);
+    try {
+      const res = await apiFetch<{ imageUrl: string }>('/api/phase2/avatars/customize-3d', {
+        method: 'POST',
+        body: JSON.stringify({
+          organizationId,
+          avatarId: selectedBaseAvatar.id,
+          agentName: displayName.trim() || selectedBaseAvatar.name,
+          role: professionalIdentity.trim() || selectedBaseAvatar.role,
+          countryName: selectedBaseAvatar.countryName,
+          skinTone,
+          culturalAttire,
+          hairStyle,
+          hairColor,
+          palettePrimary,
+        }),
+      });
+      if (res?.imageUrl) {
+        setAvatarRenderMode('realistic_3d');
+        setVisualStyle('3D');
+        setImageUrl(res.imageUrl);
+        setSavedMsg('Portrait 3D photoréaliste généré en studio.');
+      }
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setSavedMsg(err?.message || 'Génération photoréaliste indisponible (mode Studio 3D actif).');
+    } finally {
+      setGeneratingPhoto3d(false);
+    }
   }
 
   function applyWorldAvatar(item: WorldAvatarItem) {
@@ -705,15 +748,30 @@ export const AvatarStudioView: React.FC<AvatarStudioProps> = ({
             />
           </div>
 
-          <div className="flex items-center justify-between pt-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
             <span className="text-xs text-emerald-700 dark:text-emerald-400">{savedMsg}</span>
-            <button
-              type="submit"
-              disabled={saving || !displayName.trim()}
-              className="px-4 py-2 text-sm font-medium rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white"
-            >
-              {saving ? 'Enregistrement...' : 'Enregistrer l’avatar'}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={generatingPhoto3d}
+                onClick={handleGeneratePhotorealistic3d}
+                className="px-3.5 py-2 text-xs font-semibold rounded-lg border border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-sky-800 dark:text-sky-200 hover:bg-sky-100 disabled:opacity-50 inline-flex items-center gap-1.5"
+              >
+                {generatingPhoto3d ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5" />
+                )}
+                {generatingPhoto3d ? 'Synthèse 3D...' : 'Générer portrait photoréaliste (AI)'}
+              </button>
+              <button
+                type="submit"
+                disabled={saving || !displayName.trim()}
+                className="px-4 py-2 text-sm font-medium rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white"
+              >
+                {saving ? 'Enregistrement...' : 'Enregistrer l’avatar'}
+              </button>
+            </div>
           </div>
         </form>
 

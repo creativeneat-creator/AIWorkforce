@@ -42,10 +42,12 @@ import { adminAiModelsRouter } from './server/routes/adminAiModels.ts';
 import agentDeskRouter from './server/routes/agentDesk.ts';
 import adminSuperCenterRouter from './server/routes/adminSuperCenter.ts';
 import { siteAutopilotRouter } from './server/routes/siteAutopilot.ts';
+import { deviceAutopilotRouter } from './server/routes/deviceAutopilot.ts';
 import { recordFinanceSplitEntry } from './server/services/adminAiCatalogStore.ts';
 import { detectBotName, injectSeoIntoHtml } from './server/services/htmlSeoInjector.ts';
 import { getAppBaseUrl } from './server/services/authSecurityStore.ts';
 import { siteSeoStore } from './server/services/siteSeoStore.ts';
+import { startWorkforceScheduler } from './server/services/schedulerEngine.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -155,6 +157,7 @@ app.post('/api/professions/generate', verifySupabaseAuth, async (req: Authentica
     }
 
     const { parsed, modelUsed } = await generateProfessionWithUAIE({
+      organizationId: typeof organizationId === 'string' ? organizationId : undefined,
       instruction: instruction.trim(),
       domain: typeof domain === 'string' ? domain : undefined,
       language: (SUPPORTED_LANGUAGES.includes(language) ? language : 'fr') as SupportedLanguage,
@@ -212,6 +215,7 @@ app.post('/api/agents/design-and-create', verifySupabaseAuth, async (req: Authen
 
     await requireOrgAccess(req, String(organizationId));
     const designed = await designAgentWithUAIE({
+      organizationId: String(organizationId),
       prompt: prompt.trim(),
       professionTitle: typeof professionTitle === 'string' ? professionTitle : undefined,
       language: (SUPPORTED_LANGUAGES.includes(language) ? language : 'fr') as SupportedLanguage,
@@ -349,6 +353,7 @@ app.post('/api/permissions/compile', verifySupabaseAuth, async (req: Authenticat
 
     await requireOrgAccess(req, String(organizationId));
     const compiled = await compileNaturalLanguagePermission({
+      organizationId: String(organizationId),
       naturalLanguageRule: String(naturalLanguageRule).trim(),
       agentRole: String(agentRole || 'Agent'),
       language: (['fr', 'en', 'es', 'pt', 'de'].includes(language) ? language : 'fr') as SupportedLanguage,
@@ -452,6 +457,37 @@ app.post('/api/missions/run', verifySupabaseAuth, async (req: AuthenticatedReque
 
     const availableCredits =
       Number(boot.wallet?.monthlyIncludedCredits || 0) + Number(boot.wallet?.purchasedCredits || 0);
+
+    if (availableCredits < 1 && roleProfile?.aiModelPreference?.mode !== 'user_byom') {
+      const blockedResult = await repository.createMission(userId, {
+        organizationId: String(organizationId),
+        agentId: String(agentId),
+        title: String(title).trim(),
+        objective: String(objective).trim(),
+        triggerType,
+        status: 'paused',
+        riskClass: 'A',
+        deduplicationKey: `${dedupKey}-nocred`,
+        steps: [
+          {
+            index: 1,
+            title: 'Mise en attente — Crédits épuisés (Agent non pénalisé)',
+            actionType: 'human_checkpoint',
+            riskClass: 'A',
+            requiresApproval: true,
+            status: 'awaiting_approval',
+            output: `CREDIT_EXHAUSTED: Solde insuffisant (${availableCredits.toFixed(2)} cr.). Aucune pénalité appliquée à l’agent ; la mission démarrera dès le rechargement ou l’activation d’une clé BYOM.`,
+          },
+        ],
+        resultSummary: `CREDIT_EXHAUSTED: Crédits utilisateur épuisés (${availableCredits.toFixed(2)} cr.) — agent non pénalisé.`,
+        deliverableAssetIds: [],
+        modelUsed: null,
+        creditsSpent: 0,
+        interventionCountry: effectiveCountry,
+      });
+      res.status(200).json({ ...blockedResult, creditBlocked: true });
+      return;
+    }
 
     const planned = await planAndRunMissionWithUAIE({
       organizationId: String(organizationId),
@@ -900,6 +936,7 @@ app.use('/api', adminAiModelsRouter);
 app.use('/api', agentDeskRouter);
 app.use('/api', adminSuperCenterRouter);
 app.use('/api', siteAutopilotRouter);
+app.use('/api', deviceAutopilotRouter);
 
 function isHtmlPageRequest(req: express.Request): boolean {
   if (req.method !== 'GET') return false;
@@ -996,6 +1033,7 @@ async function startServer() {
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Universal AI Workforce Platform listening on http://0.0.0.0:${PORT}`);
     void ensureSupabaseSchemaBootstrapped();
+    startWorkforceScheduler(60000);
   });
 }
 

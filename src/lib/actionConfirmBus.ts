@@ -104,7 +104,12 @@ export function shouldSkipAutoConfirm(url: string, method: string): boolean {
   if (
     lower.includes('/api/site/track') ||
     lower.includes('/api/auth/validate-email') ||
-    lower.includes('/api/auth/session/refresh')
+    lower.includes('/api/auth/session/refresh') ||
+    lower.includes('/api/agents/site-autopilot/analyze') ||
+    lower.includes('/api/agents/site-autopilot/dry-run') ||
+    lower.includes('/api/devices/autopilot/pair/') ||
+    lower.includes('/api/devices/autopilot/analyze') ||
+    lower.includes('/api/devices/autopilot/dry-run')
   ) {
     return true;
   }
@@ -188,6 +193,68 @@ export function describeApiAction(url: string, method: string): {
       description: 'Confirmez cette opération sur la mission et ses livrables.',
       successTitle: 'Mission mise à jour avec succès.',
       tone,
+    };
+  }
+  if (u.includes('/api/devices/autopilot/disconnect')) {
+    return {
+      title: 'Couper la liaison avec l’appareil',
+      description:
+        'Confirmez la révocation immédiate des accès de cet employé IA sur votre PC ou téléphone sans impacter vos fichiers.',
+      successTitle: 'Liaison appareil coupée immédiatement.',
+      tone: 'danger',
+    };
+  }
+  if (u.includes('/api/devices/autopilot/delegation')) {
+    return {
+      title: 'Modifier le Mandat d’Absence de l’appareil',
+      description:
+        'Confirmez l’activation ou la révocation de la délégation temporaire sur cet appareil.',
+      successTitle: 'Mandat de délégation mis à jour.',
+      tone: 'primary',
+    };
+  }
+  if (u.includes('/api/devices/autopilot/rollback-action')) {
+    return {
+      title: 'Annuler l’action & restaurer le snapshot',
+      description:
+        'Confirmez le retour à l’état précédent enregistré avant l’intervention de l’agent.',
+      successTitle: 'État restauré depuis la sauvegarde.',
+      tone: 'primary',
+    };
+  }
+  if (u.includes('/api/devices/autopilot/dispatch-task')) {
+    return {
+      title: 'Confier une tâche A→Z sur votre appareil',
+      description:
+        'Confirmez l’exécution encadrée de cette tâche sur le logiciel sélectionné (un snapshot de sécurité est créé avant toute modification).',
+      successTitle: 'Tâche transmise à l’appareil.',
+      tone: 'primary',
+    };
+  }
+  if (u.includes('/api/devices/autopilot/connect')) {
+    return {
+      title: 'Activer la liaison Autopilot de l’appareil',
+      description:
+        'Confirmez la liaison sécurisée de l’employé IA avec votre PC ou téléphone selon son Passeport d’Autorisations.',
+      successTitle: 'Appareil relié avec succès.',
+      tone: 'primary',
+    };
+  }
+  if (u.includes('/api/agents/site-autopilot/disconnect')) {
+    return {
+      title: 'Couper la liaison avec le site web',
+      description:
+        'Confirmez la révocation immédiate des accès de cet employé IA à votre site web sans impacter votre site.',
+      successTitle: 'Liaison coupée immédiatement.',
+      tone: 'danger',
+    };
+  }
+  if (u.includes('/api/agents/site-autopilot/connect')) {
+    return {
+      title: 'Activer la liaison Autopilot du site',
+      description: 'Confirmez la liaison sécurisée de l’employé IA avec votre site web selon son passeport d’autorisations.',
+      successTitle: 'Site relié avec succès.',
+      tone: 'primary',
     };
   }
   if (u.includes('/api/agents')) {

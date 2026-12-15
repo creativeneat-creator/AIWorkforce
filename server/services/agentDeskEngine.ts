@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import ExcelJS from 'exceljs';
-import { GoogleGenAI, Type } from '@google/genai';
+import { Type } from '@google/genai';
 import type {
   AgentInteractionMode,
   AgentRecord,
@@ -12,6 +12,11 @@ import type {
   DeskChatAttachment,
   DeskChatMessage,
   DeskChatThread,
+  DeskDeliverableFile,
+  DeskDeliverableFormat,
+  DeskLinkPrompt,
+  DeskTaskProgressReport,
+  DeskTaskSiteAction,
   DeskTaskStatus,
   DeskTaskStep,
   SupportedLanguage,
@@ -19,26 +24,25 @@ import type {
 } from '../../src/shared/types.ts';
 import { getSupabaseAdmin, isMissingSchemaTableError } from './supabase.ts';
 import { storeDeskBinaryFile } from './deskFileStorage.ts';
+import { phase46Repo } from './repositoryPhase46.ts';
+import { executeCmsAction, rollbackCmsAction } from './cmsAndRuntime.ts';
+import { generateUnifiedAiTextOrJson, parseJsonSafely } from './unifiedAiBrain.ts';
+import {
+  buildDeliverableArtifact,
+  inferRequestedDeliverableFormats,
+  type DeliverableBlueprintInput,
+} from './deliverableFactory.ts';
+import {
+  getAgentContextualMemoryDigest,
+  recordEnterpriseMemoryEntry,
+  updateMemoryAllowedAgents,
+} from './enterpriseMemory.ts';
+import { listByomConfigs } from './byomRouter.ts';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function canUseSupabaseDesk(organizationId: string): boolean {
   return Boolean(getSupabaseAdmin() && UUID_RE.test(organizationId));
-}
-
-function getAiClient(): GoogleGenAI {
-  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
-  if (!apiKey) {
-    throw new Error('Le moteur d’intelligence opérationnelle est momentanément indisponible.');
-  }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
 }
 
 // ==================== PURE NODE OFFICE / DOCUMENT TEXT EXTRACTION ====================
@@ -457,6 +461,24 @@ function sanitizeGoalStatusForDb(status: AgentWorkGoal['status']): 'active' | 'a
   return 'active';
 }
 
+function compactDeliverableFileForDb(f: DeskDeliverableFile): DeskDeliverableFile {
+  return {
+    id: f.id,
+    fileKey: f.fileKey,
+    filename: f.filename,
+    format: f.format,
+    mimeType: f.mimeType,
+    sizeBytes: f.sizeBytes,
+    viewUrl: f.viewUrl,
+    downloadUrl: f.downloadUrl,
+    previewUrl: f.previewUrl,
+    previewTitle: f.previewTitle,
+    previewKind: f.previewKind,
+    previewSummary: f.previewSummary ? String(f.previewSummary).slice(0, 220) : undefined,
+    createdAt: f.createdAt,
+  };
+}
+
 function sanitizeAttachmentForDb(att: DeskChatAttachment): DeskChatAttachment {
   const safePreview =
     att.previewDataUrl && !att.previewDataUrl.startsWith('data:')
@@ -478,7 +500,55 @@ function sanitizeAttachmentForDb(att: DeskChatAttachment): DeskChatAttachment {
   };
 }
 
+const MSG_META_FILENAME = '__uaw_msg_meta__';
+
+function buildMessageAttachmentsForDb(msg: DeskChatMessage): DeskChatAttachment[] {
+  const clean = (msg.attachments || [])
+    .filter((a) => a.filename !== MSG_META_FILENAME)
+    .map(sanitizeAttachmentForDb);
+  const files = (msg.deliverableFiles || []).map(compactDeliverableFileForDb);
+  if (files.length > 0 || msg.linkPrompt) {
+    try {
+      const encoded = Buffer.from(
+        JSON.stringify({
+          deliverableFiles: files.length > 0 ? files : undefined,
+          linkPrompt: msg.linkPrompt || undefined,
+        }),
+        'utf8',
+      ).toString('base64');
+      clean.push({
+        id: '__meta__',
+        filename: MSG_META_FILENAME,
+        mimeType: 'application/x-uaw-meta',
+        sizeBytes: 0,
+        category: 'other',
+        extractedSummary: encoded,
+      });
+    } catch {
+      // Ignore serialization issue
+    }
+  }
+  return clean;
+}
+
 function mapMessageRow(r: any): DeskChatMessage {
+  const rawList: DeskChatAttachment[] = Array.isArray(r.attachments) ? r.attachments : [];
+  let deliverableFiles: DeskDeliverableFile[] | undefined;
+  let linkPrompt: DeskLinkPrompt | null | undefined;
+  const visibleAttachments: DeskChatAttachment[] = [];
+  for (const att of rawList) {
+    if (att && att.filename === MSG_META_FILENAME && att.extractedSummary) {
+      try {
+        const meta = JSON.parse(Buffer.from(String(att.extractedSummary), 'base64').toString('utf8'));
+        if (Array.isArray(meta.deliverableFiles)) deliverableFiles = meta.deliverableFiles;
+        if (meta.linkPrompt) linkPrompt = meta.linkPrompt;
+      } catch {
+        // ignore corrupt meta marker
+      }
+    } else if (att) {
+      visibleAttachments.push(att);
+    }
+  }
   return {
     id: r.id,
     threadId: r.thread_id,
@@ -488,14 +558,182 @@ function mapMessageRow(r: any): DeskChatMessage {
     senderRole: r.sender_role || null,
     senderAvatarUrl: r.sender_avatar_url || null,
     content: r.content || '',
-    attachments: Array.isArray(r.attachments) ? r.attachments : [],
+    attachments: visibleAttachments,
+    deliverableFiles,
+    linkPrompt: linkPrompt ?? null,
     taskIds: Array.isArray(r.task_ids) ? r.task_ids : [],
     modelUsed: r.model_used || null,
     createdAt: r.created_at,
   };
 }
 
+interface SerializedTaskMeta {
+  dueAt?: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  resumeAt?: string | null;
+  loggedMinutes?: number;
+  delayMinutes?: number;
+  blockerCategory?: DeskTaskStep['blockerCategory'];
+  penalizeAgent?: boolean;
+  progressReport?: DeskTaskProgressReport | null;
+  deliverableFiles?: DeskDeliverableFile[];
+}
+
+const SITE_ACTION_START = '\n<!-- UAW_SITE_ACTION:';
+const TASK_META_START = '\n<!-- UAW_TASK_META:';
+const META_COMMENT_END = ' -->';
+
+function serializeDeliverableWithMeta(
+  deliverable: string,
+  siteAction?: DeskTaskSiteAction | null,
+  meta?: SerializedTaskMeta | null,
+): string {
+  const clean = (deliverable || '')
+    .replace(/\n?<!-- UAW_SITE_ACTION:[\s\S]*? -->/g, '')
+    .replace(/\n?<!-- UAW_TASK_META:[\s\S]*? -->/g, '')
+    .trim();
+  const chunks: string[] = [clean];
+  if (siteAction) {
+    try {
+      const encoded = Buffer.from(JSON.stringify(siteAction), 'utf8').toString('base64');
+      chunks.push(`${SITE_ACTION_START}${encoded}${META_COMMENT_END}`);
+    } catch {
+      // ignore
+    }
+  }
+  if (meta) {
+    const compacted: SerializedTaskMeta = {
+      ...meta,
+      deliverableFiles: meta.deliverableFiles?.map(compactDeliverableFileForDb),
+    };
+    const hasValues = Object.values(compacted).some((v) => v !== undefined && v !== null);
+    if (hasValues) {
+      try {
+        const encoded = Buffer.from(JSON.stringify(compacted), 'utf8').toString('base64');
+        chunks.push(`${TASK_META_START}${encoded}${META_COMMENT_END}`);
+      } catch {
+        // ignore
+      }
+    }
+  }
+  return chunks.join('');
+}
+
+function extractDeliverableAndMeta(raw: string): {
+  deliverable: string;
+  siteAction: DeskTaskSiteAction | null;
+  meta: SerializedTaskMeta;
+} {
+  const text = String(raw || '');
+  let siteAction: DeskTaskSiteAction | null = null;
+  let meta: SerializedTaskMeta = {};
+
+  const siteMatch = text.match(/\n?<!-- UAW_SITE_ACTION:([A-Za-z0-9+/=]+) -->/);
+  if (siteMatch) {
+    try {
+      siteAction = JSON.parse(Buffer.from(siteMatch[1], 'base64').toString('utf8')) as DeskTaskSiteAction;
+    } catch {
+      siteAction = null;
+    }
+  }
+
+  const metaMatch = text.match(/\n?<!-- UAW_TASK_META:([A-Za-z0-9+/=]+) -->/);
+  if (metaMatch) {
+    try {
+      meta = JSON.parse(Buffer.from(metaMatch[1], 'base64').toString('utf8')) as SerializedTaskMeta;
+    } catch {
+      meta = {};
+    }
+  }
+
+  const clean = text
+    .replace(/\n?<!-- UAW_SITE_ACTION:[A-Za-z0-9+/=]+ -->/g, '')
+    .replace(/\n?<!-- UAW_TASK_META:[A-Za-z0-9+/=]+ -->/g, '')
+    .trim();
+
+  return { deliverable: clean, siteAction, meta };
+}
+
+interface SerializedThreadMeta {
+  scheduledAt?: string | null;
+  meetingStatus?: 'scheduled' | 'active' | 'closed' | null;
+  agendaItems?: string[];
+  meetingStartedAt?: string | null;
+  meetingClosedAt?: string | null;
+  meetingSummary?: string | null;
+  meetingDecisions?: string[];
+  reportReaderAgentIds?: string[];
+  meetingMinutesFiles?: DeskDeliverableFile[];
+}
+
+function serializeThreadTopicWithMeta(topic: string, meta?: SerializedThreadMeta | null): string {
+  const clean = (topic || '').replace(/\n?<!-- UAW_THREAD_META:[\s\S]*? -->/g, '').trim();
+  if (!meta) return clean;
+  const compacted: SerializedThreadMeta = {
+    ...meta,
+    meetingMinutesFiles: meta.meetingMinutesFiles?.map(compactDeliverableFileForDb),
+  };
+  const hasValues = Object.values(compacted).some((v) => v !== undefined && v !== null);
+  if (!hasValues) return clean;
+  try {
+    const encoded = Buffer.from(JSON.stringify(compacted), 'utf8').toString('base64');
+    return `${clean}\n<!-- UAW_THREAD_META:${encoded} -->`;
+  } catch {
+    return clean;
+  }
+}
+
+function extractThreadTopicAndMeta(rawTopic: string): {
+  topic: string;
+  meta: SerializedThreadMeta;
+} {
+  const text = String(rawTopic || '');
+  let meta: SerializedThreadMeta = {};
+  const m = text.match(/\n?<!-- UAW_THREAD_META:([A-Za-z0-9+/=]+) -->/);
+  if (m) {
+    try {
+      meta = JSON.parse(Buffer.from(m[1], 'base64').toString('utf8')) as SerializedThreadMeta;
+    } catch {
+      meta = {};
+    }
+  }
+  const topic = text.replace(/\n?<!-- UAW_THREAD_META:[A-Za-z0-9+/=]+ -->/g, '').trim();
+  return { topic, meta };
+}
+
+function buildThreadFromRow(
+  row: any,
+  messages: DeskChatMessage[],
+  tasks: DeskTaskStep[],
+): DeskChatThread {
+  const { topic, meta } = extractThreadTopicAndMeta(row.topic || '');
+  return {
+    id: row.id,
+    organizationId: row.organization_id,
+    type: row.thread_type,
+    title: row.title,
+    topic,
+    participantAgentIds: Array.isArray(row.participant_agent_ids) ? row.participant_agent_ids : [],
+    interactionMode: row.interaction_mode || 'enterprise_employee',
+    scheduledAt: meta.scheduledAt ?? null,
+    meetingStatus: meta.meetingStatus ?? (row.thread_type === 'meeting' ? 'active' : null),
+    agendaItems: meta.agendaItems ?? [],
+    meetingStartedAt: meta.meetingStartedAt ?? null,
+    meetingClosedAt: meta.meetingClosedAt ?? null,
+    meetingSummary: meta.meetingSummary ?? null,
+    meetingDecisions: meta.meetingDecisions ?? [],
+    reportReaderAgentIds: meta.reportReaderAgentIds ?? [],
+    meetingMinutesFiles: meta.meetingMinutesFiles ?? [],
+    messages,
+    tasks,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
 function mapTaskRow(r: any): DeskTaskStep {
+  const { deliverable, siteAction, meta } = extractDeliverableAndMeta(r.deliverable || '');
   return {
     id: r.id,
     threadId: r.thread_id,
@@ -508,13 +746,24 @@ function mapTaskRow(r: any): DeskTaskStep {
     description: r.description || '',
     status: r.status || 'completed',
     justification: r.justification || '',
-    deliverable: r.deliverable || '',
+    deliverable,
     requiresApproval: Boolean(r.requires_approval),
     approvalQuestion: r.approval_question || null,
     horizon: r.horizon || null,
     verifiedByBoss: Boolean(r.verified_by_boss),
     verifiedAt: r.verified_at || null,
     bossFeedback: r.boss_feedback || null,
+    siteAction,
+    dueAt: meta.dueAt ?? null,
+    startedAt: meta.startedAt ?? r.created_at ?? null,
+    completedAt: meta.completedAt ?? (r.status === 'completed' ? r.updated_at : null),
+    resumeAt: meta.resumeAt ?? null,
+    loggedMinutes: typeof meta.loggedMinutes === 'number' ? meta.loggedMinutes : undefined,
+    delayMinutes: typeof meta.delayMinutes === 'number' ? meta.delayMinutes : undefined,
+    blockerCategory: meta.blockerCategory ?? null,
+    penalizeAgent: meta.penalizeAgent ?? true,
+    progressReport: meta.progressReport ?? null,
+    deliverableFiles: meta.deliverableFiles ?? [],
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -823,7 +1072,7 @@ function buildDirectWelcomeMessage(agent: AgentRecord, mode: AgentInteractionMod
 async function persistThreadMessage(organizationId: string, msg: DeskChatMessage): Promise<void> {
   if (!canUseSupabaseDesk(organizationId)) return;
   const admin = getSupabaseAdmin()!;
-  const safeAttachments = (msg.attachments || []).map(sanitizeAttachmentForDb);
+  const safeAttachments = buildMessageAttachmentsForDb(msg);
   const { error } = await admin.from('agent_desk_messages').insert({
     id: msg.id,
     organization_id: organizationId,
@@ -893,19 +1142,9 @@ async function hydrateThreadsFromSupabase(organizationId: string): Promise<DeskC
     tasksByThread.set(mapped.threadId, arr);
   }
 
-  return (threadsRes.data || []).map((row: any) => ({
-    id: row.id,
-    organizationId: row.organization_id,
-    type: row.thread_type,
-    title: row.title,
-    topic: row.topic || '',
-    participantAgentIds: Array.isArray(row.participant_agent_ids) ? row.participant_agent_ids : [],
-    interactionMode: row.interaction_mode || 'enterprise_employee',
-    messages: msgsByThread.get(row.id) || [],
-    tasks: tasksByThread.get(row.id) || [],
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  }));
+  return (threadsRes.data || []).map((row: any) =>
+    buildThreadFromRow(row, msgsByThread.get(row.id) || [], tasksByThread.get(row.id) || []),
+  );
 }
 
 export async function ensureDirectThreadForAgent(
@@ -953,21 +1192,11 @@ export async function ensureDirectThreadForAgent(
           .order('task_order', { ascending: true }),
       ]);
       await getOrSeedGoalsForAgent(organizationId, agent);
-      return {
-        id: existingRow.id,
-        organizationId: existingRow.organization_id,
-        type: existingRow.thread_type,
-        title: existingRow.title,
-        topic: existingRow.topic || '',
-        participantAgentIds: Array.isArray(existingRow.participant_agent_ids)
-          ? existingRow.participant_agent_ids
-          : [agent.id],
-        interactionMode: existingRow.interaction_mode || mode,
-        messages: (msgsRes.data || []).map(mapMessageRow),
-        tasks: (tasksRes.data || []).map(mapTaskRow),
-        createdAt: existingRow.created_at,
-        updatedAt: existingRow.updated_at,
-      };
+      return buildThreadFromRow(
+        { ...existingRow, interaction_mode: existingRow.interaction_mode || mode },
+        (msgsRes.data || []).map(mapMessageRow),
+        (tasksRes.data || []).map(mapTaskRow),
+      );
     }
 
     if (!error) {
@@ -1038,6 +1267,507 @@ export async function ensureDirectThreadForAgent(
   return thread;
 }
 
+// ==================== SCHEDULED MEETINGS, MINUTES, REVISION & AUTO-RESUME ====================
+
+export async function activateDueScheduledMeetings(
+  organizationId: string,
+  agents: AgentRecord[],
+): Promise<number> {
+  const threads = await listThreadsForOrganization(organizationId, agents);
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  let activatedCount = 0;
+
+  for (const thread of threads) {
+    if (
+      thread.type === 'meeting' &&
+      thread.meetingStatus === 'scheduled' &&
+      thread.scheduledAt &&
+      !Number.isNaN(Date.parse(thread.scheduledAt)) &&
+      Date.parse(thread.scheduledAt) <= nowMs
+    ) {
+      thread.meetingStatus = 'active';
+      thread.meetingStartedAt = nowIso;
+      thread.updatedAt = nowIso;
+
+      const paused = await pauseActiveParticipantTasksForMeeting({
+        organizationId,
+        meetingTitle: thread.title,
+        meetingTopic: thread.topic || 'Réunion programmée',
+        participantAgentIds: thread.participantAgentIds,
+        agents,
+      });
+
+      const activationMsg: DeskChatMessage = {
+        id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+        threadId: thread.id,
+        senderType: 'system',
+        senderAgentId: null,
+        senderName: 'Salle de Réunion',
+        senderRole: 'Démarrage Automatique',
+        senderAvatarUrl: null,
+        content: `L’heure prévue est arrivée : tous les participants concernés sont désormais disponibles en réunion.${paused > 0 ? ` ${paused} tâche(s) en cours ont été mises en pause le temps de confirmer les objectifs.` : ''} Écrivez « réunion terminée » lorsque vous voulez clôturer et enregistrer le compte rendu dans la mémoire des agents.`,
+        attachments: [],
+        taskIds: [],
+        modelUsed: null,
+        createdAt: nowIso,
+      };
+      thread.messages.push(activationMsg);
+      await persistThreadMessage(organizationId, activationMsg);
+
+      if (canUseSupabaseDesk(organizationId)) {
+        const admin = getSupabaseAdmin()!;
+        await admin
+          .from('agent_desk_threads')
+          .update({
+            topic: serializeThreadTopicWithMeta(thread.topic || '', {
+              scheduledAt: thread.scheduledAt,
+              meetingStatus: 'active',
+              agendaItems: thread.agendaItems,
+              meetingStartedAt: thread.meetingStartedAt,
+              meetingClosedAt: null,
+              meetingSummary: thread.meetingSummary,
+              meetingDecisions: thread.meetingDecisions,
+              reportReaderAgentIds: thread.reportReaderAgentIds,
+              meetingMinutesFiles: thread.meetingMinutesFiles,
+            }),
+            updated_at: nowIso,
+          })
+          .eq('organization_id', organizationId)
+          .eq('id', thread.id);
+      }
+
+      activatedCount++;
+    }
+  }
+
+  return activatedCount;
+}
+
+export async function closeMeetingWithMinutes(input: {
+  organizationId: string;
+  threadId: string;
+  agents: AgentRecord[];
+  reportReaderAgentIds?: string[];
+  conclusionNote?: string;
+}): Promise<{
+  thread: DeskChatThread;
+  summaryMessage: DeskChatMessage | null;
+  minutesFiles: DeskDeliverableFile[];
+}> {
+  const thread = await getThreadById(input.organizationId, input.threadId);
+  if (!thread || thread.type !== 'meeting') {
+    throw new Error('Réunion introuvable.');
+  }
+
+  const now = new Date().toISOString();
+  const participants = input.agents.filter((a) => thread.participantAgentIds.includes(a.id));
+  const readers = Array.from(
+    new Set([
+      ...thread.participantAgentIds,
+      ...(thread.reportReaderAgentIds || []),
+      ...(input.reportReaderAgentIds || []),
+    ]),
+  );
+
+  const historyDigest = thread.messages
+    .slice(-24)
+    .map((m) => `[${m.senderName}${m.senderRole ? ` (${m.senderRole})` : ''}]: ${m.content}`)
+    .join('\n');
+
+  let summary = `Compte rendu automatique de la réunion « ${thread.title} ».`;
+  let decisions: string[] = [];
+  let actionItems: string[] = [];
+
+  try {
+    const aiMinutes = await generateUnifiedAiTextOrJson({
+      organizationId: input.organizationId,
+      prompt: `Réunion : ${thread.title}\nSujet : ${thread.topic || 'Coordination'}\nParticipants : ${participants.map((p) => `${p.name} (${p.roleTitle})`).join(', ')}\nOrdre du jour : ${(thread.agendaItems || []).join(' | ') || 'Libre'}\nNote finale du patron : ${input.conclusionNote || 'Réunion terminée'}\n\nÉchanges de la réunion :\n${historyDigest}`,
+      systemInstruction:
+        'Tu es secrétaire de direction. Rédige un compte rendu officiel structuré, clair et immédiatement actionnable avec résumé exécutif, liste précise des décisions retenues (changements d’objectifs inclus), et plan d’actions. Réponds uniquement en JSON valide.',
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          summary: { type: Type.STRING },
+          decisions: { type: Type.ARRAY, items: { type: Type.STRING } },
+          actionItems: { type: Type.ARRAY, items: { type: Type.STRING } },
+        },
+        required: ['summary', 'decisions', 'actionItems'],
+      },
+      operationLabel: 'Compte rendu automatique de réunion',
+    });
+
+    const parsed = parseJsonSafely<{
+      summary?: string;
+      decisions?: string[];
+      actionItems?: string[];
+    }>(aiMinutes.text, {});
+    if (parsed.summary?.trim()) summary = parsed.summary.trim();
+    if (Array.isArray(parsed.decisions) && parsed.decisions.length > 0) decisions = parsed.decisions.filter(Boolean);
+    if (Array.isArray(parsed.actionItems) && parsed.actionItems.length > 0) actionItems = parsed.actionItems.filter(Boolean);
+  } catch {
+    decisions = thread.agendaItems && thread.agendaItems.length > 0
+      ? thread.agendaItems.map((a) => `Validé : ${a}`)
+      : ['Poursuite et mise à jour des livrables selon les échanges de séance.'];
+    actionItems = participants.map((p) => `${p.name} (${p.roleTitle}) : intégrer les conclusions et reprendre les tâches.`);
+  }
+
+  const sections = [
+    { heading: 'Synthèse de la réunion', body: summary },
+    {
+      heading: 'Décisions & Nouveaux Objectifs',
+      body: decisions.length > 0 ? decisions.map((d, i) => `${i + 1}. ${d}`).join('\n') : 'Aucune modification majeure d’objectif signalée.',
+    },
+    {
+      heading: 'Plan d’actions assigné',
+      body: actionItems.length > 0 ? actionItems.map((a) => `• ${a}`).join('\n') : 'Reprise immédiate des tâches en attente.',
+    },
+    {
+      heading: 'Agents autorisés à consulter ce compte rendu',
+      body: input.agents
+        .filter((a) => readers.includes(a.id))
+        .map((a) => `• ${a.name} (${a.roleTitle})`)
+        .join('\n') || 'Participants à la séance',
+    },
+  ];
+
+  const [pdfFile, docxFile] = await Promise.all([
+    buildDeliverableArtifact({
+      organizationId: input.organizationId,
+      agentName: 'Secrétariat Direction',
+      agentRole: 'Compte rendu de réunion',
+      spec: {
+        format: 'pdf',
+        filename: `compte-rendu-${thread.id.slice(-6)}.pdf`,
+        title: `Compte rendu : ${thread.title}`,
+        summary,
+        sections,
+      },
+    }).catch(() => null),
+    buildDeliverableArtifact({
+      organizationId: input.organizationId,
+      agentName: 'Secrétariat Direction',
+      agentRole: 'Compte rendu de réunion',
+      spec: {
+        format: 'docx',
+        filename: `compte-rendu-${thread.id.slice(-6)}.docx`,
+        title: `Compte rendu : ${thread.title}`,
+        summary,
+        sections,
+      },
+    }).catch(() => null),
+  ]);
+
+  const minutesFiles = [pdfFile, docxFile].filter((f): f is DeskDeliverableFile => Boolean(f));
+
+  // Integrate conclusions automatically into active persistent agent memory
+  await recordEnterpriseMemoryEntry({
+    organizationId: input.organizationId,
+    sourceType: 'meeting_minutes',
+    sourceId: thread.id,
+    title: `CR Réunion : ${thread.title}`,
+    content: `${summary}\nDécisions : ${decisions.join(' ; ')}\nActions : ${actionItems.join(' ; ')}`,
+    tags: ['reunion', 'compte_rendu', ...participants.map((p) => p.department || '')],
+    allowedAgentIds: readers,
+    createdBy: 'Réunion Direction',
+  });
+
+  // Resume all tasks previously paused for this meeting with updated decisions
+  const orgThreads = await listThreadsForOrganization(input.organizationId, input.agents);
+  let resumedCount = 0;
+  for (const th of orgThreads) {
+    if (th.type === 'meeting') continue;
+    for (const task of th.tasks) {
+      if (task.status === 'paused_for_meeting' && thread.participantAgentIds.includes(task.agentId)) {
+        task.status = 'in_progress';
+        task.blockerCategory = null;
+        task.resumeAt = null;
+        task.progressReport = {
+          accomplished: task.progressReport?.accomplished || task.deliverable.slice(0, 150),
+          ongoingPercent: Math.max(25, task.progressReport?.ongoingPercent ?? 45),
+          blockerCategory: null,
+          blockerReason: `Reprise post-réunion (${thread.title}) : ${decisions[0] || summary.slice(0, 140)}`,
+          penalizeAgent: false,
+        };
+        task.updatedAt = now;
+        await persistUpdatedTaskRow(input.organizationId, task);
+        resumedCount++;
+      }
+    }
+  }
+
+  thread.meetingStatus = 'closed';
+  thread.meetingClosedAt = now;
+  thread.meetingSummary = summary;
+  thread.meetingDecisions = decisions;
+  thread.reportReaderAgentIds = readers;
+  thread.meetingMinutesFiles = minutesFiles;
+  thread.updatedAt = now;
+
+  const summaryMessage: DeskChatMessage = {
+    id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+    threadId: thread.id,
+    senderType: 'system',
+    senderAgentId: null,
+    senderName: 'Compte Rendu Automatique',
+    senderRole: 'Mémoire Active',
+    senderAvatarUrl: null,
+    content: [
+      `Réunion clôturée le ${new Date(now).toLocaleString('fr-FR')}.`,
+      summary,
+      decisions.length > 0 ? `\nDécisions clés :\n${decisions.map((d) => `• ${d}`).join('\n')}` : '',
+      `\nMémoire active mise à jour pour ${readers.length} collaborateur(s).${resumedCount > 0 ? ` ${resumedCount} tâche(s) en pause ont repris avec ces nouvelles consignes.` : ''}`,
+    ]
+      .filter(Boolean)
+      .join('\n'),
+    attachments: [],
+    deliverableFiles: minutesFiles,
+    taskIds: [],
+    modelUsed: null,
+    createdAt: now,
+  };
+
+  thread.messages.push(summaryMessage);
+  await persistThreadMessage(input.organizationId, summaryMessage);
+
+  if (canUseSupabaseDesk(input.organizationId)) {
+    const admin = getSupabaseAdmin()!;
+    await admin
+      .from('agent_desk_threads')
+      .update({
+        topic: serializeThreadTopicWithMeta(thread.topic || '', {
+          scheduledAt: thread.scheduledAt,
+          meetingStatus: 'closed',
+          agendaItems: thread.agendaItems,
+          meetingStartedAt: thread.meetingStartedAt,
+          meetingClosedAt: now,
+          meetingSummary: summary,
+          meetingDecisions: decisions,
+          reportReaderAgentIds: readers,
+          meetingMinutesFiles: minutesFiles,
+        }),
+        updated_at: now,
+      })
+      .eq('organization_id', input.organizationId)
+      .eq('id', thread.id);
+  }
+
+  return { thread, summaryMessage, minutesFiles };
+}
+
+export async function updateMeetingReportReaders(input: {
+  organizationId: string;
+  threadId: string;
+  reportReaderAgentIds: string[];
+  agents: AgentRecord[];
+}): Promise<DeskChatThread> {
+  const thread = await getThreadById(input.organizationId, input.threadId);
+  if (!thread || thread.type !== 'meeting') {
+    throw new Error('Réunion introuvable.');
+  }
+  const readers = Array.from(
+    new Set([...thread.participantAgentIds, ...input.reportReaderAgentIds.filter(Boolean)]),
+  );
+  thread.reportReaderAgentIds = readers;
+  thread.updatedAt = new Date().toISOString();
+
+  await updateMemoryAllowedAgents(input.organizationId, thread.id, readers);
+
+  const authorizedAbsents = input.agents
+    .filter((a) => readers.includes(a.id) && !thread.participantAgentIds.includes(a.id))
+    .map((a) => a.name);
+
+  if (authorizedAbsents.length > 0) {
+    const notice: DeskChatMessage = {
+      id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+      threadId: thread.id,
+      senderType: 'system',
+      senderAgentId: null,
+      senderName: 'Droits de Lecture',
+      senderRole: 'Mémoire Active',
+      senderAvatarUrl: null,
+      content: `Accès au compte rendu étendu aux collaborateurs absents suivants : ${authorizedAbsents.join(', ')}.`,
+      attachments: [],
+      taskIds: [],
+      modelUsed: null,
+      createdAt: thread.updatedAt,
+    };
+    thread.messages.push(notice);
+    await persistThreadMessage(input.organizationId, notice);
+  }
+
+  if (canUseSupabaseDesk(input.organizationId)) {
+    const admin = getSupabaseAdmin()!;
+    await admin
+      .from('agent_desk_threads')
+      .update({
+        topic: serializeThreadTopicWithMeta(thread.topic || '', {
+          scheduledAt: thread.scheduledAt,
+          meetingStatus: thread.meetingStatus,
+          agendaItems: thread.agendaItems,
+          meetingStartedAt: thread.meetingStartedAt,
+          meetingClosedAt: thread.meetingClosedAt,
+          meetingSummary: thread.meetingSummary,
+          meetingDecisions: thread.meetingDecisions,
+          reportReaderAgentIds: readers,
+          meetingMinutesFiles: thread.meetingMinutesFiles,
+        }),
+        updated_at: thread.updatedAt,
+      })
+      .eq('organization_id', input.organizationId)
+      .eq('id', thread.id);
+  }
+
+  return thread;
+}
+
+export async function reviseDeskTaskDeliverable(input: {
+  organizationId: string;
+  taskId: string;
+  correctionRequest: string;
+  agents: AgentRecord[];
+}): Promise<{ task: DeskTaskStep; thread: DeskChatThread; agentMessage: DeskChatMessage }> {
+  const threads = await listThreadsForOrganization(input.organizationId, input.agents);
+  let targetThread: DeskChatThread | null = null;
+  let targetTask: DeskTaskStep | null = null;
+
+  for (const th of threads) {
+    const match = th.tasks.find((t) => t.id === input.taskId);
+    if (match) {
+      targetThread = th;
+      targetTask = match;
+      break;
+    }
+  }
+  if (!targetThread || !targetTask) {
+    throw new Error('Livrable / tâche introuvable dans cette organisation.');
+  }
+
+  const agent =
+    input.agents.find((a) => a.id === targetTask!.agentId) || input.agents[0];
+  const now = new Date().toISOString();
+
+  const aiRevision = await generateUnifiedAiTextOrJson({
+    organizationId: input.organizationId,
+    preference: agent?.roleProfile?.aiModelPreference,
+    prompt: `Tâche originale #${targetTask.order} : ${targetTask.title}\nLivrable actuel :\n${targetTask.deliverable}\n\nCorrections demandées par le patron :\n${input.correctionRequest.trim()}`,
+    systemInstruction:
+      'Tu corriges et améliores immédiatement ton livrable suite au retour du patron. Produis une version révisée, complète, élégante et économiquement optimale. Réponds uniquement en JSON valide.',
+    responseMimeType: 'application/json',
+    responseSchema: {
+      type: Type.OBJECT,
+      properties: {
+        reply: { type: Type.STRING },
+        revisedDeliverable: { type: Type.STRING },
+        justification: { type: Type.STRING },
+      },
+      required: ['reply', 'revisedDeliverable', 'justification'],
+    },
+    operationLabel: 'Révision de livrable',
+  });
+
+  const parsed = parseJsonSafely<{
+    reply?: string;
+    revisedDeliverable?: string;
+    justification?: string;
+  }>(aiRevision.text, {});
+
+  const revisedText = (parsed.revisedDeliverable || aiRevision.text || targetTask.deliverable).trim();
+  const existingFormats = (targetTask.deliverableFiles || []).map((f) => f.format);
+  const formats: DeskDeliverableFormat[] =
+    existingFormats.length > 0
+      ? Array.from(new Set(existingFormats)).slice(0, 3)
+      : inferRequestedDeliverableFormats(input.correctionRequest, `${targetTask.title} ${revisedText}`);
+
+  const regeneratedFiles = (
+    await Promise.all(
+      formats.map((fmt) =>
+        buildDeliverableArtifact({
+          organizationId: input.organizationId,
+          agentName: agent?.name || targetTask!.agentName,
+          agentRole: agent?.roleTitle || targetTask!.agentRole || 'Collaborateur IA',
+          spec: {
+            format: fmt,
+            filename: `${targetTask!.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 36) || 'livrable'}-revise.${fmt}`,
+            title: `${targetTask!.title} (Version révisée)`,
+            summary: revisedText,
+            sections: [
+              { heading: 'Version corrigée et validée', body: revisedText },
+              { heading: 'Points corrigés suite à votre demande', body: input.correctionRequest.trim() },
+            ],
+          },
+        }).catch(() => null),
+      ),
+    )
+  ).filter((f): f is DeskDeliverableFile => Boolean(f));
+
+  targetTask.deliverable = revisedText;
+  targetTask.justification = parsed.justification?.trim() || `Révisé suite à la demande : ${input.correctionRequest.trim()}`;
+  targetTask.bossFeedback = input.correctionRequest.trim();
+  targetTask.status = 'completed';
+  targetTask.verifiedByBoss = false;
+  targetTask.completedAt = now;
+  targetTask.updatedAt = now;
+  targetTask.deliverableFiles = regeneratedFiles;
+  await persistUpdatedTaskRow(input.organizationId, targetTask);
+
+  const agentMsg: DeskChatMessage = {
+    id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+    threadId: targetThread.id,
+    senderType: 'agent',
+    senderAgentId: agent?.id || targetTask.agentId,
+    senderName: agent?.name || targetTask.agentName,
+    senderRole: agent?.roleTitle || targetTask.agentRole,
+    senderAvatarUrl: agent?.avatarConfig?.imageUrl || null,
+    content: parsed.reply?.trim() || `J’ai appliqué vos corrections sur « ${targetTask.title} ». Vous pouvez prévisualiser et télécharger la nouvelle version ci-dessous.`,
+    attachments: [],
+    deliverableFiles: regeneratedFiles,
+    taskIds: [targetTask.id],
+    modelUsed: aiRevision.modelUsed,
+    createdAt: now,
+  };
+  targetThread.messages.push(agentMsg);
+  targetThread.updatedAt = now;
+  await persistThreadMessage(input.organizationId, agentMsg);
+
+  return {
+    task: targetTask,
+    thread: targetThread,
+    agentMessage: agentMsg,
+  };
+}
+
+export async function autoResumeDueDeskTasks(
+  organizationId: string,
+  agents: AgentRecord[],
+): Promise<number> {
+  const threads = await listThreadsForOrganization(organizationId, agents);
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  let resumed = 0;
+
+  for (const th of threads) {
+    for (const task of th.tasks) {
+      if (
+        (task.status === 'blocked' || task.status === 'paused_for_meeting') &&
+        task.blockerCategory !== 'credit_exhausted' &&
+        task.resumeAt &&
+        !Number.isNaN(Date.parse(task.resumeAt)) &&
+        Date.parse(task.resumeAt) <= nowMs
+      ) {
+        task.status = 'in_progress';
+        task.resumeAt = null;
+        task.blockerCategory = null;
+        task.updatedAt = nowIso;
+        await persistUpdatedTaskRow(organizationId, task);
+        resumed++;
+      }
+    }
+  }
+  return resumed;
+}
+
 export async function listThreadsForOrganization(
   organizationId: string,
   agents: AgentRecord[],
@@ -1068,21 +1798,114 @@ export async function listThreadsForOrganization(
   return threads;
 }
 
+async function persistUpdatedTaskRow(organizationId: string, task: DeskTaskStep): Promise<void> {
+  if (canUseSupabaseDesk(organizationId)) {
+    const admin = getSupabaseAdmin()!;
+    await admin
+      .from('agent_desk_tasks')
+      .update({
+        status: task.status,
+        deliverable: serializeDeliverableWithMeta(task.deliverable, task.siteAction, {
+          dueAt: task.dueAt,
+          startedAt: task.startedAt,
+          completedAt: task.completedAt,
+          resumeAt: task.resumeAt,
+          loggedMinutes: task.loggedMinutes,
+          delayMinutes: task.delayMinutes,
+          blockerCategory: task.blockerCategory,
+          penalizeAgent: task.penalizeAgent,
+          progressReport: task.progressReport,
+          deliverableFiles: task.deliverableFiles,
+        }),
+        requires_approval: task.requiresApproval,
+        approval_question: task.approvalQuestion || null,
+        verified_by_boss: task.verifiedByBoss,
+        verified_at: task.verifiedAt || null,
+        boss_feedback: task.bossFeedback || null,
+        updated_at: task.updatedAt,
+      })
+      .eq('organization_id', organizationId)
+      .eq('id', task.id);
+  }
+}
+
+async function pauseActiveParticipantTasksForMeeting(input: {
+  organizationId: string;
+  meetingTitle: string;
+  meetingTopic: string;
+  participantAgentIds: string[];
+  agents: AgentRecord[];
+}): Promise<number> {
+  const { organizationId, meetingTitle, meetingTopic, participantAgentIds } = input;
+  const threads = await listThreadsForOrganization(organizationId, input.agents);
+  const now = new Date().toISOString();
+  let pausedCount = 0;
+
+  for (const th of threads) {
+    if (th.type === 'meeting') continue;
+    for (const task of th.tasks) {
+      if (
+        participantAgentIds.includes(task.agentId) &&
+        (task.status === 'in_progress' || task.status === 'planned')
+      ) {
+        const wasPlanned = task.status === 'planned';
+        task.status = 'paused_for_meeting';
+        task.penalizeAgent = false;
+        task.blockerCategory = 'meeting_pause';
+        task.progressReport = {
+          accomplished: task.progressReport?.accomplished || task.deliverable.slice(0, 180) || 'Analyse initiale amorcée.',
+          ongoingPercent: task.progressReport?.ongoingPercent ?? (wasPlanned ? 20 : 55),
+          blockerCategory: 'meeting_pause',
+          blockerReason: `Mise en pause automatique : réunion « ${meetingTitle} » (${meetingTopic.slice(0, 100)}). Les objectifs peuvent évoluer selon le compte rendu.`,
+          requiredUserAction: 'Clôturez la réunion (« réunion terminée ») pour reprendre avec les décisions validées.',
+          penalizeAgent: false,
+        };
+        task.updatedAt = now;
+        await persistUpdatedTaskRow(organizationId, task);
+        pausedCount++;
+      }
+    }
+  }
+  return pausedCount;
+}
+
 export async function createMeetingThread(input: {
   organizationId: string;
   title: string;
   topic?: string;
   participantAgentIds: string[];
   agents: AgentRecord[];
+  scheduledAt?: string | null;
+  agendaItems?: string[];
+  reportReaderAgentIds?: string[];
 }): Promise<DeskChatThread> {
   const validParticipants = input.agents.filter((a) => input.participantAgentIds.includes(a.id));
   if (validParticipants.length === 0) {
     throw new Error('Sélectionnez au moins un employé IA pour démarrer une réunion.');
   }
 
-  const now = new Date().toISOString();
+  const nowDate = new Date();
+  const now = nowDate.toISOString();
+  const parsedScheduled =
+    input.scheduledAt && !Number.isNaN(Date.parse(input.scheduledAt))
+      ? new Date(input.scheduledAt)
+      : null;
+  const isFutureScheduled = Boolean(parsedScheduled && parsedScheduled.getTime() > nowDate.getTime() + 90_000);
+  const meetingStatus: 'scheduled' | 'active' = isFutureScheduled ? 'scheduled' : 'active';
+  const cleanTopic = input.topic?.trim() || 'Réunion de coordination et répartition des tâches';
+  const agenda = (input.agendaItems || []).map((a) => a.trim()).filter(Boolean);
+  const initialReaders = Array.from(
+    new Set([...validParticipants.map((a) => a.id), ...(input.reportReaderAgentIds || [])]),
+  );
+
   const threadId = `desk-meeting-${crypto.randomUUID().slice(0, 8)}`;
   const participantNames = validParticipants.map((a) => `${a.name} (${a.roleTitle})`).join(', ');
+  const agendaSuffix = agenda.length > 0 ? `\nOrdre du jour :\n${agenda.map((it, i) => `${i + 1}. ${it}`).join('\n')}` : '';
+
+  const introContent = isFutureScheduled
+    ? `Réunion programmée le ${parsedScheduled!.toLocaleString('fr-FR')} avec ${validParticipants.length} participant(s) : ${participantNames}. À l’heure prévue, les participants se rendront immédiatement disponibles et mettront en pause les tâches liées en cours.${agendaSuffix}`
+    : `Réunion ouverte avec ${validParticipants.length} participant(s) : ${participantNames}. Chaque participant s’est rendu disponible pour cette séance.${agendaSuffix}\nExposez votre ordre du jour ou écrivez « réunion terminée » lorsque vous souhaitez clôturer et générer le compte rendu automatique.`;
+
   const introMsg: DeskChatMessage = {
     id: `msg-${crypto.randomUUID().slice(0, 8)}`,
     threadId,
@@ -1091,11 +1914,23 @@ export async function createMeetingThread(input: {
     senderName: 'Salle de Réunion',
     senderRole: 'Coordination',
     senderAvatarUrl: null,
-    content: `Réunion ouverte avec ${validParticipants.length} participant(s) : ${participantNames}. Exposez votre ordre du jour ou joignez vos fichiers pour lancer le travail d’équipe.`,
+    content: introContent,
     attachments: [],
     taskIds: [],
     modelUsed: null,
     createdAt: now,
+  };
+
+  const threadMeta: SerializedThreadMeta = {
+    scheduledAt: parsedScheduled ? parsedScheduled.toISOString() : null,
+    meetingStatus,
+    agendaItems: agenda,
+    meetingStartedAt: meetingStatus === 'active' ? now : null,
+    meetingClosedAt: null,
+    meetingSummary: null,
+    meetingDecisions: [],
+    reportReaderAgentIds: initialReaders,
+    meetingMinutesFiles: [],
   };
 
   const thread: DeskChatThread = {
@@ -1103,9 +1938,18 @@ export async function createMeetingThread(input: {
     organizationId: input.organizationId,
     type: 'meeting',
     title: input.title.trim(),
-    topic: input.topic?.trim() || 'Réunion de coordination et répartition des tâches',
+    topic: cleanTopic,
     participantAgentIds: validParticipants.map((a) => a.id),
     interactionMode: 'enterprise_employee',
+    scheduledAt: threadMeta.scheduledAt,
+    meetingStatus,
+    agendaItems: agenda,
+    meetingStartedAt: threadMeta.meetingStartedAt,
+    meetingClosedAt: null,
+    meetingSummary: null,
+    meetingDecisions: [],
+    reportReaderAgentIds: initialReaders,
+    meetingMinutesFiles: [],
     messages: [introMsg],
     tasks: [],
     createdAt: now,
@@ -1119,7 +1963,7 @@ export async function createMeetingThread(input: {
       organization_id: thread.organizationId,
       thread_type: 'meeting',
       title: thread.title,
-      topic: thread.topic || '',
+      topic: serializeThreadTopicWithMeta(cleanTopic, threadMeta),
       participant_agent_ids: thread.participantAgentIds,
       interaction_mode: thread.interactionMode,
       created_at: thread.createdAt,
@@ -1127,14 +1971,43 @@ export async function createMeetingThread(input: {
     });
     if (!error) {
       await persistThreadMessage(input.organizationId, introMsg);
-      return thread;
-    }
-    if (!isMissingSchemaTableError(error)) {
+    } else if (!isMissingSchemaTableError(error)) {
       throw new Error(error.message);
+    } else {
+      getDeskStore().threads.set(threadId, thread);
+    }
+  } else {
+    getDeskStore().threads.set(threadId, thread);
+  }
+
+  if (meetingStatus === 'active') {
+    const paused = await pauseActiveParticipantTasksForMeeting({
+      organizationId: input.organizationId,
+      meetingTitle: thread.title,
+      meetingTopic: cleanTopic,
+      participantAgentIds: thread.participantAgentIds,
+      agents: input.agents,
+    });
+    if (paused > 0) {
+      const pauseNotice: DeskChatMessage = {
+        id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+        threadId,
+        senderType: 'system',
+        senderAgentId: null,
+        senderName: 'Continuité Opérationnelle',
+        senderRole: 'Organisation',
+        senderAvatarUrl: null,
+        content: `${paused} tâche(s) en cours des participants ont été mises en pause automatiquement pour préserver l’alignement avec les décisions de cette réunion.`,
+        attachments: [],
+        taskIds: [],
+        modelUsed: null,
+        createdAt: new Date().toISOString(),
+      };
+      thread.messages.push(pauseNotice);
+      await persistThreadMessage(input.organizationId, pauseNotice);
     }
   }
 
-  getDeskStore().threads.set(threadId, thread);
   return thread;
 }
 
@@ -1144,6 +2017,9 @@ export async function updateMeetingThread(input: {
   title?: string;
   topic?: string;
   participantAgentIds?: string[];
+  scheduledAt?: string | null;
+  agendaItems?: string[];
+  reportReaderAgentIds?: string[];
   agents: AgentRecord[];
 }): Promise<DeskChatThread> {
   const existing = await getThreadById(input.organizationId, input.threadId);
@@ -1151,12 +2027,10 @@ export async function updateMeetingThread(input: {
     throw new Error('Conversation introuvable.');
   }
 
-  let nextTitle = existing.title;
-  let nextTopic = existing.topic || '';
+  const nextTitle = input.title?.trim() || existing.title;
+  const nextTopic = input.topic !== undefined ? input.topic.trim() : existing.topic || '';
   let nextParticipants = existing.participantAgentIds;
 
-  if (input.title?.trim()) nextTitle = input.title.trim();
-  if (input.topic !== undefined) nextTopic = input.topic.trim();
   if (Array.isArray(input.participantAgentIds) && existing.type === 'meeting') {
     const valid = input.agents.filter((a) => input.participantAgentIds!.includes(a.id));
     if (valid.length === 0) {
@@ -1164,6 +2038,28 @@ export async function updateMeetingThread(input: {
     }
     nextParticipants = valid.map((a) => a.id);
   }
+
+  const nextScheduledAt =
+    input.scheduledAt !== undefined ? input.scheduledAt : existing.scheduledAt ?? null;
+  const nextAgenda =
+    input.agendaItems !== undefined ? input.agendaItems : existing.agendaItems ?? [];
+  const nextReaders =
+    input.reportReaderAgentIds !== undefined
+      ? Array.from(new Set(input.reportReaderAgentIds.filter(Boolean)))
+      : existing.reportReaderAgentIds ?? nextParticipants;
+
+  const threadMeta: SerializedThreadMeta = {
+    scheduledAt: nextScheduledAt,
+    meetingStatus: existing.meetingStatus || (existing.type === 'meeting' ? 'active' : null),
+    agendaItems: nextAgenda,
+    meetingStartedAt: existing.meetingStartedAt ?? null,
+    meetingClosedAt: existing.meetingClosedAt ?? null,
+    meetingSummary: existing.meetingSummary ?? null,
+    meetingDecisions: existing.meetingDecisions ?? [],
+    reportReaderAgentIds: nextReaders,
+    meetingMinutesFiles: existing.meetingMinutesFiles ?? [],
+  };
+
   const updatedAt = new Date().toISOString();
 
   if (canUseSupabaseDesk(input.organizationId)) {
@@ -1172,7 +2068,7 @@ export async function updateMeetingThread(input: {
       .from('agent_desk_threads')
       .update({
         title: nextTitle,
-        topic: nextTopic,
+        topic: serializeThreadTopicWithMeta(nextTopic, threadMeta),
         participant_agent_ids: nextParticipants,
         updated_at: updatedAt,
       })
@@ -1185,6 +2081,9 @@ export async function updateMeetingThread(input: {
         title: nextTitle,
         topic: nextTopic,
         participantAgentIds: nextParticipants,
+        scheduledAt: nextScheduledAt,
+        agendaItems: nextAgenda,
+        reportReaderAgentIds: nextReaders,
         updatedAt,
       };
     }
@@ -1196,6 +2095,9 @@ export async function updateMeetingThread(input: {
   existing.title = nextTitle;
   existing.topic = nextTopic;
   existing.participantAgentIds = nextParticipants;
+  existing.scheduledAt = nextScheduledAt;
+  existing.agendaItems = nextAgenda;
+  existing.reportReaderAgentIds = nextReaders;
   existing.updatedAt = updatedAt;
   return existing;
 }
@@ -1227,21 +2129,11 @@ export async function getThreadById(
           .eq('thread_id', threadId)
           .order('task_order', { ascending: true }),
       ]);
-      return {
-        id: row.id,
-        organizationId: row.organization_id,
-        type: row.thread_type,
-        title: row.title,
-        topic: row.topic || '',
-        participantAgentIds: Array.isArray(row.participant_agent_ids)
-          ? row.participant_agent_ids
-          : [],
-        interactionMode: row.interaction_mode || 'enterprise_employee',
-        messages: (msgsRes.data || []).map(mapMessageRow),
-        tasks: (tasksRes.data || []).map(mapTaskRow),
-        createdAt: row.created_at,
-        updatedAt: row.updated_at,
-      };
+      return buildThreadFromRow(
+        row,
+        (msgsRes.data || []).map(mapMessageRow),
+        (tasksRes.data || []).map(mapTaskRow),
+      );
     }
     if (!isMissingSchemaTableError(error)) {
       throw new Error(error.message);
@@ -1295,6 +2187,62 @@ function buildModeDirectives(mode: AgentInteractionMode): string {
   }
 }
 
+function detectContextualLinkPrompt(params: {
+  userMessage: string;
+  tasks: { title?: string; description?: string; needsLinkKind?: string }[];
+  existingSitesCount: number;
+  existingDevicesCount: number;
+  interactionMode: AgentInteractionMode;
+}): DeskLinkPrompt | null {
+  const msgLower = (params.userMessage || '').toLowerCase();
+  const explicitTaskNeeds = params.tasks
+    .map((t) => t.needsLinkKind)
+    .find((k) => k === 'site' || k === 'device' || k === 'both');
+
+  const asksSite =
+    explicitTaskNeeds === 'site' ||
+    explicitTaskNeeds === 'both' ||
+    /(mon site|notre site|site web|wordpress|shopify|webflow|prestashop|woocommerce|ghost|publier sur le site|connecte[rz]?\s+(le|mon)?\s*site|lier\s+(le|mon)?\s*site|analyser\s+(mon|le)\s*site|https?:\/\/[a-z0-9.-]+)/i.test(
+      msgLower,
+    );
+
+  const asksDevice =
+    explicitTaskNeeds === 'device' ||
+    explicitTaskNeeds === 'both' ||
+    /(mon pc|mon ordinateur|mon t[ée]l[ée]phone|mon mac|mon windows|mon android|lier\s+(mon|le)?\s*(pc|appareil|t[ée]l[ée]phone|logiciel)|sur mon bureau|excel local|photoshop|logiciel sur mon)/i.test(
+      msgLower,
+    );
+
+  if (!asksSite && !asksDevice) return null;
+
+  // For tutor/teacher, only surface link prompt if the user explicitly asks to link a site or device
+  const urlMatch = params.userMessage.match(/https?:\/\/[^\s)>"']+/i);
+  const needSite = asksSite && (params.existingSitesCount === 0 || Boolean(urlMatch) || explicitTaskNeeds === 'site' || explicitTaskNeeds === 'both');
+  const needDevice = asksDevice && (params.existingDevicesCount === 0 || explicitTaskNeeds === 'device' || explicitTaskNeeds === 'both');
+
+  if (!needSite && !needDevice) return null;
+
+  const kind: DeskLinkPrompt['kind'] =
+    needSite && needDevice ? 'both' : needSite ? 'site' : 'device';
+
+  return {
+    kind,
+    reason:
+      kind === 'both'
+        ? 'Cette mission demande de relier votre site web et votre appareil (PC / téléphone) pour exécuter les actions en direct.'
+        : kind === 'site'
+          ? 'Cette tâche implique votre site web ou CMS : lancez le diagnostic et accordez les accès nécessaires.'
+          : 'Cette tâche agit sur un logiciel de votre PC ou téléphone : connectez l’appareil et autorisez les programmes ciblés.',
+    siteSuggestedUrl: urlMatch ? urlMatch[0] : null,
+  };
+}
+
+function isMeetingClosingCommand(text: string): boolean {
+  return /\b(r[ée]union\s+termin[ée]e?|cl[ôo]turer\s+(la\s+)?r[ée]union|fin\s+de\s+(la\s+)?r[ée]union)\b/i.test(
+    text || '',
+  );
+}
+
 export async function runAgentDeskMessageTurn(input: {
   organizationId: string;
   thread: DeskChatThread;
@@ -1304,6 +2252,7 @@ export async function runAgentDeskMessageTurn(input: {
   uploads: ProcessedDeskUpload[];
   horizonHint?: WorkHorizon;
   language?: SupportedLanguage;
+  availableCredits?: number;
 }): Promise<{
   userMsg: DeskChatMessage;
   agentMessages: DeskChatMessage[];
@@ -1335,6 +2284,140 @@ export async function runAgentDeskMessageTurn(input: {
   thread.messages.push(userMsg);
   await persistThreadMessage(organizationId, userMsg);
 
+  // Record substantial boss directives in persistent enterprise memory
+  const trimmedUserMsg = input.userMessage.trim();
+  if (trimmedUserMsg.length > 18 && !/^(merci|ok|d'accord|parfait|super)[.! ]*$/i.test(trimmedUserMsg)) {
+    await recordEnterpriseMemoryEntry({
+      organizationId,
+      sourceType: 'boss_order',
+      sourceId: thread.id,
+      title: `Directive : ${trimmedUserMsg.slice(0, 90)}`,
+      content: trimmedUserMsg,
+      tags: [thread.type, ...participants.map((p) => p.department || '').filter(Boolean)],
+      allowedAgentIds: thread.type === 'meeting' ? thread.participantAgentIds : [participants[0].id],
+      createdBy: 'Direction',
+    }).catch(() => undefined);
+  }
+
+  // Handle instant meeting closing command ("réunion terminée")
+  if (thread.type === 'meeting' && isMeetingClosingCommand(trimmedUserMsg)) {
+    const closed = await closeMeetingWithMinutes({
+      organizationId,
+      threadId: thread.id,
+      agents,
+      conclusionNote: trimmedUserMsg,
+    });
+    return {
+      userMsg,
+      agentMessages: closed.summaryMessage ? [closed.summaryMessage] : [],
+      createdTasks: [],
+      updatedThread: closed.thread,
+    };
+  }
+
+  // Credit guard: NEVER penalize the agent when user's credit wallet is exhausted
+  const byomConfigs = await listByomConfigs(organizationId).catch(() => []);
+  const hasUsableByom = byomConfigs.length > 0 && participants.some((p) => p.roleProfile?.aiModelPreference?.mode === 'user_byom');
+  if (typeof input.availableCredits === 'number' && input.availableCredits < 0.3 && !hasUsableByom) {
+    const blockedMsgId = `msg-${crypto.randomUUID().slice(0, 8)}`;
+    const leadAgent = participants[0];
+    const progressReport: DeskTaskProgressReport = {
+      accomplished: 'Instruction reçue et mémorisée dans le dossier du poste.',
+      ongoingPercent: 0,
+      blockerCategory: 'credit_exhausted',
+      blockerReason: `Solde de crédits épuisé (${input.availableCredits.toFixed(2)} cr.). Exécution suspendue côté client.`,
+      requiredUserAction: 'Rechargez vos crédits ou activez votre connecteur BYOM dans Paiements & Crédits pour relancer immédiatement.',
+      penalizeAgent: false,
+    };
+    const blockedTask: DeskTaskStep = {
+      id: `task-${crypto.randomUUID().slice(0, 8)}`,
+      threadId: thread.id,
+      messageId: blockedMsgId,
+      agentId: leadAgent.id,
+      agentName: leadAgent.name,
+      agentRole: leadAgent.roleTitle,
+      order: thread.tasks.length + 1,
+      title: `En attente de crédits : ${trimmedUserMsg.slice(0, 60) || 'Mission'}`,
+      description: trimmedUserMsg,
+      status: 'blocked',
+      justification: 'Arrêt préventif : crédits utilisateur épuisés. Aucune pénalité appliquée à l’employé IA.',
+      deliverable: 'L’agent est prêt à exécuter dès le rechargement du portefeuille ou l’activation d’une clé BYOM.',
+      requiresApproval: false,
+      approvalQuestion: null,
+      horizon: input.horizonHint || 'day',
+      verifiedByBoss: false,
+      verifiedAt: null,
+      bossFeedback: null,
+      startedAt: now,
+      completedAt: null,
+      loggedMinutes: 0,
+      delayMinutes: 0,
+      blockerCategory: 'credit_exhausted',
+      penalizeAgent: false,
+      progressReport,
+      deliverableFiles: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    const blockedMsg: DeskChatMessage = {
+      id: blockedMsgId,
+      threadId: thread.id,
+      senderType: 'agent',
+      senderAgentId: leadAgent.id,
+      senderName: leadAgent.name,
+      senderRole: leadAgent.roleTitle,
+      senderAvatarUrl: leadAgent.avatarConfig?.imageUrl || null,
+      content: `Votre solde de crédits est actuellement épuisé (${input.availableCredits.toFixed(2)} cr.). J’ai enregistré votre directive sans erreur ni pénalité de performance : dès que vous rechargez ou activez votre clé BYOM, je produis les livrables immédiatement.`,
+      attachments: [],
+      taskIds: [blockedTask.id],
+      modelUsed: null,
+      createdAt: now,
+    };
+    thread.tasks.push(blockedTask);
+    thread.messages.push(blockedMsg);
+    thread.updatedAt = now;
+    if (canUseSupabaseDesk(organizationId)) {
+      const admin = getSupabaseAdmin()!;
+      await admin.from('agent_desk_tasks').insert({
+        id: blockedTask.id,
+        organization_id: organizationId,
+        thread_id: blockedTask.threadId,
+        message_id: blockedTask.messageId,
+        agent_id: blockedTask.agentId,
+        agent_name: blockedTask.agentName,
+        agent_role: blockedTask.agentRole || '',
+        task_order: blockedTask.order,
+        title: blockedTask.title,
+        description: blockedTask.description,
+        status: blockedTask.status,
+        justification: blockedTask.justification,
+        deliverable: serializeDeliverableWithMeta(blockedTask.deliverable, null, {
+          startedAt: blockedTask.startedAt,
+          loggedMinutes: 0,
+          delayMinutes: 0,
+          blockerCategory: 'credit_exhausted',
+          penalizeAgent: false,
+          progressReport,
+        }),
+        requires_approval: false,
+        approval_question: null,
+        horizon: blockedTask.horizon || null,
+        verified_by_boss: false,
+        verified_at: null,
+        boss_feedback: null,
+        created_at: blockedTask.createdAt,
+        updated_at: blockedTask.updatedAt,
+      });
+      await persistThreadMessage(organizationId, blockedMsg);
+    }
+    return {
+      userMsg,
+      agentMessages: [blockedMsg],
+      createdTasks: [blockedTask],
+      updatedThread: thread,
+    };
+  }
+
   const historyText = thread.messages
     .slice(-10)
     .map((m) => `[${m.senderName}${m.senderRole ? ` (${m.senderRole})` : ''}]: ${m.content}`)
@@ -1348,10 +2431,21 @@ export async function runAgentDeskMessageTurn(input: {
     )
     .join('\n');
 
+  const phase46State = await phase46Repo
+    .getState(organizationId)
+    .catch(() => ({ cmsConnections: [], devices: [], artifacts: [], softwareActions: [], handoffs: [] }));
+  const orgCmsConnections = phase46State.cmsConnections || [];
+  const orgDevices = phase46State.devices || [];
+
   const participantContexts: string[] = [];
   for (const ag of participants) {
     const sched = schedules.find((s) => s.agentId === ag.id);
     const goals = await getOrSeedGoalsForAgent(organizationId, ag);
+    const activeMemoryDigest = await getAgentContextualMemoryDigest(
+      organizationId,
+      ag.id,
+      trimmedUserMsg,
+    );
     const scheduleLine = sched
       ? `${sched.workDays.join(', ')} de ${sched.startTime} à ${sched.endTime} (${sched.timezone})`
       : 'Horaires standards 09:00-18:00';
@@ -1359,6 +2453,27 @@ export async function runAgentDeskMessageTurn(input: {
       .slice(0, 6)
       .map((gItem) => `  • [${gItem.horizon.toUpperCase()} · ${gItem.progressPercent}% · ${gItem.status}] (id=${gItem.id}) ${gItem.title}`)
       .join('\n');
+
+    const agentSites = orgCmsConnections.filter(
+      (c) => c.assignedAgentId === ag.id || !c.assignedAgentId,
+    );
+    const sitesText =
+      agentSites.length > 0
+        ? agentSites
+            .map(
+              (c) =>
+                `  • connectionId="${c.id}" | Site="${c.label}" (${c.provider}, ${c.siteUrl}) | Statut=${c.status} | Mode=${c.autonomyLevel || 'assistant'}`,
+            )
+            .join('\n')
+        : '  (Aucun site CMS relié à cet employé)';
+
+    const agentDevices = orgDevices.filter(
+      (d) => d.assignedAgentId === ag.id || !d.assignedAgentId,
+    );
+    const devicesText =
+      agentDevices.length > 0
+        ? agentDevices.map((d) => `  • Appareil="${d.deviceName}" (${d.platform}) | Mode=${d.autonomyMode || 'assistant'}`).join('\n')
+        : '  (Aucun PC / Téléphone relié)';
 
     participantContexts.push(
       [
@@ -1370,6 +2485,9 @@ export async function runAgentDeskMessageTurn(input: {
         `Heures de travail : ${scheduleLine}`,
         ag.roleProfile?.userInstructions ? `Consignes permanentes : ${ag.roleProfile.userInstructions}` : '',
         ag.agentOsMemory?.facts?.length ? `Mémoire métier : ${ag.agentOsMemory.facts.slice(0, 6).join(' ; ')}` : '',
+        activeMemoryDigest ? `${activeMemoryDigest}` : '',
+        `Sites Web / Outils CMS reliés :\n${sitesText}`,
+        `Appareils (PC / Tél) reliés :\n${devicesText}`,
         `Objectifs (Jour/Semaine/Mois/Année) :\n${goalsText}`,
       ]
         .filter(Boolean)
@@ -1377,21 +2495,23 @@ export async function runAgentDeskMessageTurn(input: {
     );
   }
   const participantsContext = participantContexts.join('\n\n');
-
   const attachmentParts = uploads.flatMap((u) => u.geminiParts);
-  const ai = getAiClient();
-  const model = 'gemini-4-hydrogen';
 
   const systemInstruction = [
     buildModeDirectives(thread.interactionMode),
+    'EXCELLENCE PROFESSIONNELLE & ÉCONOMIE DE COÛTS :',
+    '- Quel que soit ton secteur d’activité, propose toujours des solutions créatives, uniques, rapides et de niveau professionnel supérieur.',
+    '- Veille à économiser les coûts, ressources et budgets pour le patron (options optimisées, solutions sobres et rentables), SANS jamais réduire ton effort ni baisser la qualité d’exécution.',
     thread.type === 'meeting'
-      ? `MODE RÉUNION DE GROUPE ("${thread.title}" — Sujet : ${thread.topic || 'Coordination'}).\nChaque employé participant pertinent répond tour à tour dans 'agentTurns' (1 à ${participants.length} interventions), en réagissant au patron ET aux collègues, et en se répartissant les tâches concrètes.`
+      ? `MODE RÉUNION DE GROUPE ("${thread.title}" — Sujet : ${thread.topic || 'Coordination'}).\nChaque employé participant pertinent répond tour à tour dans 'agentTurns' (1 à ${participants.length} interventions), en réagissant au patron ET aux collègues, et en tenant compte de la MÉMOIRE ACTIVE.`
       : `MODE CONVERSATION INDIVIDUELLE (1-à-1) avec ${participants[0].name}. Génère exactement 1 intervention dans 'agentTurns' avec agentId="${participants[0].id}".`,
     `Langue de réponse obligatoire : ${input.language || 'fr'}.`,
-    'RÈGLE STRICTE SUR LES TÂCHES ET COMPTES RENDUS :',
-    '- Pour chaque demande nécessitant un travail structuré, crée 1 à 4 tâches ordonnées (`tasks`) avec un titre clair, un statut réel (`completed` si déjà rédigé/analysé ici et prêt à vérifier par le patron, `in_progress` si étape intermédiaire en cours, `awaiting_approval` si tu poses une question ou demandes une autorisation au patron), une `justification` précise (pourquoi et comment tu as agi), et un `deliverable` concret et complet (le résultat vérifiable).',
-    '- Si le patron répond simplement « merci » ou pose une question rapide, tu peux renvoyer 0 tâche ou mettre à jour uniquement ce qui est pertinent.',
-    '- Si tu as avancé sur un objectif Jour/Semaine/Mois/Année listé, indique sa mise à jour dans `goalUpdates` avec son `goalId`, le nouveau `progressPercent` (0-100) et une `note`.',
+    'RÈGLE STRICTE SUR LES TÂCHES, LIVRABLES TÉLÉCHARGEABLES & CONTEXTE :',
+    '- Pour chaque demande nécessitant un travail structuré, crée 1 à 3 tâches ordonnées (`tasks`) avec `title`, `description`, `status` (`completed`, `in_progress`, `awaiting_approval`, `blocked`), `justification`, `deliverable` complet, `estimatedMinutes` (entier réaliste ex: 20), et `dueHours` (délai SLA en heures ex: 4).',
+    '- Dès qu’un livrable tangible est produit (rapport, devis, tableau comparatif, présentation, contrat, visuel, code), renseigne `deliverableSpec` (`format`: `pdf`|`docx`|`xlsx`|`pptx`|`png`|`zip`, `title`, `summary`, `sections`, `headers`, `rows`, `slides`, `codeFiles`, `visualPrompt`) afin que l’Usine à Livrables génère automatiquement le fichier réel téléchargeable.',
+    '- Renseigne `needsLinkKind` (`none`, `site`, `device`, ou `both`) uniquement si la tâche nécessite réellement que l’utilisateur connecte un site web/CMS ou un PC/téléphone non encore relié.',
+    '- Si le patron demande d’agir sur un de ses SITES CONNECTÉS et qu’un `connectionId` existe, renseigne `siteAction` sur la tâche correspondante.',
+    '- Si tu as avancé sur un objectif Jour/Semaine/Mois/Année listé, indique sa mise à jour dans `goalUpdates`.',
   ].join('\n\n');
 
   const promptBody = [
@@ -1399,70 +2519,128 @@ export async function runAgentDeskMessageTurn(input: {
     recentTasksSummary ? `TÂCHES RÉCENTES DU TABLEAU DE SUIVI :\n${recentTasksSummary}` : '',
     `HISTORIQUE RÉCENT DU CHAT :\n${historyText}`,
     input.horizonHint ? `Horizon ciblé pour cette instruction : ${input.horizonHint.toUpperCase()}` : '',
-    `NOUVEAU MESSAGE DU ${thread.interactionMode === 'tutor_pedagogical' ? 'ÉLÈVE' : 'PATRON'} :\n${input.userMessage.trim() || '(Pièces jointes envoyées pour analyse)'}`,
+    `NOUVEAU MESSAGE DU ${thread.interactionMode === 'tutor_pedagogical' ? 'ÉLÈVE' : 'PATRON'} :\n${trimmedUserMsg || '(Pièces jointes envoyées pour analyse)'}`,
   ]
     .filter(Boolean)
     .join('\n\n');
 
-  const response = await ai.models.generateContent({
-    model,
-    contents: {
-      parts: [{ text: promptBody }, ...attachmentParts],
-    },
-    config: {
-      systemInstruction,
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          agentTurns: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                agentId: { type: Type.STRING },
-                reply: { type: Type.STRING },
-                tasks: {
-                  type: Type.ARRAY,
-                  items: {
-                    type: Type.OBJECT,
-                    properties: {
-                      title: { type: Type.STRING },
-                      description: { type: Type.STRING },
-                      status: { type: Type.STRING },
-                      justification: { type: Type.STRING },
-                      deliverable: { type: Type.STRING },
-                      requiresApproval: { type: Type.BOOLEAN },
-                      approvalQuestion: { type: Type.STRING },
-                      horizon: { type: Type.STRING },
+  const aiResult = await generateUnifiedAiTextOrJson({
+    organizationId,
+    preference: participants[0]?.roleProfile?.aiModelPreference,
+    prompt: promptBody,
+    contentsParts: [...attachmentParts, { text: promptBody }],
+    systemInstruction,
+    responseMimeType: 'application/json',
+    responseSchema: {
+      type: Type.OBJECT,
+      properties: {
+        agentTurns: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              agentId: { type: Type.STRING },
+              reply: { type: Type.STRING },
+              tasks: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    title: { type: Type.STRING },
+                    description: { type: Type.STRING },
+                    status: { type: Type.STRING },
+                    justification: { type: Type.STRING },
+                    deliverable: { type: Type.STRING },
+                    requiresApproval: { type: Type.BOOLEAN },
+                    approvalQuestion: { type: Type.STRING },
+                    horizon: { type: Type.STRING },
+                    estimatedMinutes: { type: Type.INTEGER },
+                    dueHours: { type: Type.INTEGER },
+                    needsLinkKind: { type: Type.STRING },
+                    deliverableSpec: {
+                      type: Type.OBJECT,
+                      properties: {
+                        format: { type: Type.STRING },
+                        title: { type: Type.STRING },
+                        summary: { type: Type.STRING },
+                        visualPrompt: { type: Type.STRING },
+                        headers: { type: Type.ARRAY, items: { type: Type.STRING } },
+                        rows: {
+                          type: Type.ARRAY,
+                          items: { type: Type.ARRAY, items: { type: Type.STRING } },
+                        },
+                        sections: {
+                          type: Type.ARRAY,
+                          items: {
+                            type: Type.OBJECT,
+                            properties: {
+                              heading: { type: Type.STRING },
+                              body: { type: Type.STRING },
+                            },
+                          },
+                        },
+                        slides: {
+                          type: Type.ARRAY,
+                          items: {
+                            type: Type.OBJECT,
+                            properties: {
+                              title: { type: Type.STRING },
+                              bullets: { type: Type.ARRAY, items: { type: Type.STRING } },
+                            },
+                          },
+                        },
+                        codeFiles: {
+                          type: Type.ARRAY,
+                          items: {
+                            type: Type.OBJECT,
+                            properties: {
+                              path: { type: Type.STRING },
+                              language: { type: Type.STRING },
+                              content: { type: Type.STRING },
+                            },
+                          },
+                        },
+                      },
                     },
-                    required: ['title', 'description', 'status', 'justification', 'deliverable', 'requiresApproval'],
+                    siteAction: {
+                      type: Type.OBJECT,
+                      properties: {
+                        connectionId: { type: Type.STRING },
+                        actionType: { type: Type.STRING },
+                        title: { type: Type.STRING },
+                        contentHtml: { type: Type.STRING },
+                        publishMode: { type: Type.STRING },
+                        impactSummary: { type: Type.STRING },
+                      },
+                    },
                   },
+                  required: ['title', 'description', 'status', 'justification', 'deliverable', 'requiresApproval'],
                 },
               },
-              required: ['agentId', 'reply', 'tasks'],
             },
-          },
-          goalUpdates: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                agentId: { type: Type.STRING },
-                goalId: { type: Type.STRING },
-                progressPercent: { type: Type.INTEGER },
-                note: { type: Type.STRING },
-              },
-              required: ['agentId', 'goalId', 'progressPercent'],
-            },
+            required: ['agentId', 'reply', 'tasks'],
           },
         },
-        required: ['agentTurns'],
+        goalUpdates: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              agentId: { type: Type.STRING },
+              goalId: { type: Type.STRING },
+              progressPercent: { type: Type.INTEGER },
+              note: { type: Type.STRING },
+            },
+            required: ['agentId', 'goalId', 'progressPercent'],
+          },
+        },
       },
+      required: ['agentTurns'],
     },
+    operationLabel: 'Bureau IA — Mission & Discussion',
   });
 
-  const parsed = JSON.parse((response.text ?? '{}').trim()) as {
+  const parsed = parseJsonSafely<{
     agentTurns?: {
       agentId: string;
       reply: string;
@@ -1475,6 +2653,18 @@ export async function runAgentDeskMessageTurn(input: {
         requiresApproval: boolean;
         approvalQuestion?: string;
         horizon?: string;
+        estimatedMinutes?: number;
+        dueHours?: number;
+        needsLinkKind?: string;
+        deliverableSpec?: DeliverableBlueprintInput;
+        siteAction?: {
+          connectionId: string;
+          actionType?: string;
+          title?: string;
+          contentHtml?: string;
+          publishMode?: string;
+          impactSummary?: string;
+        };
       }[];
     }[];
     goalUpdates?: {
@@ -1483,7 +2673,7 @@ export async function runAgentDeskMessageTurn(input: {
       progressPercent: number;
       note?: string;
     }[];
-  };
+  }>(aiResult.text, {});
 
   const agentMessages: DeskChatMessage[] = [];
   const createdTasks: DeskTaskStep[] = [];
@@ -1502,16 +2692,92 @@ export async function runAgentDeskMessageTurn(input: {
     const msgId = `msg-${crypto.randomUUID().slice(0, 8)}`;
     const turnTaskIds: string[] = [];
     const turnNow = new Date().toISOString();
+    const executionNotes: string[] = [];
+    const msgDeliverableFiles: DeskDeliverableFile[] = [];
 
     for (const rawTask of turn.tasks || []) {
-      const normalizedStatus: DeskTaskStatus =
+      let normalizedStatus: DeskTaskStatus =
         rawTask.requiresApproval || rawTask.status === 'awaiting_approval'
           ? 'awaiting_approval'
           : rawTask.status === 'in_progress'
             ? 'in_progress'
             : rawTask.status === 'planned'
               ? 'planned'
-              : 'completed';
+              : rawTask.status === 'blocked'
+                ? 'blocked'
+                : 'completed';
+      let requiresApproval = normalizedStatus === 'awaiting_approval' || Boolean(rawTask.requiresApproval);
+      let approvalQuestion = rawTask.approvalQuestion || null;
+      let builtSiteAction: DeskTaskSiteAction | null = null;
+
+      if (rawTask.siteAction?.connectionId) {
+        const matchedConn = orgCmsConnections.find((c) => c.id === rawTask.siteAction!.connectionId);
+        if (matchedConn) {
+          const requestedPublishMode = rawTask.siteAction.publishMode === 'publish' ? 'publish' : 'draft';
+          const actionTypeRaw = String(rawTask.siteAction.actionType || '');
+          const actionType: DeskTaskSiteAction['actionType'] =
+            actionTypeRaw === 'publish_post' ||
+            actionTypeRaw === 'create_draft' ||
+            actionTypeRaw === 'update_catalog' ||
+            actionTypeRaw === 'sync_webhook' ||
+            actionTypeRaw === 'github_commit'
+              ? actionTypeRaw
+              : requestedPublishMode === 'publish'
+                ? 'publish_post'
+                : 'create_draft';
+
+          builtSiteAction = {
+            connectionId: matchedConn.id,
+            connectionLabel: matchedConn.label,
+            provider: matchedConn.provider,
+            actionType,
+            title: (rawTask.siteAction.title || rawTask.title || 'Mise à jour site').slice(0, 180),
+            contentHtml: rawTask.siteAction.contentHtml || `<p>${rawTask.deliverable || rawTask.description || ''}</p>`,
+            publishMode: requestedPublishMode,
+            impactSummary:
+              rawTask.siteAction.impactSummary ||
+              `Action ${actionType} (${requestedPublishMode === 'publish' ? 'publication directe' : 'brouillon'}) sur ${matchedConn.label}.`,
+            executionStatus: 'pending_approval',
+          };
+
+          if (matchedConn.autonomyLevel === 'autopilot') {
+            const secretToken = await phase46Repo.getCmsSecretToken(organizationId, matchedConn.id);
+            const execRes = await executeCmsAction({
+              provider: matchedConn.provider,
+              siteUrl: matchedConn.siteUrl,
+              username: matchedConn.username,
+              secretToken,
+              actionType: builtSiteAction.actionType,
+              title: builtSiteAction.title,
+              contentHtml: builtSiteAction.contentHtml,
+              publishMode: builtSiteAction.publishMode,
+            });
+            if (execRes.ok) {
+              builtSiteAction.executionStatus = 'executed';
+              builtSiteAction.remoteResourceId = execRes.remoteResourceId || null;
+              builtSiteAction.remoteUrl = execRes.remoteUrl || null;
+              builtSiteAction.executedAt = new Date().toISOString();
+              normalizedStatus = 'completed';
+              requiresApproval = false;
+              executionNotes.push(
+                `Exécution Autopilot effectuée sur « ${matchedConn.label} »${execRes.remoteUrl ? ` : ${execRes.remoteUrl}` : ''}.`,
+              );
+            } else {
+              builtSiteAction.executionStatus = 'failed';
+              builtSiteAction.error = execRes.error || 'Échec de connexion au site.';
+              normalizedStatus = 'awaiting_approval';
+              requiresApproval = true;
+              approvalQuestion = `L’envoi automatique vers « ${matchedConn.label} » a échoué (${builtSiteAction.error}). Souhaitez-vous réessayer après vérification ?`;
+            }
+          } else {
+            normalizedStatus = 'awaiting_approval';
+            requiresApproval = true;
+            approvalQuestion =
+              approvalQuestion ||
+              `Aperçu prêt pour « ${matchedConn.label} » (${builtSiteAction.publishMode === 'publish' ? 'publication directe' : 'brouillon'}). Confirmez-vous l’envoi sur votre site ?`;
+          }
+        }
+      }
 
       const validHorizon: WorkHorizon | null =
         rawTask.horizon === 'day' ||
@@ -1520,6 +2786,75 @@ export async function runAgentDeskMessageTurn(input: {
         rawTask.horizon === 'year'
           ? rawTask.horizon
           : input.horizonHint || null;
+
+      // Usine à Livrables Directement Téléchargeables : produit de vrais fichiers (.pdf, .docx, .xlsx, .pptx, .png, .zip)
+      const taskDeliverableFiles: DeskDeliverableFile[] = [];
+      const deliverableText = (rawTask.deliverable || '').trim();
+      const shouldProduceFile =
+        (normalizedStatus === 'completed' || normalizedStatus === 'awaiting_approval') &&
+        (Boolean(rawTask.deliverableSpec) ||
+          deliverableText.length >= 90 ||
+          /(rapport|devis|tableau|excel|xlsx|présentation|pptx|contrat|script|code|zip|visuel|affiche|logo|pdf|word|docx)/i.test(
+            `${trimmedUserMsg} ${rawTask.title} ${deliverableText}`,
+          ));
+
+      if (shouldProduceFile) {
+        const requestedFmt = rawTask.deliverableSpec?.format as DeskDeliverableFormat | undefined;
+        const formats =
+          requestedFmt && ['pdf', 'docx', 'xlsx', 'pptx', 'png', 'zip'].includes(requestedFmt)
+            ? [requestedFmt]
+            : inferRequestedDeliverableFormats(trimmedUserMsg, `${rawTask.title} ${deliverableText}`);
+
+        const builtFiles = await Promise.all(
+          formats.map((fmt) =>
+            buildDeliverableArtifact({
+              organizationId,
+              agentName: matchedAgent.name,
+              agentRole: matchedAgent.roleTitle,
+              spec: {
+                format: fmt,
+                title: rawTask.deliverableSpec?.title || rawTask.title || 'Livrable',
+                summary: rawTask.deliverableSpec?.summary || deliverableText,
+                sections:
+                  rawTask.deliverableSpec?.sections && rawTask.deliverableSpec.sections.length > 0
+                    ? rawTask.deliverableSpec.sections
+                    : [
+                        { heading: 'Synthèse & Résultat', body: deliverableText || rawTask.description },
+                        { heading: 'Justification Méthode', body: rawTask.justification || 'Exécution optimisée.' },
+                      ],
+                headers: rawTask.deliverableSpec?.headers,
+                rows: rawTask.deliverableSpec?.rows,
+                slides: rawTask.deliverableSpec?.slides,
+                codeFiles: rawTask.deliverableSpec?.codeFiles,
+                visualPrompt: rawTask.deliverableSpec?.visualPrompt,
+              },
+            }).catch(() => null),
+          ),
+        );
+        for (const bf of builtFiles) {
+          if (bf) {
+            taskDeliverableFiles.push(bf);
+            msgDeliverableFiles.push(bf);
+          }
+        }
+      }
+
+      const dueHours = Math.max(1, Math.min(168, Number(rawTask.dueHours) || 8));
+      const dueAt = new Date(Date.now() + dueHours * 3600_000).toISOString();
+      const loggedMinutes = Math.max(
+        5,
+        Math.min(480, Number(rawTask.estimatedMinutes) || (normalizedStatus === 'completed' ? 25 : 15)),
+      );
+      const progressReport: DeskTaskProgressReport = {
+        accomplished:
+          normalizedStatus === 'completed'
+            ? rawTask.deliverable?.slice(0, 200) || 'Livrable produit et prêt à vérifier.'
+            : rawTask.description?.slice(0, 180) || 'Étape initialisée selon la directive.',
+        ongoingPercent: normalizedStatus === 'completed' ? 100 : normalizedStatus === 'awaiting_approval' ? 85 : 40,
+        blockerCategory: normalizedStatus === 'awaiting_approval' ? 'human_approval' : null,
+        blockerReason: normalizedStatus === 'awaiting_approval' ? approvalQuestion : null,
+        penalizeAgent: true,
+      };
 
       const taskObj: DeskTaskStep = {
         id: `task-${crypto.randomUUID().slice(0, 8)}`,
@@ -1534,19 +2869,54 @@ export async function runAgentDeskMessageTurn(input: {
         status: normalizedStatus,
         justification: rawTask.justification || 'Exécuté selon les directives du poste.',
         deliverable: rawTask.deliverable || '',
-        requiresApproval: normalizedStatus === 'awaiting_approval' || Boolean(rawTask.requiresApproval),
-        approvalQuestion: rawTask.approvalQuestion || null,
+        requiresApproval,
+        approvalQuestion,
         horizon: validHorizon,
         verifiedByBoss: false,
         verifiedAt: null,
         bossFeedback: null,
+        siteAction: builtSiteAction,
+        dueAt,
+        startedAt: turnNow,
+        completedAt: normalizedStatus === 'completed' ? turnNow : null,
+        loggedMinutes,
+        delayMinutes: 0,
+        blockerCategory: progressReport.blockerCategory,
+        penalizeAgent: true,
+        progressReport,
+        deliverableFiles: taskDeliverableFiles,
         createdAt: turnNow,
         updatedAt: turnNow,
       };
       thread.tasks.push(taskObj);
       createdTasks.push(taskObj);
       turnTaskIds.push(taskObj.id);
+
+      if (normalizedStatus === 'completed' && deliverableText.length > 40) {
+        await recordEnterpriseMemoryEntry({
+          organizationId,
+          sourceType: 'task_outcome',
+          sourceId: taskObj.id,
+          title: `${matchedAgent.name} — ${taskObj.title}`,
+          content: deliverableText,
+          tags: [matchedAgent.department || '', matchedAgent.roleTitle || ''],
+          allowedAgentIds: thread.type === 'meeting' ? thread.participantAgentIds : [],
+          createdBy: matchedAgent.name,
+        }).catch(() => undefined);
+      }
     }
+
+    const baseReply = (turn.reply || '').trim() || 'Compte rendu mis à jour dans le tableau de suivi.';
+    const finalReply =
+      executionNotes.length > 0 ? `${baseReply}\n\n${executionNotes.join('\n')}` : baseReply;
+
+    const contextualLink = detectContextualLinkPrompt({
+      userMessage: trimmedUserMsg,
+      tasks: turn.tasks || [],
+      existingSitesCount: orgCmsConnections.filter((c) => c.assignedAgentId === matchedAgent.id || !c.assignedAgentId).length,
+      existingDevicesCount: orgDevices.filter((d) => d.assignedAgentId === matchedAgent.id || !d.assignedAgentId).length,
+      interactionMode: thread.interactionMode,
+    });
 
     const agentMsg: DeskChatMessage = {
       id: msgId,
@@ -1556,10 +2926,12 @@ export async function runAgentDeskMessageTurn(input: {
       senderName: matchedAgent.name,
       senderRole: matchedAgent.roleTitle,
       senderAvatarUrl: matchedAgent.avatarConfig?.imageUrl || null,
-      content: (turn.reply || '').trim() || 'Compte rendu mis à jour dans le tableau de suivi.',
+      content: finalReply,
       attachments: [],
+      deliverableFiles: msgDeliverableFiles,
+      linkPrompt: contextualLink,
       taskIds: turnTaskIds,
-      modelUsed: model,
+      modelUsed: aiResult.modelUsed,
       createdAt: turnNow,
     };
     thread.messages.push(agentMsg);
@@ -1584,7 +2956,18 @@ export async function runAgentDeskMessageTurn(input: {
           description: t.description,
           status: t.status,
           justification: t.justification,
-          deliverable: t.deliverable,
+          deliverable: serializeDeliverableWithMeta(t.deliverable, t.siteAction, {
+            dueAt: t.dueAt,
+            startedAt: t.startedAt,
+            completedAt: t.completedAt,
+            resumeAt: t.resumeAt,
+            loggedMinutes: t.loggedMinutes,
+            delayMinutes: t.delayMinutes,
+            blockerCategory: t.blockerCategory,
+            penalizeAgent: t.penalizeAgent,
+            progressReport: t.progressReport,
+            deliverableFiles: t.deliverableFiles,
+          }),
           requires_approval: t.requiresApproval,
           approval_question: t.approvalQuestion || null,
           horizon: t.horizon || null,
@@ -1630,6 +3013,59 @@ export async function runAgentDeskMessageTurn(input: {
   };
 }
 
+async function applySiteActionOnApproval(
+  organizationId: string,
+  task: DeskTaskStep,
+): Promise<{ updatedSiteAction: DeskTaskSiteAction | null; executionNotice: string }> {
+  if (!task.siteAction || task.siteAction.executionStatus === 'executed') {
+    return { updatedSiteAction: task.siteAction || null, executionNotice: '' };
+  }
+  const state = await phase46Repo.getState(organizationId).catch(() => ({ cmsConnections: [] as any[] }));
+  const conn = state.cmsConnections.find((c) => c.id === task.siteAction!.connectionId);
+  if (!conn) {
+    const failed: DeskTaskSiteAction = {
+      ...task.siteAction,
+      executionStatus: 'failed',
+      error: 'Connecteur site introuvable ou révoqué.',
+    };
+    return {
+      updatedSiteAction: failed,
+      executionNotice: ' Attention : le connecteur du site est introuvable ou a été révoqué.',
+    };
+  }
+  const secretToken = await phase46Repo.getCmsSecretToken(organizationId, conn.id);
+  const execRes = await executeCmsAction({
+    provider: conn.provider,
+    siteUrl: conn.siteUrl,
+    username: conn.username,
+    secretToken,
+    actionType: task.siteAction.actionType,
+    title: task.siteAction.title,
+    contentHtml: task.siteAction.contentHtml,
+    publishMode: task.siteAction.publishMode,
+  });
+  const nextSiteAction: DeskTaskSiteAction = execRes.ok
+    ? {
+        ...task.siteAction,
+        executionStatus: 'executed',
+        remoteResourceId: execRes.remoteResourceId || null,
+        remoteUrl: execRes.remoteUrl || null,
+        executedAt: new Date().toISOString(),
+        error: null,
+      }
+    : {
+        ...task.siteAction,
+        executionStatus: 'failed',
+        error: execRes.error || 'Échec communication site.',
+      };
+  return {
+    updatedSiteAction: nextSiteAction,
+    executionNotice: execRes.ok
+      ? ` Action exécutée en direct sur « ${conn.label} »${execRes.remoteUrl ? ` (${execRes.remoteUrl})` : ''}.`
+      : ` Échec d’envoi sur « ${conn.label} » : ${nextSiteAction.error}.`,
+  };
+}
+
 export async function decideOnDeskTask(input: {
   organizationId: string;
   taskId: string;
@@ -1648,8 +3084,19 @@ export async function decideOnDeskTask(input: {
       .maybeSingle();
 
     if (!taskFetchErr && taskRow) {
-      const nextStatus: DeskTaskStatus = input.decision === 'reject' ? 'rejected' : 'completed';
-      const verifiedByBoss = input.decision !== 'reject';
+      const preTask = mapTaskRow(taskRow);
+      let nextSiteAction = preTask.siteAction || null;
+      let executionNotice = '';
+      if (input.decision !== 'reject' && preTask.siteAction?.executionStatus === 'pending_approval') {
+        const applied = await applySiteActionOnApproval(input.organizationId, preTask);
+        nextSiteAction = applied.updatedSiteAction;
+        executionNotice = applied.executionNotice;
+      }
+
+      const siteFailed = nextSiteAction?.executionStatus === 'failed';
+      const nextStatus: DeskTaskStatus =
+        input.decision === 'reject' ? 'rejected' : siteFailed ? 'awaiting_approval' : 'completed';
+      const verifiedByBoss = input.decision !== 'reject' && !siteFailed;
       const verifiedAt = verifiedByBoss ? now : null;
       const bossFeedback = input.feedback?.trim() ? input.feedback.trim() : taskRow.boss_feedback;
 
@@ -1659,7 +3106,19 @@ export async function decideOnDeskTask(input: {
           status: nextStatus,
           verified_by_boss: verifiedByBoss,
           verified_at: verifiedAt,
-          requires_approval: false,
+          requires_approval: siteFailed,
+          deliverable: serializeDeliverableWithMeta(preTask.deliverable, nextSiteAction, {
+            dueAt: preTask.dueAt,
+            startedAt: preTask.startedAt,
+            completedAt: preTask.completedAt,
+            resumeAt: preTask.resumeAt,
+            loggedMinutes: preTask.loggedMinutes,
+            delayMinutes: preTask.delayMinutes,
+            blockerCategory: preTask.blockerCategory,
+            penalizeAgent: preTask.penalizeAgent,
+            progressReport: preTask.progressReport,
+            deliverableFiles: preTask.deliverableFiles,
+          }),
           boss_feedback: bossFeedback || null,
           updated_at: now,
         })
@@ -1686,7 +3145,7 @@ export async function decideOnDeskTask(input: {
         senderName: 'Validation Direction',
         senderRole: 'Contrôle',
         senderAvatarUrl: null,
-        content: input.feedback?.trim() ? `${actionLabel} Commentaire : ${input.feedback.trim()}` : actionLabel,
+        content: `${actionLabel}${executionNotice}${input.feedback?.trim() ? ` Commentaire : ${input.feedback.trim()}` : ''}`,
         attachments: [],
         taskIds: [foundTask.id],
         modelUsed: null,
@@ -1734,11 +3193,19 @@ export async function decideOnDeskTask(input: {
     throw new Error('Tâche introuvable dans cet espace.');
   }
 
+  let executionNotice = '';
+  if (input.decision !== 'reject' && foundTask.siteAction?.executionStatus === 'pending_approval') {
+    const applied = await applySiteActionOnApproval(input.organizationId, foundTask);
+    foundTask.siteAction = applied.updatedSiteAction;
+    executionNotice = applied.executionNotice;
+  }
+
+  const siteFailed = foundTask.siteAction?.executionStatus === 'failed';
   if (input.decision === 'verify' || input.decision === 'approve') {
-    foundTask.status = 'completed';
-    foundTask.verifiedByBoss = true;
-    foundTask.verifiedAt = now;
-    foundTask.requiresApproval = false;
+    foundTask.status = siteFailed ? 'awaiting_approval' : 'completed';
+    foundTask.verifiedByBoss = !siteFailed;
+    foundTask.verifiedAt = siteFailed ? null : now;
+    foundTask.requiresApproval = siteFailed;
   } else {
     foundTask.status = 'rejected';
     foundTask.requiresApproval = false;
@@ -1764,7 +3231,7 @@ export async function decideOnDeskTask(input: {
     senderName: 'Validation Direction',
     senderRole: 'Contrôle',
     senderAvatarUrl: null,
-    content: input.feedback?.trim() ? `${actionLabel} Commentaire : ${input.feedback.trim()}` : actionLabel,
+    content: `${actionLabel}${executionNotice}${input.feedback?.trim() ? ` Commentaire : ${input.feedback.trim()}` : ''}`,
     attachments: [],
     taskIds: [foundTask.id],
     modelUsed: null,
@@ -1778,4 +3245,219 @@ export async function decideOnDeskTask(input: {
     thread: foundThread,
     systemMessage: sysMsg,
   };
+}
+
+export async function rollbackDeskTaskSiteAction(input: {
+  organizationId: string;
+  taskId: string;
+}): Promise<{ task: DeskTaskStep; thread: DeskChatThread; systemMessage: DeskChatMessage }> {
+  const now = new Date().toISOString();
+  const state = await phase46Repo.getState(input.organizationId).catch(() => ({ cmsConnections: [] as any[] }));
+
+  const runRollback = async (task: DeskTaskStep): Promise<DeskTaskSiteAction> => {
+    if (!task.siteAction || task.siteAction.executionStatus !== 'executed') {
+      throw new Error('Aucune action site exécutée à annuler pour cette tâche.');
+    }
+    const conn = state.cmsConnections.find((c) => c.id === task.siteAction!.connectionId);
+    if (!conn) {
+      throw new Error('Le connecteur de ce site a été supprimé ou révoqué.');
+    }
+    const secretToken = await phase46Repo.getCmsSecretToken(input.organizationId, conn.id);
+    const rbRes = await rollbackCmsAction({
+      provider: conn.provider,
+      siteUrl: conn.siteUrl,
+      username: conn.username,
+      secretToken,
+      remoteResourceId: task.siteAction.remoteResourceId,
+      title: task.siteAction.title,
+    });
+    if (!rbRes.ok) {
+      throw new Error(rbRes.error || 'Échec du retour arrière sur le site.');
+    }
+    return {
+      ...task.siteAction,
+      executionStatus: 'rolled_back',
+      rolledBackAt: now,
+      error: null,
+    };
+  };
+
+  if (canUseSupabaseDesk(input.organizationId)) {
+    const admin = getSupabaseAdmin()!;
+    const { data: taskRow, error: fetchErr } = await admin
+      .from('agent_desk_tasks')
+      .select('*')
+      .eq('organization_id', input.organizationId)
+      .eq('id', input.taskId)
+      .maybeSingle();
+
+    if (!fetchErr && taskRow) {
+      const preTask = mapTaskRow(taskRow);
+      const nextSiteAction = await runRollback(preTask);
+      const { data: updatedRow, error: updErr } = await admin
+        .from('agent_desk_tasks')
+        .update({
+          deliverable: serializeDeliverableWithMeta(preTask.deliverable, nextSiteAction, {
+            dueAt: preTask.dueAt,
+            startedAt: preTask.startedAt,
+            completedAt: preTask.completedAt,
+            resumeAt: preTask.resumeAt,
+            loggedMinutes: preTask.loggedMinutes,
+            delayMinutes: preTask.delayMinutes,
+            blockerCategory: preTask.blockerCategory,
+            penalizeAgent: preTask.penalizeAgent,
+            progressReport: preTask.progressReport,
+            deliverableFiles: preTask.deliverableFiles,
+          }),
+          updated_at: now,
+        })
+        .eq('organization_id', input.organizationId)
+        .eq('id', input.taskId)
+        .select('*')
+        .single();
+      if (updErr) throw new Error(updErr.message);
+      const foundTask = mapTaskRow(updatedRow);
+      const sysMsg: DeskChatMessage = {
+        id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+        threadId: foundTask.threadId,
+        senderType: 'system',
+        senderAgentId: foundTask.agentId,
+        senderName: 'Rollback Site Web',
+        senderRole: 'Sécurité',
+        senderAvatarUrl: null,
+        content: `Retour arrière exécuté sur « ${nextSiteAction.connectionLabel} » pour « ${nextSiteAction.title} » (contenu dépublié / remis en brouillon).`,
+        attachments: [],
+        taskIds: [foundTask.id],
+        modelUsed: null,
+        createdAt: now,
+      };
+      await persistThreadMessage(input.organizationId, sysMsg);
+      const hydratedThread = await getThreadById(input.organizationId, foundTask.threadId);
+      if (!hydratedThread) throw new Error('Conversation introuvable.');
+      return { task: foundTask, thread: hydratedThread, systemMessage: sysMsg };
+    }
+  }
+
+  const store = getDeskStore();
+  for (const thread of store.threads.values()) {
+    if (thread.organizationId !== input.organizationId) continue;
+    const match = thread.tasks.find((t) => t.id === input.taskId);
+    if (match) {
+      const nextSiteAction = await runRollback(match);
+      match.siteAction = nextSiteAction;
+      match.updatedAt = now;
+      const sysMsg: DeskChatMessage = {
+        id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+        threadId: thread.id,
+        senderType: 'system',
+        senderAgentId: match.agentId,
+        senderName: 'Rollback Site Web',
+        senderRole: 'Sécurité',
+        senderAvatarUrl: null,
+        content: `Retour arrière exécuté sur « ${nextSiteAction.connectionLabel} » pour « ${nextSiteAction.title} » (contenu dépublié / remis en brouillon).`,
+        attachments: [],
+        taskIds: [match.id],
+        modelUsed: null,
+        createdAt: now,
+      };
+      thread.messages.push(sysMsg);
+      thread.updatedAt = now;
+      return { task: match, thread, systemMessage: sysMsg };
+    }
+  }
+  throw new Error('Tâche introuvable.');
+}
+
+export async function postSiteAutopilotWelcomeToDesk(input: {
+  organizationId: string;
+  agent: AgentRecord;
+  messageContent: string;
+  taskTitle: string;
+  taskDescription: string;
+  taskJustification: string;
+}): Promise<DeskChatThread> {
+  const thread = await ensureDirectThreadForAgent(input.organizationId, input.agent);
+  const now = new Date().toISOString();
+  const taskId = `task-${crypto.randomUUID().slice(0, 8)}`;
+  const msgId = `msg-${crypto.randomUUID().slice(0, 8)}`;
+
+  const taskObj: DeskTaskStep = {
+    id: taskId,
+    threadId: thread.id,
+    messageId: msgId,
+    agentId: input.agent.id,
+    agentName: input.agent.name,
+    agentRole: input.agent.roleTitle,
+    order: thread.tasks.length + 1,
+    title: input.taskTitle,
+    description: input.taskDescription,
+    status: 'completed',
+    justification: input.taskJustification,
+    deliverable: input.messageContent,
+    requiresApproval: false,
+    approvalQuestion: null,
+    horizon: 'day',
+    verifiedByBoss: false,
+    verifiedAt: null,
+    bossFeedback: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const agentMsg: DeskChatMessage = {
+    id: msgId,
+    threadId: thread.id,
+    senderType: 'agent',
+    senderAgentId: input.agent.id,
+    senderName: input.agent.name,
+    senderRole: input.agent.roleTitle,
+    senderAvatarUrl: input.agent.avatarConfig?.imageUrl || null,
+    content: input.messageContent,
+    attachments: [],
+    taskIds: [taskId],
+    modelUsed: null,
+    createdAt: now,
+  };
+
+  thread.tasks.push(taskObj);
+  thread.messages.push(agentMsg);
+  thread.updatedAt = now;
+
+  if (canUseSupabaseDesk(input.organizationId)) {
+    const admin = getSupabaseAdmin()!;
+    const { error: taskErr } = await admin.from('agent_desk_tasks').insert({
+      id: taskObj.id,
+      organization_id: input.organizationId,
+      thread_id: taskObj.threadId,
+      message_id: taskObj.messageId,
+      agent_id: taskObj.agentId,
+      agent_name: taskObj.agentName,
+      agent_role: taskObj.agentRole || '',
+      task_order: taskObj.order,
+      title: taskObj.title,
+      description: taskObj.description,
+      status: taskObj.status,
+      justification: taskObj.justification,
+      deliverable: taskObj.deliverable,
+      requires_approval: taskObj.requiresApproval,
+      approval_question: null,
+      horizon: taskObj.horizon,
+      verified_by_boss: false,
+      verified_at: null,
+      boss_feedback: null,
+      created_at: taskObj.createdAt,
+      updated_at: taskObj.updatedAt,
+    });
+    if (taskErr && !isMissingSchemaTableError(taskErr)) {
+      throw new Error(taskErr.message);
+    }
+    await persistThreadMessage(input.organizationId, agentMsg);
+    await admin
+      .from('agent_desk_threads')
+      .update({ updated_at: now })
+      .eq('organization_id', input.organizationId)
+      .eq('id', thread.id);
+  }
+
+  return thread;
 }

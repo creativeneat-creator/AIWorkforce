@@ -186,7 +186,7 @@ export const AdminDatabaseView: React.FC<AdminDatabaseViewProps> = ({
     try {
       await confirmAndRunAction(
         {
-          title: 'Copier le script SQL (57 tables)',
+          title: `Copier le script SQL (${dbStatus?.totalExpectedTables || 75} tables)`,
           description: 'Confirmez la copie du script SQL de migration dans votre presse-papiers.',
           successMessage: 'Script SQL copié dans le presse-papiers.',
         },
@@ -198,7 +198,7 @@ export const AdminDatabaseView: React.FC<AdminDatabaseViewProps> = ({
             setSqlScript(textToCopy);
           }
           await navigator.clipboard.writeText(textToCopy);
-          setCopyFeedback('Script SQL (57 tables) copié dans le presse-papier !');
+          setCopyFeedback(`Script SQL (${dbStatus?.totalExpectedTables || 75} tables) copié dans le presse-papier !`);
           setTimeout(() => setCopyFeedback(null), 3500);
         },
       );
@@ -213,7 +213,7 @@ export const AdminDatabaseView: React.FC<AdminDatabaseViewProps> = ({
     void confirmAndRunAction(
       {
         title: 'Télécharger le script SQL (.sql)',
-        description: 'Confirmez le téléchargement complet du schéma Supabase (57 tables).',
+        description: `Confirmez le téléchargement complet du schéma Supabase (${dbStatus?.totalExpectedTables || 75} tables).`,
         successMessage: 'Téléchargement du fichier SQL lancé.',
       },
       () => {
@@ -318,7 +318,7 @@ export const AdminDatabaseView: React.FC<AdminDatabaseViewProps> = ({
     : 0;
 
   const coveragePercent = dbStatus
-    ? Math.round((dbStatus.presentTablesCount / (dbStatus.totalExpectedTables || 57)) * 100)
+    ? Math.round((dbStatus.presentTablesCount / (dbStatus.totalExpectedTables || 75)) * 100)
     : 0;
 
   return (
@@ -347,7 +347,7 @@ export const AdminDatabaseView: React.FC<AdminDatabaseViewProps> = ({
               Base de données & Synchronisation Supabase
             </h1>
             <p className="text-sm text-slate-300 leading-relaxed">
-              Supervisez la santé en temps réel du serveur Node.js, l’intégrité des 57 tables de la plateforme Universal AI Workforce, et déclenchez la synchronisation automatique des schémas DDL et données par défaut en 1 clic.
+              Supervisez la santé en temps réel du serveur Node.js, l’intégrité des {dbStatus?.totalExpectedTables || 75} tables de la plateforme Universal AI Workforce, et déclenchez la synchronisation automatique des schémas DDL et données par défaut en 1 clic.
             </p>
           </div>
 
@@ -370,7 +370,7 @@ export const AdminDatabaseView: React.FC<AdminDatabaseViewProps> = ({
               title="Copier le script SQL complet de migration pour le coller dans Supabase SQL Editor"
             >
               <Copy className="w-4 h-4" />
-              Copier SQL (57 tables)
+              Copier SQL ({dbStatus?.totalExpectedTables || 75} tables)
             </button>
 
             <button
@@ -702,7 +702,7 @@ export const AdminDatabaseView: React.FC<AdminDatabaseViewProps> = ({
                   État de la Base de Données Supabase
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  PostgREST, 57 tables plateformes et synchronisation
+                  PostgREST, {dbStatus?.totalExpectedTables || 75} tables plateformes et synchronisation
                 </p>
               </div>
             </div>
@@ -763,7 +763,7 @@ export const AdminDatabaseView: React.FC<AdminDatabaseViewProps> = ({
               {/* Progress Coverage Bar */}
               <div className="space-y-1.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-600 dark:text-slate-400 font-medium">Déploiement des 57 Tables</span>
+                  <span className="text-slate-600 dark:text-slate-400 font-medium">Déploiement des {dbStatus?.totalExpectedTables || 75} Tables</span>
                   <span className="font-semibold text-slate-800 dark:text-slate-200">
                     {dbStatus.presentTablesCount} actives · {dbStatus.missingTablesCount} en attente
                   </span>
@@ -863,7 +863,7 @@ export const AdminDatabaseView: React.FC<AdminDatabaseViewProps> = ({
             </div>
             <div>
               <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                Script SQL Complet Idempotent · 57 Tables Supabase
+                Script SQL Complet Idempotent · {dbStatus?.totalExpectedTables || 75} Tables Supabase
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Fichier unique : <span className="font-mono text-purple-600 dark:text-purple-400">000_all_in_one_supabase_setup.sql</span> (Tables, RLS, Indexes, Triggers, Notifications Schema Cache)
@@ -909,7 +909,7 @@ export const AdminDatabaseView: React.FC<AdminDatabaseViewProps> = ({
               Copier le Script
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Cliquez sur le bouton "Copier tout le SQL" ci-dessus pour récupérer les 57 définitions complètes.
+              Cliquez sur le bouton "Copier tout le SQL" ci-dessus pour récupérer les {dbStatus?.totalExpectedTables || 75} définitions complètes.
             </p>
           </div>
 
@@ -966,7 +966,7 @@ export const AdminDatabaseView: React.FC<AdminDatabaseViewProps> = ({
             </div>
             <div>
               <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                Inventaire Détaillé des 57 Tables Plateforme
+                Inventaire Détaillé des {dbStatus?.totalExpectedTables || 75} Tables Plateforme
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Filtrage par domaine métier, statut de présence et compteurs de lignes
@@ -997,7 +997,7 @@ export const AdminDatabaseView: React.FC<AdminDatabaseViewProps> = ({
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
                 }`}
               >
-                Toutes ({dbStatus?.totalExpectedTables || 57})
+                Toutes ({dbStatus?.totalExpectedTables || 75})
               </button>
               <button
                 type="button"

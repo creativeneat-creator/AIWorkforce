@@ -62,6 +62,21 @@ export function verifyFeexPayWebhookSignature(rawBody: string, signatureHeader: 
   }
 }
 
+export function verifyUnifiedPaymentWebhookSignature(
+  rawBody: string,
+  signatureHeader: string | undefined,
+): boolean {
+  const secret = (process.env.PAYMENT_WEBHOOK_SECRET || process.env.FEEXPAY_WEBHOOK_SECRET || '').trim();
+  if (!secret || !signatureHeader) return false;
+  const cleanSig = signatureHeader.trim().replace(/^sha256=/i, '');
+  const expected = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  try {
+    return crypto.timingSafeEqual(Buffer.from(expected, 'utf8'), Buffer.from(cleanSig, 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
 export async function initiateFeexPayPayment(input: {
   amount: number;
   currency: string;

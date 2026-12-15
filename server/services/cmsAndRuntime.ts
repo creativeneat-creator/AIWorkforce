@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import net from 'node:net';
 import type { CmsProvider, IntegrationLayer, RuntimePlatform } from '../../src/shared/types.ts';
 
@@ -310,4 +311,403 @@ export async function inspectWebPageSnapshot(rawUrl: string): Promise<{
     formsCount,
     excerpt,
   };
+}
+
+export async function executeCmsAction(input: {
+  provider: CmsProvider;
+  siteUrl: string;
+  username?: string | null;
+  secretToken?: string;
+  actionType: 'publish_post' | 'create_draft' | 'update_catalog' | 'sync_webhook' | 'github_commit';
+  title: string;
+  contentHtml: string;
+  publishMode: 'draft' | 'publish';
+}): Promise<{ ok: boolean; remoteResourceId?: string; remoteUrl?: string; error?: string }> {
+  const secretToken = (input.secretToken || '').trim();
+  if (!secretToken) {
+    return { ok: false, error: 'Aucun jeton d’authentification configuré pour ce site.' };
+  }
+
+  let safeUrl: URL;
+  try {
+    safeUrl = assertSafeExternalHttpsUrl(input.siteUrl);
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'URL de site invalide.' };
+  }
+
+  const effectiveStatus: 'draft' | 'publish' =
+    input.actionType === 'create_draft' ? 'draft' : input.publishMode;
+
+  try {
+    if (input.provider === 'wordpress' || input.provider === 'woocommerce') {
+      const wpRes = await createWordPressDraftOrPost({
+        siteUrl: safeUrl.origin,
+        username: input.username || undefined,
+        secretToken,
+        title: input.title,
+        contentHtml: input.contentHtml,
+        status: effectiveStatus,
+      });
+      return {
+        ok: wpRes.ok,
+        remoteResourceId: wpRes.postId ? String(wpRes.postId) : undefined,
+        remoteUrl: wpRes.link,
+        error: wpRes.error,
+      };
+    }
+
+    if (input.provider === 'shopify') {
+      const blogsRes = await fetch(new URL('/admin/api/2024-01/blogs.json', safeUrl.origin).toString(), {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          'X-Shopify-Access-Token': secretToken,
+        },
+        signal: AbortSignal.timeout(8000),
+      });
+      const blogsJson: any = await blogsRes.json().catch(() => ({}));
+      if (!blogsRes.ok || !Array.isArray(blogsJson?.blogs) || blogsJson.blogs.length === 0) {
+        return {
+          ok: false,
+          error: `Impossible de récupérer un blog Shopify (HTTP ${blogsRes.status}). Vérifiez le scope write_content.`,
+        };
+      }
+      const blogId = blogsJson.blogs[0].id;
+      const artRes = await fetch(
+        new URL(`/admin/api/2024-01/blogs/${blogId}/articles.json`, safeUrl.origin).toString(),
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Shopify-Access-Token': secretToken,
+          },
+          body: JSON.stringify({
+            article: {
+              title: input.title,
+              body_html: input.contentHtml,
+              published: effectiveStatus === 'publish',
+            },
+          }),
+          signal: AbortSignal.timeout(10000),
+        },
+      );
+      const artJson: any = await artRes.json().catch(() => ({}));
+      if (!artRes.ok || !artJson?.article?.id) {
+        return {
+          ok: false,
+          error: artJson?.errors ? JSON.stringify(artJson.errors) : `Erreur Shopify HTTP ${artRes.status}`,
+        };
+      }
+      return {
+        ok: true,
+        remoteResourceId: `${blogId}:${artJson.article.id}`,
+        remoteUrl: `${safeUrl.origin}/blogs/${blogsJson.blogs[0].handle || 'news'}/${artJson.article.handle || artJson.article.id}`,
+      };
+    }
+
+    if (input.provider === 'ghost') {
+      const ghostRes = await fetch(new URL('/ghost/api/admin/posts/', safeUrl.origin).toString(), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Ghost ${secretToken}`,
+        },
+        body: JSON.stringify({
+          posts: [
+            {
+              title: input.title,
+              html: input.contentHtml,
+              status: effectiveStatus === 'publish' ? 'published' : 'draft',
+            },
+          ],
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      const ghostJson: any = await ghostRes.json().catch(() => ({}));
+      const post = Array.isArray(ghostJson?.posts) ? ghostJson.posts[0] : null;
+      if (!ghostRes.ok || !post?.id) {
+        return {
+          ok: false,
+          error: ghostJson?.errors?.[0]?.message || `Erreur Ghost HTTP ${ghostRes.status}`,
+        };
+      }
+      return {
+        ok: true,
+        remoteResourceId: String(post.id),
+        remoteUrl: post.url || safeUrl.origin,
+      };
+    }
+
+    // Generic signed Webhook / REST / NextJS / Custom bridge
+    const payload = JSON.stringify({
+      event: 'aiworkforce.site_action',
+      provider: input.provider,
+      actionType: input.actionType,
+      publishMode: effectiveStatus,
+      title: input.title,
+      contentHtml: input.contentHtml,
+      timestamp: new Date().toISOString(),
+    });
+    const hmacSig = crypto.createHmac('sha256', secretToken).update(payload).digest('hex');
+
+    const res = await fetch(safeUrl.toString(), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${secretToken}`,
+        'X-AIWorkforce-Signature': `sha256=${hmacSig}`,
+        'User-Agent': 'UniversalAIWorkforce-Executor/1.0',
+      },
+      body: payload,
+      signal: AbortSignal.timeout(10000),
+    });
+    const json: any = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, error: json?.error || json?.message || `Réponse HTTP ${res.status}` };
+    }
+    return {
+      ok: true,
+      remoteResourceId: String(json?.id || json?.resourceId || `wh-${Date.now()}`),
+      remoteUrl: typeof json?.url === 'string' ? json.url : safeUrl.toString(),
+    };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Erreur communication avec le site.' };
+  }
+}
+
+export async function rollbackCmsAction(input: {
+  provider: CmsProvider;
+  siteUrl: string;
+  username?: string | null;
+  secretToken?: string;
+  remoteResourceId?: string | null;
+  title: string;
+}): Promise<{ ok: boolean; details: string; error?: string }> {
+  const secretToken = (input.secretToken || '').trim();
+  if (!secretToken) {
+    return { ok: false, details: '', error: 'Jeton manquant pour annuler l’action sur le site.' };
+  }
+  let safeUrl: URL;
+  try {
+    safeUrl = assertSafeExternalHttpsUrl(input.siteUrl);
+  } catch (err: any) {
+    return { ok: false, details: '', error: err?.message || 'URL invalide.' };
+  }
+
+  try {
+    if (input.provider === 'wordpress' || input.provider === 'woocommerce') {
+      if (!input.remoteResourceId) {
+        return { ok: false, details: '', error: 'Identifiant distant WordPress introuvable.' };
+      }
+      const authHeader = input.username
+        ? `Basic ${Buffer.from(`${input.username}:${secretToken}`).toString('base64')}`
+        : `Bearer ${secretToken}`;
+      const res = await fetch(
+        new URL(`/wp-json/wp/v2/posts/${encodeURIComponent(input.remoteResourceId)}`, safeUrl.origin).toString(),
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: authHeader,
+          },
+          body: JSON.stringify({ status: 'draft' }),
+          signal: AbortSignal.timeout(10000),
+        },
+      );
+      if (!res.ok) {
+        return { ok: false, details: '', error: `Échec rollback WordPress HTTP ${res.status}` };
+      }
+      return {
+        ok: true,
+        details: `Article WordPress #${input.remoteResourceId} dépublié et remis en brouillon.`,
+      };
+    }
+
+    if (input.provider === 'shopify' && input.remoteResourceId?.includes(':')) {
+      const [blogId, articleId] = input.remoteResourceId.split(':');
+      const res = await fetch(
+        new URL(`/admin/api/2024-01/blogs/${encodeURIComponent(blogId)}/articles/${encodeURIComponent(articleId)}.json`, safeUrl.origin).toString(),
+        {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Shopify-Access-Token': secretToken,
+          },
+          body: JSON.stringify({ article: { id: Number(articleId), published: false } }),
+          signal: AbortSignal.timeout(10000),
+        },
+      );
+      if (!res.ok) {
+        return { ok: false, details: '', error: `Échec rollback Shopify HTTP ${res.status}` };
+      }
+      return { ok: true, details: `Article Shopify #${articleId} dépublié avec succès.` };
+    }
+
+    if (input.provider === 'ghost' && input.remoteResourceId) {
+      const res = await fetch(
+        new URL(`/ghost/api/admin/posts/${encodeURIComponent(input.remoteResourceId)}/`, safeUrl.origin).toString(),
+        {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Ghost ${secretToken}`,
+          },
+          body: JSON.stringify({ posts: [{ status: 'draft' }] }),
+          signal: AbortSignal.timeout(10000),
+        },
+      );
+      if (!res.ok) {
+        return { ok: false, details: '', error: `Échec rollback Ghost HTTP ${res.status}` };
+      }
+      return { ok: true, details: `Publication Ghost #${input.remoteResourceId} remise en brouillon.` };
+    }
+
+    // Custom webhook signed rollback notification
+    const payload = JSON.stringify({
+      event: 'aiworkforce.site_action_rollback',
+      provider: input.provider,
+      remoteResourceId: input.remoteResourceId || null,
+      title: input.title,
+      timestamp: new Date().toISOString(),
+    });
+    const hmacSig = crypto.createHmac('sha256', secretToken).update(payload).digest('hex');
+    const res = await fetch(safeUrl.toString(), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${secretToken}`,
+        'X-AIWorkforce-Signature': `sha256=${hmacSig}`,
+      },
+      body: payload,
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) {
+      return { ok: false, details: '', error: `Le webhook a répondu HTTP ${res.status} lors du rollback.` };
+    }
+    return {
+      ok: true,
+      details: `Signal de retour arrière (HMAC SHA-256) exécuté avec succès sur ${safeUrl.origin}.`,
+    };
+  } catch (err: any) {
+    return { ok: false, details: '', error: err?.message || 'Erreur lors du rollback.' };
+  }
+}
+
+export async function commitDevPatchToGithubRepo(input: {
+  siteUrl: string;
+  secretToken: string;
+  patchId: string;
+  title: string;
+  filePath: string;
+  proposedContent: string;
+}): Promise<{ ok: boolean; branchName?: string; prUrl?: string; commitUrl?: string; details: string }> {
+  try {
+    const parsed = assertSafeExternalHttpsUrl(input.siteUrl);
+    if (!parsed.hostname.includes('github.com')) {
+      return { ok: false, details: 'URL du connecteur GitHub attendue (https://github.com/owner/repo).' };
+    }
+    const parts = parsed.pathname.replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '').split('/');
+    if (parts.length < 2) {
+      return { ok: false, details: 'Format attendu : https://github.com/proprietaire/depot.' };
+    }
+    const [owner, repo] = parts;
+    const headers = {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${input.secretToken.trim()}`,
+      'User-Agent': 'UniversalAIWorkforce-DevPatch/1.0',
+      'X-GitHub-Api-Version': '2022-11-28',
+    };
+
+    // 1. Get default branch
+    const repoRes = await fetch(`https://api.github.com/repos/${owner}/${repo}`, {
+      headers,
+      signal: AbortSignal.timeout(8000),
+    });
+    const repoJson: any = await repoRes.json().catch(() => ({}));
+    if (!repoRes.ok || !repoJson?.default_branch) {
+      return {
+        ok: false,
+        details: `Accès dépôt GitHub refusé (HTTP ${repoRes.status}) : ${repoJson?.message || 'vérifiez le jeton'}.`,
+      };
+    }
+    const baseBranch = String(repoJson.default_branch);
+
+    // 2. Get base branch SHA
+    const refRes = await fetch(
+      `https://api.github.com/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(baseBranch)}`,
+      { headers, signal: AbortSignal.timeout(8000) },
+    );
+    const refJson: any = await refRes.json().catch(() => ({}));
+    const baseSha = refJson?.object?.sha;
+    if (!refRes.ok || !baseSha) {
+      return { ok: false, details: `Impossible de lire la branche ${baseBranch} (HTTP ${refRes.status}).` };
+    }
+
+    // 3. Create new patch branch
+    const branchName = `aiworkforce/patch-${input.patchId.slice(0, 8)}-${Date.now().toString(36)}`;
+    const createBranchRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/git/refs`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ref: `refs/heads/${branchName}`, sha: baseSha }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!createBranchRes.ok) {
+      const bErr: any = await createBranchRes.json().catch(() => ({}));
+      return { ok: false, details: `Échec création branche GitHub : ${bErr?.message || createBranchRes.status}` };
+    }
+
+    // 4. Read existing file SHA if present
+    const cleanPath = input.filePath.replace(/^\/+/, '');
+    const existingRes = await fetch(
+      `https://api.github.com/repos/${owner}/${repo}/contents/${cleanPath.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(branchName)}`,
+      { headers, signal: AbortSignal.timeout(8000) },
+    );
+    const existingJson: any = existingRes.ok ? await existingRes.json().catch(() => null) : null;
+
+    // 5. Commit updated file
+    const commitRes = await fetch(
+      `https://api.github.com/repos/${owner}/${repo}/contents/${cleanPath.split('/').map(encodeURIComponent).join('/')}`,
+      {
+        method: 'PUT',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: `fix: ${input.title} (AIWorkforce patch)`,
+          content: Buffer.from(input.proposedContent, 'utf8').toString('base64'),
+          branch: branchName,
+          ...(existingJson?.sha ? { sha: existingJson.sha } : {}),
+        }),
+        signal: AbortSignal.timeout(10000),
+      },
+    );
+    const commitJson: any = await commitRes.json().catch(() => ({}));
+    if (!commitRes.ok) {
+      return { ok: false, details: `Échec commit GitHub : ${commitJson?.message || commitRes.status}` };
+    }
+
+    // 6. Open Pull Request
+    const prRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/pulls`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: `[AIWorkforce] ${input.title}`,
+        head: branchName,
+        base: baseBranch,
+        body: `Correctif généré et appliqué depuis l’Atelier Technique pour \`${cleanPath}\`.`,
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+    const prJson: any = await prRes.json().catch(() => ({}));
+
+    return {
+      ok: true,
+      branchName,
+      commitUrl: commitJson?.commit?.html_url,
+      prUrl: prJson?.html_url,
+      details: prJson?.html_url
+        ? `Pull Request ouverte sur GitHub (${branchName}) : ${prJson.html_url}`
+        : `Commit appliqué sur la branche ${branchName}.`,
+    };
+  } catch (err: any) {
+    return { ok: false, details: err?.message || 'Erreur communication GitHub API.' };
+  }
 }

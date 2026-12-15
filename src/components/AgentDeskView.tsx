@@ -5,9 +5,15 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ClipboardCheck,
   Clock,
   Copy,
+  Download,
+  ExternalLink,
+  Eye,
+  FileArchive,
   FileAudio,
   FileSpreadsheet,
   FileText,
@@ -15,32 +21,45 @@ import {
   Globe,
   GraduationCap,
   Image as ImageIcon,
+  Laptop,
   Layers,
   Loader2,
+  Maximize2,
   MessagesSquare,
   Paperclip,
+  PauseCircle,
   Plus,
   Presentation,
+  RotateCcw,
   Scale,
   Search,
   Send,
+  ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Target,
+  Timer,
   Trash2,
+  Unlink,
   UserPlus,
   Users,
   X,
   XCircle,
 } from 'lucide-react';
 import { AgentSiteAutopilotModal } from './AgentSiteAutopilotModal';
+import { AgentDeviceAutopilotModal } from './AgentDeviceAutopilotModal';
 import type {
   AgentInteractionMode,
   AgentRecord,
   AgentSchedule,
   AgentWorkGoal,
+  CmsConnection,
+  CompanionDevice,
   DeskAttachmentCategory,
   DeskChatAttachment,
   DeskChatThread,
+  DeskDeliverableFile,
+  DeskDeliverablePreviewPayload,
   DeskTaskStep,
   SupportedLanguage,
   UiMode,
@@ -173,11 +192,24 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   // Right panel tabs & filters
-  const [rightTab, setRightTab] = useState<'tasks' | 'goals'>('tasks');
+  const [rightTab, setRightTab] = useState<'tasks' | 'goals' | 'connections'>('tasks');
   const [taskFilter, setTaskFilter] = useState<'all' | 'pending' | 'completed'>('all');
   const [expandedTaskIds, setExpandedTaskIds] = useState<Record<string, boolean>>({});
   const [feedbackDrafts, setFeedbackDrafts] = useState<Record<string, string>>({});
   const [taskBusyId, setTaskBusyId] = useState<string | null>(null);
+
+  // Deliverable Preview & Revision Modal state
+  const [previewState, setPreviewState] = useState<{
+    file: DeskDeliverableFile;
+    taskId?: string | null;
+    taskTitle?: string | null;
+  } | null>(null);
+  const [previewLoadedPayload, setPreviewLoadedPayload] =
+    useState<DeskDeliverablePreviewPayload | null>(null);
+  const [fullscreenSlideIndex, setFullscreenSlideIndex] = useState<number | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [correctionDraft, setCorrectionDraft] = useState('');
+  const [revisionBusy, setRevisionBusy] = useState(false);
 
   // Goals panel state
   const [goalHorizonFilter, setGoalHorizonFilter] = useState<'all' | WorkHorizon>('all');
@@ -189,26 +221,47 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
   const [newGoalDesc, setNewGoalDesc] = useState('');
   const [goalBusy, setGoalBusy] = useState(false);
 
-  // Meeting creation / edit modal
+  // Meeting creation / edit / closing / absentee readers state
   const [meetingModalOpen, setMeetingModalOpen] = useState(false);
   const [editingMeetingId, setEditingMeetingId] = useState<string | null>(null);
   const [meetingTitle, setMeetingTitle] = useState('');
   const [meetingTopic, setMeetingTopic] = useState('');
+  const [meetingScheduledAt, setMeetingScheduledAt] = useState('');
+  const [meetingAgendaText, setMeetingAgendaText] = useState('');
   const [meetingAgentIds, setMeetingAgentIds] = useState<string[]>([]);
   const [meetingBusy, setMeetingBusy] = useState(false);
+  const [meetingCloseBusy, setMeetingCloseBusy] = useState(false);
+  const [readersModalOpen, setReadersModalOpen] = useState(false);
+  const [readersDraftIds, setReadersDraftIds] = useState<string[]>([]);
+  const [readersBusy, setReadersBusy] = useState(false);
+
   const [siteAutopilotOpen, setSiteAutopilotOpen] = useState(false);
   const [siteAutopilotAgentId, setSiteAutopilotAgentId] = useState<string | null>(null);
+  const [deviceAutopilotOpen, setDeviceAutopilotOpen] = useState(false);
+  const [deviceAutopilotAgentId, setDeviceAutopilotAgentId] = useState<string | null>(null);
+  const [cmsConnections, setCmsConnections] = useState<CmsConnection[]>([]);
+  const [linkedDevices, setLinkedDevices] = useState<CompanionDevice[]>([]);
 
   async function loadDeskState(preferredAgentId?: string | null) {
     setLoading(true);
     setError(null);
     try {
-      const res = await apiFetch<{ threads: DeskChatThread[]; goals: AgentWorkGoal[] }>(
-        `/api/desk/state?organizationId=${encodeURIComponent(organizationId)}`,
-      );
+      const [res, phase46Res] = await Promise.all([
+        apiFetch<{ threads: DeskChatThread[]; goals: AgentWorkGoal[] }>(
+          `/api/desk/state?organizationId=${encodeURIComponent(organizationId)}`,
+        ),
+        apiFetch<{ cmsConnections?: CmsConnection[]; devices?: CompanionDevice[] }>(
+          `/api/phase46/state?organizationId=${encodeURIComponent(organizationId)}`,
+        ).catch(() => ({
+          cmsConnections: [] as CmsConnection[],
+          devices: [] as CompanionDevice[],
+        })),
+      ]);
       const nextThreads = res.threads || [];
       setThreads(nextThreads);
       setGoals(res.goals || []);
+      setCmsConnections(phase46Res.cmsConnections || []);
+      setLinkedDevices(phase46Res.devices || []);
 
       if (preferredAgentId) {
         const directMatch = nextThreads.find(
@@ -270,6 +323,107 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
 
   const primaryAgent = activeParticipants[0] || agents[0] || null;
 
+  const threadLinkedSites = useMemo(() => {
+    if (!activeThread) return [];
+    const participantSet = new Set(activeThread.participantAgentIds || []);
+    return cmsConnections.filter(
+      (c) => c.assignedAgentId && participantSet.has(c.assignedAgentId),
+    );
+  }, [cmsConnections, activeThread]);
+
+  const threadLinkedDevices = useMemo(() => {
+    if (!activeThread) return [];
+    const participantSet = new Set(activeThread.participantAgentIds || []);
+    return linkedDevices.filter(
+      (d) => d.assignedAgentId && participantSet.has(d.assignedAgentId),
+    );
+  }, [linkedDevices, activeThread]);
+
+  async function handleDisconnectSite(conn: CmsConnection) {
+    await confirmAndRunAction(
+      {
+        title: `Couper la liaison avec « ${conn.label} »`,
+        description:
+          'Révocation instantanée : tous les accès de l’agent et la clé associée seront immédiatement supprimés, sans impacter votre site.',
+        confirmLabel: 'Couper la liaison maintenant',
+        tone: 'danger',
+        successMessage: `Liaison coupée avec « ${conn.label} ».`,
+      },
+      async () => {
+        setError(null);
+        await apiFetch('/api/agents/site-autopilot/disconnect', {
+          method: 'POST',
+          skipConfirm: true,
+          body: JSON.stringify({ organizationId, connectionId: conn.id }),
+        });
+        setNotice(`Liaison coupée immédiatement avec « ${conn.label} ».`);
+        await loadDeskState(primaryAgent?.id || null);
+      },
+    );
+  }
+
+  async function handleToggleDeviceAbsence(dev: CompanionDevice) {
+    const currentlyAbsent = Boolean(dev.delegationMandate?.active);
+    await confirmAndRunAction(
+      {
+        title: currentlyAbsent
+          ? `Révoquer le Mode Absence sur « ${dev.deviceName} »`
+          : `Activer le Mode Absence (4h) sur « ${dev.deviceName} »`,
+        description: currentlyAbsent
+          ? 'Votre agent repassera immédiatement en mode assistant encadré avec validation préalable.'
+          : 'Votre agent pourra exécuter ses tâches sur les logiciels autorisés pendant 4 heures, avec journal complet et retour arrière par snapshot.',
+        confirmLabel: currentlyAbsent ? 'Révoquer maintenant' : 'Activer Mode Absence (4h)',
+        tone: 'primary',
+        successMessage: currentlyAbsent
+          ? `Mode Absence révoqué pour « ${dev.deviceName} ».`
+          : `Mode Absence activé pour 4 heures sur « ${dev.deviceName} ».`,
+      },
+      async () => {
+        setError(null);
+        await apiFetch('/api/devices/autopilot/delegation', {
+          method: 'POST',
+          skipConfirm: true,
+          body: JSON.stringify({
+            organizationId,
+            deviceId: dev.id,
+            active: !currentlyAbsent,
+            scope: 'selected_apps',
+            durationMinutes: !currentlyAbsent ? 240 : null,
+          }),
+        });
+        setNotice(
+          currentlyAbsent
+            ? `Mode Absence révoqué sur « ${dev.deviceName} » — retour au mode assistant.`
+            : `Mode Absence activé pendant 4 heures sur « ${dev.deviceName} ».`,
+        );
+        await loadDeskState(primaryAgent?.id || null);
+      },
+    );
+  }
+
+  async function handleDisconnectDevice(dev: CompanionDevice) {
+    await confirmAndRunAction(
+      {
+        title: `Couper la liaison avec « ${dev.deviceName} »`,
+        description:
+          'Révocation instantanée : tous les accès de l’agent et le jeton du compagnon seront détruits immédiatement, sans toucher à vos fichiers.',
+        confirmLabel: 'Couper la liaison maintenant',
+        tone: 'danger',
+        successMessage: `Liaison coupée avec « ${dev.deviceName} ».`,
+      },
+      async () => {
+        setError(null);
+        await apiFetch('/api/devices/autopilot/disconnect', {
+          method: 'POST',
+          skipConfirm: true,
+          body: JSON.stringify({ organizationId, deviceId: dev.id }),
+        });
+        setNotice(`Liaison coupée immédiatement avec « ${dev.deviceName} ».`);
+        await loadDeskState(primaryAgent?.id || null);
+      },
+    );
+  }
+
   useEffect(() => {
     if (primaryAgent && !newGoalAgentId) {
       setNewGoalAgentId(primaryAgent.id);
@@ -329,7 +483,12 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
     const sorted = [...list].sort((a, b) => a.order - b.order);
     if (taskFilter === 'pending') {
       return sorted.filter(
-        (t) => t.status === 'awaiting_approval' || t.status === 'in_progress' || t.status === 'planned',
+        (t) =>
+          t.status === 'awaiting_approval' ||
+          t.status === 'in_progress' ||
+          t.status === 'planned' ||
+          t.status === 'paused_for_meeting' ||
+          t.status === 'blocked',
       );
     }
     if (taskFilter === 'completed') {
@@ -427,6 +586,40 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
     }
   }
 
+  async function handleRollbackSiteAction(task: DeskTaskStep) {
+    if (!task.siteAction) return;
+    await confirmAndRunAction(
+      {
+        title: `Défaire l’action sur « ${task.siteAction.connectionLabel} »`,
+        description: `Votre publication « ${task.siteAction.title} » sera dépubliée / remise en brouillon sur le site sans supprimer vos données.`,
+        confirmLabel: 'Annuler sur le site (Rollback)',
+        tone: 'danger',
+        successMessage: `Action annulée sur « ${task.siteAction.connectionLabel} ».`,
+      },
+      async () => {
+        setTaskBusyId(task.id);
+        setError(null);
+        setNotice(null);
+        try {
+          const res = await apiFetch<{ task: DeskTaskStep; thread: DeskChatThread }>(
+            `/api/desk/tasks/${encodeURIComponent(task.id)}/rollback-site`,
+            {
+              method: 'POST',
+              skipConfirm: true,
+              body: JSON.stringify({ organizationId }),
+            },
+          );
+          setThreads((prev) => prev.map((t) => (t.id === res.thread.id ? res.thread : t)));
+          setNotice(
+            `Retour arrière effectué sur « ${task.siteAction?.connectionLabel} » (remis en brouillon).`,
+          );
+        } finally {
+          setTaskBusyId(null);
+        }
+      },
+    );
+  }
+
   async function handleSaveGoal(e: React.FormEvent) {
     e.preventDefault();
     if (!newGoalTitle.trim() || !newGoalAgentId) return;
@@ -498,6 +691,8 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
     setEditingMeetingId(null);
     setMeetingTitle('');
     setMeetingTopic('');
+    setMeetingScheduledAt('');
+    setMeetingAgendaText('');
     setMeetingAgentIds(agents.slice(0, Math.min(3, agents.length)).map((a) => a.id));
     setMeetingModalOpen(true);
   }
@@ -506,6 +701,10 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
     setEditingMeetingId(thread.id);
     setMeetingTitle(thread.title);
     setMeetingTopic(thread.topic || '');
+    setMeetingScheduledAt(
+      thread.scheduledAt ? new Date(thread.scheduledAt).toISOString().slice(0, 16) : '',
+    );
+    setMeetingAgendaText((thread.agendaItems || []).join('\n'));
     setMeetingAgentIds([...thread.participantAgentIds]);
     setMeetingModalOpen(true);
   }
@@ -515,6 +714,13 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
     if (!meetingTitle.trim() || meetingAgentIds.length === 0) return;
     setMeetingBusy(true);
     setError(null);
+    const parsedAgenda = meetingAgendaText
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const scheduledIso = meetingScheduledAt
+      ? new Date(meetingScheduledAt).toISOString()
+      : null;
     try {
       if (editingMeetingId) {
         const res = await apiFetch<{ thread: DeskChatThread }>(
@@ -526,11 +732,13 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
               title: meetingTitle.trim(),
               topic: meetingTopic.trim(),
               participantAgentIds: meetingAgentIds,
+              scheduledAt: scheduledIso,
+              agendaItems: parsedAgenda,
             }),
           },
         );
         setThreads((prev) => prev.map((t) => (t.id === res.thread.id ? res.thread : t)));
-        setNotice('Participants et informations de réunion mis à jour.');
+        setNotice('Réunion, horaire et ordre du jour mis à jour.');
       } else {
         const res = await apiFetch<{ thread: DeskChatThread }>('/api/desk/threads/meeting', {
           method: 'POST',
@@ -539,12 +747,18 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
             title: meetingTitle.trim(),
             topic: meetingTopic.trim(),
             participantAgentIds: meetingAgentIds,
+            scheduledAt: scheduledIso,
+            agendaItems: parsedAgenda,
           }),
         });
         setThreads((prev) => [res.thread, ...prev]);
         setSelectedThreadId(res.thread.id);
         setMobilePane('chat');
-        setNotice(`Réunion « ${res.thread.title} » ouverte.`);
+        setNotice(
+          scheduledIso
+            ? `Réunion « ${res.thread.title} » programmée (${new Date(scheduledIso).toLocaleString('fr-FR')}).`
+            : `Réunion « ${res.thread.title} » ouverte.`,
+        );
       }
       setMeetingModalOpen(false);
     } catch (err: any) {
@@ -553,6 +767,172 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
     } finally {
       setMeetingBusy(false);
     }
+  }
+
+  async function handleCloseMeeting() {
+    if (!activeThread || activeThread.type !== 'meeting' || meetingCloseBusy) return;
+    setMeetingCloseBusy(true);
+    setError(null);
+    try {
+      const res = await apiFetch<{
+        thread: DeskChatThread;
+        minutesFiles?: DeskDeliverableFile[];
+      }>(`/api/desk/threads/${encodeURIComponent(activeThread.id)}/close-meeting`, {
+        method: 'POST',
+        body: JSON.stringify({ organizationId }),
+      });
+      setThreads((prev) => prev.map((t) => (t.id === res.thread.id ? res.thread : t)));
+      setNotice(
+        'Réunion clôturée : compte rendu PDF/Word généré, décisions enregistrées en mémoire active et tâches en pause relancées.',
+      );
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Impossible de clôturer la réunion.');
+    } finally {
+      setMeetingCloseBusy(false);
+    }
+  }
+
+  function openReadersModal(thread: DeskChatThread) {
+    setReadersDraftIds([...(thread.reportReaderAgentIds || [])]);
+    setReadersModalOpen(true);
+  }
+
+  async function handleSaveReportReaders(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeThread || readersBusy) return;
+    setReadersBusy(true);
+    setError(null);
+    try {
+      const res = await apiFetch<{ thread: DeskChatThread }>(
+        `/api/desk/threads/${encodeURIComponent(activeThread.id)}/report-readers`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            organizationId,
+            reportReaderAgentIds: readersDraftIds,
+          }),
+        },
+      );
+      setThreads((prev) => prev.map((t) => (t.id === res.thread.id ? res.thread : t)));
+      setReadersModalOpen(false);
+      setNotice('Droits de lecture du compte rendu mis à jour pour les agents sélectionnés.');
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Impossible de mettre à jour les lecteurs autorisés.');
+    } finally {
+      setReadersBusy(false);
+    }
+  }
+
+  async function openDeliverablePreview(
+    file: DeskDeliverableFile,
+    taskId?: string | null,
+    taskTitle?: string | null,
+  ) {
+    setPreviewState({ file, taskId: taskId || null, taskTitle: taskTitle || null });
+    setCorrectionDraft('');
+    if (file.previewPayload) {
+      setPreviewLoadedPayload(file.previewPayload);
+      setPreviewLoading(false);
+      return;
+    }
+    setPreviewLoadedPayload(null);
+    setPreviewLoading(true);
+    try {
+      const res = await apiFetch<{
+        preview?: { payload?: DeskDeliverablePreviewPayload };
+      }>(file.previewUrl);
+      if (res?.preview?.payload) {
+        setPreviewLoadedPayload(res.preview.payload);
+      }
+    } catch {
+      // keep summary fallback
+    } finally {
+      setPreviewLoading(false);
+    }
+  }
+
+  async function handleSubmitRevision(e: React.FormEvent) {
+    e.preventDefault();
+    if (!previewState?.taskId || !correctionDraft.trim() || revisionBusy) return;
+    setRevisionBusy(true);
+    setError(null);
+    try {
+      const res = await apiFetch<{
+        task: DeskTaskStep;
+        thread: DeskChatThread;
+      }>(`/api/desk/tasks/${encodeURIComponent(previewState.taskId)}/request-revision`, {
+        method: 'POST',
+        body: JSON.stringify({
+          organizationId,
+          correctionRequest: correctionDraft.trim(),
+        }),
+      });
+      setThreads((prev) => prev.map((t) => (t.id === res.thread.id ? res.thread : t)));
+      const updatedFile = res.task?.deliverableFiles?.[0];
+      if (updatedFile) {
+        setPreviewState({
+          file: updatedFile,
+          taskId: res.task.id,
+          taskTitle: res.task.title,
+        });
+        setPreviewLoadedPayload(updatedFile.previewPayload || null);
+      }
+      setCorrectionDraft('');
+      setNotice(
+        `Corrections appliquées sur « ${res.task.title} » — nouveau fichier téléchargeable prêt.`,
+      );
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Impossible d’appliquer la demande de correction.');
+    } finally {
+      setRevisionBusy(false);
+    }
+  }
+
+  function renderDeliverableFileChips(
+    files?: DeskDeliverableFile[],
+    taskId?: string | null,
+    taskTitle?: string | null,
+  ) {
+    if (!files || files.length === 0) return null;
+    return (
+      <div className="flex flex-wrap items-center gap-2 pt-1">
+        {files.map((df) => (
+          <div
+            key={df.id}
+            className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] max-w-full"
+          >
+            <span className="font-mono-tabular font-bold uppercase text-sky-700 dark:text-sky-400 shrink-0">
+              {df.format}
+            </span>
+            <span className="font-medium text-slate-800 dark:text-slate-200 truncate max-w-[160px]">
+              {df.filename}
+            </span>
+            <span className="font-mono-tabular text-slate-400 shrink-0">
+              {formatBytes(df.sizeBytes)}
+            </span>
+            <button
+              type="button"
+              onClick={() => void openDeliverablePreview(df, taskId, taskTitle)}
+              className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:border-sky-500 text-slate-700 dark:text-slate-200 font-semibold inline-flex items-center gap-1 shrink-0"
+            >
+              <Eye className="w-3 h-3 text-sky-600 dark:text-sky-400" />
+              Voir
+            </button>
+            <a
+              href={df.downloadUrl}
+              download={df.filename}
+              className="px-2 py-0.5 rounded bg-sky-700 hover:bg-sky-800 text-white font-semibold inline-flex items-center gap-1 shrink-0"
+            >
+              <Download className="w-3 h-3" />
+              Télécharger
+            </a>
+          </div>
+        ))}
+      </div>
+    );
   }
 
   const quickPrompts = useMemo(() => {
@@ -895,10 +1275,10 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
           >
             {activeThread && (
               <>
-                {/* Thread Role-Aware Header */}
+                {/* Thread Role-Aware Header — Clean Title & Meeting Controls (Connections moved to Right Tab + Contextual Chat) */}
                 <div className="p-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2.5 shrink-0">
                   <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
                       {activeThread.type === 'meeting' ? (
                         <div className="w-10 h-10 rounded-lg bg-sky-700 text-white flex items-center justify-center shrink-0">
                           <Users className="w-5 h-5" />
@@ -916,40 +1296,33 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                         </div>
                       )}
 
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                           <h2 className="font-display text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 truncate">
                             {activeThread.title}
                           </h2>
                           <span className={`text-[11px] font-semibold whitespace-nowrap ${modeMeta.accentClass}`}>
                             {activeThread.type === 'meeting'
-                              ? `Réunion (${activeParticipants.length})`
+                              ? `Réunion (${activeParticipants.length}) · ${
+                                  activeThread.meetingStatus === 'closed'
+                                    ? 'Clôturée'
+                                    : activeThread.meetingStatus === 'scheduled'
+                                      ? 'Programmée'
+                                      : 'En cours'
+                                }`
                               : modeMeta.title}
                           </span>
                         </div>
                         <p className="text-xs text-slate-600 dark:text-slate-400 truncate">
                           {activeThread.type === 'meeting'
-                            ? activeThread.topic || 'Coordination d’équipe'
+                            ? activeThread.topic || 'Coordination d’équipe & décisions enregistrées'
                             : modeMeta.subtitle}
                         </p>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSiteAutopilotAgentId(activeThread.directAgentId || selectedAgent?.id || null);
-                          setSiteAutopilotOpen(true);
-                        }}
-                        className="px-2.5 py-1.5 text-[11px] font-semibold rounded-lg border border-sky-300 dark:border-sky-700 bg-sky-50 dark:bg-sky-950/40 text-sky-800 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/50 inline-flex items-center gap-1.5 whitespace-nowrap shadow-2xs transition-colors"
-                        title="Lier l'agent à votre site web avec scan automatique et passeport d'autorisations"
-                      >
-                        <Globe className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
-                        <span className="hidden sm:inline">Lier mon site web</span>
-                        <span className="sm:hidden">Lier site</span>
-                      </button>
-                      {activeThread.type === 'meeting' && (
+                    {activeThread.type === 'meeting' && (
+                      <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
                         <button
                           type="button"
                           onClick={() => openEditMeetingModal(activeThread)}
@@ -957,41 +1330,72 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                         >
                           Participants
                         </button>
-                      )}
-                      {activeThread.interactionMode === 'tutor_pedagogical' && onNavigate && (
                         <button
                           type="button"
-                          onClick={() => onNavigate('tutor')}
-                          className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 inline-flex items-center gap-1 whitespace-nowrap"
+                          onClick={() => openReadersModal(activeThread)}
+                          className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                          title="Autoriser des agents absents à lire le compte rendu et les décisions"
                         >
-                          <GraduationCap className="w-3.5 h-3.5" /> Quiz & Leçons
+                          Lecteurs absents ({(activeThread.reportReaderAgentIds || []).length})
                         </button>
-                      )}
-                      {activeThread.interactionMode === 'teacher_assistant' && onNavigate && (
-                        <button
-                          type="button"
-                          onClick={() => onNavigate('teacher')}
-                          className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 inline-flex items-center gap-1 whitespace-nowrap"
-                        >
-                          <BookOpen className="w-3.5 h-3.5" /> Espace Classe
-                        </button>
-                      )}
-                    </div>
+                        {activeThread.meetingStatus !== 'closed' && (
+                          <button
+                            type="button"
+                            disabled={meetingCloseBusy}
+                            onClick={() => void handleCloseMeeting()}
+                            className="px-2.5 py-1.5 text-[11px] font-semibold rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-50"
+                          >
+                            {meetingCloseBusy ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <ClipboardCheck className="w-3 h-3" />
+                            )}
+                            Clôturer & Compte rendu
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
 
-                  {/* Participant Chips for Group Meeting */}
+                  {/* Participant Chips, Schedule & Minutes for Group Meeting */}
                   {activeThread.type === 'meeting' && (
-                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300">
-                      <span className="font-medium text-slate-500 dark:text-slate-400">Présents :</span>
-                      {activeParticipants.map((p, idx) => (
-                        <span key={p.id} className="inline-flex items-center gap-1">
-                          <span className="font-semibold text-slate-800 dark:text-slate-200">
-                            {p.name}
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-600 dark:text-slate-300">
+                        <span className="font-medium text-slate-500 dark:text-slate-400">Présents :</span>
+                        {activeParticipants.map((p, idx) => (
+                          <span key={p.id} className="inline-flex items-center gap-1">
+                            <span className="font-semibold text-slate-800 dark:text-slate-200">
+                              {p.name}
+                            </span>
+                            <span className="text-slate-400">({p.roleTitle})</span>
+                            {idx < activeParticipants.length - 1 && <span aria-hidden="true">·</span>}
                           </span>
-                          <span className="text-slate-400">({p.roleTitle})</span>
-                          {idx < activeParticipants.length - 1 && <span aria-hidden="true">·</span>}
-                        </span>
-                      ))}
+                        ))}
+                        {activeThread.scheduledAt && (
+                          <span className="font-mono-tabular text-sky-700 dark:text-sky-400 ml-auto">
+                            Prévue : {new Date(activeThread.scheduledAt).toLocaleString('fr-FR', {
+                              day: '2-digit',
+                              month: '2-digit',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        )}
+                      </div>
+                      {activeThread.agendaItems && activeThread.agendaItems.length > 0 && (
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          <span className="font-semibold text-slate-700 dark:text-slate-300">Ordre du jour :</span>{' '}
+                          {activeThread.agendaItems.join(' · ')}
+                        </div>
+                      )}
+                      {activeThread.meetingMinutesFiles && activeThread.meetingMinutesFiles.length > 0 && (
+                        <div className="pt-0.5">
+                          <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                            Compte rendu officiel de réunion (mémoire active mise à jour) :
+                          </div>
+                          {renderDeliverableFileChips(activeThread.meetingMinutesFiles)}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1068,6 +1472,71 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                         >
                           {msg.content && (
                             <div className="whitespace-pre-line">{msg.content}</div>
+                          )}
+
+                          {/* Contextual Inline Site / Device Link Prompt (Triggered Only When Task Demands Linking) */}
+                          {msg.linkPrompt && !isUser && (
+                            <div className="p-3 rounded-lg border border-sky-200 dark:border-sky-800 bg-sky-50/80 dark:bg-sky-950/40 space-y-2 text-xs">
+                              <div className="font-semibold text-sky-900 dark:text-sky-200 flex items-center gap-1.5">
+                                <Globe className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                                Connexion externe requise pour cette tâche
+                              </div>
+                              <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
+                                {msg.linkPrompt.reason}
+                              </p>
+                              <div className="flex flex-wrap items-center gap-2">
+                                {(msg.linkPrompt.kind === 'site' || msg.linkPrompt.kind === 'both') && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSiteAutopilotAgentId(
+                                        msg.senderAgentId ||
+                                          activeThread.participantAgentIds?.[0] ||
+                                          primaryAgent?.id ||
+                                          null,
+                                      );
+                                      setSiteAutopilotOpen(true);
+                                    }}
+                                    className="px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white font-semibold inline-flex items-center gap-1.5"
+                                  >
+                                    <Globe className="w-3.5 h-3.5" />
+                                    Lier mon site web
+                                  </button>
+                                )}
+                                {(msg.linkPrompt.kind === 'device' || msg.linkPrompt.kind === 'both') && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setDeviceAutopilotAgentId(
+                                        msg.senderAgentId ||
+                                          activeThread.participantAgentIds?.[0] ||
+                                          primaryAgent?.id ||
+                                          null,
+                                      );
+                                      setDeviceAutopilotOpen(true);
+                                    }}
+                                    className="px-3 py-1.5 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white font-semibold inline-flex items-center gap-1.5"
+                                  >
+                                    <Laptop className="w-3.5 h-3.5" />
+                                    Lier PC / Téléphone
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Generated Downloadable Deliverables on Chat Turn */}
+                          {msg.deliverableFiles && msg.deliverableFiles.length > 0 && !isUser && (
+                            <div className="space-y-1.5 pt-1">
+                              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                Livrables téléchargeables générés
+                              </div>
+                              {renderDeliverableFileChips(
+                                msg.deliverableFiles,
+                                msg.taskIds?.[0] || null,
+                                linkedTasks[0]?.title || null,
+                              )}
+                            </div>
                           )}
 
                           {/* Multimodal Attachments Preview */}
@@ -1182,6 +1651,57 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                                       Question au patron : {t.approvalQuestion}
                                     </p>
                                   )}
+                                  {t.siteAction && (
+                                    <div className="p-2 rounded-md border border-sky-200 dark:border-sky-800 bg-sky-50/60 dark:bg-sky-950/30 space-y-1">
+                                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                        <span className="font-semibold text-sky-900 dark:text-sky-200 inline-flex items-center gap-1">
+                                          <Globe className="w-3 h-3" />
+                                          Impact Site : {t.siteAction.connectionLabel} (
+                                          {t.siteAction.publishMode === 'publish'
+                                            ? 'Publication directe'
+                                            : 'Brouillon'}
+                                          )
+                                        </span>
+                                        <span
+                                          className={`font-semibold ${
+                                            t.siteAction.executionStatus === 'executed'
+                                              ? 'text-emerald-700 dark:text-emerald-400'
+                                              : t.siteAction.executionStatus === 'rolled_back'
+                                                ? 'text-slate-500 dark:text-slate-400'
+                                                : t.siteAction.executionStatus === 'failed'
+                                                  ? 'text-red-600 dark:text-red-400'
+                                                  : 'text-amber-700 dark:text-amber-400'
+                                          }`}
+                                        >
+                                          {t.siteAction.executionStatus === 'executed'
+                                            ? 'Appliqué en direct'
+                                            : t.siteAction.executionStatus === 'rolled_back'
+                                              ? 'Annulé (Rollback)'
+                                              : t.siteAction.executionStatus === 'failed'
+                                                ? 'Échec envoi'
+                                                : 'Aperçu Avant / Après'}
+                                        </span>
+                                      </div>
+                                      <p className="text-[11px] text-slate-700 dark:text-slate-300">
+                                        {t.siteAction.impactSummary}
+                                      </p>
+                                      {t.siteAction.remoteUrl && (
+                                        <a
+                                          href={t.siteAction.remoteUrl}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-700 dark:text-sky-400 hover:underline"
+                                        >
+                                          <ExternalLink className="w-3 h-3" /> Voir sur le site
+                                        </a>
+                                      )}
+                                      {t.siteAction.error && (
+                                        <p className="text-[11px] text-red-600 dark:text-red-400">
+                                          {t.siteAction.error}
+                                        </p>
+                                      )}
+                                    </div>
+                                  )}
                                   <div className="flex flex-wrap items-center gap-2 pt-1">
                                     {t.status === 'awaiting_approval' ? (
                                       <>
@@ -1191,7 +1711,8 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                                           onClick={() => handleTaskDecision(t, 'approve')}
                                           className="px-2.5 py-1 rounded-md bg-emerald-700 hover:bg-emerald-800 text-white font-medium inline-flex items-center gap-1"
                                         >
-                                          <Check className="w-3 h-3" /> Autoriser
+                                          <Check className="w-3 h-3" />{' '}
+                                          {t.siteAction ? 'Autoriser & Exécuter sur le site' : 'Autoriser'}
                                         </button>
                                         <button
                                           type="button"
@@ -1398,31 +1919,43 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
               mobilePane === 'board' ? 'flex' : 'hidden xl:flex'
             }`}
           >
-            {/* Segmented Tab Bar */}
-            <div className="p-3 border-b border-slate-200 dark:border-slate-800 flex items-center gap-1 bg-slate-50/70 dark:bg-slate-950/60 shrink-0">
+            {/* Segmented Tab Bar (3 tabs: Suivi & Livrables | Objectifs J/S/M/A | Connexions) */}
+            <div className="p-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center gap-1 bg-slate-50/70 dark:bg-slate-950/60 shrink-0 overflow-x-auto no-scrollbar">
               <button
                 type="button"
                 onClick={() => setRightTab('tasks')}
-                className={`flex-1 py-2 px-3 rounded-lg text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                className={`flex-1 py-2 px-2.5 rounded-lg text-[11px] font-semibold transition-colors inline-flex items-center justify-center gap-1 whitespace-nowrap ${
                   rightTab === 'tasks'
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
-                <Layers className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
-                Suivi & Livrables ({allTasks.length})
+                <Layers className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                Suivi ({allTasks.length})
               </button>
               <button
                 type="button"
                 onClick={() => setRightTab('goals')}
-                className={`flex-1 py-2 px-3 rounded-lg text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                className={`flex-1 py-2 px-2.5 rounded-lg text-[11px] font-semibold transition-colors inline-flex items-center justify-center gap-1 whitespace-nowrap ${
                   rightTab === 'goals'
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
-                <Target className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                Objectifs J/S/M/A ({relevantGoals.length})
+                <Target className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                Objectifs ({relevantGoals.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightTab('connections')}
+                className={`flex-1 py-2 px-2.5 rounded-lg text-[11px] font-semibold transition-colors inline-flex items-center justify-center gap-1 whitespace-nowrap ${
+                  rightTab === 'connections'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                <Globe className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                Connexions ({threadLinkedSites.length + threadLinkedDevices.length})
               </button>
             </div>
 
@@ -1509,6 +2042,12 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                               <div className="text-[11px] text-slate-500 dark:text-slate-400">
                                 {task.agentName}
                                 {task.horizon ? ` · Objectif ${HORIZON_LABELS[task.horizon]}` : ''}
+                                {typeof task.loggedMinutes === 'number' && task.loggedMinutes > 0
+                                  ? ` · ${task.loggedMinutes} min`
+                                  : ''}
+                                {typeof task.delayMinutes === 'number' && task.delayMinutes > 0
+                                  ? ` · Retard ${task.delayMinutes} min`
+                                  : ''}
                               </div>
                             </div>
 
@@ -1518,30 +2057,64 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                                   ? 'text-emerald-700 dark:text-emerald-400'
                                   : task.status === 'awaiting_approval'
                                     ? 'text-amber-700 dark:text-amber-400'
-                                    : task.status === 'in_progress'
-                                      ? 'text-sky-700 dark:text-sky-400'
-                                      : task.status === 'rejected'
-                                        ? 'text-red-600 dark:text-red-400'
-                                        : 'text-slate-600 dark:text-slate-300'
+                                    : task.status === 'paused_for_meeting'
+                                      ? 'text-indigo-700 dark:text-indigo-400'
+                                      : task.status === 'blocked'
+                                        ? 'text-slate-600 dark:text-slate-300'
+                                        : task.status === 'in_progress'
+                                          ? 'text-sky-700 dark:text-sky-400'
+                                          : task.status === 'rejected'
+                                            ? 'text-red-600 dark:text-red-400'
+                                            : 'text-slate-600 dark:text-slate-300'
                               }`}
                             >
                               {isWorking && <Loader2 className="w-3 h-3 animate-spin" />}
+                              {task.status === 'paused_for_meeting' && <PauseCircle className="w-3.5 h-3.5" />}
                               {task.verifiedByBoss && <CheckCircle2 className="w-3.5 h-3.5" />}
                               {task.verifiedByBoss
                                 ? 'Vérifiée'
                                 : task.status === 'awaiting_approval'
                                   ? 'À autoriser'
-                                  : task.status === 'in_progress'
-                                    ? 'En cours'
-                                    : task.status === 'rejected'
-                                      ? 'Refusée'
-                                      : 'Terminée'}
+                                  : task.status === 'paused_for_meeting'
+                                    ? 'Pause réunion'
+                                    : task.status === 'blocked'
+                                      ? task.blockerCategory === 'credit_exhausted'
+                                        ? 'Crédits épuisés'
+                                        : 'En attente'
+                                      : task.status === 'in_progress'
+                                        ? 'En cours'
+                                        : task.status === 'rejected'
+                                          ? 'Refusée'
+                                          : 'Terminée'}
                             </span>
                           </div>
 
                           {isWorking && (
                             <div className="h-1 w-full rounded-full bg-sky-100 dark:bg-sky-900/50 overflow-hidden relative">
                               <div className="h-full w-1/3 bg-sky-600 animate-shimmer-sweep rounded-full" />
+                            </div>
+                          )}
+
+                          {/* Credit Exhausted Non-Penalized Notice or Progress Report */}
+                          {(task.blockerCategory === 'credit_exhausted' || task.penalizeAgent === false) && (
+                            <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-[11px] text-slate-700 dark:text-slate-300 flex items-start gap-2">
+                              <ShieldAlert className="w-3.5 h-3.5 text-slate-500 shrink-0 mt-0.5" />
+                              <div>
+                                <div className="font-semibold">
+                                  Crédit utilisateur épuisé · Agent non pénalisé
+                                </div>
+                                <div className="text-slate-500 dark:text-slate-400">
+                                  {task.progressReport?.blockerReason ||
+                                    'Blocage indépendant de la volonté de l’agent. Reprise automatique dès recharge des crédits.'}
+                                </div>
+                              </div>
+                            </div>
+                          )}
+
+                          {task.progressReport && task.progressReport.blockerCategory !== 'credit_exhausted' && (
+                            <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-100 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-300">
+                              <span className="font-semibold">Avancement ({task.progressReport.ongoingPercent}%) :</span>{' '}
+                              {task.progressReport.accomplished}
                             </div>
                           )}
 
@@ -1568,7 +2141,85 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                             </div>
                           )}
 
-                          {/* Verifiable Deliverable */}
+                          {/* Connected Site Impact Preview & 1-Click Rollback */}
+                          {task.siteAction && (
+                            <div className="p-2.5 rounded-lg border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 text-xs space-y-1.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-semibold text-sky-900 dark:text-sky-200 inline-flex items-center gap-1.5">
+                                  <Globe className="w-3.5 h-3.5" />
+                                  Site : {task.siteAction.connectionLabel} (
+                                  {task.siteAction.publishMode === 'publish'
+                                    ? 'Publication directe'
+                                    : 'Brouillon'}
+                                  )
+                                </span>
+                                <span
+                                  className={`text-[11px] font-semibold ${
+                                    task.siteAction.executionStatus === 'executed'
+                                      ? 'text-emerald-700 dark:text-emerald-400'
+                                      : task.siteAction.executionStatus === 'rolled_back'
+                                        ? 'text-slate-500 dark:text-slate-400'
+                                        : task.siteAction.executionStatus === 'failed'
+                                          ? 'text-red-600 dark:text-red-400'
+                                          : 'text-amber-700 dark:text-amber-400'
+                                  }`}
+                                >
+                                  {task.siteAction.executionStatus === 'executed'
+                                    ? 'Appliqué sur le site'
+                                    : task.siteAction.executionStatus === 'rolled_back'
+                                      ? 'Annulé (Rollback)'
+                                      : task.siteAction.executionStatus === 'failed'
+                                        ? 'Échec envoi'
+                                        : 'En attente de feu vert'}
+                                </span>
+                              </div>
+                              <div className="text-[11px] font-medium text-slate-800 dark:text-slate-200">
+                                Titre cible : {task.siteAction.title}
+                              </div>
+                              <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                                {task.siteAction.impactSummary}
+                              </p>
+                              {task.siteAction.error && (
+                                <p className="text-[11px] text-red-600 dark:text-red-400">
+                                  {task.siteAction.error}
+                                </p>
+                              )}
+                              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                                {task.siteAction.remoteUrl && (
+                                  <a
+                                    href={task.siteAction.remoteUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-700 dark:text-sky-400 hover:underline"
+                                  >
+                                    <ExternalLink className="w-3 h-3" /> Ouvrir sur le site
+                                  </a>
+                                )}
+                                {task.siteAction.executionStatus === 'executed' && (
+                                  <button
+                                    type="button"
+                                    disabled={taskBusyId === task.id}
+                                    onClick={() => void handleRollbackSiteAction(task)}
+                                    className="px-2.5 py-1 rounded-md border border-red-300 dark:border-red-800 bg-white dark:bg-slate-900 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 text-[11px] font-semibold inline-flex items-center gap-1"
+                                  >
+                                    <RotateCcw className="w-3 h-3" /> Défaire sur le site (Rollback)
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Downloadable Generated Deliverable Files (Voir + Télécharger) */}
+                          {task.deliverableFiles && task.deliverableFiles.length > 0 && (
+                            <div className="space-y-1">
+                              <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                                Fichiers livrables prêts à visualiser / télécharger
+                              </div>
+                              {renderDeliverableFileChips(task.deliverableFiles, task.id, task.title)}
+                            </div>
+                          )}
+
+                          {/* Verifiable Deliverable Text */}
                           {task.deliverable && (
                             <div className="space-y-1.5">
                               <div className="flex items-center justify-between text-[11px]">
@@ -1646,7 +2297,8 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                                     onClick={() => handleTaskDecision(task, 'approve')}
                                     className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap"
                                   >
-                                    <Check className="w-3.5 h-3.5" /> Autoriser
+                                    <Check className="w-3.5 h-3.5" />{' '}
+                                    {task.siteAction ? 'Autoriser & Exécuter sur le site' : 'Autoriser'}
                                   </button>
                                 ) : (
                                   <button
@@ -1675,7 +2327,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                   )}
                 </div>
               </div>
-            ) : (
+            ) : rightTab === 'goals' ? (
               /* ================= GOALS TAB (DAY / WEEK / MONTH / YEAR) ================= */
               <div className="flex-1 flex flex-col min-h-0">
                 <div className="p-3 border-b border-slate-200 dark:border-slate-800 space-y-2.5 shrink-0">
@@ -1877,19 +2529,372 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                   })}
                 </div>
               </div>
+            ) : (
+              /* ================= CONNEXIONS & INTEGRATIONS TAB ================= */
+              <div className="flex-1 overflow-y-auto p-3.5 space-y-4 text-xs">
+                <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2.5">
+                  <div className="font-semibold text-slate-900 dark:text-slate-100">
+                    Connecter une ressource à cet employé
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                    Liez un site web, un PC ou un smartphone uniquement lorsque la mission l’exige. Vous pouvez révoquer chaque accès en un clic.
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSiteAutopilotAgentId(
+                          activeThread?.participantAgentIds?.[0] || primaryAgent?.id || null,
+                        );
+                        setSiteAutopilotOpen(true);
+                      }}
+                      className="px-2.5 py-2 rounded-lg border border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-sky-800 dark:text-sky-200 font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-sky-100"
+                    >
+                      <Globe className="w-3.5 h-3.5 shrink-0" />
+                      Lier un site
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeviceAutopilotAgentId(
+                          activeThread?.participantAgentIds?.[0] || primaryAgent?.id || null,
+                        );
+                        setDeviceAutopilotOpen(true);
+                      }}
+                      className="px-2.5 py-2 rounded-lg border border-indigo-300 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-800 dark:text-indigo-200 font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-indigo-100"
+                    >
+                      <Laptop className="w-3.5 h-3.5 shrink-0" />
+                      Lier PC / Tél
+                    </button>
+                  </div>
+
+                  {activeThread?.interactionMode === 'tutor_pedagogical' && onNavigate && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('tutor')}
+                      className="w-full px-3 py-2 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 font-semibold inline-flex items-center justify-center gap-1.5"
+                    >
+                      <GraduationCap className="w-4 h-4" /> Ouvrir Quiz & Leçons adaptatives
+                    </button>
+                  )}
+                  {activeThread?.interactionMode === 'teacher_assistant' && onNavigate && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('teacher')}
+                      className="w-full px-3 py-2 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 font-semibold inline-flex items-center justify-center gap-1.5"
+                    >
+                      <BookOpen className="w-4 h-4" /> Ouvrir l’Espace Classe
+                    </button>
+                  )}
+                </div>
+
+                {/* Linked Sites */}
+                <div className="space-y-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                    Sites web connectés ({threadLinkedSites.length})
+                  </div>
+                  {threadLinkedSites.length === 0 ? (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Aucun site relié à ce poste pour le moment.
+                    </p>
+                  ) : (
+                    threadLinkedSites.map((conn) => {
+                      const modeLabel =
+                        conn.autonomyLevel === 'autopilot'
+                          ? 'Autopilot'
+                          : conn.autonomyLevel === 'semi_autonomous'
+                            ? 'Semi-Autonome'
+                            : 'Assistant';
+                      return (
+                        <div
+                          key={conn.id}
+                          className="p-3 rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/50 dark:bg-emerald-950/20 space-y-2"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5 truncate">
+                                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                {conn.label}
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                {conn.detectedStack?.cmsLabel || conn.provider} · {modeLabel}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => void handleDisconnectSite(conn)}
+                              className="px-2.5 py-1 rounded-md bg-red-600 hover:bg-red-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 shrink-0"
+                            >
+                              <Unlink className="w-3 h-3" /> Couper
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Linked Devices */}
+                <div className="space-y-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                    PC & Téléphones reliés ({threadLinkedDevices.length})
+                  </div>
+                  {threadLinkedDevices.length === 0 ? (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Aucun appareil relié à ce poste pour le moment.
+                    </p>
+                  ) : (
+                    threadLinkedDevices.map((dev) => {
+                      const absenceActive = Boolean(dev.delegationMandate?.active);
+                      const approvedAppsCount =
+                        dev.detectedSoftware.filter((s) => s.selectedForAgent).length ||
+                        dev.detectedSoftware.length;
+                      return (
+                        <div
+                          key={dev.id}
+                          className={`p-3 rounded-xl border space-y-2 ${
+                            absenceActive
+                              ? 'border-amber-300 dark:border-amber-700 bg-amber-50/60 dark:bg-amber-950/20'
+                              : 'border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/40 dark:bg-indigo-950/20'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5 truncate">
+                                <Laptop className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                                {dev.deviceName}
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                {approvedAppsCount} logiciel(s) ·{' '}
+                                {absenceActive
+                                  ? `Mode Absence (${dev.delegationMandate?.durationLabel || 'actif'})`
+                                  : dev.autonomyMode === 'semi_autonomous'
+                                    ? 'Semi-Autonome'
+                                    : 'Assistant'}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleDeviceAbsence(dev)}
+                              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 ${
+                                absenceActive
+                                  ? 'bg-amber-600 hover:bg-amber-700 text-white'
+                                  : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                              }`}
+                            >
+                              <Timer className="w-3 h-3" />
+                              {absenceActive ? 'Révoquer Absence' : 'Mode Absence (4h)'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDisconnectDevice(dev)}
+                              className="px-2.5 py-1 rounded-md bg-red-600 hover:bg-red-700 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                            >
+                              <Unlink className="w-3 h-3" /> Couper
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
             )}
           </aside>
         </div>
       )}
 
-      {/* ================= GROUP MEETING MODAL ================= */}
+      {/* ================= DELIVERABLE PREVIEW ("VOIR") & REVISION MODAL ================= */}
+      {previewState && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-6 bg-slate-950/70 backdrop-blur-xs"
+          onClick={() => setPreviewState(null)}
+        >
+          <div
+            className="w-full max-w-4xl max-h-[90vh] rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden studio-enter"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="font-mono-tabular text-xs font-bold uppercase text-sky-700 dark:text-sky-400">
+                    {previewState.file.format}
+                  </span>
+                  <h3 className="font-display text-base font-bold text-slate-900 dark:text-slate-100 truncate">
+                    {previewState.file.previewTitle || previewState.file.filename}
+                  </h3>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                  {previewState.file.filename} · {formatBytes(previewState.file.sizeBytes)}
+                  {previewState.taskTitle ? ` · Tâche : ${previewState.taskTitle}` : ''}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={previewState.file.downloadUrl}
+                  download={previewState.file.filename}
+                  className="px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" /> Télécharger (.{previewState.file.format})
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setPreviewState(null)}
+                  className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-4 sm:p-6 overflow-y-auto flex-1 space-y-4 text-xs bg-slate-50/50 dark:bg-slate-950/40">
+              {previewLoading ? (
+                <div className="p-10 text-center text-slate-500">
+                  <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2 text-sky-600" />
+                  Chargement de l’aperçu du livrable...
+                </div>
+              ) : previewLoadedPayload?.imageDataUrl ||
+                previewState.file.previewKind === 'image' ? (
+                <div className="flex flex-col items-center justify-center p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+                  <img
+                    src={previewLoadedPayload?.imageDataUrl || previewState.file.viewUrl}
+                    alt={previewState.file.filename}
+                    className="max-h-[420px] rounded-lg object-contain border border-slate-200 dark:border-slate-800"
+                  />
+                </div>
+              ) : previewLoadedPayload?.headers && previewLoadedPayload.rows ? (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
+                      <tr>
+                        {previewLoadedPayload.headers.map((col, idx) => (
+                          <th key={idx} className="px-3 py-2 font-semibold border-b border-slate-200 dark:border-slate-700 whitespace-nowrap">
+                            {col}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {previewLoadedPayload.rows.map((row, rIdx) => (
+                        <tr key={rIdx} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                          {row.map((cell, cIdx) => (
+                            <td key={cIdx} className="px-3 py-2 text-slate-700 dark:text-slate-300 font-mono-tabular">
+                              {cell === null || cell === undefined ? '' : String(cell)}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : previewLoadedPayload?.slides && previewLoadedPayload.slides.length > 0 ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {previewLoadedPayload.slides.map((sl, sIdx) => (
+                    <div
+                      key={sIdx}
+                      className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2 shadow-2xs"
+                    >
+                      <div className="text-[11px] font-mono-tabular font-bold text-sky-700 dark:text-sky-400">
+                        SLIDE {String(sIdx + 1).padStart(2, '0')}
+                      </div>
+                      <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                        {sl.title}
+                      </div>
+                      <ul className="list-disc pl-4 space-y-1 text-slate-600 dark:text-slate-300">
+                        {sl.bullets.map((b, bIdx) => (
+                          <li key={bIdx}>{b}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              ) : previewLoadedPayload?.codeFiles && previewLoadedPayload.codeFiles.length > 0 ? (
+                <div className="space-y-3">
+                  {previewLoadedPayload.codeFiles.map((cf, cIdx) => (
+                    <div
+                      key={cIdx}
+                      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden"
+                    >
+                      <div className="px-3 py-2 bg-slate-100 dark:bg-slate-800 font-mono-tabular font-semibold text-slate-800 dark:text-slate-200 flex items-center justify-between">
+                        <span className="inline-flex items-center gap-1.5">
+                          <FileArchive className="w-3.5 h-3.5 text-sky-600" />
+                          {cf.path}
+                        </span>
+                        <span className="text-[10px] uppercase text-slate-500">{cf.language || 'code'}</span>
+                      </div>
+                      <pre className="p-3 overflow-x-auto text-[11px] font-mono text-slate-800 dark:text-slate-200">
+                        <code>{cf.content}</code>
+                      </pre>
+                    </div>
+                  ))}
+                </div>
+              ) : previewLoadedPayload?.sections && previewLoadedPayload.sections.length > 0 ? (
+                <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+                  {previewLoadedPayload.sections.map((sec, sIdx) => (
+                    <div key={sIdx} className="space-y-1">
+                      {sec.heading && (
+                        <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                          {sec.heading}
+                        </h4>
+                      )}
+                      <p className="text-xs text-slate-700 dark:text-slate-300 whitespace-pre-line leading-relaxed">
+                        {sec.body}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 whitespace-pre-line">
+                  {previewState.file.previewSummary || 'Aperçu synthétique prêt pour téléchargement.'}
+                </div>
+              )}
+            </div>
+
+            {previewState.taskId && (
+              <form
+                onSubmit={handleSubmitRevision}
+                className="p-4 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2.5 text-xs"
+              >
+                <label className="block font-semibold text-slate-800 dark:text-slate-200">
+                  Demander des corrections avant ou après téléchargement
+                </label>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={correctionDraft}
+                    onChange={(e) => setCorrectionDraft(e.target.value)}
+                    placeholder="Ex. : Ajoute une ligne TVA 18%, précise les délais ou reformule le résumé..."
+                    className="flex-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  />
+                  <button
+                    type="submit"
+                    disabled={revisionBusy || !correctionDraft.trim()}
+                    className="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                  >
+                    {revisionBusy ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <RotateCcw className="w-3.5 h-3.5" />
+                    )}
+                    {revisionBusy ? 'Mise à jour...' : 'Demander des corrections'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ================= GROUP MEETING MODAL (CREATE / SCHEDULE / AGENDA) ================= */}
       {meetingModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-          <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl p-6 space-y-4">
+          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
               <h3 className="font-display text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
                 <Users className="w-4 h-4 text-sky-600 dark:text-sky-400" />
-                {editingMeetingId ? 'Modifier la réunion' : 'Créer une réunion d’équipe'}
+                {editingMeetingId ? 'Modifier / Programmer la réunion' : 'Créer ou programmer une réunion'}
               </h3>
               <button
                 type="button"
@@ -1915,15 +2920,41 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                 />
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="font-semibold text-slate-700 dark:text-slate-300">
+                    Date & heure programmée (optionnel)
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={meetingScheduledAt}
+                    onChange={(e) => setMeetingScheduledAt(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="font-semibold text-slate-700 dark:text-slate-300">
+                    Objet principal (optionnel)
+                  </label>
+                  <input
+                    type="text"
+                    value={meetingTopic}
+                    onChange={(e) => setMeetingTopic(e.target.value)}
+                    placeholder="Ex. : Recadrer les objectifs du mois"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+              </div>
+
               <div className="space-y-1">
                 <label className="font-semibold text-slate-700 dark:text-slate-300">
-                  Ordre du jour (optionnel)
+                  Points à l’ordre du jour (1 par ligne · pause auto des tâches liées à l’heure prévue)
                 </label>
-                <input
-                  type="text"
-                  value={meetingTopic}
-                  onChange={(e) => setMeetingTopic(e.target.value)}
-                  placeholder="Ex. : Valider les budgets, répartir les objectifs de la semaine"
+                <textarea
+                  rows={2}
+                  value={meetingAgendaText}
+                  onChange={(e) => setMeetingAgendaText(e.target.value)}
+                  placeholder={'Ex. : Validation budget Q2\nNouvelle priorité campagne'}
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                 />
               </div>
@@ -1950,7 +2981,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                   </button>
                 </div>
 
-                <div className="max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl">
+                <div className="max-h-48 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl">
                   {agents.map((ag) => {
                     const checked = meetingAgentIds.includes(ag.id);
                     return (
@@ -2011,7 +3042,85 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                     ? 'Enregistrement...'
                     : editingMeetingId
                       ? 'Mettre à jour'
-                      : 'Ouvrir la réunion'}
+                      : meetingScheduledAt
+                        ? 'Programmer la réunion'
+                        : 'Ouvrir la réunion'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ================= ABSENTEE REPORT READERS PERMISSION MODAL ================= */}
+      {readersModalOpen && activeThread && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl p-6 space-y-4 text-xs">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+              <h3 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
+                Droits de lecture du compte rendu
+              </h3>
+              <button
+                type="button"
+                onClick={() => setReadersModalOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-slate-600 dark:text-slate-400">
+              Accordez aux employés absents l’accès aux conclusions et décisions de cette réunion dans leur mémoire active.
+            </p>
+            <form onSubmit={handleSaveReportReaders} className="space-y-4">
+              <div className="max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl">
+                {agents.map((ag) => {
+                  const isParticipant = activeThread.participantAgentIds.includes(ag.id);
+                  const checked = isParticipant || readersDraftIds.includes(ag.id);
+                  return (
+                    <label
+                      key={ag.id}
+                      className="flex items-center gap-3 p-2.5 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                    >
+                      <input
+                        type="checkbox"
+                        disabled={isParticipant}
+                        checked={checked}
+                        onChange={() =>
+                          setReadersDraftIds((prev) =>
+                            prev.includes(ag.id)
+                              ? prev.filter((id) => id !== ag.id)
+                              : [...prev, ag.id],
+                          )
+                        }
+                        className="rounded border-slate-300 text-sky-700"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          {ag.name}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {ag.roleTitle}
+                          {isParticipant ? ' · Participant' : ' · Absent'}
+                        </div>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setReadersModalOpen(false)}
+                  className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300"
+                >
+                  Fermer
+                </button>
+                <button
+                  type="submit"
+                  disabled={readersBusy}
+                  className="px-4 py-2 rounded-lg bg-sky-700 hover:bg-sky-800 text-white font-semibold"
+                >
+                  {readersBusy ? 'Application...' : 'Enregistrer les accès'}
                 </button>
               </div>
             </form>
@@ -2028,6 +3137,20 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
         onConnectionSuccess={async () => {
           await loadDeskState(siteAutopilotAgentId);
           setNotice('Site relié avec succès ! L’agent a pris en compte vos directives.');
+        }}
+      />
+
+      <AgentDeviceAutopilotModal
+        isOpen={deviceAutopilotOpen}
+        onClose={() => setDeviceAutopilotOpen(false)}
+        organizationId={organizationId}
+        agents={agents}
+        initialAgentId={deviceAutopilotAgentId}
+        onConnectionSuccess={async () => {
+          await loadDeskState(deviceAutopilotAgentId);
+          setNotice(
+            'Appareil relié avec succès ! Votre agent respecte le Passeport d’Autorisations.',
+          );
         }}
       />
     </div>

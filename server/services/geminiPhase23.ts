@@ -1,94 +1,66 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import { Type } from '@google/genai';
 import type {
   AutonomyLevel,
   CompanyBlueprintProposal,
   RiskClass,
   SupportedLanguage,
 } from '../../src/shared/types.ts';
-
-function getAiClient(): GoogleGenAI {
-  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
-  if (!apiKey) {
-    throw new Error('Le moteur de structuration et d’enseignement est momentanément indisponible.');
-  }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-}
-
-const MODEL = 'gemini-4-hydrogen';
-
-function safeParseJson<T>(rawText: string | undefined, fallback: T): T {
-  const cleaned = (rawText || '').trim();
-  if (!cleaned) return fallback;
-  try {
-    return JSON.parse(cleaned) as T;
-  } catch {
-    return fallback;
-  }
-}
+import { generateUnifiedAiTextOrJson, parseJsonSafely } from './unifiedAiBrain.ts';
 
 export async function generateCompanyBlueprintWithUAIE(input: {
+  organizationId?: string;
   description: string;
   country: string;
   language: SupportedLanguage;
 }): Promise<{ blueprint: CompanyBlueprintProposal; modelUsed: string }> {
-  const ai = getAiClient();
-  const response = await ai.models.generateContent({
-    model: MODEL,
-    contents: `Pays : ${input.country}\nLangue : ${input.language}\nDescription de l'entreprise à bâtir : "${input.description}"`,
-    config: {
-      systemInstruction:
-        "Tu es le AI Company Builder du moteur UAIE. Propose un organigramme complet et réaliste : départements, postes hiérarchiques (hierarchyTier 1 = Direction, 2 = Responsable, 3 = Opérationnel), rattachements (reportsToTitle), logiciels utiles, responsabilités, niveau d'autonomie (1..5), plafond de risque (A..E), et marque requiresHumanEscalation=true pour tout poste de direction ou décision financière/externe sensible (un directeur IA ne valide jamais seul les décisions financières/administratives).",
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          companyName: { type: Type.STRING },
-          summary: { type: Type.STRING },
-          departments: { type: Type.ARRAY, items: { type: Type.STRING } },
-          positions: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                title: { type: Type.STRING },
-                department: { type: Type.STRING },
-                headcount: { type: Type.INTEGER },
-                hierarchyTier: { type: Type.INTEGER },
-                reportsToTitle: { type: Type.STRING },
-                requiresHumanEscalation: { type: Type.BOOLEAN },
-                requiredSoftware: { type: Type.ARRAY, items: { type: Type.STRING } },
-                responsibilities: { type: Type.ARRAY, items: { type: Type.STRING } },
-                recommendedAutonomy: { type: Type.INTEGER },
-                recommendedRiskCeiling: { type: Type.STRING },
-              },
-              required: [
-                'title',
-                'department',
-                'headcount',
-                'hierarchyTier',
-                'requiresHumanEscalation',
-                'requiredSoftware',
-                'responsibilities',
-                'recommendedAutonomy',
-                'recommendedRiskCeiling',
-              ],
+  const res = await generateUnifiedAiTextOrJson({
+    organizationId: input.organizationId,
+    prompt: `Pays : ${input.country}\nLangue : ${input.language}\nDescription de l'entreprise à bâtir : "${input.description}"`,
+    systemInstruction:
+      "Tu es le AI Company Builder du moteur UAIE. Propose un organigramme complet et réaliste : départements, postes hiérarchiques (hierarchyTier 1 = Direction, 2 = Responsable, 3 = Opérationnel), rattachements (reportsToTitle), logiciels utiles, responsabilités, niveau d'autonomie (1..5), plafond de risque (A..E), et marque requiresHumanEscalation=true pour tout poste de direction ou décision financière/externe sensible (un directeur IA ne valide jamais seul les décisions financières/administratives). Réponds uniquement en JSON valide.",
+    jsonMode: true,
+    responseSchema: {
+      type: Type.OBJECT,
+      properties: {
+        companyName: { type: Type.STRING },
+        summary: { type: Type.STRING },
+        departments: { type: Type.ARRAY, items: { type: Type.STRING } },
+        positions: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              title: { type: Type.STRING },
+              department: { type: Type.STRING },
+              headcount: { type: Type.INTEGER },
+              hierarchyTier: { type: Type.INTEGER },
+              reportsToTitle: { type: Type.STRING },
+              requiresHumanEscalation: { type: Type.BOOLEAN },
+              requiredSoftware: { type: Type.ARRAY, items: { type: Type.STRING } },
+              responsibilities: { type: Type.ARRAY, items: { type: Type.STRING } },
+              recommendedAutonomy: { type: Type.INTEGER },
+              recommendedRiskCeiling: { type: Type.STRING },
             },
+            required: [
+              'title',
+              'department',
+              'headcount',
+              'hierarchyTier',
+              'requiresHumanEscalation',
+              'requiredSoftware',
+              'responsibilities',
+              'recommendedAutonomy',
+              'recommendedRiskCeiling',
+            ],
           },
-          collaborationRules: { type: Type.ARRAY, items: { type: Type.STRING } },
         },
-        required: ['companyName', 'summary', 'departments', 'positions', 'collaborationRules'],
+        collaborationRules: { type: Type.ARRAY, items: { type: Type.STRING } },
       },
+      required: ['companyName', 'summary', 'departments', 'positions', 'collaborationRules'],
     },
   });
 
-  const raw = safeParseJson<CompanyBlueprintProposal>(response.text, {
+  const raw = parseJsonSafely<CompanyBlueprintProposal>(res.text, {
     companyName: 'Nouvelle Entreprise',
     summary: 'Proposition générée par votre espace intelligent',
     departments: [],
@@ -105,40 +77,39 @@ export async function generateCompanyBlueprintWithUAIE(input: {
       : 'B') as RiskClass,
   }));
 
-  return { blueprint: raw, modelUsed: MODEL };
+  return { blueprint: raw, modelUsed: res.modelDisplayName };
 }
 
 export async function orchestrateDirectorReportWithUAIE(input: {
+  organizationId?: string;
   directorName: string;
   campaignObjective: string;
   teamSummaries: { agentName: string; roleTitle: string; deliverableTitle: string; output: string }[];
   language: SupportedLanguage;
 }) {
-  const ai = getAiClient();
   const teamText = input.teamSummaries
     .map((t) => `- ${t.agentName} (${t.roleTitle}) -> ${t.deliverableTitle}: ${t.output}`)
     .join('\n');
 
-  const response = await ai.models.generateContent({
-    model: MODEL,
-    contents: `Directeur : ${input.directorName}\nLangue : ${input.language}\nObjectif global : ${input.campaignObjective}\n\nTravaux remis par l'équipe :\n${teamText}`,
-    config: {
-      systemInstruction:
-        "Tu es le Directeur IA chargé de vérifier la cohérence des livrables de ton équipe et de présenter un rapport structuré au propriétaire humain. Signale les points validés, les éventuels ajustements et rappelle que la publication externe finale reste soumise à l'approbation du propriétaire.",
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          executiveReport: { type: Type.STRING },
-          verifiedPoints: { type: Type.ARRAY, items: { type: Type.STRING } },
-          pendingOwnerApprovals: { type: Type.ARRAY, items: { type: Type.STRING } },
-        },
-        required: ['executiveReport', 'verifiedPoints', 'pendingOwnerApprovals'],
+  const res = await generateUnifiedAiTextOrJson({
+    organizationId: input.organizationId,
+    includeOrgMemory: true,
+    prompt: `Directeur : ${input.directorName}\nLangue : ${input.language}\nObjectif global : ${input.campaignObjective}\n\nTravaux remis par l'équipe :\n${teamText}`,
+    systemInstruction:
+      "Tu es le Directeur IA chargé de vérifier la cohérence des livrables de ton équipe et de présenter un rapport structuré au propriétaire humain. Signale les points validés, les éventuels ajustements et rappelle que la publication externe finale reste soumise à l'approbation du propriétaire. Réponds uniquement en JSON valide.",
+    jsonMode: true,
+    responseSchema: {
+      type: Type.OBJECT,
+      properties: {
+        executiveReport: { type: Type.STRING },
+        verifiedPoints: { type: Type.ARRAY, items: { type: Type.STRING } },
+        pendingOwnerApprovals: { type: Type.ARRAY, items: { type: Type.STRING } },
       },
+      required: ['executiveReport', 'verifiedPoints', 'pendingOwnerApprovals'],
     },
   });
 
-  return safeParseJson(response.text, {
+  return parseJsonSafely(res.text, {
     executiveReport: 'Rapport indisponible pour cette exécution.',
     verifiedPoints: [] as string[],
     pendingOwnerApprovals: [] as string[],
@@ -146,6 +117,7 @@ export async function orchestrateDirectorReportWithUAIE(input: {
 }
 
 export async function runSocraticTutorTurnWithUAIE(input: {
+  organizationId?: string;
   studentName: string;
   country: string;
   curriculum: string;
@@ -159,7 +131,6 @@ export async function runSocraticTutorTurnWithUAIE(input: {
   filePart?: { mimeType: string; base64Data: string };
   language: SupportedLanguage;
 }) {
-  const ai = getAiClient();
   const historyText = input.history
     .slice(-8)
     .map((m) => `${m.role === 'student' ? 'Élève' : 'Répétiteur'}: ${m.content}`)
@@ -172,42 +143,41 @@ export async function runSocraticTutorTurnWithUAIE(input: {
         ? "Prépare un plan d'exposé structuré et sourcé. Ne fabrique AUCUNE référence bibliographique ou URL inventée : indique clairement les notions vérifiées et les pistes de sources officielles à consulter."
         : 'Génère une explication claire suivie d’une courte question de vérification.';
 
-  const parts: any[] = [];
+  const promptText = `Élève : ${input.studentName} (${input.country}, ${input.curriculum}, niveau ${input.gradeLevel})\nMatière : ${input.subject} · Thème : ${input.topic}\nLangue : ${input.language}\nHistorique récent :\n${historyText || '(début de séance)'}\n\nMessage élève : "${input.studentPrompt}"`;
+
+  const contentsParts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
   if (input.filePart) {
-    parts.push({
+    contentsParts.push({
       inlineData: {
         mimeType: input.filePart.mimeType,
         data: input.filePart.base64Data,
       },
     });
   }
-  parts.push({
-    text: `Élève : ${input.studentName} (${input.country}, ${input.curriculum}, niveau ${input.gradeLevel})\nMatière : ${input.subject} · Thème : ${input.topic}\nLangue : ${input.language}\nHistorique récent :\n${historyText || '(début de séance)'}\n\nMessage élève : "${input.studentPrompt}"`,
-  });
+  contentsParts.push({ text: promptText });
 
-  const response = await ai.models.generateContent({
-    model: MODEL,
-    contents: { parts },
-    config: {
-      systemInstruction: `Tu es le Répétiteur Scolaire Adaptatif. ${modeRules} ${
-        input.isMinor
-          ? 'Protection des mineurs stricte : ton bienveillant, adapté à l’âge, aucun contenu inapproprié, aucun diagnostic médical ou psychologique.'
-          : ''
-      }`,
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          reply: { type: Type.STRING },
-          masteryObservation: { type: Type.STRING },
-          suggestedNextReviewDays: { type: Type.INTEGER },
-        },
-        required: ['reply', 'masteryObservation', 'suggestedNextReviewDays'],
+  const res = await generateUnifiedAiTextOrJson({
+    organizationId: input.organizationId,
+    prompt: promptText,
+    contentsParts,
+    systemInstruction: `Tu es le Répétiteur Scolaire Adaptatif. ${modeRules} ${
+      input.isMinor
+        ? 'Protection des mineurs stricte : ton bienveillant, adapté à l’âge, aucun contenu inapproprié, aucun diagnostic médical ou psychologique.'
+        : ''
+    } Réponds uniquement en JSON valide.`,
+    jsonMode: true,
+    responseSchema: {
+      type: Type.OBJECT,
+      properties: {
+        reply: { type: Type.STRING },
+        masteryObservation: { type: Type.STRING },
+        suggestedNextReviewDays: { type: Type.INTEGER },
       },
+      required: ['reply', 'masteryObservation', 'suggestedNextReviewDays'],
     },
   });
 
-  return safeParseJson(response.text, {
+  return parseJsonSafely(res.text, {
     reply: 'Pouvez-vous reformuler votre démarche ou l’étape où vous bloquez ?',
     masteryObservation: 'Réponse en attente de clarification.',
     suggestedNextReviewDays: 2,
@@ -215,48 +185,43 @@ export async function runSocraticTutorTurnWithUAIE(input: {
 }
 
 export async function generateAdaptiveQuizWithUAIE(input: {
+  organizationId?: string;
   country: string;
   gradeLevel: string;
   subject: string;
   topic: string;
   language: SupportedLanguage;
 }) {
-  const ai = getAiClient();
-  const response = await ai.models.generateContent({
-    model: MODEL,
-    contents: `Pays : ${input.country} · Niveau : ${input.gradeLevel} · Matière : ${input.subject} · Chapitre : ${input.topic} · Langue : ${input.language}`,
-    config: {
-      systemInstruction:
-        'Crée un quiz pédagogique adaptatif de 4 questions à choix multiples exactement adaptées au niveau scolaire indiqué, avec une explication claire pour chaque bonne réponse.',
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.ARRAY,
-        items: {
-          type: Type.OBJECT,
-          properties: {
-            question: { type: Type.STRING },
-            choices: { type: Type.ARRAY, items: { type: Type.STRING } },
-            correctIndex: { type: Type.INTEGER },
-            explanation: { type: Type.STRING },
-          },
-          required: ['question', 'choices', 'correctIndex', 'explanation'],
+  const res = await generateUnifiedAiTextOrJson({
+    organizationId: input.organizationId,
+    prompt: `Pays : ${input.country} · Niveau : ${input.gradeLevel} · Matière : ${input.subject} · Chapitre : ${input.topic} · Langue : ${input.language}`,
+    systemInstruction:
+      'Crée un quiz pédagogique adaptatif de 4 questions à choix multiples exactement adaptées au niveau scolaire indiqué, avec une explication claire pour chaque bonne réponse. Réponds en JSON (tableau d’objets {question, choices, correctIndex, explanation}).',
+    jsonMode: true,
+    responseSchema: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          question: { type: Type.STRING },
+          choices: { type: Type.ARRAY, items: { type: Type.STRING } },
+          correctIndex: { type: Type.INTEGER },
+          explanation: { type: Type.STRING },
         },
+        required: ['question', 'choices', 'correctIndex', 'explanation'],
       },
     },
   });
 
-  return safeParseJson(
-    response.text,
-    [] as {
-      question: string;
-      choices: string[];
-      correctIndex: number;
-      explanation: string;
-    }[],
-  );
+  const parsed = parseJsonSafely<
+    | { question: string; choices: string[]; correctIndex: number; explanation: string }[]
+    | { questions?: { question: string; choices: string[]; correctIndex: number; explanation: string }[] }
+  >(res.text, []);
+  return Array.isArray(parsed) ? parsed : Array.isArray(parsed?.questions) ? parsed.questions : [];
 }
 
 export async function generateLessonAndExamWithUAIE(input: {
+  organizationId?: string;
   country: string;
   gradeLevel: string;
   subject: string;
@@ -264,42 +229,40 @@ export async function generateLessonAndExamWithUAIE(input: {
   maxScore: number;
   language: SupportedLanguage;
 }) {
-  const ai = getAiClient();
-  const response = await ai.models.generateContent({
-    model: MODEL,
-    contents: `Pays : ${input.country} · Niveau : ${input.gradeLevel} · Matière : ${input.subject} · Thème : ${input.topic} · Barème total : /${input.maxScore} · Langue : ${input.language}`,
-    config: {
-      systemInstruction:
-        'Tu es l’Assistant Enseignant. Génère une fiche de séance structurée (objectifs, déroulé minuté, exercices) et un barème d’évaluation exact dont la somme des points correspond au barème total demandé.',
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          lessonPlan: { type: Type.STRING },
-          rubric: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                criterion: { type: Type.STRING },
-                maxPoints: { type: Type.NUMBER },
-              },
-              required: ['criterion', 'maxPoints'],
+  const res = await generateUnifiedAiTextOrJson({
+    organizationId: input.organizationId,
+    prompt: `Pays : ${input.country} · Niveau : ${input.gradeLevel} · Matière : ${input.subject} · Thème : ${input.topic} · Barème total : /${input.maxScore} · Langue : ${input.language}`,
+    systemInstruction:
+      'Tu es l’Assistant Enseignant. Génère une fiche de séance structurée (objectifs, déroulé minuté, exercices) et un barème d’évaluation exact dont la somme des points correspond au barème total demandé. Réponds uniquement en JSON valide.',
+    jsonMode: true,
+    responseSchema: {
+      type: Type.OBJECT,
+      properties: {
+        lessonPlan: { type: Type.STRING },
+        rubric: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              criterion: { type: Type.STRING },
+              maxPoints: { type: Type.NUMBER },
             },
+            required: ['criterion', 'maxPoints'],
           },
         },
-        required: ['lessonPlan', 'rubric'],
       },
+      required: ['lessonPlan', 'rubric'],
     },
   });
 
-  return safeParseJson(response.text, {
+  return parseJsonSafely(res.text, {
     lessonPlan: '',
     rubric: [] as { criterion: string; maxPoints: number }[],
   });
 }
 
 export async function evaluateStudentCopyWithUAIE(input: {
+  organizationId?: string;
   studentName: string;
   subject: string;
   maxScore: number;
@@ -308,7 +271,6 @@ export async function evaluateStudentCopyWithUAIE(input: {
   filePart?: { mimeType: string; base64Data: string };
   language: SupportedLanguage;
 }) {
-  const ai = getAiClient();
   const rubricText =
     input.rubric.length > 0
       ? input.rubric.map((r) => `- ${r.criterion} (${r.maxPoints} pts)`).join('\n')
@@ -318,45 +280,44 @@ export async function evaluateStudentCopyWithUAIE(input: {
     input.copyText ? `\nTexte de la copie :\n${input.copyText}` : '\nAnalyse la copie ci-jointe (image/PDF).'
   }`;
 
-  const parts: any[] = [];
+  const contentsParts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
   if (input.filePart) {
-    parts.push({
+    contentsParts.push({
       inlineData: {
         mimeType: input.filePart.mimeType,
         data: input.filePart.base64Data,
       },
     });
   }
-  parts.push({ text: promptText });
+  contentsParts.push({ text: promptText });
 
-  const response = await ai.models.generateContent({
-    model: MODEL,
-    contents: { parts },
-    config: {
-      systemInstruction:
-        "Tu es l’Assistant de correction de l’enseignant. Extrais le texte lu si image/PDF, propose une note provisoire (aiSuggestedScore <= maxScore), signale EXPLICITEMENT toute zone illisible, ambiguë ou incertaine dans uncertaintyFlags (jamais d'invention), rédige un retour factuel et un plan de remédiation purement pédagogique (AUCUN diagnostic médical ou psychologique). L'enseignant reste décisionnaire final.",
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          extractedText: { type: Type.STRING },
-          aiSuggestedScore: { type: Type.NUMBER },
-          uncertaintyFlags: { type: Type.ARRAY, items: { type: Type.STRING } },
-          factualFeedback: { type: Type.STRING },
-          remediationPlan: { type: Type.STRING },
-        },
-        required: [
-          'extractedText',
-          'aiSuggestedScore',
-          'uncertaintyFlags',
-          'factualFeedback',
-          'remediationPlan',
-        ],
+  const res = await generateUnifiedAiTextOrJson({
+    organizationId: input.organizationId,
+    prompt: promptText,
+    contentsParts,
+    systemInstruction:
+      "Tu es l’Assistant de correction de l’enseignant. Extrais le texte lu si image/PDF, propose une note provisoire (aiSuggestedScore <= maxScore), signale EXPLICITEMENT toute zone illisible, ambiguë ou incertaine dans uncertaintyFlags (jamais d'invention), rédige un retour factuel et un plan de remédiation purement pédagogique (AUCUN diagnostic médical ou psychologique). L'enseignant reste décisionnaire final. Réponds uniquement en JSON valide.",
+    jsonMode: true,
+    responseSchema: {
+      type: Type.OBJECT,
+      properties: {
+        extractedText: { type: Type.STRING },
+        aiSuggestedScore: { type: Type.NUMBER },
+        uncertaintyFlags: { type: Type.ARRAY, items: { type: Type.STRING } },
+        factualFeedback: { type: Type.STRING },
+        remediationPlan: { type: Type.STRING },
       },
+      required: [
+        'extractedText',
+        'aiSuggestedScore',
+        'uncertaintyFlags',
+        'factualFeedback',
+        'remediationPlan',
+      ],
     },
   });
 
-  const raw = safeParseJson(response.text, {
+  const raw = parseJsonSafely(res.text, {
     extractedText: '',
     aiSuggestedScore: 0,
     uncertaintyFlags: ['Extraction JSON partielle : vérification humaine requise.'],

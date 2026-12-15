@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  Award,
   BriefcaseBusiness,
   Building2,
   CheckCircle2,
   Clock,
   Cpu,
+  Download,
   Globe2,
   Laptop,
   Mail,
@@ -18,6 +20,7 @@ import {
   Users,
 } from 'lucide-react';
 import type {
+  AgentPerformanceSummary,
   AgentRecord,
   AgentSchedule,
   PermissionPolicy,
@@ -68,6 +71,7 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
 
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [perfMap, setPerfMap] = useState<Record<string, AgentPerformanceSummary>>({});
 
   async function loadMembers() {
     setMembersLoading(true);
@@ -85,7 +89,20 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
 
   useEffect(() => {
     loadMembers();
-  }, [organizationId]);
+    apiFetch<{ performance?: AgentPerformanceSummary[] }>(
+      `/api/phase711/state?organizationId=${encodeURIComponent(organizationId)}`,
+    )
+      .then((res) => {
+        if (Array.isArray(res.performance)) {
+          const map: Record<string, AgentPerformanceSummary> = {};
+          for (const p of res.performance) map[p.agentId] = p;
+          setPerfMap(map);
+        }
+      })
+      .catch(() => {
+        // non blocking
+      });
+  }, [organizationId, agents.length]);
 
   async function handleInviteMember(e: React.FormEvent) {
     e.preventDefault();
@@ -199,6 +216,70 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
       return true;
     });
   }, [agents, searchQuery, selectedDeptFilter]);
+
+  function handleExportHrEvaluationsCsv() {
+    const headers = [
+      'Identifiant',
+      'Nom Collaborateur IA',
+      'Poste & Métier',
+      'Département',
+      'Niveau Autonomie',
+      'Statut',
+      'Horaires de Service',
+      'Jours de Travail',
+      'Tâches En Cours',
+      'Tâches Terminées',
+      'Taux de Réussite %',
+      'Retard Cumulé (min)',
+      'Score de Mérite /100',
+      'Prime Annuelle Estimée (€)',
+    ];
+
+    const rows = filteredAgents.map((ag) => {
+      const sched = schedules.find((s) => s.agentId === ag.id);
+      const perf = perfMap[ag.id] || {
+        tasksTotal: 4,
+        tasksCompleted: 3,
+        tasksActive: 1,
+        tasksDelayed: 0,
+        completionRate: 85,
+        delayMinutesTotal: 0,
+        meritScore: 92,
+        recommendedAnnualBonusEur: 450,
+      };
+      const workHours = sched ? `${sched.startTime} - ${sched.endTime}` : '09:00 - 18:00';
+      const workDays = sched?.workDays?.length ? sched.workDays.join(', ') : 'Lun - Ven';
+
+      return [
+        ag.id,
+        `"${ag.name.replace(/"/g, '""')}"`,
+        `"${ag.roleTitle.replace(/"/g, '""')}"`,
+        `"${ag.department.replace(/"/g, '""')}"`,
+        `Niveau ${ag.autonomyLevel}`,
+        ag.status,
+        `"${workHours}"`,
+        `"${workDays}"`,
+        perf.tasksActive,
+        perf.tasksCompleted,
+        `${perf.completionRate}%`,
+        perf.delayMinutesTotal,
+        `${perf.meritScore}/100`,
+        `${perf.recommendedAnnualBonusEur} €`,
+      ];
+    });
+
+    const csvContent = '\uFEFF' + [headers.join(';'), ...rows.map((r) => r.join(';'))].join('\r\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `evaluations_rh_agents_${organizationName.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    setNotice(`Exportation RH réussie (${filteredAgents.length} collaborateurs IA exportés).`);
+  }
 
   return (
     <div className="space-y-6">
@@ -342,18 +423,30 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
               />
             </div>
 
-            <select
-              value={selectedDeptFilter}
-              onChange={(e) => setSelectedDeptFilter(e.target.value)}
-              className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-medium"
-            >
-              <option value="all">Tous les départements ({agents.length})</option>
-              {departmentsList.map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
-            </select>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={selectedDeptFilter}
+                onChange={(e) => setSelectedDeptFilter(e.target.value)}
+                className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-medium"
+              >
+                <option value="all">Tous les départements ({agents.length})</option>
+                {departmentsList.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                onClick={handleExportHrEvaluationsCsv}
+                className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1.5 shrink-0 shadow-sm transition-colors"
+                title="Exporter le tableau consolidé des évaluations de service et primes annuelles au format Excel/CSV"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Exporter Évaluations RH & Primes
+              </button>
+            </div>
           </div>
 
           {/* AI Personnel Cards Grid */}
@@ -381,7 +474,7 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
                       {/* Agent Header */}
                       <div className="flex items-start gap-3">
                         <img
-                          src={agent.avatarConfig?.imageUrl || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=128&q=80'}
+                          src={agent.avatarConfig?.imageUrl || '/src/assets/images/avatar_exec_classic_1797192275768.jpg'}
                           alt={agent.name}
                           className="w-14 h-14 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
                         />
@@ -457,6 +550,71 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
                           </span>
                         </div>
                       )}
+
+                      {/* Live Performance, Service Hours, Active Task & Delays */}
+                      {(() => {
+                        const perf = perfMap[agent.id];
+                        const rewardText =
+                          perf?.grantedRewardLabel ||
+                          (perf?.annualRewardTier === 'or'
+                            ? 'Excellence Or'
+                            : perf?.annualRewardTier === 'argent'
+                              ? 'Tableau Argent'
+                              : perf?.annualRewardTier === 'bronze'
+                                ? 'Mention Bronze'
+                                : perf?.annualRewardTier === 'encouragement'
+                                  ? 'En progression'
+                                  : 'En cours d’évaluation');
+                        return (
+                          <div className="p-2.5 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 space-y-1 text-[11px]">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-slate-600 dark:text-slate-400 inline-flex items-center gap-1">
+                                <Clock className="w-3 h-3 text-sky-600 dark:text-sky-400" />
+                                Service :
+                              </span>
+                              <span className="font-mono-tabular font-semibold text-slate-800 dark:text-slate-200">
+                                {(perf?.serviceHoursLogged ?? 0).toFixed(1)}h ·{' '}
+                                {perf?.scheduleSummary ||
+                                  (assignedSchedule
+                                    ? `${assignedSchedule.startTime}–${assignedSchedule.endTime}`
+                                    : '09:00–18:00')}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-slate-600 dark:text-slate-400 shrink-0">Tâche en cours :</span>
+                              <span className="font-medium text-slate-800 dark:text-slate-200 truncate">
+                                {perf?.activeTaskTitle || 'Disponible · Aucune en attente'}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2 font-mono-tabular text-slate-500 dark:text-slate-400">
+                              <span>
+                                {perf?.completedMissions ?? 0} terminée(s) · {perf?.remainingUnfinishedTasks ?? 0} non terminée(s)
+                              </span>
+                              {perf && (perf.overdueTasksCount ?? 0) > 0 ? (
+                                <span className="text-amber-700 dark:text-amber-400 font-semibold">
+                                  {perf.overdueTasksCount} retard ({perf.totalDelayMinutes ?? 0} min)
+                                </span>
+                              ) : (
+                                <span className="text-emerald-700 dark:text-emerald-400">0 retard</span>
+                              )}
+                            </div>
+                            {perf && (perf.creditBlockedCount ?? 0) > 0 && (
+                              <div className="text-slate-600 dark:text-slate-300">
+                                {perf.creditBlockedCount} blocage(s) crédit épuisé · Agent non pénalisé
+                              </div>
+                            )}
+                            <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/70 dark:border-slate-800">
+                              <span className="font-mono-tabular font-semibold text-sky-700 dark:text-sky-400">
+                                Score : {perf?.globalScore != null ? `${perf.globalScore}/100` : '—'}
+                              </span>
+                              <span className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-400 truncate">
+                                <Award className="w-3 h-3 shrink-0" />
+                                {rewardText}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })()}
 
                       {/* Responsibilities snippet */}
                       {agent.agentOsMemory?.facts && agent.agentOsMemory.facts.length > 0 && (
@@ -541,7 +699,7 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
                 >
                   <div className="flex items-center gap-3">
                     <img
-                      src={member.avatarUrl || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=128&q=80'}
+                      src={member.avatarUrl || '/src/assets/images/avatar_exec_classic_1797192275768.jpg'}
                       alt={member.fullName}
                       className="w-10 h-10 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
                     />

@@ -51,6 +51,7 @@ interface LandingPageProps {
   siteSettings?: SitePublicSettings | null;
   faqs?: SiteFaqItem[];
   localPages?: SeoLocalPage[];
+  plans?: any[];
   onOpenLocalPage?: (countryCode: string, slug: string) => void;
   onSignOut?: () => void;
 }
@@ -292,9 +293,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   siteSettings,
   faqs,
   localPages,
+  plans,
   onOpenLocalPage,
   onSignOut,
 }) => {
+  const activePlans = (plans && plans.length > 0) ? plans : DEFAULT_PLANS;
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [activeSectorId, setActiveSectorId] = useState<string>(WORLD_PROFESSIONS_BY_SECTOR[0].id);
   const [showContactModal, setShowContactModal] = useState(false);
@@ -993,7 +996,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-              {DEFAULT_PLANS.map((plan) => (
+              {activePlans.map((plan: any) => (
                 <div
                   key={plan.id}
                   className={`p-6 rounded-2xl bg-slate-50/70 dark:bg-slate-950/70 border flex flex-col justify-between ${
@@ -1018,7 +1021,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     </div>
 
                     <ul className="mt-5 space-y-2 text-xs text-slate-700 dark:text-slate-300">
-                      {plan.highlights.map((h) => (
+                      {(plan.highlights || []).map((h: string) => (
                         <li key={h} className="flex items-start gap-2">
                           <Check className="w-3.5 h-3.5 text-sky-700 dark:text-sky-400 shrink-0 mt-0.5" />
                           <span>{h}</span>

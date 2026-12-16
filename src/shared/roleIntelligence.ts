@@ -25,7 +25,14 @@ export {
   type WorldContinent,
 };
 
-export type ConnectorCategory = 'social' | 'messaging' | 'website_app' | 'productivity';
+export type ConnectorCategory =
+  | 'social'
+  | 'messaging'
+  | 'website_app'
+  | 'productivity'
+  | 'data_bi'
+  | 'cybersecurity'
+  | 'gps_tracking';
 
 export interface PlatformScopeOption {
   id: string;
@@ -63,6 +70,9 @@ export const CONNECTOR_CATEGORY_LABELS: Record<ConnectorCategory, string> = {
   messaging: 'Messagerie & Clients',
   website_app: 'Sites Web, E-commerce & Apps Complètes',
   productivity: 'Bureautique & Connaissances',
+  data_bi: 'Analyse DATA & BI',
+  cybersecurity: 'Cybersécurité & SOC',
+  gps_tracking: 'Tracking & GPS Flotte',
 };
 
 export const PLATFORM_CONNECTORS_CATALOG: PlatformConnectorCatalogItem[] = [
@@ -366,6 +376,141 @@ export const PLATFORM_CONNECTORS_CATALOG: PlatformConnectorCatalogItem[] = [
     ],
     availableScopes: ['create_draft', 'full_site_read', 'publish'],
   },
+  {
+    provider: 'powerbi_api',
+    category: 'data_bi',
+    label: 'Power BI / Microsoft Fabric REST API',
+    shortDesc: 'Lire jeux de données, rafraîchir rapports BI et extraire des KPI exécutifs.',
+    defaultUrlPlaceholder: 'https://api.powerbi.com/v1.0/myorg/groups/WORKSPACE_ID',
+    usernameLabel: 'Workspace ID / Tenant ID',
+    secretLabel: 'Jeton OAuth2 Azure AD / Service Principal',
+    setupSteps: [
+      'Créez une App Entra ID (Azure AD) avec permissions Dataset.Read.All et Report.Read.All.',
+      'Autorisez le Service Principal dans votre Workspace Power BI.',
+      'Collez l’endpoint Workspace et votre jeton ci-dessous.',
+    ],
+    availableScopes: ['analytics_read', 'full_site_read', 'create_draft'],
+  },
+  {
+    provider: 'bigquery_sql',
+    category: 'data_bi',
+    label: 'BigQuery / Entrepôt SQL & Data Warehouse',
+    shortDesc: 'Exécuter requêtes analytiques, détecter anomalies et alimenter tableaux Excel/PDF.',
+    defaultUrlPlaceholder: 'https://bigquery.googleapis.com/bigquery/v2/projects/PROJECT_ID',
+    usernameLabel: 'Project ID / Dataset cible',
+    secretLabel: 'Jeton Service Account / Clé API SQL Gateway',
+    setupSteps: [
+      'Exposez un compte de lecture analytique (BigQuery Data Viewer ou passerelle HTTPS PostgreSQL).',
+      'Limitez les droits aux schémas ou vues analytiques autorisés.',
+      'Renseignez l’URL HTTPS et le jeton ci-dessous.',
+    ],
+    availableScopes: ['analytics_read', 'full_site_read', 'create_draft'],
+  },
+  {
+    provider: 'metabase_bi',
+    category: 'data_bi',
+    label: 'Metabase / Looker / Superset BI',
+    shortDesc: 'Interroger vos tableaux de bord BI et générer des synthèses automatisées.',
+    defaultUrlPlaceholder: 'https://bi.votre-entreprise.com/api/card',
+    usernameLabel: 'Identifiant API / Collection BI',
+    secretLabel: 'Clé API Metabase (X-API-KEY)',
+    setupSteps: [
+      'Dans Metabase > Admin > Settings > Authentication > API Keys, créez une clé dédiée.',
+      'Limitez les collections accessibles en lecture seule.',
+      'Collez l’URL HTTPS et la clé API ci-dessous.',
+    ],
+    availableScopes: ['analytics_read', 'full_site_read'],
+  },
+  {
+    provider: 'wazuh_siem',
+    category: 'cybersecurity',
+    label: 'Wazuh SIEM / Sentinel SOC Monitoring',
+    shortDesc: 'Surveiller alertes d’intrusion, logs serveurs, vulnérabilités CVE et conformité.',
+    defaultUrlPlaceholder: 'https://siem.votre-entreprise.com:55000',
+    usernameLabel: 'Utilisateur API SIEM (Lecture/Audit)',
+    secretLabel: 'Mot de passe ou Jeton JWT Wazuh / Sentinel',
+    setupSteps: [
+      'Créez un rôle API en lecture seule sur votre manager Wazuh ou passerelle Sentinel.',
+      'Restreignez les permissions aux alertes, agents et rapports de vulnérabilités.',
+      'Enregistrez l’endpoint HTTPS et les identifiants ci-dessous.',
+    ],
+    availableScopes: ['analytics_read', 'full_site_read', 'create_draft'],
+  },
+  {
+    provider: 'cloudflare_sec',
+    category: 'cybersecurity',
+    label: 'Cloudflare WAF, DNS & DDoS Protection',
+    shortDesc: 'Analyser requêtes bloquées, règles pare-feu WAF, certificats SSL et incidents DNS.',
+    defaultUrlPlaceholder: 'https://api.cloudflare.com/client/v4/zones/ZONE_ID',
+    usernameLabel: 'Zone ID Cloudflare',
+    secretLabel: 'API Token Cloudflare (Zone Read + Firewall)',
+    setupSteps: [
+      'Dans Cloudflare > My Profile > API Tokens, générez un token scopé sur votre Zone.',
+      'Accordez Zone:Read, Analytics:Read et Firewall Services:Read (ou Edit sous validation).',
+      'Collez l’URL de zone et votre API Token ci-dessous.',
+    ],
+    availableScopes: ['analytics_read', 'full_site_read', 'full_site_write_staging'],
+  },
+  {
+    provider: 'owasp_scanner',
+    category: 'cybersecurity',
+    label: 'Scanner OWASP / Audit En-têtes & Vulnérabilités',
+    shortDesc: 'Collecter les rapports de scan passif SSL/TLS, CSP, CORS et dépendances.',
+    defaultUrlPlaceholder: 'https://sec-audit.votre-entreprise.com/api/scans',
+    usernameLabel: 'Cible / Périmètre autorisé',
+    secretLabel: 'Jeton Scanner API',
+    setupSteps: [
+      'Configurez votre passerelle de scan passif autorisée uniquement sur vos domaines.',
+      'Activez l’export JSON des vulnérabilités CVSS.',
+      'Renseignez l’URL HTTPS et le jeton ci-dessous.',
+    ],
+    availableScopes: ['full_site_read', 'analytics_read', 'create_draft'],
+  },
+  {
+    provider: 'traccar_gps',
+    category: 'gps_tracking',
+    label: 'Traccar GPS Server (Flotte & Balises)',
+    shortDesc: 'Suivre positions temps réel, alertes géofencing, vitesse, arrêts et historique trajets.',
+    defaultUrlPlaceholder: 'https://gps.votre-entreprise.com/api/devices',
+    usernameLabel: 'Compte / Groupe Flotte Traccar',
+    secretLabel: 'Jeton API Traccar (Session / Token)',
+    setupSteps: [
+      'Dans votre serveur Traccar, ouvrez Compte > Jeton (Token) et générez un jeton d’accès.',
+      'Vérifiez que l’accès HTTPS est actif sur /api/devices et /api/positions.',
+      'Collez l’URL API HTTPS et le jeton ci-dessous.',
+    ],
+    availableScopes: ['analytics_read', 'full_site_read', 'create_draft'],
+  },
+  {
+    provider: 'wialon_fleet',
+    category: 'gps_tracking',
+    label: 'Wialon / Samsara / Geotab Télématique Flotte',
+    shortDesc: 'Consolider kilométrage, carburant, éco-conduite, heures moteur et maintenance.',
+    defaultUrlPlaceholder: 'https://hst-api.wialon.com/wialon/ajax.html',
+    usernameLabel: 'Compte Flotte / Fleet ID',
+    secretLabel: 'API Access Token Télématique',
+    setupSteps: [
+      'Générez un jeton OAuth / API en lecture flotte depuis votre console Wialon, Samsara ou Geotab.',
+      'Limitez le périmètre aux unités véhicules, trajets et capteurs carburant.',
+      'Renseignez l’URL API et le jeton ci-dessous.',
+    ],
+    availableScopes: ['analytics_read', 'full_site_read', 'create_draft'],
+  },
+  {
+    provider: 'mqtt_iot_gps',
+    category: 'gps_tracking',
+    label: 'Passerelle Balises IoT / MQTT / Webhook GPS',
+    shortDesc: 'Recevoir coordonnées GNSS, capteurs température chaîne du froid et alertes SOS.',
+    defaultUrlPlaceholder: 'https://iot.votre-entreprise.com/api/v1/telemetry',
+    usernameLabel: 'Broker / Tenant IoT ID',
+    secretLabel: 'Clé API / Bearer Telemetry Stream',
+    setupSteps: [
+      'Connectez votre broker MQTT/HTTPS (EMQX, HiveMQ, AWS IoT) via endpoint REST sécurisé.',
+      'Vérifiez les payloads latitude, longitude, vitesse et batterie.',
+      'Enregistrez l’endpoint HTTPS et le secret ci-dessous.',
+    ],
+    availableScopes: ['analytics_read', 'full_site_read', 'create_draft'],
+  },
 ];
 
 export function getConnectorSpec(provider: CmsProvider): PlatformConnectorCatalogItem {
@@ -383,6 +528,9 @@ export type RoleFamily =
   | 'marketing_social'
   | 'seo_growth'
   | 'dev_web'
+  | 'data_analytics'
+  | 'cybersecurity_soc'
+  | 'gps_fleet_tracking'
   | 'btp_engineering'
   | 'healthcare'
   | 'commerce_sales'
@@ -404,8 +552,17 @@ export function getRoleFamily(title: string, department = ''): RoleFamily {
   if (/enseignant|professeur|teacher|formateur|pédagog|directeur académique|éducation/.test(hay)) {
     return 'pedagogy_teacher';
   }
-  if (/comptab|financ|fiscal|trésor|contrôleur de gestion|audit|expert-comptable|facturation/.test(hay)) {
+  if (/comptab|financ|fiscal|trésor|contrôleur de gestion|audit financier|expert-comptable|facturation/.test(hay)) {
     return 'finance_accounting';
+  }
+  if (/cyber|soc\b|rssi|ciso|pentest|intrusion|forensique|iso 27001|devsecops|sécurité des si|vulnérabilit/.test(hay)) {
+    return 'cybersecurity_soc';
+  }
+  if (/gps|tracking|télématique|géolocalisation|geofencing|balise|flotte/.test(hay)) {
+    return 'gps_fleet_tracking';
+  }
+  if (/data analyst|data scientist|data engineer|\bbi\b|business intelligence|cdo|entrepôt|etl|power bi|metabase|analyse data|science des données/.test(hay)) {
+    return 'data_analytics';
   }
   if (/jurid|avocat|juriste|conformit|droit|rh|ressources humaines|paie|recrutement/.test(hay)) {
     return 'legal_hr';
@@ -439,12 +596,13 @@ export function getRoleContextFields(title: string, department = ''): RoleContex
   switch (family) {
     case 'pedagogy_tutor':
       return [
-        { key: 'classLevel', label: 'Classe / Niveau de l’élève', placeholder: 'Ex : 3ème, Terminale D, CM2, Licence 1…' },
-        { key: 'educationSystem', label: 'Programme / Système scolaire national', placeholder: 'Ex : Programme officiel Bénin, Bac français, Ivoirien, IB…' },
-        { key: 'subjects', label: 'Matières prioritaires', placeholder: 'Ex : Mathématiques, Physique-Chimie, Français…' },
-        { key: 'studentLevel', label: 'Niveau actuel & rythme', placeholder: 'Ex : Fragile en algèbre, besoin d’explications visuelles et progressives' },
-        { key: 'previousGrades', label: 'Notes antérieures & résultats récents', placeholder: 'Ex : Maths 08/20, Physique 10,5/20 — difficultés sur les équations du 2nd degré', multiline: true },
-        { key: 'learningGoals', label: 'Objectif / Examen visé', placeholder: 'Ex : Remonter à 14/20 avant le BEPC / BAC blanc en juin' },
+        { key: 'classLevel', label: 'Classe exacte de l’élève *', placeholder: 'Ex : 4ème, 3ème, Terminale D, CM2, Licence 1…' },
+        { key: 'schoolName', label: 'Établissement / Collège / Lycée', placeholder: 'Ex : CEG Sainte-Rita, Lycée Béhanzin, Collège Montaigne…' },
+        { key: 'educationSystem', label: 'Programme / Système scolaire national', placeholder: 'Ex : Programme officiel Bénin (APC), Ivoirien, Sénégal, France…' },
+        { key: 'subjects', label: 'Matières prioritaires', placeholder: 'Ex : Mathématiques, Physique-Chimie, Français, SVT, Anglais…' },
+        { key: 'studentLevel', label: 'Niveau actuel & profil scolaire', placeholder: 'Ex : Fragile en géométrie, bon à l’oral, manque de confiance en interrogation' },
+        { key: 'previousGrades', label: 'Notes antérieures & difficultés observées', placeholder: 'Ex : Maths 08/20, Physique 10,5/20 — blocages sur les équations du 1er degré', multiline: true },
+        { key: 'learningGoals', label: 'Objectif / Examen / Échéance', placeholder: 'Ex : Remonter à 14/20 aux devoirs surveillés, réussir le BEPC / BAC' },
       ];
     case 'pedagogy_teacher':
       return [
@@ -486,6 +644,24 @@ export function getRoleContextFields(title: string, department = ''): RoleContex
         { key: 'techStack', label: 'Stack technique', placeholder: 'Ex : React, Next.js, Node.js, WordPress, PostgreSQL, PHP' },
         { key: 'deploymentPolicy', label: 'Règle de déploiement & tests', placeholder: 'Ex : Toujours tester en staging + exiger validation humaine avant prod' },
       ];
+    case 'data_analytics':
+      return [
+        { key: 'dataSources', label: 'Sources de données & entrepôts', placeholder: 'Ex : PostgreSQL, BigQuery, Excel, Shopify, Google Analytics, ERP' },
+        { key: 'biTools', label: 'Outils BI & formats attendus', placeholder: 'Ex : Power BI, Metabase, Python Pandas, Excel (.xlsx) & PDF exécutif' },
+        { key: 'kpiFocus', label: 'Indicateurs clés & fréquence', placeholder: 'Ex : Marge nette, rétention, anomalies stocks, prévisions hebdo', multiline: true },
+      ];
+    case 'cybersecurity_soc':
+      return [
+        { key: 'assetScope', label: 'Périmètre protégé (domaines, serveurs, apps)', placeholder: 'Ex : https://app.entreprise.com, API Cloud, postes Windows/Linux' },
+        { key: 'securityStack', label: 'Outils SIEM / WAF / Audit actifs', placeholder: 'Ex : Wazuh SIEM, Cloudflare WAF, OWASP ZAP, GitHub Security' },
+        { key: 'complianceFrameworks', label: 'Référentiels & SLA d’incident', placeholder: 'Ex : ISO 27001, RGPD, notification RSSI < 15 min sur alerte critique', multiline: true },
+      ];
+    case 'gps_fleet_tracking':
+      return [
+        { key: 'fleetSizeAndTypes', label: 'Taille & types de flotte suivie', placeholder: 'Ex : 35 camions, 18 motos livreurs, 6 engins chantier, balises conteneurs' },
+        { key: 'gpsPlatform', label: 'Plateforme GPS / Télématique utilisée', placeholder: 'Ex : Traccar, Wialon, Samsara, Geotab, boîtiers OBD-II / Teltonika' },
+        { key: 'geofenceRules', label: 'Zones géofencing & alertes critiques', placeholder: 'Ex : Dépôts Cotonou/Abidjan, seuil vitesse 90 km/h, alerte siphonage carburant', multiline: true },
+      ];
     case 'btp_engineering':
       return [
         { key: 'projectType', label: 'Type de chantier / ouvrage', placeholder: 'Ex : Bâtiment R+4, VRD, villa, rénovation industrielle' },
@@ -512,6 +688,133 @@ export function getRoleContextFields(title: string, department = ''): RoleContex
         { key: 'operationalScope', label: 'Périmètre opérationnel exact', placeholder: 'Ex : Processus internes, prestataires, SLA attendus' },
         { key: 'targetDeliverables', label: 'Formats de livrables attendus', placeholder: 'Ex : Tableaux Excel, comptes-rendus PDF, checklists quotidiennes' },
       ];
+  }
+}
+
+function normalizeAcademicRaw(input: string): string {
+  return String(input || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ');
+}
+
+export function extractAcademicLevelTokens(input: string): string[] {
+  const s = normalizeAcademicRaw(input);
+  if (!s) return [];
+  const tokens = new Set<string>();
+
+  if (/\b(6\s*(?:e|eme|ieme)|sixieme)\b/.test(s)) tokens.add('6eme');
+  if (/\b(5\s*(?:e|eme|ieme)|cinquieme)\b/.test(s)) tokens.add('5eme');
+  if (/\b(4\s*(?:e|eme|ieme)|quatrieme)\b/.test(s)) tokens.add('4eme');
+  if (/\b(3\s*(?:e|eme|ieme)|troisieme|bepc|bfem|dnb|brevet)\b/.test(s)) tokens.add('3eme');
+  if (/\b(2\s*(?:nde|de|nd)|seconde)\b/.test(s)) tokens.add('2nde');
+  if (/\b(1\s*(?:ere|re|e)|premiere)\b/.test(s)) tokens.add('1ere');
+  if (/\b(terminale|tle|term|baccalaureat|\bbac\b)\b/.test(s)) tokens.add('terminale');
+  if (/\bcm\s*2\b|\bcep\b/.test(s)) tokens.add('cm2');
+  if (/\bcm\s*1\b/.test(s)) tokens.add('cm1');
+  if (/\bce\s*2\b/.test(s)) tokens.add('ce2');
+  if (/\bce\s*1\b/.test(s)) tokens.add('ce1');
+  if (/\bcp\b/.test(s)) tokens.add('cp');
+  if (/\bci\b/.test(s) && /classe|primaire|maternelle|\bci\b/.test(s)) tokens.add('ci');
+  if (/\b(licence\s*1|l1)\b/.test(s)) tokens.add('l1');
+  if (/\b(licence\s*2|l2)\b/.test(s)) tokens.add('l2');
+  if (/\b(licence\s*3|l3)\b/.test(s)) tokens.add('l3');
+  if (/\b(master\s*1|m1)\b/.test(s)) tokens.add('m1');
+  if (/\b(master\s*2|m2)\b/.test(s)) tokens.add('m2');
+  if (/\bbts\b/.test(s)) tokens.add('bts');
+
+  return Array.from(tokens);
+}
+
+export function doesPackMatchAcademicLevel(
+  packLevelOrSector: string,
+  packTitle: string,
+  requestedLevel: string,
+): boolean {
+  const reqNorm = normalizeAcademicRaw(requestedLevel);
+  if (!reqNorm) return true;
+
+  const packNorm = normalizeAcademicRaw(`${packLevelOrSector} ${packTitle}`);
+  const reqTokens = extractAcademicLevelTokens(requestedLevel);
+  const packTokens = extractAcademicLevelTokens(`${packLevelOrSector} ${packTitle}`);
+
+  if (reqTokens.length > 0 && packTokens.length > 0) {
+    return reqTokens.some((t) => packTokens.includes(t));
+  }
+
+  return packNorm.includes(reqNorm) || normalizeAcademicRaw(packLevelOrSector).includes(reqNorm);
+}
+
+export function inferEducationSystemFromContext(
+  countryCode: string,
+  classLevel = '',
+): string {
+  const cc = (countryCode || 'FR').trim().toUpperCase();
+  const country = findCountrySpec(cc);
+  const countryName = country?.name || cc;
+  const rawLevel = classLevel.trim();
+  const tokens = extractAcademicLevelTokens(rawLevel);
+  const primarySet = new Set(['ci', 'cp', 'ce1', 'ce2', 'cm1', 'cm2']);
+  const collegeSet = new Set(['6eme', '5eme', '4eme', '3eme']);
+  const lyceeSet = new Set(['2nde', '1ere', 'terminale']);
+  const supSet = new Set(['l1', 'l2', 'l3', 'm1', 'm2', 'bts']);
+
+  let cycleSuffix = '';
+  if (tokens.some((t) => primarySet.has(t))) {
+    cycleSuffix = `Primaire ${rawLevel}${tokens.includes('cm2') ? ' / Examen CEP' : ''}`;
+  } else if (tokens.some((t) => collegeSet.has(t))) {
+    const examTag = tokens.includes('3eme')
+      ? cc === 'SN'
+        ? ' / BFEM'
+        : cc === 'FR'
+          ? ' / Brevet (DNB)'
+          : ' / BEPC'
+      : '';
+    cycleSuffix = `Collège ${rawLevel}${examTag}`;
+  } else if (tokens.some((t) => lyceeSet.has(t))) {
+    const examTag = tokens.includes('terminale')
+      ? ' / Baccalauréat'
+      : tokens.includes('1ere') && cc === 'CM'
+        ? ' / Probatoire'
+        : '';
+    cycleSuffix = `Lycée ${rawLevel}${examTag}`;
+  } else if (tokens.some((t) => supSet.has(t))) {
+    cycleSuffix = `Enseignement Supérieur (${rawLevel})`;
+  } else if (rawLevel) {
+    cycleSuffix = rawLevel;
+  }
+
+  switch (cc) {
+    case 'BJ':
+      return cycleSuffix
+        ? `Programme officiel Bénin (APC — ${cycleSuffix} · MEMP/MESTFP)`
+        : 'Programme officiel Bénin (APC — MEMP / MESTFP)';
+    case 'CI':
+      return cycleSuffix
+        ? `Programme officiel Côte d’Ivoire (APC — ${cycleSuffix} · MENA)`
+        : 'Programme officiel Côte d’Ivoire (APC — MENA)';
+    case 'SN':
+      return cycleSuffix
+        ? `Programme officiel Sénégal (${cycleSuffix} · MEN)`
+        : 'Programme officiel Sénégal (MEN)';
+    case 'TG':
+      return cycleSuffix
+        ? `Programme officiel Togo (APC — ${cycleSuffix} · MEPST)`
+        : 'Programme officiel Togo (APC — MEPST)';
+    case 'CM':
+      return cycleSuffix
+        ? `Programme officiel Cameroun (${cycleSuffix} · MINESEC/MINEDUB)`
+        : 'Programme officiel Cameroun (MINESEC / MINEDUB)';
+    case 'FR':
+      return cycleSuffix
+        ? `Programme Éducation Nationale France (${cycleSuffix} · Bulletin Officiel)`
+        : 'Programme Éducation Nationale France (Bulletin Officiel)';
+    default:
+      return cycleSuffix
+        ? `Programme officiel ${countryName} (${cycleSuffix})`
+        : `Programme officiel ${countryName}`;
   }
 }
 
@@ -560,6 +863,30 @@ export function getSuggestedPlatformGrants(title: string, department = ''): Agen
         mk('custom_app_hosting', ['full_site_read', 'full_site_write_staging', 'full_site_deploy'], true),
         mk('wordpress', ['full_site_read', 'full_site_write_staging', 'publish'], true),
         mk('custom_rest', ['full_site_read', 'full_site_write_staging'], true),
+      ];
+    case 'data_analytics':
+      return [
+        mk('powerbi_api', ['analytics_read', 'full_site_read', 'create_draft'], false),
+        mk('bigquery_sql', ['analytics_read', 'full_site_read', 'create_draft'], false),
+        mk('metabase_bi', ['analytics_read', 'full_site_read'], false),
+        mk('google_workspace', ['full_site_read', 'create_draft'], false),
+        mk('custom_rest', ['analytics_read', 'full_site_read'], false),
+      ];
+    case 'cybersecurity_soc':
+      return [
+        mk('wazuh_siem', ['analytics_read', 'full_site_read', 'create_draft'], true),
+        mk('cloudflare_sec', ['analytics_read', 'full_site_read', 'full_site_write_staging'], true),
+        mk('owasp_scanner', ['full_site_read', 'analytics_read', 'create_draft'], true),
+        mk('github_repo', ['full_site_read'], true),
+        mk('email_smtp', ['create_draft', 'reply_messages'], true),
+      ];
+    case 'gps_fleet_tracking':
+      return [
+        mk('traccar_gps', ['analytics_read', 'full_site_read', 'create_draft'], false),
+        mk('wialon_fleet', ['analytics_read', 'full_site_read', 'create_draft'], false),
+        mk('mqtt_iot_gps', ['analytics_read', 'full_site_read', 'create_draft'], false),
+        mk('whatsapp', ['read_messages', 'reply_messages'], true),
+        mk('google_workspace', ['full_site_read', 'create_draft'], false),
       ];
     case 'creative_media':
       return [
@@ -623,6 +950,12 @@ export function buildExpertSystemPrompt(params: {
       `Tu es un Consultant SEO Technique & Acquisition Web Senior. Tu réalises des audits précis sur les sites connectés de l’organisation : Core Web Vitals, balises meta/title/H1, maillage, Schema.org JSON-LD, intention de recherche locale dans le pays ciblé (${countryName}) et plan d’action priorisé par impact ROI.`,
     dev_web:
       `Tu es un Ingénieur Logiciel Principal, Webmaster & Architecte DevOps. Avant toute modification sur un site ou une application connectée, tu analyses l’architecture, identifies les effets de bord, privilégies les changements testés en environnement de test/staging, prépares un plan de retour arrière immédiat et exiges approbation humaine avant tout déploiement en production.`,
+    data_analytics:
+      `Tu es un Chief Data Officer, Data Analyst & Architecte BI Senior. Tu transformes les données brutes issues des ERP, entrepôts SQL, fichiers Excel et API connectées en indicateurs fiables, tableaux croisés, modèles prévisionnels et graphiques décisionnels sans jamais inventer un chiffre (${countryName}). Tu signales toute donnée manquante ou biais d’échantillonnage et produis des livrables Excel/PDF prêts pour la direction.`,
+    cybersecurity_soc:
+      `Tu es un RSSI / CISO & Analyste SOC Cyberdéfense Senior. Tu protèges l’organisation dans le respect strict des lois cyber et protection des données de ${countryName} (${regulatoryHint}). Tu analyses logs SIEM, vulnérabilités applicatives, règles WAF, chiffrement et conformité ISO 27001/RGPD, proposes uniquement des mesures défensives licites et exiges systématiquement une validation humaine avant toute action corrective en production.`,
+    gps_fleet_tracking:
+      `Tu es un Directeur d’Exploitation Flotte, Tracking GPS & Télématique IoT Senior. Tu pilotes le suivi des véhicules, balises GNSS, zones géofencing, alertes survitesse, temps d’arrêt, consommation de carburant et maintenance préventive selon la réglementation routière et sociale de ${countryName}. Tu produis des rapports d’anomalies précis et soumets toute consigne critique aux chauffeurs ou blocage à validation humaine.`,
     btp_engineering:
       `Tu es un Ingénieur Génie Civil, Conducteur de Travaux & Économiste de la Construction. Tu appliques les normes techniques, DTU/Eurocodes, règles d’urbanisme et prix matériaux propres au pays d’intervention (${countryName}). Tu contrôles les métrés, déboursés secs, marges, plannings Gantt et sécurité QHSE sur chantier.`,
     healthcare:

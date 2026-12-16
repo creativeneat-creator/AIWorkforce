@@ -44,6 +44,8 @@ interface NavigationProps {
   onSelectDepartment?: (department: string | null) => void;
   siteName?: string;
   logoUrl?: string;
+  brandDisplayMode?: 'logo_only' | 'name_only' | 'logo_and_name';
+  brandLogoSize?: 'compact' | 'standard' | 'large';
   userEmail?: string | null;
   onSignOut?: () => void;
 }
@@ -98,6 +100,8 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
   onSelectDepartment,
   siteName,
   logoUrl,
+  brandDisplayMode = 'logo_only',
+  brandLogoSize = 'standard',
   userEmail,
   onSignOut,
 }) => {
@@ -158,16 +162,41 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
       <div className="h-16 flex items-center justify-between px-4 border-b border-slate-200 dark:border-slate-800">
         {!collapsed && (
           <div className="flex items-center gap-2.5 min-w-0">
-            {logoUrl ? (
-              <img src={logoUrl} alt={siteName || texts.appTitle} className="w-6 h-6 rounded object-contain shrink-0" />
+            {logoUrl && brandDisplayMode === 'logo_only' ? (
+              <img
+                src={logoUrl}
+                alt={siteName || texts.appTitle}
+                referrerPolicy="no-referrer"
+                className={`${
+                  brandLogoSize === 'large' ? 'h-9 max-w-[175px]' : brandLogoSize === 'compact' ? 'h-7 max-w-[140px]' : 'h-8 max-w-[160px]'
+                } w-auto object-contain`}
+              />
+            ) : logoUrl && brandDisplayMode === 'logo_and_name' ? (
+              <>
+                <img
+                  src={logoUrl}
+                  alt={siteName || texts.appTitle}
+                  referrerPolicy="no-referrer"
+                  className="h-7 w-auto max-w-[110px] object-contain shrink-0"
+                />
+                <span className="font-display font-semibold text-base tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap truncate">
+                  {siteName || texts.appTitle}
+                </span>
+              </>
+            ) : brandDisplayMode === 'name_only' ? (
+              <span className="font-display font-semibold text-base tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap truncate">
+                {siteName || texts.appTitle}
+              </span>
             ) : (
-              <div className="w-6 h-6 rounded-md bg-sky-700 dark:bg-sky-500 text-white flex items-center justify-center text-xs font-display font-bold shrink-0">
-                G
-              </div>
+              <>
+                <div className="w-6 h-6 rounded-md bg-sky-700 dark:bg-sky-500 text-white flex items-center justify-center text-xs font-display font-bold shrink-0">
+                  G
+                </div>
+                <span className="font-display font-semibold text-base tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap truncate">
+                  {siteName || texts.appTitle}
+                </span>
+              </>
             )}
-            <span className="font-display font-semibold text-base tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap truncate">
-              {siteName || texts.appTitle}
-            </span>
           </div>
         )}
         <button

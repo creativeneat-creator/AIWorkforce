@@ -32,6 +32,12 @@ export const EXTENSIBLE_SOFTWARE_CATALOG: SoftwareAdapterSpec[] = [
   { id: 'cms_wp', name: 'WordPress & CMS', category: 'CMS Web', platforms: ['web', 'windows', 'macos', 'linux'], preferredLayer: 'native_api', fallbackLayer: 'extension', nativeProtocol: 'WP REST API v2 / GraphQL' },
   { id: 'erp_crm', name: 'Logiciels de Gestion (ERP/CRM)', category: 'Gestion & Finance', platforms: ['web', 'windows', 'macos'], preferredLayer: 'native_api', fallbackLayer: 'gui_automation', nativeProtocol: 'REST / OAuth2 Webhooks' },
   { id: 'audio_daw', name: 'Logiciels Audio (Audacity/Reaper/Logic)', category: 'Production Audio', platforms: ['windows', 'macos', 'linux'], preferredLayer: 'controlled_script', fallbackLayer: 'gui_automation', nativeProtocol: 'ReaScript / OSC / FFmpeg Audio' },
+  { id: 'powerbi_tableau', name: 'Power BI / Metabase / Looker BI', category: 'Analyse DATA & BI', platforms: ['web', 'windows', 'macos'], preferredLayer: 'native_api', fallbackLayer: 'extension', nativeProtocol: 'REST API / SQL / DAX Datasets' },
+  { id: 'python_sql_data', name: 'JupyterLab / Python Pandas / SQL Warehouses', category: 'Analyse DATA & Science', platforms: ['web', 'windows', 'macos', 'linux'], preferredLayer: 'native_api', fallbackLayer: 'controlled_script', nativeProtocol: 'BigQuery / PostgreSQL / Jupyter API' },
+  { id: 'wazuh_siem_sec', name: 'Wazuh SIEM / Sentinel / Cloudflare Security', category: 'Cybersécurité & SOC', platforms: ['web', 'windows', 'macos', 'linux'], preferredLayer: 'native_api', fallbackLayer: 'controlled_script', nativeProtocol: 'SIEM REST API / Syslog / Webhooks' },
+  { id: 'owasp_pentest', name: 'OWASP ZAP / Nmap / Audit SSL & Vulnérabilités', category: 'Cybersécurité & Audit', platforms: ['windows', 'macos', 'linux', 'web'], preferredLayer: 'controlled_script', fallbackLayer: 'native_api', nativeProtocol: 'OWASP API / Passive Scanner' },
+  { id: 'traccar_wialon_gps', name: 'Traccar / Wialon / Samsara GPS Fleet', category: 'Tracking & GPS Flotte', platforms: ['web', 'windows', 'macos', 'android', 'ios'], preferredLayer: 'native_api', fallbackLayer: 'extension', nativeProtocol: 'Traccar REST / WebSocket / MQTT GPS' },
+  { id: 'geofence_telematics', name: 'Télématique OBD-II, Balises IoT & Geofencing', category: 'Tracking & GPS', platforms: ['web', 'windows', 'macos', 'linux'], preferredLayer: 'native_api', fallbackLayer: 'controlled_script', nativeProtocol: 'MQTT / JSON Telemetry Stream' },
 ];
 
 export const PLATFORM_RUNTIME_POLICIES: Record<

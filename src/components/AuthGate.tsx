@@ -35,6 +35,7 @@ import { getUiTexts } from '../lib/i18n';
 import type { SupportedCurrency } from '../lib/localeCurrency';
 import { LocaleCurrencySelector } from './LocaleCurrencySelector';
 import type { LegalDocTab } from './LegalPagesView';
+import { setVisitorDemographicContext, trackSiteAction } from '../lib/siteTracker';
 
 interface AuthGateProps {
   initialMode?: 'signin' | 'signup';
@@ -158,6 +159,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
+  const [ageRange, setAgeRange] = useState('');
 
   // OTP state
   const [otpChallengeId, setOtpChallengeId] = useState('');
@@ -277,6 +279,12 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       if (res.authenticated && res.sessionToken) {
         setPlatformSessionToken(res.sessionToken);
         setOauthBusy(null);
+        trackSiteAction({
+          eventType: 'signin_completed',
+          actionLabel: 'Connexion OAuth réussie',
+          goalName: 'conversion_completed',
+          serviceName: 'auth',
+        });
         onSuccessRef.current(false, res.user);
         return;
       }
@@ -411,10 +419,26 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
         if (!data.otpRequired && data.sessionToken) {
           setPlatformSessionToken(data.sessionToken);
+          if (ageRange) setVisitorDemographicContext({ ageRange });
+          trackSiteAction({
+            eventType: 'signup_completed',
+            actionLabel: 'Inscription directe réussie',
+            goalName: 'conversion_completed',
+            ageRange: ageRange || undefined,
+            serviceName: 'auth',
+          });
           onSuccessOrPreview(false, data.user);
           return;
         }
 
+        if (ageRange) setVisitorDemographicContext({ ageRange });
+        trackSiteAction({
+          eventType: 'signup_started',
+          actionLabel: 'Demande OTP inscription',
+          goalName: 'checkout_started',
+          ageRange: ageRange || undefined,
+          serviceName: 'auth',
+        });
         setOtpChallengeId(data.challengeId || '');
         setOtpEmailMasked(data.emailMasked || email.trim());
         setOtpCooldown(Number(data.cooldownSeconds || 60));
@@ -451,6 +475,12 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
         if (res.sessionToken) {
           setPlatformSessionToken(res.sessionToken);
+          trackSiteAction({
+            eventType: 'signin_completed',
+            actionLabel: 'Connexion réussie',
+            goalName: 'conversion_completed',
+            serviceName: 'auth',
+          });
           onSuccessOrPreview(false, res.user);
         }
       }
@@ -480,6 +510,14 @@ export const AuthGate: React.FC<AuthGateProps> = ({
         }),
       });
       setPlatformSessionToken(res.sessionToken);
+      if (ageRange) setVisitorDemographicContext({ ageRange });
+      trackSiteAction({
+        eventType: 'signup_completed',
+        actionLabel: 'Inscription OTP validée',
+        goalName: 'conversion_completed',
+        ageRange: ageRange || undefined,
+        serviceName: 'auth',
+      });
       onSuccessOrPreview(false, res.user);
     } catch (err: any) {
       if (isActionCancelled(err)) return;
@@ -861,16 +899,35 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
               <form onSubmit={handleFormSubmit} className="space-y-3.5">
                 {mode === 'signup' && (
-                  <div className="studio-enter">
-                    <label className="block text-xs font-medium mb-1">Nom complet ou raison sociale</label>
-                    <input
-                      type="text"
-                      required
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      placeholder="Ex. Aminata Diallo ou Groupe Horizon"
-                      className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:border-sky-600 focus:ring-2 focus:ring-sky-500/20 transition-all duration-200"
-                    />
+                  <div className="space-y-3 studio-enter">
+                    <div>
+                      <label className="block text-xs font-medium mb-1">Nom complet ou raison sociale</label>
+                      <input
+                        type="text"
+                        required
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                        placeholder="Ex. Aminata Diallo ou Groupe Horizon"
+                        className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:border-sky-600 focus:ring-2 focus:ring-sky-500/20 transition-all duration-200"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium mb-1 text-slate-600 dark:text-slate-400">
+                        Tranche d’âge (optionnel · statistique anonyme)
+                      </label>
+                      <select
+                        value={ageRange}
+                        onChange={(e) => setAgeRange(e.target.value)}
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:border-sky-600"
+                      >
+                        <option value="">Non renseigné</option>
+                        <option value="18-24 ans">18–24 ans</option>
+                        <option value="25-34 ans">25–34 ans</option>
+                        <option value="35-44 ans">35–44 ans</option>
+                        <option value="45-54 ans">45–54 ans</option>
+                        <option value="55+ ans">55 ans et plus</option>
+                      </select>
+                    </div>
                   </div>
                 )}
 

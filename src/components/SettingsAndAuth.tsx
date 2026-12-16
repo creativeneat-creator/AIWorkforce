@@ -287,6 +287,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <TeamAndAiWorkforceTab
           organizationId={activeOrganization.id}
           organizationName={activeOrganization.name}
+          country={activeOrganization.country}
           agents={agents}
           professions={professions}
           schedules={schedules}

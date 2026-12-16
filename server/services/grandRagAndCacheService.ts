@@ -1175,7 +1175,47 @@ export async function buildGrandRagContext(
     ]);
     const rankedClauses = rankClausesForQuery(clauses, effectiveQuery);
 
-    if (rankedClauses.length > 0 || tier1GlobalRules.length > 0 || effectiveAgentRole) {
+    let sharedPacksLines: string[] = [];
+    try {
+      let agentCountry: string | undefined;
+      let agentLevel: string | undefined;
+      let explicitPackIds: string[] | undefined;
+      let roleTitleForPack = effectiveAgentRole;
+
+      if (effectiveAgentId) {
+        const { repository } = await import('./repository.ts');
+        const ag = await repository.findAgentById(effectiveAgentId, organizationId).catch(() => null);
+        if (ag) {
+          const rp = ag.roleProfile || ag.agentOsMemory?.roleProfile;
+          agentCountry = rp?.interventionCountry;
+          agentLevel = rp?.specificContext?.classLevel || rp?.specificContext?.accountingStandard || rp?.specificContext?.projectType;
+          explicitPackIds = rp?.sharedPackIds;
+          roleTitleForPack = roleTitleForPack || ag.roleTitle;
+        }
+      }
+
+      const { findBestMatchingPacksForAgent } = await import('./sharedRagPacksService.ts');
+      const matchedPacks = await findBestMatchingPacksForAgent({
+        agentRole: roleTitleForPack,
+        countryCode: agentCountry,
+        levelOrSector: agentLevel,
+        explicitPackIds,
+      });
+
+      if (matchedPacks.length > 0) {
+        sharedPacksLines = [
+          'PALIER 1.5 — PACKS PROGRAMMES & RÉFÉRENTIELS MUTUALISÉS (0 CRÉDIT) :',
+          ...matchedPacks.slice(0, 2).map(
+            (pk) =>
+              `  • [${pk.title} · ${pk.countryCode} · ${pk.levelOrSector}] ${pk.summary}\n    Chapitres/Repères clés : ${pk.chapters.slice(0, 6).join(' | ')}`,
+          ),
+        ];
+      }
+    } catch {
+      // non-blocking shared pack lookup
+    }
+
+    if (rankedClauses.length > 0 || tier1GlobalRules.length > 0 || sharedPacksLines.length > 0 || effectiveAgentRole) {
       sections.push('=== LE GRAND RAG HIÉRARCHIQUE : MÉMOIRE SOUVERAINE & CLAUSES PATRONALES ===');
       sections.push(
         'RÈGLE ABSOLUE POUR L’AGENT : Tu es un collaborateur interne loyal et permanent de cette entreprise. Tu ne réponds JAMAIS comme une IA générique extérieure. Tu respectes strictement les paliers ci-dessous.',
@@ -1197,6 +1237,10 @@ export async function buildGrandRagContext(
           );
         }
         sections.push(...tier1Lines);
+      }
+
+      if (sharedPacksLines.length > 0) {
+        sections.push(...sharedPacksLines);
       }
 
       const strictRules = rankedClauses.filter((c) => c.isStrictEnforcement && c.category === 'directive_patron');

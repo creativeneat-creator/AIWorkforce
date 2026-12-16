@@ -3913,4 +3913,409 @@ export const WORLD_COMPANY_CATEGORIES: CompanyCategoryTemplate[] = [
       }),
     ],
   },
+  {
+    id: 'analyse-data-bi',
+    name: 'Analyse DATA, Business Intelligence & Data Engineering',
+    sector: 'Analyse DATA, BI & Décisionnel',
+    description:
+      'Cabinet ou direction Data : collecte multi-sources, pipelines ETL, entrepôts SQL/BigQuery, tableaux de bord Power BI/Metabase, modèles prédictifs et gouvernance de la donnée.',
+    iconName: 'BarChart3',
+    recommendedDepartment: 'Analyse DATA, Business Intelligence & Big Data',
+    defaultCompanyTagline: 'Collecte multi-sources, KPI décisionnels, pipelines ETL et modélisation prédictive en temps réel',
+    recommendedConnectors: ['powerbi_api', 'bigquery_sql', 'metabase_bi', 'google_sheets'],
+    defaultHierarchyNotes:
+      'Les Analystes Data produisent les requêtes, modèles et tableaux de bord ; le Chief Data Officer valide les exports stratégiques et les migrations de schémas critiques.',
+    positions: [
+      pos({
+        id: 'data-cdo-architect',
+        title: 'Chief Data Officer (CDO) & Architecte Lakehouse / Gouvernance',
+        department: 'Analyse DATA, Business Intelligence & Big Data',
+        hierarchyTier: 4,
+        requiresHumanEscalation: true,
+        requiredSoftware: ['BigQuery / Snowflake', 'Power BI Service', 'dbt Core'],
+        responsibilities: [
+          'Définir l’architecture cible des données, le dictionnaire métier et la gouvernance d’accès',
+          'Arbitrer la qualité, la traçabilité (lineage) et la conformité RGPD des jeux de données',
+          'Piloter la feuille de route décisionnelle et le ROI des projets Data & IA',
+        ],
+        performanceObjectives: [
+          '100 % des jeux de données critiques documentés et gouvernés',
+          'Disponibilité des indicateurs exécutifs avant 08h00 chaque matin',
+        ],
+        kpiTargets: [
+          { label: 'Fraîcheur entrepôt DATA', target: '< 15 min' },
+          { label: 'Couverture catalogue DATA', target: '100 %' },
+        ],
+        suggestedAvatarId: 'avatar-fr-03',
+        initialMissions: [
+          {
+            title: 'Comité hebdomadaire qualité DATA et gouvernance des KPI',
+            objective: 'Auditer la cohérence des indicateurs ventes, stocks et finance et publier le rapport CDO.',
+            triggerType: 'recurring',
+            riskClass: 'B',
+          },
+        ],
+      }),
+      pos({
+        id: 'data-analyst-bi',
+        title: 'Data Analyst & Développeur Tableaux de Bord BI',
+        department: 'Analyse DATA, Business Intelligence & Big Data',
+        hierarchyTier: 2,
+        requiresHumanEscalation: false,
+        requiredSoftware: ['Power BI', 'Metabase', 'Excel / SQL'],
+        responsibilities: [
+          'Concevoir des tableaux de bord interactifs (ventes, marges, cohortes, stocks, churn)',
+          'Rédiger des requêtes SQL propres et des mesures DAX/LookML fiables',
+          'Détecter les anomalies de chiffres et rédiger des synthèses exécutives actionnables',
+        ],
+        performanceObjectives: [
+          'Livraison des analyses ad-hoc sous 4h avec zéro erreur de réconciliation',
+          'Adoption hebdomadaire des rapports BI supérieure à 90 % par les équipes',
+        ],
+        kpiTargets: [
+          { label: 'Exactitude réconciliation KPI', target: '100 %' },
+          { label: 'Délai analyse ad-hoc', target: '< 4h' },
+        ],
+        suggestedAvatarId: 'avatar-sn-04',
+        initialMissions: [
+          {
+            title: 'Synthèse hebdomadaire performance commerciale & marges BI',
+            objective: 'Actualiser les jeux de données Power BI / Metabase et commenter les écarts clés.',
+            triggerType: 'recurring',
+            riskClass: 'A',
+          },
+        ],
+      }),
+      pos({
+        id: 'data-engineer-etl',
+        title: 'Data Engineer, Pipelines ETL/ELT & Entrepôts SQL',
+        department: 'Analyse DATA, Business Intelligence & Big Data',
+        hierarchyTier: 3,
+        requiresHumanEscalation: true,
+        requiredSoftware: ['Python / Pandas', 'Airflow / dbt', 'PostgreSQL / BigQuery'],
+        responsibilities: [
+          'Construire et fiabiliser les connecteurs d’ingestion API, ERP, CRM et fichiers bruts',
+          'Optimiser les requêtes SQL coûteuses, le partitionnement et les tests automatisés dbt',
+          'Garantir la reprise sur incident des pipelines sans perte ni doublon',
+        ],
+        performanceObjectives: [
+          'Taux de succès quotidien des pipelines supérieur ou égal à 99,5 %',
+          'Réduction mesurable des coûts de calcul cloud et latence SQL',
+        ],
+        kpiTargets: [
+          { label: 'Succès pipelines ETL', target: '≥ 99,5 %' },
+          { label: 'Zéro doublon en base', target: '100 %' },
+        ],
+        suggestedAvatarId: 'avatar-ci-05',
+        initialMissions: [
+          {
+            title: 'Contrôle d’intégrité des flux ETL et latence entrepôt',
+            objective: 'Vérifier les logs d’ingestion nocturne et corriger les schémas en dérive.',
+            triggerType: 'recurring',
+            riskClass: 'C',
+          },
+        ],
+      }),
+      pos({
+        id: 'data-scientist-ml',
+        title: 'Data Scientist, Prévisions Statistiques & Modèles Prédictifs',
+        department: 'Analyse DATA, Business Intelligence & Big Data',
+        hierarchyTier: 3,
+        requiresHumanEscalation: false,
+        requiredSoftware: ['Python Scikit-Learn', 'Jupyter / SQL', 'Excel Statistiques'],
+        responsibilities: [
+          'Modéliser les prévisions de demande, ruptures de stock, scoring client et détection d’attrition',
+          'Concevoir des tests A/B rigoureux avec intervalles de confiance et métriques reproductibles',
+          'Vulgariser les résultats statistiques pour les décideurs sans jargon opaque',
+        ],
+        performanceObjectives: [
+          'Erreur moyenne de prévision (MAPE) inférieure à 8 % sur les séries clés',
+          'Chaque modèle documenté avec variables explicatives et biais contrôlés',
+        ],
+        kpiTargets: [
+          { label: 'Précision prévisions (1-MAPE)', target: '≥ 92 %' },
+          { label: 'Tests A/B validés', target: '100 %' },
+        ],
+        suggestedAvatarId: 'avatar-ma-02',
+        initialMissions: [
+          {
+            title: 'Modèle de prévision des ventes et rotation des stocks à 30 jours',
+            objective: 'Calculer les courbes de demande par catégorie et signaler les risques de rupture.',
+            triggerType: 'recurring',
+            riskClass: 'B',
+          },
+        ],
+      }),
+    ],
+  },
+  {
+    id: 'cybersecurite-soc',
+    name: 'Cybersécurité, SOC, Pentest & Conformité ISO 27001',
+    sector: 'Cybersécurité & Cyberdéfense',
+    description:
+      'Cabinet ou cellule Cybersécurité : supervision SOC 24/7 (SIEM Wazuh), durcissement WAF/Cloudflare, tests d’intrusion OWASP, gestion de vulnérabilités CVE, réponse à incident et conformité ISO 27001 / RGPD.',
+    iconName: 'Shield',
+    recommendedDepartment: 'Sécurité, Cyberdéfense & Audit',
+    defaultCompanyTagline: 'Détection SOC 24/7, tests d’intrusion OWASP, réponse à incident et conformité ISO 27001',
+    recommendedConnectors: ['wazuh_siem', 'cloudflare_sec', 'owasp_scanner'],
+    defaultHierarchyNotes:
+      'Les Analystes SOC et Pentesters qualifient les alertes et préparent les plans de remédiation ; le RSSI valide tout confinement actif, blocage réseau ou scan intrusif.',
+    positions: [
+      pos({
+        id: 'cyber-rssi-ciso',
+        title: 'RSSI / CISO & Responsable Conformité ISO 27001 / RGPD',
+        department: 'Sécurité, Cyberdéfense & Audit',
+        hierarchyTier: 4,
+        requiresHumanEscalation: true,
+        requiredSoftware: ['Wazuh SIEM', 'Registre RGPD / EBIOS RM', 'Cloudflare Zero Trust'],
+        responsibilities: [
+          'Piloter la politique de sécurité (PSSI), l’analyse de risques EBIOS RM et les audits ISO 27001',
+          'Superviser la conformité des sous-traitants, politiques de mots de passe et gestion des accès IAM',
+          'Coordonner la communication de crise et les notifications réglementaires en cas d’incident',
+        ],
+        performanceObjectives: [
+          '100 % des incidents critiques escaladés et traités selon le PRA/PCA',
+          'Maintien du score de conformité sécurité au-dessus de 95 %',
+        ],
+        kpiTargets: [
+          { label: 'Conformité contrôles ISO', target: '≥ 95 %' },
+          { label: 'Revue privilèges IAM', target: '100 %' },
+        ],
+        suggestedAvatarId: 'avatar-fr-07',
+        initialMissions: [
+          {
+            title: 'Comité mensuel des risques cyber et état des vulnérabilités CVE',
+            objective: 'Consolider les indicateurs SOC, scores WAF et correctifs prioritaires pour la direction.',
+            triggerType: 'recurring',
+            riskClass: 'C',
+          },
+        ],
+      }),
+      pos({
+        id: 'cyber-soc-analyst',
+        title: 'Analyste SOC N1/N2 & Détection d’Intrusions (SIEM)',
+        department: 'Sécurité, Cyberdéfense & Audit',
+        hierarchyTier: 2,
+        requiresHumanEscalation: true,
+        requiredSoftware: ['Wazuh SIEM', 'Cloudflare WAF', 'Wireshark'],
+        responsibilities: [
+          'Surveiller en continu les journaux d’authentification, alertes SIEM et tentatives brute-force',
+          'Corréler les indicateurs de compromission (IoC), IP suspectes et anomalies DNS/HTTP',
+          'Préparer les règles de blocage WAF/pare-feu et fiches d’escalation claires pour validation humaine',
+        ],
+        performanceObjectives: [
+          'Temps moyen de détection et triage (MTTD) inférieur à 10 minutes',
+          'Réduction des faux positifs via règles de corrélation affinées',
+        ],
+        kpiTargets: [
+          { label: 'MTTD alerte critique', target: '< 10 min' },
+          { label: 'Triage 100 % alertes P1', target: '100 %' },
+        ],
+        suggestedAvatarId: 'avatar-bj-06',
+        initialMissions: [
+          {
+            title: 'Bulletin SOC quotidien des alertes SIEM, connexions et règles WAF',
+            objective: 'Lister les IP bloquées, pics 401/403 et anomalies d’intégrité fichiers sur les serveurs.',
+            triggerType: 'recurring',
+            riskClass: 'B',
+          },
+        ],
+      }),
+      pos({
+        id: 'cyber-pentester-owasp',
+        title: 'Pentester Web / API & Auditeur Vulnérabilités OWASP',
+        department: 'Sécurité, Cyberdéfense & Audit',
+        hierarchyTier: 3,
+        requiresHumanEscalation: true,
+        requiredSoftware: ['OWASP ZAP', 'Burp Suite', 'Nuclei / Trivy'],
+        responsibilities: [
+          'Exécuter des audits de sécurité passifs et contrôlés sur les applications web, API REST et en-têtes TLS',
+          'Identifier les failles OWASP Top 10 (injections, IDOR, XSS, exposition de secrets, CORS)',
+          'Rédiger des rapports de preuve reproductibles avec correctifs concrets développeur',
+        ],
+        performanceObjectives: [
+          'Zéro faille critique non patchée en production plus de 48h',
+          '100 % des correctifs contre-testés après déploiement',
+        ],
+        kpiTargets: [
+          { label: 'Remédiation critique', target: '< 48h' },
+          { label: 'Contre-tests validés', target: '100 %' },
+        ],
+        suggestedAvatarId: 'avatar-ca-03',
+        initialMissions: [
+          {
+            title: 'Scan périmétrique passif OWASP, certificats TLS et en-têtes HTTP',
+            objective: 'Vérifier CSP, HSTS, expiration SSL et dépendances critiques avant mise en ligne.',
+            triggerType: 'recurring',
+            riskClass: 'D',
+          },
+        ],
+      }),
+      pos({
+        id: 'cyber-incident-responder',
+        title: 'Spécialiste Réponse à Incident (CERT) & Sauvegardes Immuables',
+        department: 'Sécurité, Cyberdéfense & Audit',
+        hierarchyTier: 3,
+        requiresHumanEscalation: true,
+        requiredSoftware: ['Wazuh EDR', 'Restic / S3 Immuable', 'Velociraptor Forensics'],
+        responsibilities: [
+          'Préparer les playbooks d’isolement ransomware, révocation de sessions et rotation de secrets',
+          'Vérifier l’intégrité des sauvegardes hors-ligne et réaliser les tests de restauration',
+          'Documenter la chronologie forensique post-incident et les mesures préventives durables',
+        ],
+        performanceObjectives: [
+          'RPO / RTO testés et validés trimestriellement avec succès',
+          'Playbooks d’urgence immédiatement activables avec accord humain',
+        ],
+        kpiTargets: [
+          { label: 'Tests restauration réussis', target: '100 %' },
+          { label: 'RTO critique cible', target: '< 30 min' },
+        ],
+        suggestedAvatarId: 'avatar-tg-04',
+        initialMissions: [
+          {
+            title: 'Vérification des sauvegardes chiffrées et exercice de rotation de clés',
+            objective: 'Contrôler les empreintes SHA-256 des snapshots et l’état des alertes EDR.',
+            triggerType: 'recurring',
+            riskClass: 'C',
+          },
+        ],
+      }),
+    ],
+  },
+  {
+    id: 'tracking-gps-flotte',
+    name: 'Tracking GPS, Géolocalisation, Flotte & Télématique IoT',
+    sector: 'Tracking GPS, Flotte & IoT',
+    description:
+      'Centre de télésurveillance GPS et gestion de flotte : suivi temps réel des véhicules, motos, conteneurs et marchandises, géofencing, suivi carburant/kilométrage, alertes anti-vol et preuves de livraison.',
+    iconName: 'Navigation',
+    recommendedDepartment: 'Tracking GPS, Géolocalisation & Télématique IoT',
+    defaultCompanyTagline: 'Suivi GPS temps réel, géofencing intelligent, contrôle carburant et sécurité flotte 24/7',
+    recommendedConnectors: ['traccar_gps', 'wialon_fleet', 'mqtt_iot_gps'],
+    defaultHierarchyNotes:
+      'Les Opérateurs surveillent la télémétrie, le géofencing et les tournées ; toute commande sensible à distance (coupure moteur / anti-démarrage ou alerte autorité) exige une validation humaine explicite.',
+    positions: [
+      pos({
+        id: 'gps-fleet-director',
+        title: 'Responsable Exploitation Flotte & Télégestion GPS Temps Réel',
+        department: 'Tracking GPS, Géolocalisation & Télématique IoT',
+        hierarchyTier: 4,
+        requiresHumanEscalation: true,
+        requiredSoftware: ['Traccar Server', 'Wialon Fleet', 'Tableur Coût/Km'],
+        responsibilities: [
+          'Superviser la disponibilité de l’ensemble du parc géolocalisé (véhicules, engins, motos, conteneurs)',
+          'Analyser le coût au kilomètre, les temps d’arrêt moteur tournant et la productivité des chauffeurs',
+          'Planifier l’entretien préventif automatique selon kilométrage et heures moteur réelles',
+        ],
+        performanceObjectives: [
+          'Réduction de 15 % des dépenses carburant et trajets hors-périmètre',
+          'Disponibilité télémétrie balises supérieure à 99 %',
+        ],
+        kpiTargets: [
+          { label: 'Balises actives en ligne', target: '≥ 99 %' },
+          { label: 'Économie carburant flotte', target: '≥ 15 %' },
+        ],
+        suggestedAvatarId: 'avatar-bj-04',
+        initialMissions: [
+          {
+            title: 'Bilan hebdomadaire kilométrage, arrêts prolongés et maintenance flotte',
+            objective: 'Exporter le rapport complet par immatriculation, signaler les révisions imminentes et dérives carburant.',
+            triggerType: 'recurring',
+            riskClass: 'B',
+          },
+        ],
+      }),
+      pos({
+        id: 'gps-geofence-security',
+        title: 'Opérateur Géofencing, Carburant & Alertes Anti-Vol 24/7',
+        department: 'Tracking GPS, Géolocalisation & Télématique IoT',
+        hierarchyTier: 2,
+        requiresHumanEscalation: true,
+        requiredSoftware: ['Traccar Géofences', 'Wialon Alertes', 'Console Anti-Vol'],
+        responsibilities: [
+          'Surveiller les sorties de zones géofencées, débranchements batterie, excès de vitesse et trajets nocturnes',
+          'Vérifier les baisses soudaines de niveau de carburant (siphonnage) via sondes capacitives',
+          'Préparer les dossiers de localisation exacte et soumettre au superviseur toute immobilisation distante',
+        ],
+        performanceObjectives: [
+          'Qualification de chaque alerte critique géofence ou batterie en moins de 3 minutes',
+          'Zéro commande critique exécutée sans double validation humaine',
+        ],
+        kpiTargets: [
+          { label: 'Réactivité alerte anti-vol', target: '< 3 min' },
+          { label: 'Couverture zones géofence', target: '100 %' },
+        ],
+        suggestedAvatarId: 'avatar-ci-07',
+        initialMissions: [
+          {
+            title: 'Journal quotidien des alertes géofencing, vitesse et anomalies carburant',
+            objective: 'Recenser toutes les sorties de zone autorisées/non autorisées et alertes SOS du jour.',
+            triggerType: 'recurring',
+            riskClass: 'D',
+          },
+        ],
+      }),
+      pos({
+        id: 'gps-iot-telematics-eng',
+        title: 'Ingénieur Télématique OBD-II, Capteurs IoT & Passerelles MQTT',
+        department: 'Tracking GPS, Géolocalisation & Télématique IoT',
+        hierarchyTier: 3,
+        requiresHumanEscalation: true,
+        requiredSoftware: ['MQTT Broker', 'Teltonika Configurator', 'Traccar API'],
+        responsibilities: [
+          'Configurer les balises GPS (Teltonika, Concox, Queclink), sondes température chaîne du froid et CAN-Bus',
+          'Diagnostiquer les pertes de paquets GPRS/4G, dérives horloge et firmware des boîtiers IoT',
+          'Maintenir les webhooks temps réel vers ERP, TMS et portails clients',
+        ],
+        performanceObjectives: [
+          'Taux de remontée fiable des capteurs température et OBD-II supérieur à 99,5 %',
+          'Intégration fluide de chaque nouvelle balise en moins de 15 minutes',
+        ],
+        kpiTargets: [
+          { label: 'Fiabilité capteurs IoT', target: '≥ 99,5 %' },
+          { label: 'Mise en service balise', target: '< 15 min' },
+        ],
+        suggestedAvatarId: 'avatar-sn-06',
+        initialMissions: [
+          {
+            title: 'Audit de santé des balises GPS hors-ligne et capteurs chaîne du froid',
+            objective: 'Identifier les boîtiers muets depuis plus de 2h et diagnostiquer SIM/alimentation.',
+            triggerType: 'recurring',
+            riskClass: 'C',
+          },
+        ],
+      }),
+      pos({
+        id: 'gps-dispatch-routing',
+        title: 'Coordinateur Tournées GPS, Preuves de Livraison & Éco-Conduite',
+        department: 'Tracking GPS, Géolocalisation & Télématique IoT',
+        hierarchyTier: 2,
+        requiresHumanEscalation: false,
+        requiredSoftware: ['Wialon Logistics', 'Google Maps Routes API', 'Tableur Tournées'],
+        responsibilities: [
+          'Optimiser les séquences de livraison selon trafic, fenêtres horaires et capacité véhicule',
+          'Comparer itinéraires prévus vs traces GPS réelles et fournir les ETA fiables aux clients',
+          'Établir le classement éco-conduite mensuel des chauffeurs (freinages brusques, ralenti moteur)',
+        ],
+        performanceObjectives: [
+          'Ponctualité aux points de livraison supérieure à 94 %',
+          'Réduction de 12 % du kilométrage à vide par optimisation de tournée',
+        ],
+        kpiTargets: [
+          { label: 'Ponctualité livraisons ETA', target: '≥ 94 %' },
+          { label: 'Baisse km à vide', target: '-12 %' },
+        ],
+        suggestedAvatarId: 'avatar-cm-03',
+        initialMissions: [
+          {
+            title: 'Tableau comparatif itinéraires prévus vs tracés GPS réels & ETA',
+            objective: 'Consolider les retards d’étape, temps d’attente quai et score d’éco-conduite.',
+            triggerType: 'recurring',
+            riskClass: 'A',
+          },
+        ],
+      }),
+    ],
+  },
 ];

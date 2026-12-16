@@ -4,21 +4,25 @@ import {
   Award,
   BookOpen,
   Brain,
+  Check,
   CheckCircle2,
   Database,
   FileCheck,
   FileText,
   Filter,
+  Globe2,
   Layers,
   Loader2,
   Pencil,
   Plus,
   RefreshCw,
   Scale,
+  Search,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
   Trash2,
+  Upload,
   Users,
   X,
   Zap,
@@ -30,11 +34,13 @@ import type {
   AgentRecord,
   EnterpriseClause,
   EnterpriseClauseCategory,
+  SharedKnowledgePack,
 } from '../shared/types.ts';
 
 interface AgentGrandRagModalProps {
   organizationId: string;
   agents: AgentRecord[];
+  isPlatformAdmin?: boolean;
   onClose: () => void;
   onNotice?: (msg: string) => void;
 }
@@ -75,15 +81,36 @@ const CATEGORY_LABELS: Record<EnterpriseClauseCategory, { label: string; icon: a
 export const AgentGrandRagModal: React.FC<AgentGrandRagModalProps> = ({
   organizationId,
   agents,
+  isPlatformAdmin = false,
   onClose,
   onNotice,
 }) => {
-  const [activeTab, setActiveTab] = useState<'clauses' | 'gold_standards' | 'cache_telemetry'>('clauses');
+  const [activeTab, setActiveTab] = useState<'clauses' | 'shared_packs' | 'gold_standards' | 'cache_telemetry'>('clauses');
   const [clauses, setClauses] = useState<EnterpriseClause[]>([]);
+  const [sharedPacks, setSharedPacks] = useState<SharedKnowledgePack[]>([]);
   const [cacheStats, setCacheStats] = useState<AgentIntelligenceCacheStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Shared packs tab filter, resolve & admin review state
+  const [packQuery, setPackQuery] = useState('');
+  const [packCountryFilter, setPackCountryFilter] = useState('all');
+  const [resolveFamily, setResolveFamily] = useState('pedagogy_tutor');
+  const [resolveCountry, setResolveCountry] = useState('BJ');
+  const [resolveLevel, setResolveLevel] = useState('');
+  const [resolveSubject, setResolveSubject] = useState('');
+  const [resolvingPack, setResolvingPack] = useState(false);
+  const [expandedPackId, setExpandedPackId] = useState<string | null>(null);
+  const [reviewingPackId, setReviewingPackId] = useState<string | null>(null);
+  const [showTocScanner, setShowTocScanner] = useState(false);
+  const [tocTitle, setTocTitle] = useState('');
+  const [tocLevel, setTocLevel] = useState('');
+  const [tocCountry, setTocCountry] = useState('BJ');
+  const [tocText, setTocText] = useState('');
+  const [tocFile, setTocFile] = useState<File | null>(null);
+  const [tocShareCommunity, setTocShareCommunity] = useState(false);
+  const [extractingToc, setExtractingToc] = useState(false);
 
   // New / Edit clause form state
   const [showAddForm, setShowAddForm] = useState(false);
@@ -106,21 +133,25 @@ export const AgentGrandRagModal: React.FC<AgentGrandRagModalProps> = ({
   const [ingestAgentId, setIngestAgentId] = useState(agents[0]?.id || 'all');
   const [ingestContent, setIngestContent] = useState('');
 
-  // Fetch clauses and cache telemetry
+  // Fetch clauses, mutualized shared packs and cache telemetry
   async function loadData() {
     try {
       setError(null);
-      const [clausesData, cacheData] = await Promise.all([
+      const [clausesData, cacheData, sharedPacksData] = await Promise.all([
         apiFetch<{ clauses: EnterpriseClause[] }>(
           `/api/desk/grand-rag/clauses?organizationId=${encodeURIComponent(organizationId)}`,
         ),
         apiFetch<{ stats: AgentIntelligenceCacheStats }>(
           `/api/desk/cache/stats?organizationId=${encodeURIComponent(organizationId)}`,
         ),
+        apiFetch<{ packs: SharedKnowledgePack[] }>(
+          `/api/shared-rag/packs?includePending=${isPlatformAdmin ? 'true' : 'false'}`,
+        ).catch(() => ({ packs: [] as SharedKnowledgePack[] })),
       ]);
 
       setClauses(clausesData.clauses || []);
       setCacheStats(cacheData.stats || null);
+      setSharedPacks(sharedPacksData.packs || []);
     } catch (err: any) {
       if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur de connexion au service Grand RAG.');
@@ -132,7 +163,7 @@ export const AgentGrandRagModal: React.FC<AgentGrandRagModalProps> = ({
 
   useEffect(() => {
     loadData();
-  }, [organizationId]);
+  }, [organizationId, isPlatformAdmin]);
 
   function openNewClauseForm() {
     setEditingClauseId(null);
@@ -298,6 +329,108 @@ export const AgentGrandRagModal: React.FC<AgentGrandRagModalProps> = ({
     );
   }
 
+  // Resolve or auto-create a mutualized pack
+  async function handleResolveSharedPack(e: React.FormEvent) {
+    e.preventDefault();
+    if (!resolveLevel.trim()) return;
+    setResolvingPack(true);
+    setError(null);
+    try {
+      const res = await apiFetch<{
+        pack: SharedKnowledgePack;
+        cacheHit: boolean;
+        creditsChargedToUser: number;
+      }>('/api/shared-rag/packs/resolve', {
+        method: 'POST',
+        skipConfirm: true,
+        body: JSON.stringify({
+          organizationId,
+          roleFamily: resolveFamily,
+          countryCode: resolveCountry.trim().toUpperCase() || 'FR',
+          levelOrSector: resolveLevel.trim(),
+          subject: resolveSubject.trim() || undefined,
+        }),
+      });
+      onNotice?.(
+        res.cacheHit
+          ? `Pack « ${res.pack.title} » servi depuis la base mutualisée (0 crédit).`
+          : `Pack « ${res.pack.title} » indexé une fois pour toute la plateforme (0 crédit facturé).`,
+      );
+      setResolveLevel('');
+      setResolveSubject('');
+      await loadData();
+      setExpandedPackId(res.pack.id);
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Impossible de préparer ce pack mutualisé.');
+    } finally {
+      setResolvingPack(false);
+    }
+  }
+
+  // Extract a quick syllabus TOC (text or file)
+  async function handleExtractTocQuick(e: React.FormEvent) {
+    e.preventDefault();
+    if (!tocText.trim() && !tocFile) return;
+    setExtractingToc(true);
+    setError(null);
+    try {
+      const form = new FormData();
+      form.append('organizationId', organizationId);
+      form.append('title', tocTitle.trim() || tocFile?.name || 'Sommaire de cours');
+      form.append('countryCode', tocCountry.trim().toUpperCase() || 'BJ');
+      if (tocLevel.trim()) form.append('levelOrSector', tocLevel.trim());
+      if (tocText.trim()) form.append('rawText', tocText.trim());
+      if (tocFile) form.append('file', tocFile);
+      form.append('shareToPublicCatalog', tocShareCommunity ? 'true' : 'false');
+
+      await apiFetch('/api/shared-rag/extract-toc', {
+        method: 'POST',
+        skipConfirm: true,
+        body: form,
+      });
+
+      onNotice?.(
+        tocShareCommunity
+          ? 'Sommaire structuré dans votre Grand RAG et soumis pour validation communautaire.'
+          : 'Sommaire structuré et injecté dans votre Grand RAG privé (0 crédit).',
+      );
+      setTocTitle('');
+      setTocLevel('');
+      setTocText('');
+      setTocFile(null);
+      setShowTocScanner(false);
+      await loadData();
+    } catch (err: any) {
+      setError(err?.message || 'Erreur lors de l’extraction du sommaire.');
+    } finally {
+      setExtractingToc(false);
+    }
+  }
+
+  // Admin review of community-submitted pack
+  async function handleReviewPack(packId: string, decision: 'approve' | 'reject') {
+    setReviewingPackId(packId);
+    setError(null);
+    try {
+      await apiFetch(`/api/shared-rag/packs/${encodeURIComponent(packId)}/review`, {
+        method: 'POST',
+        skipConfirm: true,
+        body: JSON.stringify({ organizationId, decision }),
+      });
+      onNotice?.(
+        decision === 'approve'
+          ? 'Pack communautaire approuvé et activé pour tous les utilisateurs.'
+          : 'Contribution rejetée et archivée.',
+      );
+      await loadData();
+    } catch (err: any) {
+      setError(err?.message || 'Erreur lors de la modération du pack.');
+    } finally {
+      setReviewingPackId(null);
+    }
+  }
+
   const standardClauses = clauses.filter((c) => c.category !== 'livrable_reference');
   const goldStandards = clauses.filter((c) => c.category === 'livrable_reference');
 
@@ -306,6 +439,17 @@ export const AgentGrandRagModal: React.FC<AgentGrandRagModalProps> = ({
     if (filterAgent !== 'all' && !c.appliesToAllAgents && !c.assignedAgentIds.includes(filterAgent)) return false;
     return true;
   });
+
+  const filteredSharedPacks = sharedPacks.filter((p) => {
+    if (packCountryFilter !== 'all' && p.countryCode !== packCountryFilter) return false;
+    if (packQuery.trim()) {
+      const q = packQuery.trim().toLowerCase();
+      const hay = `${p.title} ${p.levelOrSector} ${p.summary} ${(p.chapters || []).join(' ')} ${(p.keyReferences || []).join(' ')}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+  const pendingPacksCount = sharedPacks.filter((p) => p.status === 'pending_review').length;
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
@@ -341,11 +485,11 @@ export const AgentGrandRagModal: React.FC<AgentGrandRagModalProps> = ({
         </div>
 
         {/* Navigation Tabs */}
-        <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-5 bg-slate-50/60 dark:bg-slate-900/60">
-          <div className="flex space-x-1 sm:space-x-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 px-5 bg-slate-50/60 dark:bg-slate-900/60">
+          <div className="flex flex-wrap items-center gap-1 sm:gap-2">
             <button
               onClick={() => setActiveTab('clauses')}
-              className={`flex items-center gap-2 py-3.5 px-3 sm:px-4 text-xs sm:text-sm font-semibold border-b-2 transition ${
+              className={`flex items-center gap-2 py-3 px-3 text-xs sm:text-sm font-semibold border-b-2 transition whitespace-nowrap ${
                 activeTab === 'clauses'
                   ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
                   : 'border-transparent text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
@@ -355,8 +499,24 @@ export const AgentGrandRagModal: React.FC<AgentGrandRagModalProps> = ({
               <span>Directives & Clauses ({standardClauses.length})</span>
             </button>
             <button
+              onClick={() => setActiveTab('shared_packs')}
+              className={`flex items-center gap-2 py-3 px-3 text-xs sm:text-sm font-semibold border-b-2 transition whitespace-nowrap ${
+                activeTab === 'shared_packs'
+                  ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
+                  : 'border-transparent text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              <Globe2 className="w-4 h-4 text-sky-500" />
+              <span>Packs Mutualisés 0 cr. ({sharedPacks.length})</span>
+              {isPlatformAdmin && pendingPacksCount > 0 && (
+                <span className="px-1.5 py-0.5 text-[10px] rounded bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 font-bold">
+                  {pendingPacksCount} à valider
+                </span>
+              )}
+            </button>
+            <button
               onClick={() => setActiveTab('gold_standards')}
-              className={`flex items-center gap-2 py-3.5 px-3 sm:px-4 text-xs sm:text-sm font-semibold border-b-2 transition ${
+              className={`flex items-center gap-2 py-3 px-3 text-xs sm:text-sm font-semibold border-b-2 transition whitespace-nowrap ${
                 activeTab === 'gold_standards'
                   ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
                   : 'border-transparent text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
@@ -367,7 +527,7 @@ export const AgentGrandRagModal: React.FC<AgentGrandRagModalProps> = ({
             </button>
             <button
               onClick={() => setActiveTab('cache_telemetry')}
-              className={`flex items-center gap-2 py-3.5 px-3 sm:px-4 text-xs sm:text-sm font-semibold border-b-2 transition ${
+              className={`flex items-center gap-2 py-3 px-3 text-xs sm:text-sm font-semibold border-b-2 transition whitespace-nowrap ${
                 activeTab === 'cache_telemetry'
                   ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
                   : 'border-transparent text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
@@ -738,6 +898,279 @@ export const AgentGrandRagModal: React.FC<AgentGrandRagModalProps> = ({
                         <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 leading-relaxed font-sans whitespace-pre-wrap">
                           {clause.content}
                         </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : activeTab === 'shared_packs' ? (
+            /* TAB 2: MUTUALIZED ZERO-CREDIT SHARED RAG PACKS & SCAN SOMMAIRE RAPIDE */
+            <div className="space-y-5">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-900/60 rounded-xl p-4">
+                <div>
+                  <h3 className="text-sm font-bold text-sky-950 dark:text-sky-200 flex items-center gap-2">
+                    <Globe2 className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+                    Palier 1.5 · Packs Programmes & Référentiels Mutualisés (0 crédit)
+                  </h3>
+                  <p className="text-xs text-sky-900/80 dark:text-sky-300/80 mt-0.5">
+                    Indexés 1 fois dans la base partagée (programmes scolaires Bénin/CI/SN/FR, normes OHADA, SYSCOHADA, BTP) et servis instantanément à tous les utilisateurs sans re-scanner de manuels ni dépenser de crédits.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowTocScanner((v) => !v)}
+                  className="px-3 py-2 bg-sky-700 hover:bg-sky-800 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow-sm transition shrink-0"
+                >
+                  <Upload className="w-4 h-4" />
+                  <span>{showTocScanner ? 'Fermer Scan Sommaire' : 'Scan Sommaire Rapide'}</span>
+                </button>
+              </div>
+
+              {showTocScanner && (
+                <form
+                  onSubmit={handleExtractTocQuick}
+                  className="p-4 border border-sky-200 dark:border-sky-800 bg-white dark:bg-slate-800/80 rounded-2xl space-y-3"
+                >
+                  <div className="text-xs font-bold text-slate-900 dark:text-white">
+                    Extraire un sommaire (1 photo/PDF de table des matières ou texte collé)
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <input
+                      type="text"
+                      value={tocTitle}
+                      onChange={(e) => setTocTitle(e.target.value)}
+                      placeholder="Titre (ex. Manuel Maths 4ème Bénin)"
+                      className="text-xs px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white"
+                    />
+                    <input
+                      type="text"
+                      value={tocCountry}
+                      onChange={(e) => setTocCountry(e.target.value)}
+                      placeholder="Pays (BJ, CI, SN, FR...)"
+                      className="text-xs px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white"
+                    />
+                    <input
+                      type="text"
+                      value={tocLevel}
+                      onChange={(e) => setTocLevel(e.target.value)}
+                      placeholder="Classe / Niveau (ex. 4ème, 3ème, CM2)"
+                      className="text-xs px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={tocText}
+                    onChange={(e) => setTocText(e.target.value)}
+                    placeholder="Collez ici la table des matières, la liste des chapitres ou les points clés du cahier..."
+                    className="w-full text-xs px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white"
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <input
+                        type="file"
+                        accept=".pdf,.txt,.md,.csv,image/*"
+                        onChange={(e) => setTocFile(e.target.files?.[0] || null)}
+                        className="text-xs text-slate-600 dark:text-slate-300"
+                      />
+                      <label className="flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={tocShareCommunity}
+                          onChange={(e) => setTocShareCommunity(e.target.checked)}
+                          className="rounded text-sky-700"
+                        />
+                        Proposer au catalogue mutualisé (après validation admin)
+                      </label>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={extractingToc || (!tocText.trim() && !tocFile)}
+                      className="px-4 py-2 bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      {extractingToc ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                      Extraire & Enregistrer
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* Resolve / Cache Miss Generator */}
+              <form
+                onSubmit={handleResolveSharedPack}
+                className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 space-y-3"
+              >
+                <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  Préparer ou retrouver un pack manquant (indexé 1 fois, 0 crédit utilisateur)
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+                  <select
+                    value={resolveFamily}
+                    onChange={(e) => setResolveFamily(e.target.value)}
+                    className="text-xs px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200"
+                  >
+                    <option value="pedagogy_tutor">Éducation / Répétiteur</option>
+                    <option value="finance_audit">Finance / SYSCOHADA</option>
+                    <option value="legal_compliance">Juridique / OHADA</option>
+                    <option value="construction_btp">BTP / Ingénierie</option>
+                    <option value="health_clinical">Santé / Officine</option>
+                    <option value="commerce_sales">Commerce / Ventes</option>
+                    <option value="marketing_comm">Marketing / Comm</option>
+                    <option value="hr_ops">RH / Paie</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={resolveCountry}
+                    onChange={(e) => setResolveCountry(e.target.value)}
+                    placeholder="Pays (BJ, CI, SN, FR)"
+                    className="text-xs px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200"
+                  />
+                  <input
+                    type="text"
+                    value={resolveLevel}
+                    onChange={(e) => setResolveLevel(e.target.value)}
+                    placeholder="Classe ou secteur (ex. Terminale D)"
+                    required
+                    className="sm:col-span-2 text-xs px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200"
+                  />
+                  <button
+                    type="submit"
+                    disabled={resolvingPack || !resolveLevel.trim()}
+                    className="px-3 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                  >
+                    {resolvingPack ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                    Auto-charger
+                  </button>
+                </div>
+              </form>
+
+              {/* Filter Packs */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="relative flex-1 min-w-[220px]">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={packQuery}
+                    onChange={(e) => setPackQuery(e.target.value)}
+                    placeholder="Rechercher un programme (ex. 4ème, Bénin, OHADA, SYSCOHADA, BTP)..."
+                    className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200"
+                  />
+                </div>
+                <select
+                  value={packCountryFilter}
+                  onChange={(e) => setPackCountryFilter(e.target.value)}
+                  className="text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300"
+                >
+                  <option value="all">Tous les pays / zones</option>
+                  {Array.from(new Set(sharedPacks.map((p) => p.countryCode))).map((cc) => (
+                    <option key={cc} value={cc}>
+                      {cc}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Packs List */}
+              {filteredSharedPacks.length === 0 ? (
+                <div className="py-10 text-center rounded-2xl border-2 border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-500">
+                  Aucun pack mutualisé ne correspond à ce filtre. Utilisez « Auto-charger » ci-dessus pour indexer le programme recherché.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-3">
+                  {filteredSharedPacks.map((pack) => {
+                    const isExpanded = expandedPackId === pack.id;
+                    return (
+                      <div
+                        key={pack.id}
+                        className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/80 space-y-2"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300">
+                                {pack.countryCode} · {pack.levelOrSector}
+                              </span>
+                              <span className="text-[11px] px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900">
+                                0 crédit · {pack.usageCount || 0} util.
+                              </span>
+                              {pack.status === 'pending_review' && (
+                                <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300">
+                                  En attente de validation Admin
+                                </span>
+                              )}
+                              {pack.status === 'rejected' && (
+                                <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300">
+                                  Rejeté
+                                </span>
+                              )}
+                            </div>
+                            <h4 className="text-sm font-bold text-slate-900 dark:text-white mt-1">
+                              {pack.title}
+                            </h4>
+                            <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                              {pack.summary}
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setExpandedPackId(isExpanded ? null : pack.id)}
+                              className="px-2.5 py-1 text-xs rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
+                            >
+                              {isExpanded ? 'Masquer chapitres' : `Voir programme (${pack.chapters.length})`}
+                            </button>
+                            {isPlatformAdmin && pack.status === 'pending_review' && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={reviewingPackId === pack.id}
+                                  onClick={() => handleReviewPack(pack.id, 'approve')}
+                                  className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white"
+                                >
+                                  Approuver
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={reviewingPackId === pack.id}
+                                  onClick={() => handleReviewPack(pack.id, 'reject')}
+                                  className="px-2.5 py-1 text-xs font-semibold rounded-lg border border-rose-300 text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:text-rose-300"
+                                >
+                                  Rejeter
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        {isExpanded && (
+                          <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2 text-xs">
+                            {pack.chapters.length > 0 && (
+                              <div>
+                                <div className="font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                                  Chapitres & axes indexés :
+                                </div>
+                                <ul className="list-disc pl-5 space-y-0.5 text-slate-600 dark:text-slate-400">
+                                  {pack.chapters.map((t, idx) => (
+                                    <li key={idx}>{t}</li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+                            {pack.keyReferences.length > 0 && (
+                              <div>
+                                <div className="font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                                  Références & manuels associés :
+                                </div>
+                                <ul className="list-disc pl-5 space-y-0.5 text-slate-600 dark:text-slate-400">
+                                  {pack.keyReferences.map((refItem, idx) => (
+                                    <li key={idx}>{refItem}</li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
                     );
                   })}

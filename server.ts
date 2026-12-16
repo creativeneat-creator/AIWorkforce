@@ -32,7 +32,10 @@ import {
 } from './server/services/gemini.ts';
 import { repository } from './server/services/repository.ts';
 import { phase23Repo } from './server/services/repositoryPhase23.ts';
-import phase23Router, { buildOrganizationQuotaStatus } from './server/routes/phase23.ts';
+import phase23Router, {
+  buildOrganizationQuotaStatus,
+  syncPlatformGrantsToPermissions,
+} from './server/routes/phase23.ts';
 import phase46Router from './server/routes/phase46.ts';
 import phase711Router from './server/routes/phase711.ts';
 import { authOAuthCallbackRouter, authSecurityApiRouter } from './server/routes/authSecurity.ts';
@@ -50,6 +53,7 @@ import adminSuperCenterRouter from './server/routes/adminSuperCenter.ts';
 import { siteAutopilotRouter } from './server/routes/siteAutopilot.ts';
 import { deviceAutopilotRouter } from './server/routes/deviceAutopilot.ts';
 import { omnichannelRouter } from './server/routes/omnichannel.ts';
+import sharedRagPacksRouter from './server/routes/sharedRagPacks.ts';
 import { recordFinanceSplitEntry } from './server/services/adminAiCatalogStore.ts';
 import { detectBotName, injectSeoIntoHtml } from './server/services/htmlSeoInjector.ts';
 import { getAppBaseUrl } from './server/services/authSecurityStore.ts';
@@ -412,8 +416,34 @@ app.post('/api/agents', verifySupabaseAuth, async (req: AuthenticatedRequest, re
         facts: Array.isArray(body.facts) ? body.facts : [],
         procedures: Array.isArray(body.procedures) ? body.procedures : [],
         preferences: [],
+        ...(body.roleProfile && typeof body.roleProfile === 'object'
+          ? { roleProfile: body.roleProfile }
+          : {}),
       },
     });
+    if (body.schedule && typeof body.schedule === 'object') {
+      const sc = body.schedule;
+      await repository
+        .upsertSchedule(String(body.organizationId), created.agent.id, {
+          timezone: String(sc.timezone || 'Europe/Paris'),
+          workDays: Array.isArray(sc.workDays) && sc.workDays.length > 0
+            ? sc.workDays
+            : ['mon', 'tue', 'wed', 'thu', 'fri'],
+          startTime: String(sc.startTime || '08:30'),
+          endTime: String(sc.endTime || '17:30'),
+          breakWindows:
+            sc.breakStart && sc.breakEnd
+              ? [{ start: String(sc.breakStart), end: String(sc.breakEnd) }]
+              : Array.isArray(sc.breakWindows)
+                ? sc.breakWindows
+                : [],
+          availabilityMode: sc.availabilityMode || 'business_hours',
+          machineExecBudgetMin: Number(sc.machineExecBudgetMin || 180),
+          exceptions: [],
+          priority: 5,
+        })
+        .catch(() => undefined);
+    }
     await phase23Repo.ensurePositionForAgent(userId, created.agent).catch(() => undefined);
     res.status(201).json(created);
   } catch (err: any) {
@@ -439,6 +469,131 @@ app.patch('/api/agents/:id', verifySupabaseAuth, async (req: AuthenticatedReques
     res.json({ agent: updated });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur mise à jour agent.' });
+  }
+});
+
+// Org-user accessible customization of a recruited agent's Role DNA, context (class, level, etc.), and Shared RAG packs
+app.patch('/api/agents/:id/role-profile', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { userId } = getActor(req);
+    const body = req.body || {};
+    const orgId = String(body.organizationId || '');
+    if (!orgId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await requireOrgAccess(req, orgId);
+    const agentId = String(req.params.id);
+    const existing = await repository.findAgentById(agentId, orgId);
+    if (!existing) {
+      res.status(404).json({ error: 'Agent introuvable dans cette organisation.' });
+      return;
+    }
+
+    const existingMem = existing.agentOsMemory || { facts: [], procedures: [], preferences: [] };
+    const existingProfile = existing.roleProfile || existingMem.roleProfile || {};
+    const incomingProfile =
+      body.roleProfile && typeof body.roleProfile === 'object' ? body.roleProfile : {};
+    const mergedProfile = {
+      ...existingProfile,
+      ...incomingProfile,
+    };
+
+    const nextName =
+      typeof body.name === 'string' && body.name.trim().length >= 2
+        ? body.name.trim()
+        : undefined;
+    const nextRoleTitle =
+      typeof body.roleTitle === 'string' && body.roleTitle.trim().length >= 2
+        ? body.roleTitle.trim()
+        : undefined;
+    const nextDepartment =
+      typeof body.department === 'string' && body.department.trim().length >= 2
+        ? body.department.trim()
+        : undefined;
+    const nextMissionSummary =
+      typeof body.missionSummary === 'string' && body.missionSummary.trim()
+        ? body.missionSummary.trim()
+        : undefined;
+    const nextStatus =
+      body.status && ['active', 'paused', 'suspended', 'draft'].includes(String(body.status))
+        ? (String(body.status) as any)
+        : undefined;
+    const nextAutonomy =
+      body.autonomyLevel !== undefined
+        ? (Math.min(5, Math.max(1, Number(body.autonomyLevel) || 2)) as 1 | 2 | 3 | 4 | 5)
+        : undefined;
+    const nextRiskCeiling =
+      body.riskCeiling && ['A', 'B', 'C', 'D', 'E'].includes(String(body.riskCeiling))
+        ? (String(body.riskCeiling) as any)
+        : undefined;
+
+    const updated = await repository.updateAgent(orgId, agentId, {
+      ...(nextName ? { name: nextName } : {}),
+      ...(nextRoleTitle ? { roleTitle: nextRoleTitle } : {}),
+      ...(nextDepartment ? { department: nextDepartment } : {}),
+      ...(nextMissionSummary ? { missionSummary: nextMissionSummary } : {}),
+      ...(nextStatus ? { status: nextStatus } : {}),
+      ...(nextAutonomy ? { autonomyLevel: nextAutonomy } : {}),
+      ...(nextRiskCeiling ? { riskCeiling: nextRiskCeiling } : {}),
+      agentOsMemory: {
+        ...existingMem,
+        roleProfile: mergedProfile,
+      },
+    });
+
+    if (incomingProfile.platformAccessGrants) {
+      await syncPlatformGrantsToPermissions(
+        userId,
+        orgId,
+        agentId,
+        incomingProfile.platformAccessGrants,
+      ).catch(() => undefined);
+    }
+
+    // Mirror onto linked deployed position if present
+    try {
+      const p2 = await phase23Repo.getPhase2State(orgId);
+      const assign = p2.assignments.find((a) => a.agentId === agentId && a.status === 'active');
+      if (assign?.positionId) {
+        await phase23Repo.updatePosition(orgId, assign.positionId, {
+          ...(nextRoleTitle ? { title: nextRoleTitle } : {}),
+          ...(nextDepartment ? { department: nextDepartment } : {}),
+          roleProfile: mergedProfile,
+        });
+      }
+    } catch {
+      // non-blocking mirror
+    }
+
+    // Optional schedule update alongside Role DNA / RAG customization
+    let savedSchedule: any = undefined;
+    if (body.schedule && typeof body.schedule === 'object') {
+      const sc = body.schedule;
+      savedSchedule = await repository.upsertSchedule(orgId, agentId, {
+        timezone: String(sc.timezone || 'Europe/Paris'),
+        workDays: Array.isArray(sc.workDays) && sc.workDays.length > 0
+          ? sc.workDays
+          : ['mon', 'tue', 'wed', 'thu', 'fri'],
+        startTime: String(sc.startTime || '08:30'),
+        endTime: String(sc.endTime || '17:30'),
+        breakWindows:
+          sc.breakStart && sc.breakEnd
+            ? [{ start: String(sc.breakStart), end: String(sc.breakEnd) }]
+            : Array.isArray(sc.breakWindows)
+              ? sc.breakWindows
+              : [],
+        availabilityMode: sc.availabilityMode || 'business_hours',
+        machineExecBudgetMin: Number(sc.machineExecBudgetMin || 180),
+        exceptions: Array.isArray(sc.exceptions) ? sc.exceptions : [],
+        priority: 5,
+      });
+    }
+
+    await purgeAgentIntelligenceCache(orgId, agentId).catch(() => undefined);
+    res.json({ agent: updated, ...(savedSchedule ? { schedule: savedSchedule } : {}) });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur lors de la personnalisation du rôle.' });
   }
 });
 
@@ -1178,6 +1333,7 @@ app.use('/api', adminSuperCenterRouter);
 app.use('/api', siteAutopilotRouter);
 app.use('/api', deviceAutopilotRouter);
 app.use('/api', omnichannelRouter);
+app.use('/api', sharedRagPacksRouter);
 
 function isHtmlPageRequest(req: express.Request): boolean {
   if (req.method !== 'GET') return false;
@@ -1230,11 +1386,14 @@ async function startServer() {
         const { html } = await injectSeoIntoHtml(viteHtml, req.path, baseUrl);
         const bot = detectBotName(req.headers['user-agent']);
         if (bot) {
+          const clientIp = (req.get('cf-connecting-ip') || req.get('x-forwarded-for')?.split(',')[0] || req.ip || '').trim().slice(0, 64) || undefined;
           void siteSeoStore.recordAnalyticsEvent({
             sessionId: `bot-${bot}`,
             path: req.path,
             isBot: true,
             botName: bot,
+            ipAddress: clientIp,
+            userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'].slice(0, 220) : undefined,
             httpStatus: 200,
             responseMs: Date.now() - startMs,
           });
@@ -1269,11 +1428,14 @@ async function startServer() {
         const { html } = await injectSeoIntoHtml(rawHtml, req.path, baseUrl);
         const bot = detectBotName(req.headers['user-agent']);
         if (bot) {
+          const clientIp = (req.get('cf-connecting-ip') || req.get('x-forwarded-for')?.split(',')[0] || req.ip || '').trim().slice(0, 64) || undefined;
           void siteSeoStore.recordAnalyticsEvent({
             sessionId: `bot-${bot}`,
             path: req.path,
             isBot: true,
             botName: bot,
+            ipAddress: clientIp,
+            userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'].slice(0, 220) : undefined,
             httpStatus: 200,
             responseMs: Date.now() - startMs,
           });

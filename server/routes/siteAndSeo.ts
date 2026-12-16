@@ -2,7 +2,7 @@ import express, { type Request, type Response } from 'express';
 import { verifySupabaseAuth, type AuthenticatedRequest } from '../services/supabase.ts';
 import { repository } from '../services/repository.ts';
 import { getAppBaseUrl } from '../services/authSecurityStore.ts';
-import { generateSitemapXml, siteSeoStore } from '../services/siteSeoStore.ts';
+import { generateSitemapXml, parseUserAgentDetails, siteSeoStore } from '../services/siteSeoStore.ts';
 import {
   applyKeywordAction,
   buildWarRoomDecisionsAndChecks,
@@ -42,6 +42,43 @@ function getBaseUrlFromReq(req: Request): string {
   return host ? `${proto}://${host}` : getAppBaseUrl();
 }
 
+function extractClientIp(req: Request): string | undefined {
+  const cfIp = req.get('cf-connecting-ip');
+  if (cfIp) return cfIp.trim().slice(0, 64);
+  const xff = req.get('x-forwarded-for');
+  if (xff) {
+    const first = xff.split(',')[0]?.trim();
+    if (first) return first.slice(0, 64);
+  }
+  const realIp = req.get('x-real-ip');
+  if (realIp) return realIp.trim().slice(0, 64);
+  if (req.ip) return req.ip.replace(/^::ffff:/, '').slice(0, 64);
+  return undefined;
+}
+
+function extractGeoHeaders(req: Request): {
+  countryCode?: string;
+  region?: string;
+  city?: string;
+  district?: string;
+  isp?: string;
+} {
+  const rawCountry =
+    req.get('cf-ipcountry') ||
+    req.get('x-vercel-ip-country') ||
+    req.get('x-appengine-country') ||
+    req.get('x-country-code');
+  const countryCode =
+    rawCountry && /^[a-z]{2}$/i.test(rawCountry.trim()) && rawCountry.trim().toUpperCase() !== 'XX'
+      ? rawCountry.trim().toUpperCase()
+      : undefined;
+  const region = (req.get('cf-region') || req.get('x-vercel-ip-country-region') || req.get('x-region') || '').trim() || undefined;
+  const city = (req.get('cf-ipcity') || req.get('x-vercel-ip-city') || req.get('x-city') || '').trim() || undefined;
+  const district = (req.get('x-geo-district') || req.get('x-district') || '').trim() || undefined;
+  const isp = (req.get('cf-isp') || req.get('x-isp') || '').trim() || undefined;
+  return { countryCode, region, city, district, isp };
+}
+
 // ==================== ROBOTS.TXT & SITEMAP.XML ====================
 
 sitePublicRouter.get('/robots.txt', async (req: Request, res: Response) => {
@@ -60,6 +97,8 @@ sitePublicRouter.get('/robots.txt', async (req: Request, res: Response) => {
         path: '/robots.txt',
         isBot: true,
         botName: bot,
+        ipAddress: extractClientIp(req),
+        userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'].slice(0, 220) : undefined,
         httpStatus: 200,
         responseMs: Date.now() - start,
       });
@@ -90,6 +129,8 @@ sitePublicRouter.get('/sitemap.xml', async (req: Request, res: Response) => {
         path: '/sitemap.xml',
         isBot: true,
         botName: bot,
+        ipAddress: extractClientIp(req),
+        userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'].slice(0, 220) : undefined,
         httpStatus: 200,
         responseMs: Date.now() - start,
       });
@@ -171,21 +212,69 @@ siteAndSeoApiRouter.post('/site/track', async (req: Request, res: Response) => {
       return;
     }
     const body = req.body || {};
-    const botName = detectBotName(req.headers['user-agent']);
-    await siteSeoStore.recordAnalyticsEvent({
-      sessionId: typeof body.sessionId === 'string' ? body.sessionId.slice(0, 64) : 'web-visitor',
-      path: typeof body.path === 'string' ? body.path.slice(0, 180) : '/',
-      countryCode: typeof body.countryCode === 'string' ? body.countryCode.slice(0, 4) : 'FR',
-      city: typeof body.city === 'string' ? body.city.slice(0, 64) : 'International',
-      serviceName: typeof body.serviceName === 'string' ? body.serviceName.slice(0, 64) : 'landing',
-      prevPath: typeof body.prevPath === 'string' ? body.prevPath.slice(0, 180) : undefined,
+    const ua = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : '';
+    const botName = detectBotName(ua);
+    const parsedUa = parseUserAgentDetails(ua);
+    const geoHeaders = extractGeoHeaders(req);
+    const clientIp = extractClientIp(req);
+
+    const safeStr = (val: unknown, maxLen: number): string | undefined => {
+      if (typeof val !== 'string') return undefined;
+      const trimmed = val.trim();
+      return trimmed ? trimmed.slice(0, maxLen) : undefined;
+    };
+    const safeNum = (val: unknown): number | null => {
+      if (val === null || val === undefined || val === '') return null;
+      const n = Number(val);
+      return Number.isFinite(n) ? n : null;
+    };
+
+    const recorded = await siteSeoStore.recordAnalyticsEvent({
+      sessionId: safeStr(body.sessionId, 64) || 'web-visitor',
+      visitorId: safeStr(body.visitorId, 64) || safeStr(body.sessionId, 64) || 'web-visitor',
+      eventType: safeStr(body.eventType, 48) || 'pageview',
+      actionLabel: safeStr(body.actionLabel, 140),
+      path: safeStr(body.path, 200) || '/',
+      pageTitle: safeStr(body.pageTitle, 160),
+      countryCode: geoHeaders.countryCode || safeStr(body.countryCode, 4) || 'XX',
+      countryName: safeStr(body.countryName, 64),
+      region: geoHeaders.region || safeStr(body.region, 80),
+      city: geoHeaders.city || safeStr(body.city, 80) || 'Non localisé',
+      district: geoHeaders.district || safeStr(body.district, 80),
+      ipAddress: clientIp,
+      isp: geoHeaders.isp || safeStr(body.isp, 90),
+      connectionType: safeStr(body.connectionType, 32),
+      downlinkMbps: safeNum(body.downlinkMbps),
+      rttMs: safeNum(body.rttMs),
+      browser: safeStr(body.browser, 48) || parsedUa.browser,
+      os: safeStr(body.os, 48) || parsedUa.os,
+      deviceType: safeStr(body.deviceType, 24) || parsedUa.deviceType,
+      screenResolution: safeStr(body.screenResolution, 24),
+      language: safeStr(body.language, 16),
+      currency: safeStr(body.currency, 8),
+      referrer: safeStr(body.referrer, 200),
+      utmSource: safeStr(body.utmSource, 64),
+      utmMedium: safeStr(body.utmMedium, 64),
+      utmCampaign: safeStr(body.utmCampaign, 80),
+      utmTerm: safeStr(body.utmTerm, 120),
+      targetAudience: safeStr(body.targetAudience, 80),
+      goalName: safeStr(body.goalName, 64),
+      ageRange: safeStr(body.ageRange, 32),
+      serviceName: safeStr(body.serviceName, 64) || 'landing',
+      prevPath: safeStr(body.prevPath, 200),
       durationSec: Number(body.durationSec || 0),
       scrollDepth: Number(body.scrollDepth || 0),
+      lcpMs: safeNum(body.lcpMs),
+      clsScore: safeNum(body.clsScore),
+      inpMs: safeNum(body.inpMs),
+      ttfbMs: safeNum(body.ttfbMs),
       isBot: Boolean(botName),
       botName: botName || undefined,
-      httpStatus: 200,
+      userAgent: botName ? ua.slice(0, 220) : undefined,
+      httpStatus: Number(body.httpStatus || 200),
+      responseMs: Number(body.responseMs || 12),
     });
-    res.json({ recorded: true });
+    res.json({ recorded: true, eventId: recorded.id });
   } catch {
     res.json({ recorded: false });
   }
@@ -290,18 +379,38 @@ siteAndSeoApiRouter.get('/admin/genuis-seo/overview', verifySupabaseAuth, async 
   try {
     const orgId = String(req.query.organizationId || 'preview-org-default');
     await requireAdmin(req, orgId);
-    const [settings, faqs, localPages, keywords, competitors, ga4Snapshots, behavior, latestAudit, migrationStatus] =
-      await Promise.all([
-        siteSeoStore.getAdminSettings(),
-        siteSeoStore.listFaqs(false),
-        siteSeoStore.listLocalPages(false),
-        siteSeoStore.listKeywords(),
-        siteSeoStore.listCompetitors(),
-        siteSeoStore.listGa4Snapshots(),
-        siteSeoStore.getBehaviorSummary(),
-        siteSeoStore.getLatestAuditSnapshot(),
-        siteSeoStore.checkMigrationReady(),
-      ]);
+    const rawPeriod = String(req.query.period || '7d');
+    const periodWindow: '24h' | '7d' | '30d' | 'all' =
+      rawPeriod === '24h' || rawPeriod === '7d' || rawPeriod === '30d' || rawPeriod === 'all'
+        ? rawPeriod
+        : '7d';
+    const countryFilter = String(req.query.country || 'ALL').toUpperCase();
+
+    const [
+      settings,
+      faqs,
+      localPages,
+      keywords,
+      competitors,
+      ga4Snapshots,
+      behavior,
+      analyticsReport,
+      searchConsoleReport,
+      latestAudit,
+      migrationStatus,
+    ] = await Promise.all([
+      siteSeoStore.getAdminSettings(),
+      siteSeoStore.listFaqs(false),
+      siteSeoStore.listLocalPages(false),
+      siteSeoStore.listKeywords(),
+      siteSeoStore.listCompetitors(),
+      siteSeoStore.listGa4Snapshots(),
+      siteSeoStore.getBehaviorSummary(),
+      siteSeoStore.getGenuisAnalyticsReport(periodWindow, countryFilter),
+      siteSeoStore.getGenuisSearchConsoleReport(),
+      siteSeoStore.getLatestAuditSnapshot(),
+      siteSeoStore.checkMigrationReady(),
+    ]);
 
     const liveWarRoom = buildWarRoomDecisionsAndChecks({
       settings,
@@ -320,12 +429,62 @@ siteAndSeoApiRouter.get('/admin/genuis-seo/overview', verifySupabaseAuth, async 
       competitors,
       ga4Snapshots,
       behavior,
+      analyticsReport,
+      searchConsoleReport,
       latestAudit,
       liveWarRoom,
       migrationStatus,
     });
   } catch (err: any) {
     res.status(403).json({ error: err?.message || 'Accès Genuis SEO War Room refusé.' });
+  }
+});
+
+siteAndSeoApiRouter.get('/admin/genuis-seo/analytics', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.query.organizationId || 'preview-org-default');
+    await requireAdmin(req, orgId);
+    const rawPeriod = String(req.query.period || '7d');
+    const periodWindow: '24h' | '7d' | '30d' | 'all' =
+      rawPeriod === '24h' || rawPeriod === '7d' || rawPeriod === '30d' || rawPeriod === 'all'
+        ? rawPeriod
+        : '7d';
+    const countryFilter = String(req.query.country || 'ALL').toUpperCase();
+    const [analyticsReport, searchConsoleReport] = await Promise.all([
+      siteSeoStore.getGenuisAnalyticsReport(periodWindow, countryFilter),
+      siteSeoStore.getGenuisSearchConsoleReport(),
+    ]);
+    res.json({ analyticsReport, searchConsoleReport });
+  } catch (err: any) {
+    res.status(403).json({ error: err?.message || 'Accès Genuis Analytics refusé.' });
+  }
+});
+
+siteAndSeoApiRouter.post('/admin/genuis-seo/gsc-snapshot', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const {
+      organizationId = 'preview-org-default',
+      periodDays = 7,
+      clicks = 0,
+      impressions = 0,
+      ctrPercent = 0,
+      avgPosition = 0,
+      indexedPages = 0,
+      topQuery = '',
+    } = req.body || {};
+    await requireAdmin(req, String(organizationId));
+    const snapshot = await siteSeoStore.recordGscSnapshot({
+      periodDays: Number(periodDays || 7),
+      clicks: Number(clicks || 0),
+      impressions: Number(impressions || 0),
+      ctrPercent: Number(ctrPercent || 0),
+      avgPosition: Number(avgPosition || 0),
+      indexedPages: Number(indexedPages || 0),
+      topQuery: typeof topQuery === 'string' ? topQuery : undefined,
+    });
+    res.status(201).json({ snapshot });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur import Google Search Console.' });
   }
 });
 
@@ -350,6 +509,8 @@ siteAndSeoApiRouter.post('/admin/genuis-seo/ga4-snapshot', verifySupabaseAuth, a
       pageviews = 0,
       conversions = 0,
       bounceRate = 0,
+      avgDurationSec,
+      topCountry,
     } = req.body || {};
     await requireAdmin(req, String(organizationId));
     const snapshot = await siteSeoStore.recordGa4Snapshot({
@@ -359,6 +520,8 @@ siteAndSeoApiRouter.post('/admin/genuis-seo/ga4-snapshot', verifySupabaseAuth, a
       pageviews: Number(pageviews || 0),
       conversions: Number(conversions || 0),
       bounceRate: Number(bounceRate || 0),
+      avgDurationSec: avgDurationSec ? Number(avgDurationSec) : undefined,
+      topCountry: typeof topCountry === 'string' ? topCountry : undefined,
     });
     res.status(201).json({ snapshot });
   } catch (err: any) {

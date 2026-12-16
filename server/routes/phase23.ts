@@ -838,7 +838,7 @@ router.post('/phase2/company-recruit-blueprint', verifySupabaseAuth, async (req:
   }
 });
 
-async function syncPlatformGrantsToPermissions(
+export async function syncPlatformGrantsToPermissions(
   userId: string,
   organizationId: string,
   agentId: string,
@@ -955,6 +955,10 @@ async function deployAtomicPositionWithAgent(
     specificContext: spec.roleProfile?.specificContext || {},
     customNeeds: Array.isArray(spec.roleProfile?.customNeeds) ? spec.roleProfile.customNeeds : [],
     userInstructions: spec.roleProfile?.userInstructions || '',
+    selectedBlueprintId: spec.roleProfile?.selectedBlueprintId,
+    selectedBlueprintTitle: spec.roleProfile?.selectedBlueprintTitle,
+    sharedPackIds: Array.isArray(spec.roleProfile?.sharedPackIds) ? spec.roleProfile.sharedPackIds : [],
+    tocSyllabi: Array.isArray(spec.roleProfile?.tocSyllabi) ? spec.roleProfile.tocSyllabi : [],
     platformAccessGrants: Array.isArray(spec.roleProfile?.platformAccessGrants)
       ? spec.roleProfile.platformAccessGrants
       : [],

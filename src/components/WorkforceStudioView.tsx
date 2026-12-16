@@ -173,10 +173,13 @@ export const WorkforceStudioView: React.FC<WorkforceStudioProps> = ({
         <AgentsView
           uiMode={uiMode}
           language={language}
+          currency={currency}
+          country={country}
           organizationId={organizationId}
           agents={agents}
           professions={professions}
           missions={missions}
+          schedules={schedules}
           isPlatformAdmin={isPlatformAdmin}
           onRefresh={onRefreshWorkspace}
           onOpenAgentDesk={onOpenAgentDesk ? (id) => onOpenAgentDesk(id) : undefined}

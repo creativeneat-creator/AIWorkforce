@@ -341,6 +341,32 @@ export const WORLD_DEPARTMENTS: WorldDepartmentInfo[] = [
       "Intercom",
       "WhatsApp Helpdesk"
     ]
+  },
+  {
+    "id": "dept-data",
+    "name": "Analyse DATA, Business Intelligence & Big Data",
+    "code": "DATA",
+    "iconName": "BarChart3",
+    "description": "Data Analytics, pipelines ETL, entrepôts SQL/BigQuery, tableaux de bord Power BI/Metabase et prévisions statistiques.",
+    "typicalSoftware": [
+      "Power BI",
+      "BigQuery / Snowflake",
+      "Metabase",
+      "Python / SQL"
+    ]
+  },
+  {
+    "id": "dept-tracking",
+    "name": "Tracking GPS, Géolocalisation & Télématique IoT",
+    "code": "GPS",
+    "iconName": "Navigation",
+    "description": "Suivi temps réel des véhicules et marchandises, géofencing, contrôle carburant, balises OBD-II/IoT et optimisation de tournées.",
+    "typicalSoftware": [
+      "Traccar GPS",
+      "Wialon Fleet",
+      "MQTT IoT Broker",
+      "Google Maps Routes"
+    ]
   }
 ];
 
@@ -5855,6 +5881,349 @@ export const WORLD_JOB_POSITIONS: WorldJobPositionTemplate[] = [
       "sup",
       "onboarding & succès client",
       "service client"
+    ]
+  },
+  {
+    "id": "pos-data-chief-data-officer-cdo-architecte-bi-193",
+    "title": "Chief Data Officer (CDO) & Architecte Données",
+    "department": "Analyse DATA, Business Intelligence & Big Data",
+    "hierarchyTier": 4,
+    "requiresHumanEscalation": true,
+    "requiredSoftware": [
+      "BigQuery / Snowflake",
+      "Power BI Service",
+      "dbt Core"
+    ],
+    "responsibilities": [
+      "Définir l'architecture décisionnelle, le dictionnaire métier et la gouvernance des accès DATA",
+      "Garantir la fraîcheur, la traçabilité et la conformité RGPD des entrepôts de données",
+      "Piloter la stratégie KPI direction et le retour sur investissement des modèles prédictifs"
+    ],
+    "domain": "Gouvernance & Stratégie DATA",
+    "sector": "Analyse DATA & BI",
+    "keywords": [
+      "data",
+      "cdo",
+      "architecte",
+      "gouvernance",
+      "bi",
+      "entrepot",
+      "lakehouse",
+      "analytics"
+    ]
+  },
+  {
+    "id": "pos-data-analyst-powerbi-metabase-sql-194",
+    "title": "Data Analyst & Développeur Tableaux de Bord BI",
+    "department": "Analyse DATA, Business Intelligence & Big Data",
+    "hierarchyTier": 2,
+    "requiresHumanEscalation": false,
+    "requiredSoftware": [
+      "Power BI",
+      "Metabase",
+      "Excel / SQL"
+    ],
+    "responsibilities": [
+      "Construire des tableaux de bord interactifs de ventes, marges, stocks et rétention client",
+      "Écrire des requêtes SQL propres et des mesures DAX vérifiées sans écart comptable",
+      "Identifier les anomalies business et synthétiser des recommandations chiffrées"
+    ],
+    "domain": "Business Intelligence & Reporting",
+    "sector": "Analyse DATA & BI",
+    "keywords": [
+      "data analyst",
+      "analyse data",
+      "power bi",
+      "metabase",
+      "tableau",
+      "sql",
+      "kpi",
+      "reporting"
+    ]
+  },
+  {
+    "id": "pos-data-engineer-etl-pipelines-195",
+    "title": "Data Engineer & Spécialiste Pipelines ETL / SQL",
+    "department": "Analyse DATA, Business Intelligence & Big Data",
+    "hierarchyTier": 3,
+    "requiresHumanEscalation": true,
+    "requiredSoftware": [
+      "Python / Pandas",
+      "dbt / Airflow",
+      "PostgreSQL / BigQuery"
+    ],
+    "responsibilities": [
+      "Développer et superviser les connecteurs d'ingestion API, ERP, CRM et fichiers Excel/CSV",
+      "Optimiser les entrepôts SQL, le partitionnement et les tests d'intégrité automatisés",
+      "Prévenir les ruptures de flux et assurer la reprise sans doublon"
+    ],
+    "domain": "Data Engineering & ETL",
+    "sector": "Analyse DATA & BI",
+    "keywords": [
+      "data engineer",
+      "etl",
+      "elt",
+      "pipeline",
+      "bigquery",
+      "sql",
+      "python",
+      "ingestion"
+    ]
+  },
+  {
+    "id": "pos-data-scientist-previsions-ml-196",
+    "title": "Data Scientist & Modélisation Prédictive / IA",
+    "department": "Analyse DATA, Business Intelligence & Big Data",
+    "hierarchyTier": 3,
+    "requiresHumanEscalation": false,
+    "requiredSoftware": [
+      "Python Scikit-Learn",
+      "Jupyter Notebook",
+      "SQL Analytics"
+    ],
+    "responsibilities": [
+      "Concevoir des modèles de prévision de demande, scoring client et détection d'anomalies",
+      "Piloter des tests A/B statistiques rigoureux avec seuils de significativité vérifiés",
+      "Traduire les résultats statistiques en décisions opérationnelles compréhensibles"
+    ],
+    "domain": "Data Science & Prévision",
+    "sector": "Analyse DATA & BI",
+    "keywords": [
+      "data scientist",
+      "machine learning",
+      "prevision",
+      "statistiques",
+      "scoring",
+      "data"
+    ]
+  },
+  {
+    "id": "pos-sec-analyste-soc-siem-detection-197",
+    "title": "Analyste SOC N1/N2 & Détection d'Intrusions (SIEM)",
+    "department": "Sécurité, Cyberdéfense & Audit",
+    "hierarchyTier": 2,
+    "requiresHumanEscalation": true,
+    "requiredSoftware": [
+      "Wazuh SIEM",
+      "Cloudflare WAF",
+      "Wireshark"
+    ],
+    "responsibilities": [
+      "Surveiller les journaux de sécurité 24/7, alertes SIEM et tentatives d'intrusion réseau",
+      "Qualifier les indicateurs de compromission (IoC) et corréler les anomalies d'accès",
+      "Préparer les règles de blocage WAF et escalader les incidents P1 pour décision humaine"
+    ],
+    "domain": "SOC & Surveillance Cyber",
+    "sector": "Cybersécurité",
+    "keywords": [
+      "soc",
+      "cybersecurite",
+      "siem",
+      "wazuh",
+      "intrusion",
+      "waf",
+      "alerte",
+      "incident"
+    ]
+  },
+  {
+    "id": "pos-sec-pentester-owasp-audit-web-198",
+    "title": "Pentester Web / API & Auditeur Vulnérabilités OWASP",
+    "department": "Sécurité, Cyberdéfense & Audit",
+    "hierarchyTier": 3,
+    "requiresHumanEscalation": true,
+    "requiredSoftware": [
+      "OWASP ZAP",
+      "Burp Suite",
+      "Nuclei / Trivy"
+    ],
+    "responsibilities": [
+      "Auditer la sécurité des applications web, API REST, TLS et contrôles d'accès",
+      "Détecter les vulnérabilités OWASP Top 10 et prioriser les correctifs par criticité CVSS",
+      "Rédiger des rapports de remédiation vérifiables et réaliser les contre-tests"
+    ],
+    "domain": "Pentest & Audit Applicatif",
+    "sector": "Cybersécurité",
+    "keywords": [
+      "pentest",
+      "owasp",
+      "vulnerabilite",
+      "cybersecurite",
+      "audit",
+      "cve",
+      "securite"
+    ]
+  },
+  {
+    "id": "pos-sec-rssi-conformite-iso27001-199",
+    "title": "RSSI / CISO & Responsable Conformité ISO 27001 / RGPD",
+    "department": "Sécurité, Cyberdéfense & Audit",
+    "hierarchyTier": 4,
+    "requiresHumanEscalation": true,
+    "requiredSoftware": [
+      "Wazuh SIEM",
+      "Cloudflare Zero Trust",
+      "Registre ISO 27001"
+    ],
+    "responsibilities": [
+      "Définir la PSSI, conduire les analyses de risques EBIOS RM et audits ISO 27001",
+      "Gouverner la gestion des identités, MFA, chiffrement et plans de continuité PCA/PRA",
+      "Piloter la réponse de crise et les notifications réglementaires"
+    ],
+    "domain": "Gouvernance Cybersécurité",
+    "sector": "Cybersécurité",
+    "keywords": [
+      "rssi",
+      "ciso",
+      "iso 27001",
+      "rgpd",
+      "cybersecurite",
+      "gouvernance",
+      "pra",
+      "pca"
+    ]
+  },
+  {
+    "id": "pos-sec-reponse-incident-cert-sauvegardes-200",
+    "title": "Spécialiste Réponse à Incident (CERT) & Forensics",
+    "department": "Sécurité, Cyberdéfense & Audit",
+    "hierarchyTier": 3,
+    "requiresHumanEscalation": true,
+    "requiredSoftware": [
+      "Wazuh EDR",
+      "Velociraptor Forensics",
+      "Sauvegardes Immuables"
+    ],
+    "responsibilities": [
+      "Préparer les playbooks d'isolement ransomware, révocation de jetons et rotation de clés",
+      "Contrôler l'intégrité des sauvegardes chiffrées et exécuter les tests de restauration",
+      "Établir la chronologie forensique complète post-incident"
+    ],
+    "domain": "Réponse à Incident & Forensics",
+    "sector": "Cybersécurité",
+    "keywords": [
+      "cert",
+      "incident",
+      "forensics",
+      "ransomware",
+      "edr",
+      "sauvegarde",
+      "cybersecurite"
+    ]
+  },
+  {
+    "id": "pos-gps-responsable-exploitation-flotte-201",
+    "title": "Responsable Exploitation Flotte & Télégestion GPS",
+    "department": "Tracking GPS, Géolocalisation & Télématique IoT",
+    "hierarchyTier": 4,
+    "requiresHumanEscalation": true,
+    "requiredSoftware": [
+      "Traccar GPS",
+      "Wialon Fleet",
+      "Tableur Coût/Km"
+    ],
+    "responsibilities": [
+      "Superviser en temps réel l'ensemble du parc géolocalisé (véhicules, motos, engins, conteneurs)",
+      "Piloter le coût au kilomètre, la consommation carburant et les maintenances préventives",
+      "Optimiser l'utilisation des actifs mobiles et la sécurité des conducteurs"
+    ],
+    "domain": "Gestion de Flotte & Tracking GPS",
+    "sector": "Tracking & GPS",
+    "keywords": [
+      "gps",
+      "tracking",
+      "flotte",
+      "traccar",
+      "wialon",
+      "geolocalisation",
+      "vehicule",
+      "carburant"
+    ]
+  },
+  {
+    "id": "pos-gps-operateur-geofencing-antivol-202",
+    "title": "Opérateur Géofencing, Carburant & Alertes Anti-Vol 24/7",
+    "department": "Tracking GPS, Géolocalisation & Télématique IoT",
+    "hierarchyTier": 2,
+    "requiresHumanEscalation": true,
+    "requiredSoftware": [
+      "Traccar Géofences",
+      "Wialon Alertes",
+      "Console Anti-Vol"
+    ],
+    "responsibilities": [
+      "Surveiller les sorties de périmètres géofencés, débranchements batterie et alertes SOS",
+      "Détecter les siphonnages carburant via sondes capacitives et trajets hors horaires",
+      "Soumettre à validation humaine toute procédure de blocage ou signalement critique"
+    ],
+    "domain": "Télésurveillance GPS & Anti-Vol",
+    "sector": "Tracking & GPS",
+    "keywords": [
+      "geofencing",
+      "gps",
+      "anti-vol",
+      "tracking",
+      "alerte",
+      "carburant",
+      "sos",
+      "traking"
+    ]
+  },
+  {
+    "id": "pos-gps-ingenieur-telematique-iot-mqtt-203",
+    "title": "Ingénieur Télématique OBD-II, Balises GPS & IoT MQTT",
+    "department": "Tracking GPS, Géolocalisation & Télématique IoT",
+    "hierarchyTier": 3,
+    "requiresHumanEscalation": true,
+    "requiredSoftware": [
+      "MQTT IoT Broker",
+      "Teltonika Configurator",
+      "Traccar API"
+    ],
+    "responsibilities": [
+      "Paramétrer les balises GPS, sondes de température chaîne du froid et bus CAN/OBD-II",
+      "Diagnostiquer les déconnexions GPRS/4G, cartes SIM M2M et firmwares boîtiers",
+      "Connecter les flux géolocalisés temps réel aux ERP, TMS et tableaux de suivi client"
+    ],
+    "domain": "Télématique & Capteurs IoT",
+    "sector": "Tracking & GPS",
+    "keywords": [
+      "telematique",
+      "obd2",
+      "iot",
+      "mqtt",
+      "teltonika",
+      "gps",
+      "balise",
+      "chaine du froid"
+    ]
+  },
+  {
+    "id": "pos-gps-coordinateur-tournees-eta-204",
+    "title": "Coordinateur Tournées GPS, ETA & Éco-Conduite",
+    "department": "Tracking GPS, Géolocalisation & Télématique IoT",
+    "hierarchyTier": 2,
+    "requiresHumanEscalation": false,
+    "requiredSoftware": [
+      "Wialon Logistics",
+      "Google Maps Routes API",
+      "Tableur Tournées"
+    ],
+    "responsibilities": [
+      "Planifier et optimiser les tournées multi-arrêts avec suivi temps réel des ETA",
+      "Comparer les trajets prévus aux traces GPS effectives et vérifier les preuves de passage",
+      "Établir les scores mensuels d'éco-conduite et réduire les kilomètres à vide"
+    ],
+    "domain": "Optimisation Tournées & ETA",
+    "sector": "Tracking & GPS",
+    "keywords": [
+      "tournees",
+      "gps",
+      "eta",
+      "eco-conduite",
+      "livraison",
+      "itineraire",
+      "tracking"
     ]
   }
 ];

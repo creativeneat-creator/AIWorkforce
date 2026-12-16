@@ -117,11 +117,11 @@ function buildDefaultState(): PersistedAdminPlatformState {
     id: pk.id,
     label: pk.label,
     credits: pk.credits,
-    bonusCredits: idx === 2 ? 100 : idx === 1 ? 15 : 0,
+    bonusCredits: [0, 15, 50, 200, 500, 2000][idx] || 0,
     amountXof: pk.amountXof,
     amountEur: pk.amountEur,
     amountUsd: Math.round(pk.amountEur * 1.1),
-    badge: idx === 1 ? 'Populaire' : idx === 2 ? 'Meilleur tarif' : '',
+    badge: idx === 2 ? 'Populaire' : idx === 3 ? 'Recommandé' : idx === 4 ? 'Pro & PME' : idx === 5 ? 'Meilleur tarif' : '',
     isActive: true,
     sortOrder: (idx + 1) * 10,
   }));
@@ -658,7 +658,7 @@ class AdminPlatformStore {
       if ((plansCount || 0) === 0) {
         ops.push(admin.from('platform_plans').upsert(defaults.plans.map(planToRow), { onConflict: 'id' }));
       }
-      if ((packsCount || 0) === 0) {
+      if ((packsCount || 0) < defaults.creditPacks.length) {
         ops.push(admin.from('platform_credit_packs').upsert(defaults.creditPacks.map(packToRow), { onConflict: 'id' }));
       }
       if ((taxCount || 0) === 0) {
@@ -825,8 +825,17 @@ class AdminPlatformStore {
         .order('sort_order', { ascending: true });
       if (!error && data) {
         const mapped = data.map(mapPackRow);
-        return includeInactive ? mapped : mapped.filter((p) => p.isActive);
+        const knownIds = new Set(mapped.map((p) => p.id));
+        const missingDefaults = buildDefaultState().creditPacks.filter((p) => !knownIds.has(p.id));
+        const combined = [...mapped, ...missingDefaults].sort((a, b) => a.sortOrder - b.sortOrder);
+        return includeInactive ? combined : combined.filter((p) => p.isActive);
       }
+    }
+    const defaults = buildDefaultState().creditPacks;
+    const knownMemIds = new Set(this.memFallback.creditPacks.map((p) => p.id));
+    const missingMem = defaults.filter((p) => !knownMemIds.has(p.id));
+    if (missingMem.length > 0) {
+      this.memFallback.creditPacks.push(...missingMem);
     }
     const sorted = [...this.memFallback.creditPacks].sort((a, b) => a.sortOrder - b.sortOrder);
     return includeInactive ? sorted : sorted.filter((p) => p.isActive);
@@ -1536,15 +1545,23 @@ class AdminPlatformStore {
   // ==================== EXTENSIONS & SOFTWARE CATALOG ====================
 
   async listExtensions(includeInactive = false): Promise<ManagedExtensionSpec[]> {
+    const builtInDefaults = buildDefaultState().extensions;
+    const mergeMissingBuiltIns = (existing: ManagedExtensionSpec[]): ManagedExtensionSpec[] => {
+      const seenProviders = new Set(existing.map((e) => e.provider));
+      const missing = builtInDefaults.filter((d) => !seenProviders.has(d.provider));
+      return missing.length > 0 ? [...existing, ...missing] : existing;
+    };
+
     const admin = getSupabaseAdmin();
     if (admin) {
       await this.seedDefaultsToSupabaseIfEmpty();
       const { data, error } = await admin.from('platform_extensions').select('*').order('label');
       if (!error && data) {
-        const mapped = data.map(mapExtensionRow);
+        const mapped = mergeMissingBuiltIns(data.map(mapExtensionRow));
         return includeInactive ? mapped : mapped.filter((e) => e.isActive);
       }
     }
+    this.memFallback.extensions = mergeMissingBuiltIns(this.memFallback.extensions);
     return includeInactive
       ? this.memFallback.extensions
       : this.memFallback.extensions.filter((e) => e.isActive);
@@ -1629,15 +1646,23 @@ class AdminPlatformStore {
   }
 
   async listSoftware(includeInactive = false): Promise<ManagedSoftwareSpec[]> {
+    const builtInDefaults = buildDefaultState().software;
+    const mergeMissingBuiltIns = (existing: ManagedSoftwareSpec[]): ManagedSoftwareSpec[] => {
+      const seenIds = new Set(existing.map((sw) => sw.id));
+      const missing = builtInDefaults.filter((d) => !seenIds.has(d.id));
+      return missing.length > 0 ? [...existing, ...missing] : existing;
+    };
+
     const admin = getSupabaseAdmin();
     if (admin) {
       await this.seedDefaultsToSupabaseIfEmpty();
       const { data, error } = await admin.from('platform_software_catalog').select('*').order('name');
       if (!error && data) {
-        const mapped = data.map(mapSoftwareRow);
+        const mapped = mergeMissingBuiltIns(data.map(mapSoftwareRow));
         return includeInactive ? mapped : mapped.filter((sw) => sw.isActive);
       }
     }
+    this.memFallback.software = mergeMissingBuiltIns(this.memFallback.software);
     return includeInactive
       ? this.memFallback.software
       : this.memFallback.software.filter((sw) => sw.isActive);

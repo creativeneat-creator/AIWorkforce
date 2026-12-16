@@ -506,21 +506,23 @@ test('World Avatars Catalog contains over 500 avatars across all continents with
   assert.ok(searchResults.length > 50, 'Search should return African avatars');
 });
 
-test('Supabase All-in-One SQL setup file covers all 77 platform tables and schema notification', async () => {
+test('Supabase All-in-One SQL setup file covers all 78 platform tables and schema notification', async () => {
   const { ALL_PLATFORM_TABLES, getAllInOneSqlScript } = await import(
     '../server/services/databaseSyncService.ts'
   );
 
-  assert.equal(ALL_PLATFORM_TABLES.length, 77, 'Platform tables list must define 77 tables');
+  assert.equal(ALL_PLATFORM_TABLES.length, 78, 'Platform tables list must define 78 tables');
   assert.ok(ALL_PLATFORM_TABLES.includes('job_positions'), 'Must include job_positions');
   assert.ok(ALL_PLATFORM_TABLES.includes('organizations'), 'Must include organizations');
   assert.ok(ALL_PLATFORM_TABLES.includes('agent_intelligence_cache'), 'Must include agent_intelligence_cache');
   assert.ok(ALL_PLATFORM_TABLES.includes('enterprise_clauses_and_norms'), 'Must include enterprise_clauses_and_norms');
+  assert.ok(ALL_PLATFORM_TABLES.includes('shared_knowledge_packs'), 'Must include shared_knowledge_packs');
 
   const sql = await getAllInOneSqlScript();
   assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.job_positions'), 'SQL script must define job_positions');
   assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.agent_intelligence_cache'), 'SQL script must define agent_intelligence_cache');
   assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.enterprise_clauses_and_norms'), 'SQL script must define enterprise_clauses_and_norms');
+  assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.shared_knowledge_packs'), 'SQL script must define shared_knowledge_packs');
   assert.ok(sql.includes("NOTIFY pgrst, 'reload schema'"), 'SQL script must reload PostgREST schema cache');
   assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.organizations'), 'SQL script must define organizations');
 });
@@ -761,6 +763,375 @@ test('Omnichannel engine verifies HMAC-SHA256 webhooks, Meta WhatsApp challenge,
   }
 });
 
+test('Role DNA Studio provides 50+ distinct blueprints per job family, Monsieur Kofi template hydration, guides & strength score', async () => {
+  const {
+    ROLE_FAMILY_LABELS,
+    getBlueprintsByFamily,
+    getRoleBlueprintsForJob,
+    hydrateRoleBlueprintPrompt,
+    getPositionRoleGuide,
+    analyzeRoleStrength,
+  } = await import('../src/shared/roleBlueprintsCatalog.ts');
+  const { getRoleContextFields } = await import('../src/shared/roleIntelligence.ts');
 
+  const families = Object.keys(ROLE_FAMILY_LABELS) as Array<keyof typeof ROLE_FAMILY_LABELS>;
+  assert.equal(families.length, 12, 'All 12 role families must be registered');
 
+  for (const family of families) {
+    const list = getBlueprintsByFamily(family);
+    assert.ok(
+      list.length >= 50,
+      `Expected >= 50 role blueprints for family "${family}", got ${list.length}`,
+    );
+    const uniqueIds = new Set(list.map((b) => b.id));
+    assert.equal(uniqueIds.size, list.length, `Blueprint IDs in ${family} must be unique`);
+  }
+
+  const tutorFields = getRoleContextFields('Répétiteur avec explication pédagogique des cours', 'Éducation');
+  const tutorKeys = tutorFields.map((f) => f.key);
+  assert.ok(tutorKeys.includes('classLevel'), 'Pedagogy tutor must include classLevel field');
+  assert.ok(tutorKeys.includes('schoolName'), 'Pedagogy tutor must include schoolName field');
+  assert.ok(tutorKeys.includes('subjects'), 'Pedagogy tutor must include subjects field');
+
+  const tutorCatalog = getRoleBlueprintsForJob('Répétiteur particulier', 'Éducation & Pédagogie');
+  assert.equal(tutorCatalog.family, 'pedagogy_tutor');
+  assert.ok(tutorCatalog.blueprints.length >= 50);
+
+  const flagship = tutorCatalog.blueprints[0];
+  const hydrated = hydrateRoleBlueprintPrompt(flagship, {
+    agentName: 'Professeur Alex',
+    title: 'Répétiteur particulier',
+    interventionCountry: 'BJ',
+    specificContext: {
+      classLevel: '4ème',
+      schoolName: 'CEG Gbégamey',
+      subjects: 'Maths, Physique-Chimie, SVT',
+    },
+  });
+  assert.ok(hydrated.includes('Professeur Alex'), 'Hydrated prompt must include custom agent name');
+  assert.ok(hydrated.includes('4ème'), 'Hydrated prompt must inject classLevel');
+  assert.ok(hydrated.includes('CEG Gbégamey'), 'Hydrated prompt must inject schoolName');
+  assert.ok(hydrated.includes('Bénin'), 'Hydrated prompt must inject country name');
+  assert.ok(!hydrated.includes('{{classLevel}}'), 'Must not leave unreplaced {{classLevel}} token');
+
+  const guide = getPositionRoleGuide('Répétiteur particulier', 'Éducation');
+  assert.ok(guide.stepByStep.length >= 3, 'Guide must contain structured setup steps');
+  assert.ok(guide.powerUps.length >= 3, 'Guide must include 1-click power-up blocks');
+
+  const weakScore = analyzeRoleStrength(
+    { interventionCountry: '', specificContext: {}, expertSystemPrompt: 'Aide moi.' },
+    'Répétiteur particulier',
+    'Éducation',
+  );
+  const strongScore = analyzeRoleStrength(
+    {
+      interventionCountry: 'BJ',
+      specificContext: { classLevel: '4ème', schoolName: 'CEG Gbégamey', subjects: 'Maths' },
+      expertSystemPrompt: hydrated,
+      sharedPackIds: ['pack-bj-4eme'],
+      platformAccessGrants: [
+        {
+          provider: 'notion',
+          label: 'Notion',
+          scopes: ['read'],
+          requireHumanApproval: false,
+          enabled: true,
+        },
+      ],
+    },
+    'Répétiteur particulier',
+    'Éducation',
+  );
+  assert.ok(
+    strongScore.score > weakScore.score && strongScore.score >= 70,
+    `Expected strong role (${strongScore.score}) > weak role (${weakScore.score})`,
+  );
+});
+
+test('Mutualized Shared RAG serves seeded packs at 0 credit, caches first-comer packs, and extracts TOC deterministically', async () => {
+  const {
+    listSharedKnowledgePacks,
+    resolveOrCreateSharedPack,
+    extractSyllabusTocAndSave,
+    reviewSharedKnowledgePack,
+  } = await import('../server/services/sharedRagPacksService.ts');
+
+  const seeded = await listSharedKnowledgePacks({ countryCode: 'BJ', roleFamily: 'pedagogy_tutor' });
+  assert.ok(seeded.length >= 1, 'Pre-seeded Benin pedagogy packs must exist');
+
+  // Seeded hit: 0 credits, cacheHit = true
+  const hit = await resolveOrCreateSharedPack({
+    organizationId: 'preview-org-default',
+    roleFamily: 'pedagogy_tutor',
+    countryCode: 'BJ',
+    levelOrSector: '4ème',
+    allowAiGeneration: false,
+  });
+  assert.equal(hit.cacheHit, true);
+  assert.equal(hit.creditsChargedToUser, 0);
+  assert.ok(hit.pack.chapters.length >= 3);
+
+  // First-comer unseen level: creates deterministic pack once, 2nd call hits cache
+  const uniqueLevel = `BTS Audit-${Date.now()}`;
+  const miss = await resolveOrCreateSharedPack({
+    organizationId: 'preview-org-default',
+    roleFamily: 'pedagogy_tutor',
+    countryCode: 'BJ',
+    levelOrSector: uniqueLevel,
+    subject: 'Comptabilité & Maths Financières',
+    allowAiGeneration: false,
+  });
+  assert.equal(miss.cacheHit, false);
+  assert.equal(miss.creditsChargedToUser, 0);
+
+  const secondCall = await resolveOrCreateSharedPack({
+    organizationId: 'preview-org-default',
+    roleFamily: 'pedagogy_tutor',
+    countryCode: 'BJ',
+    levelOrSector: uniqueLevel,
+    allowAiGeneration: false,
+  });
+  assert.equal(secondCall.cacheHit, true);
+  assert.equal(secondCall.pack.id, miss.pack.id);
+
+  // Quick TOC extractor & admin moderation flow
+  const tocResult = await extractSyllabusTocAndSave({
+    organizationId: 'preview-org-default',
+    title: 'Manuel SVT 4ème Bénin',
+    subject: 'SVT',
+    roleFamily: 'pedagogy_tutor',
+    countryCode: 'BJ',
+    levelOrSector: '4ème',
+    rawText: [
+      'Chapitre 1 : La reproduction humaine et l’hygiène',
+      'Chapitre 2 : La transmission de la vie chez les plantes à fleurs',
+      'Chapitre 3 : Les roches sédimentaires et sols du Bénin',
+    ].join('\n'),
+    shareToPublicCatalog: true,
+  });
+  assert.ok(tocResult.tocRecord.chapters.length >= 3, 'TOC extractor must capture chapters');
+  assert.ok(tocResult.sharedContribution, 'Sharing to catalog must queue community contribution');
+  assert.equal(tocResult.sharedContribution?.status, 'pending_review');
+
+  const approved = await reviewSharedKnowledgePack(tocResult.sharedContribution!.id, 'approve');
+  assert.equal(approved.status, 'active');
+});
+
+test('Academic level matching, national curriculum inference, and all Benin school classes work dynamically', async () => {
+  const {
+    doesPackMatchAcademicLevel,
+    inferEducationSystemFromContext,
+  } = await import('../src/shared/roleIntelligence.ts');
+  const {
+    listSharedKnowledgePacks,
+    resolveOrCreateSharedPack,
+  } = await import('../server/services/sharedRagPacksService.ts');
+
+  // Strict class matching without cross-class leaks
+  assert.equal(
+    doesPackMatchAcademicLevel('3ème (BEPC)', 'Programme Officiel Bénin · 3ème & Préparation BEPC', '3ème'),
+    true,
+  );
+  assert.equal(
+    doesPackMatchAcademicLevel('4ème', 'Programme Officiel Bénin · Classe de 4ème (APC Collège)', '3ème'),
+    false,
+  );
+  assert.equal(
+    doesPackMatchAcademicLevel('6ème', 'Programme Officiel Bénin · Classe de 6ème (APC Collège)', '3ème'),
+    false,
+  );
+
+  // National curriculum auto-inference
+  const bj3eme = inferEducationSystemFromContext('BJ', '3ème');
+  assert.match(bj3eme, /Bénin/i);
+  assert.match(bj3eme, /MESTFP|APC/i);
+
+  const bjCm2 = inferEducationSystemFromContext('BJ', 'CM2');
+  assert.match(bjCm2, /MEMP|CEP/i);
+
+  const frTle = inferEducationSystemFromContext('FR', 'Terminale C');
+  assert.match(frTle, /France|Éducation Nationale/i);
+
+  // Pre-seeded Benin school classes hit cache at 0 credit and match dynamically
+  const beninClasses = ['6ème', '5ème', '4ème', '3ème', '2nde', '1ère', 'Terminale D', 'CM1', 'CM2'];
+  for (const cls of beninClasses) {
+    const filtered = await listSharedKnowledgePacks({
+      countryCode: 'BJ',
+      roleFamily: 'pedagogy_tutor',
+      levelOrSector: cls,
+    });
+    assert.ok(filtered.length >= 1, `Expected filtered packs for Benin class ${cls}`);
+    const resolved = await resolveOrCreateSharedPack({
+      organizationId: 'preview-org-default',
+      roleFamily: 'pedagogy_tutor',
+      countryCode: 'BJ',
+      levelOrSector: cls,
+      allowAiGeneration: false,
+    });
+    assert.equal(resolved.cacheHit, true, `Expected seeded cacheHit for ${cls}`);
+    assert.equal(resolved.creditsChargedToUser, 0, `Expected 0 credit for ${cls}`);
+  }
+});
+
+test('Exclusive Brand Logo/Name Switch & Surgical Genuis Analytics + Search Console (Zero Fake Data)', async () => {
+  // 1. Default brandDisplayMode & toggle support
+  const publicBefore = await siteSeoStore.getPublicSettings();
+  assert.equal(publicBefore.seoConfig.brandDisplayMode, 'logo_only');
+  assert.equal(publicBefore.seoConfig.brandLogoSize, 'standard');
+
+  // 2. Real surgical telemetry: pageview -> dwell update -> conversion action -> bot crawl
+  const sid1 = `test-sess-${Date.now()}-a`;
+  const vid1 = `test-vid-${Date.now()}-a`;
+
+  await siteSeoStore.recordAnalyticsEvent({
+    sessionId: sid1,
+    visitorId: vid1,
+    eventType: 'pageview',
+    path: '/',
+    pageTitle: 'Accueil Geniis',
+    countryCode: 'BJ',
+    region: 'Littoral',
+    city: 'Cotonou',
+    district: 'Haie Vive',
+    ipAddress: '197.234.10.25',
+    connectionType: 'wifi · 4g',
+    downlinkMbps: 18.4,
+    rttMs: 42,
+    browser: 'Chrome',
+    os: 'Windows',
+    deviceType: 'desktop',
+    screenResolution: '1920x1080',
+    targetAudience: 'PME & Cabinets',
+    utmTerm: 'agent ia comptable benin',
+    lcpMs: 1120,
+    clsScore: 0.02,
+    inpMs: 38,
+    ttfbMs: 85,
+  });
+
+  // Dwell update must merge exact duration & scroll onto the matching pageview
+  await siteSeoStore.recordAnalyticsEvent({
+    sessionId: sid1,
+    visitorId: vid1,
+    eventType: 'page_dwell',
+    path: '/',
+    durationSec: 47,
+    scrollDepth: 82,
+  });
+
+  await siteSeoStore.recordAnalyticsEvent({
+    sessionId: sid1,
+    visitorId: vid1,
+    eventType: 'pack_click',
+    actionLabel: 'Clic pack crédit : Pack Pro',
+    goalName: 'pack_selection',
+    path: '/tarifs',
+    countryCode: 'BJ',
+    city: 'Cotonou',
+    district: 'Haie Vive',
+    browser: 'Chrome',
+    os: 'Windows',
+    deviceType: 'desktop',
+  });
+
+  await siteSeoStore.recordAnalyticsEvent({
+    sessionId: 'bot-session',
+    path: '/sitemap.xml',
+    isBot: true,
+    botName: 'Googlebot',
+    ipAddress: '66.249.66.1',
+    httpStatus: 200,
+    responseMs: 14,
+    userAgent: 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+  });
+
+  await siteSeoStore.recordAnalyticsEvent({
+    sessionId: sid1,
+    visitorId: vid1,
+    eventType: 'agent_created',
+    actionLabel: 'Agent créé : Comptable OHADA',
+    goalName: 'agent_created',
+    path: '/app/workforce',
+    countryCode: 'BJ',
+    city: 'Cotonou',
+    district: 'Haie Vive',
+    currency: 'XOF',
+  });
+
+  await siteSeoStore.recordAnalyticsEvent({
+    sessionId: sid1,
+    visitorId: vid1,
+    eventType: 'payment_confirmed',
+    actionLabel: 'Paiement validé Pack Pro',
+    goalName: 'payment_confirmed',
+    path: '/app/payments',
+    countryCode: 'BJ',
+    city: 'Cotonou',
+    district: 'Haie Vive',
+    currency: 'XOF',
+  });
+
+  const analyticsReport = await siteSeoStore.getGenuisAnalyticsReport('7d', 'ALL');
+  assert.equal(analyticsReport.totals.uniqueVisitors, 1);
+  assert.equal(analyticsReport.totals.sessions, 1);
+  assert.equal(analyticsReport.totals.pageviews, 1);
+  assert.equal(analyticsReport.totals.actions, 3);
+  assert.equal(analyticsReport.totals.avgDurationSec, 47);
+  assert.equal(analyticsReport.totals.conversions, 3);
+  assert.equal(analyticsReport.countriesMap[0]?.countryCode, 'BJ');
+  assert.equal(analyticsReport.geoHierarchy[0]?.district, 'Haie Vive');
+  assert.equal(analyticsReport.browsers[0]?.label, 'Chrome');
+  assert.equal(analyticsReport.pagesBreakdown[0]?.exitRatePct, 0);
+  // Age range was NOT provided -> must honestly stay 'Non renseigné', never fabricated
+  assert.equal(analyticsReport.ageRanges[0]?.label, 'Non renseigné');
+  // 6-stage funnel verification
+  assert.equal(analyticsReport.funnel.length, 6);
+  assert.equal(analyticsReport.funnel[3]?.goalName, 'agent_created');
+  assert.equal(analyticsReport.funnel[3]?.count, 1);
+  assert.equal(analyticsReport.funnel[5]?.goalName, 'payment_confirmed');
+  assert.equal(analyticsReport.funnel[5]?.count, 1);
+
+  const gscReport = await siteSeoStore.getGenuisSearchConsoleReport();
+  assert.equal(gscReport.rum.sampleCount, 1);
+  assert.equal(gscReport.rum.avgLcpMs, 1120);
+  const homeCoverage = gscReport.urlCoverage.find((u) => u.path === '/');
+  assert.equal(homeCoverage?.avgInpMs, 38);
+  assert.equal(homeCoverage?.avgClsScore, 0.02);
+  assert.equal(homeCoverage?.avgTtfbMs, 85);
+  assert.equal(gscReport.crawlers.totalBotHits, 1);
+  assert.equal(gscReport.crawlers.byBot[0]?.botName, 'Googlebot');
+  assert.equal(gscReport.entryQueries[0]?.query, 'agent ia comptable benin');
+
+  const { parseUserAgentDetails } = await import('../server/services/siteSeoStore.ts');
+  const parsedUa = parseUserAgentDetails('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/126.0.0.0 Safari/537.36');
+  assert.equal(parsedUa.browser, 'Chrome 126');
+  assert.equal(parsedUa.os, 'Windows');
+  assert.equal(parsedUa.deviceType, 'desktop');
+
+  const ga4Snap = await siteSeoStore.recordGa4Snapshot({
+    periodDays: 7,
+    sessions: 1,
+    users: 1,
+    pageviews: 1,
+    conversions: 1,
+    bounceRate: 0,
+    avgDurationSec: 40,
+    topCountry: 'BJ',
+  });
+  assert.equal(ga4Snap.avgDurationSec, 40);
+  assert.equal(ga4Snap.topCountry, 'BJ');
+
+  const gscSnap = await siteSeoStore.recordGscSnapshot({
+    periodDays: 7,
+    clicks: 42,
+    impressions: 680,
+    ctrPercent: 6.18,
+    avgPosition: 4.3,
+    indexedPages: 12,
+    topQuery: 'agent ia comptable',
+  });
+  assert.equal(gscSnap.clicks, 42);
+  const gscList = await siteSeoStore.listGscSnapshots();
+  assert.ok(gscList.some((s) => s.id === gscSnap.id));
+});
 

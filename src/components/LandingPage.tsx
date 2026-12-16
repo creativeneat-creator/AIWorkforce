@@ -43,6 +43,7 @@ import { LocaleCurrencySelector } from './LocaleCurrencySelector';
 import type { LegalDocTab } from './LegalPagesView';
 import { useBodyScrollLock } from '../lib/scrollLock';
 import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
+import { trackSiteAction } from '../lib/siteTracker';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { AppsDownloadHubContent, OfflineIndicator, PWAInstallButton } from './PWAInstallControls';
 import {
@@ -70,6 +71,7 @@ interface LandingPageProps {
   faqs?: SiteFaqItem[];
   localPages?: SeoLocalPage[];
   plans?: any[];
+  onSelectPlan?: (planId: string) => void;
   onOpenLocalPage?: (countryCode: string, slug: string) => void;
   onSignOut?: () => void;
 }
@@ -274,6 +276,21 @@ const WORLD_PROFESSIONS_BY_SECTOR: SectorCatalogGroup[] = [
       'Conseiller immobilier & gestion locative',
     ],
   },
+  {
+    id: 'data_cyber_gps',
+    sector: 'Analyse DATA, Cybersécurité & Tracking GPS',
+    audience: 'PME Data-Driven, RSSI/SOC, Gestionnaires de Flotte & IoT',
+    description:
+      'Pipelines ETL & tableaux de bord Power BI/Metabase, détection SOC Wazuh & audits OWASP, suivi temps réel de flottes GPS Traccar/Wialon et alertes géofencing 24/7.',
+    professions: [
+      'Data Analyst Power BI / Metabase & SQL',
+      'Data Engineer ETL / BigQuery & Prévisions IA',
+      'Analyste SOC N1/N2 & Détection SIEM Wazuh',
+      'Pentester Web / API OWASP & RSSI ISO 27001',
+      'Responsable Flotte & Tracking GPS Temps Réel',
+      'Opérateur Géofencing, Carburant & IoT MQTT',
+    ],
+  },
 ];
 
 interface LandingFaqEntry {
@@ -371,6 +388,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   faqs,
   localPages,
   plans,
+  onSelectPlan,
   onOpenLocalPage,
   onSignOut,
 }) => {
@@ -521,6 +539,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       });
       setContactStatus('sent');
       setContactFeedback('Votre message a bien été transmis à notre équipe.');
+      trackSiteAction({
+        eventType: 'contact_submitted',
+        actionLabel: 'Envoi formulaire contact',
+        goalName: 'conversion_completed',
+        serviceName: 'contact',
+      });
       setContactName('');
       setContactEmail('');
       setContactSubject('');
@@ -544,18 +568,52 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             href="#top"
             className="flex items-center gap-2.5 font-display font-bold text-lg tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 group"
           >
-            {siteSettings?.logoUrl ? (
-              <img
-                src={siteSettings.logoUrl}
-                alt={brandName}
-                className="w-8 h-8 rounded-lg object-contain bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-0.5"
-              />
-            ) : (
-              <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-sky-600 to-indigo-600 flex items-center justify-center text-white text-xs font-black shadow-md group-hover:scale-105 transition-transform">
-                G
-              </div>
-            )}
-            <span>{brandName}</span>
+            {(() => {
+              const mode = siteSettings?.seoConfig?.brandDisplayMode || 'logo_only';
+              const hasLogo = Boolean(siteSettings?.logoUrl);
+              const size = siteSettings?.seoConfig?.brandLogoSize || 'standard';
+              const logoHeightClass =
+                size === 'large'
+                  ? 'h-11 sm:h-12 max-w-[220px]'
+                  : size === 'compact'
+                    ? 'h-8 max-w-[160px]'
+                    : 'h-9 sm:h-10 max-w-[190px]';
+
+              if (hasLogo && mode === 'logo_only') {
+                return (
+                  <img
+                    src={siteSettings!.logoUrl}
+                    alt={brandName}
+                    referrerPolicy="no-referrer"
+                    className={`${logoHeightClass} w-auto object-contain transition-transform duration-200 group-hover:scale-[1.02]`}
+                  />
+                );
+              }
+              if (hasLogo && mode === 'logo_and_name') {
+                return (
+                  <>
+                    <img
+                      src={siteSettings!.logoUrl}
+                      alt={brandName}
+                      referrerPolicy="no-referrer"
+                      className={`${logoHeightClass} w-auto object-contain`}
+                    />
+                    <span>{brandName}</span>
+                  </>
+                );
+              }
+              if (mode === 'name_only') {
+                return <span>{brandName}</span>;
+              }
+              return (
+                <>
+                  <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-sky-600 to-indigo-600 flex items-center justify-center text-white text-xs font-black shadow-md group-hover:scale-105 transition-transform">
+                    G
+                  </div>
+                  <span>{brandName}</span>
+                </>
+              );
+            })()}
           </a>
 
           <nav className="hidden lg:flex items-center gap-4 xl:gap-6 text-sm font-medium text-slate-600 dark:text-slate-300">
@@ -631,14 +689,30 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div className="flex items-center gap-1.5 sm:gap-2">
                 <button
                   type="button"
-                  onClick={() => onOpenAuth('signin')}
+                  onClick={() => {
+                    trackSiteAction({
+                      eventType: 'auth_opened',
+                      actionLabel: 'Clic Connexion Header',
+                      goalName: 'checkout_started',
+                      serviceName: 'landing',
+                    });
+                    onOpenAuth('signin');
+                  }}
                   className="hidden sm:inline-flex px-3 py-1.5 text-xs font-semibold rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
                 >
                   {texts.signIn}
                 </button>
                 <button
                   type="button"
-                  onClick={() => onOpenAuth('signup')}
+                  onClick={() => {
+                    trackSiteAction({
+                      eventType: 'auth_opened',
+                      actionLabel: 'Clic Inscription Header',
+                      goalName: 'checkout_started',
+                      serviceName: 'landing',
+                    });
+                    onOpenAuth('signup');
+                  }}
                   className="px-3 sm:px-4 py-2 text-xs font-bold rounded-lg bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white shadow-md shadow-sky-500/20 hover:shadow-sky-500/40 hover:scale-105 active:scale-95 transition-all whitespace-nowrap"
                 >
                   {texts.signUp}
@@ -680,11 +754,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div className="mt-8 flex flex-wrap items-center gap-4">
                 <button
                   type="button"
-                  onClick={() =>
-                    isAuthenticated && onEnterWorkspaceIfAuthenticated
-                      ? onEnterWorkspaceIfAuthenticated()
-                      : onOpenAuth('signup')
-                  }
+                  onClick={() => {
+                    trackSiteAction({
+                      eventType: 'hero_cta_click',
+                      actionLabel: isAuthenticated ? 'Hero Ouvrir Tableau de Bord' : 'Hero Démarrer',
+                      goalName: 'plan_intent',
+                      serviceName: 'landing',
+                    });
+                    if (isAuthenticated && onEnterWorkspaceIfAuthenticated) {
+                      onEnterWorkspaceIfAuthenticated();
+                    } else {
+                      onOpenAuth('signup');
+                    }
+                  }}
                   className="relative group overflow-hidden px-6 py-3.5 rounded-xl bg-gradient-to-r from-sky-600 via-sky-500 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white text-sm font-bold shadow-[0_0_25px_rgba(14,165,233,0.35)] hover:shadow-[0_0_35px_rgba(14,165,233,0.55)] transform hover:-translate-y-0.5 hover:scale-[1.03] active:scale-95 transition-all duration-300 inline-flex items-center gap-2 whitespace-nowrap"
                 >
                   <span className="absolute inset-0 w-1/2 h-full bg-white/20 skew-x-12 -translate-x-full group-hover:animate-[shimmer_1.2s_infinite]" />
@@ -695,7 +777,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 {!isAuthenticated && (
                   <button
                     type="button"
-                    onClick={() => onOpenAuth('signin')}
+                    onClick={() => {
+                      trackSiteAction({
+                        eventType: 'hero_cta_click',
+                        actionLabel: 'Hero Se Connecter',
+                        goalName: 'checkout_started',
+                        serviceName: 'landing',
+                      });
+                      onOpenAuth('signin');
+                    }}
                     className="px-5 py-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white/80 dark:bg-slate-900/80 hover:bg-slate-100 dark:hover:bg-slate-800 hover:border-sky-500/60 hover:text-sky-600 dark:hover:text-sky-400 text-sm font-semibold text-slate-800 dark:text-slate-200 shadow-sm hover:shadow-[0_0_15px_rgba(14,165,233,0.18)] transform hover:-translate-y-0.5 hover:scale-[1.02] active:scale-95 transition-all duration-300 whitespace-nowrap"
                   >
                     {texts.heroSecondaryCta}
@@ -1210,11 +1300,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
                     <button
                       type="button"
-                      onClick={() =>
-                        isAuthenticated && onEnterWorkspaceIfAuthenticated
-                          ? onEnterWorkspaceIfAuthenticated()
-                          : onOpenAuth('signup')
-                      }
+                      onClick={() => {
+                        if (onSelectPlan) {
+                          onSelectPlan(plan.id);
+                        } else if (isAuthenticated && onEnterWorkspaceIfAuthenticated) {
+                          onEnterWorkspaceIfAuthenticated();
+                        } else {
+                          try {
+                            localStorage.setItem('uaw_pending_plan_choice', plan.id);
+                          } catch {}
+                          onOpenAuth('signup');
+                        }
+                      }}
                       className={`relative z-10 mt-6 w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-all overflow-hidden group/btn inline-flex items-center justify-center gap-2 ${
                         isPro
                           ? `bg-gradient-to-r ${themeCfg.gradient} text-white shadow-md hover:shadow-lg`
@@ -1450,13 +1547,51 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="max-w-[1240px] mx-auto px-6 py-10 space-y-8 text-xs text-slate-500 dark:text-slate-400">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
             <div className="lg:col-span-5 space-y-2.5">
-              <div className="font-display font-semibold text-sm text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                {siteSettings?.logoUrl ? (
-                  <img src={siteSettings.logoUrl} alt={brandName} className="w-5 h-5 rounded object-contain" />
-                ) : (
-                  <Globe2 className="w-4 h-4 text-sky-700 dark:text-sky-400" />
-                )}
-                <span>{brandName}</span>
+              <div className="font-display font-semibold text-sm text-slate-900 dark:text-slate-100 flex items-center gap-2.5">
+                {(() => {
+                  const mode = siteSettings?.seoConfig?.brandDisplayMode || 'logo_only';
+                  const hasLogo = Boolean(siteSettings?.logoUrl);
+                  const size = siteSettings?.seoConfig?.brandLogoSize || 'standard';
+                  const footerLogoHeightClass =
+                    size === 'large'
+                      ? 'h-11 max-w-[200px]'
+                      : size === 'compact'
+                        ? 'h-7 max-w-[150px]'
+                        : 'h-9 max-w-[180px]';
+
+                  if (hasLogo && mode === 'logo_only') {
+                    return (
+                      <img
+                        src={siteSettings!.logoUrl}
+                        alt={brandName}
+                        referrerPolicy="no-referrer"
+                        className={`${footerLogoHeightClass} w-auto object-contain`}
+                      />
+                    );
+                  }
+                  if (hasLogo && mode === 'logo_and_name') {
+                    return (
+                      <>
+                        <img
+                          src={siteSettings!.logoUrl}
+                          alt={brandName}
+                          referrerPolicy="no-referrer"
+                          className={`${footerLogoHeightClass} w-auto object-contain`}
+                        />
+                        <span>{brandName}</span>
+                      </>
+                    );
+                  }
+                  if (mode === 'name_only') {
+                    return <span className="text-base font-bold">{brandName}</span>;
+                  }
+                  return (
+                    <>
+                      <Globe2 className="w-4 h-4 text-sky-700 dark:text-sky-400" />
+                      <span>{brandName}</span>
+                    </>
+                  );
+                })()}
               </div>
               <p className="leading-relaxed max-w-md">
                 {siteSettings?.slogan || 'Plateforme mondiale multi-métiers pour entreprises, établissements et particuliers.'}

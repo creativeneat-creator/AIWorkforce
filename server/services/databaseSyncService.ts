@@ -150,10 +150,11 @@ export const PLATFORM_TABLE_CATEGORIES: TableCategoryInfo[] = [
     ],
   },
   {
-    category: 'Grand RAG, Clauses & Cache IA (2 tables)',
+    category: 'Grand RAG, Clauses, Packs Mutualisés & Cache IA (3 tables)',
     tables: [
       'agent_intelligence_cache',
       'enterprise_clauses_and_norms',
+      'shared_knowledge_packs',
     ],
   },
 ];
@@ -599,7 +600,7 @@ export async function executeDatabaseSync(params: SyncExecutionParams = {}): Pro
       await client.connect();
       logs.push('[PostgreSQL] Connexion établie avec succès au serveur de base de données.');
       await client.query(sqlScript);
-      logs.push('[PostgreSQL] Migration SQL exécutée avec succès (77 tables, index, RLS & triggers).');
+      logs.push('[PostgreSQL] Migration SQL exécutée avec succès (78 tables, index, RLS & triggers).');
       try {
         await client.query("NOTIFY pgrst, 'reload schema';");
         logs.push('[PostgreSQL] Signal PostgREST envoyé : NOTIFY pgrst, reload schema.');

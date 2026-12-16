@@ -11,8 +11,11 @@ export interface CreditPackSpec {
 
 export const CREDIT_PACKS: CreditPackSpec[] = [
   { id: 'pack_50', label: 'Pack Découverte · 50 crédits permanents', credits: 50, amountXof: 5000, amountEur: 8 },
-  { id: 'pack_250', label: 'Pack Croissance · 250 crédits permanents', credits: 250, amountXof: 22000, amountEur: 34 },
-  { id: 'pack_1000', label: 'Pack Entreprise · 1000 crédits permanents', credits: 1000, amountXof: 78000, amountEur: 120 },
+  { id: 'pack_150', label: 'Pack Starter · 150 crédits permanents', credits: 150, amountXof: 12500, amountEur: 19 },
+  { id: 'pack_250', label: 'Pack Pro / Croissance · 500 crédits permanents', credits: 500, amountXof: 32000, amountEur: 49 },
+  { id: 'pack_1000', label: 'Pack Business · 1 500 crédits permanents', credits: 1500, amountXof: 78000, amountEur: 119 },
+  { id: 'pack_3500', label: 'Pack Business+ · 3 500 crédits permanents', credits: 3500, amountXof: 163000, amountEur: 249 },
+  { id: 'pack_12000', label: 'Pack Entreprise · 12 000 crédits permanents', credits: 12000, amountXof: 387000, amountEur: 590 },
 ];
 
 const EUR_FX_RATES: Record<string, number> = {

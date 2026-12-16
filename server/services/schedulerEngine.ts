@@ -208,6 +208,9 @@ export async function runSchedulerTick(): Promise<{
 
       for (const agent of snapshot.agents) {
         if (agent.status === 'archived') continue;
+        // Do not flood newly created or existing agent chats with unsolicited "Point du jour / #68 Livrable à vérifier" cards.
+        // Only dispatch automated daily briefings if explicitly opted-in via ENABLE_AUTO_DAILY_BRIEFINGS=true.
+        if (process.env.ENABLE_AUTO_DAILY_BRIEFINGS !== 'true') continue;
         const sched = (snapshot.schedules || []).find((s) => s.agentId === agent.id);
         const tzParts = getDatePartsInTz(sched?.timezone);
         const briefingKey = `${orgId}:${agent.id}:${tzParts.dateStr}`;
@@ -231,9 +234,9 @@ export async function runSchedulerTick(): Promise<{
           await postSiteAutopilotWelcomeToDesk({
             organizationId: orgId,
             agent,
-            messageContent: `Point du jour (${new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}) : Prêt à exécuter vos consignes prioritaires. Horaires de service : ${sched ? `${sched.startTime} à ${sched.endTime}` : '09:00 - 18:00'}. Tous les livrables seront justifiés et soumis à votre contrôle.`,
-            taskTitle: `Point d’orientation du jour : ${agent.roleTitle}`,
-            taskDescription: `Prise de poste et alignement sur les objectifs du jour et de la semaine.`,
+            messageContent: `Point du jour (${new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}) : Prêt à exécuter vos consignes prioritaires. Horaires de service : ${sched ? `${sched.startTime} à ${sched.endTime}` : '09:00 - 18:00'}.`,
+            taskTitle: `Prise de poste : ${agent.roleTitle}`,
+            taskDescription: `Prise de poste selon les horaires configurés.`,
             taskJustification: `Ordonnancement automatique du Bureau IA selon les horaires de travail configurés.`,
           }).catch(() => undefined);
 

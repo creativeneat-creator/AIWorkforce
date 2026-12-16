@@ -427,6 +427,82 @@ export const AdminSiteSettingsView: React.FC<AdminSiteSettingsViewProps> = ({
                     className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
                   />
                 </label>
+
+                <div className="pt-2 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
+                  <div className="sm:col-span-8 space-y-1.5">
+                    <span className="text-xs font-medium text-slate-700 dark:text-slate-300 block">
+                      Affichage Entête & Pied de page (bascule exclusive Logo ↔ Nom)
+                    </span>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {[
+                        {
+                          id: 'logo_only' as const,
+                          label: 'Logo seul (Nom masqué)',
+                          hint: 'Recommandé si le logo contient le nom',
+                        },
+                        {
+                          id: 'name_only' as const,
+                          label: 'Nom seul (Logo masqué)',
+                          hint: 'Affiche le texte sans image',
+                        },
+                        {
+                          id: 'logo_and_name' as const,
+                          label: 'Logo + Nom',
+                          hint: 'Emblème + titre côte à côte',
+                        },
+                      ].map((opt) => {
+                        const active = (settings.seoConfig.brandDisplayMode || 'logo_only') === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              setSettings({
+                                ...settings,
+                                seoConfig: { ...settings.seoConfig, brandDisplayMode: opt.id },
+                              })
+                            }
+                            className={`p-2.5 rounded-lg border text-left transition ${
+                              active
+                                ? 'border-sky-600 bg-sky-50/70 dark:bg-sky-950/40 ring-1 ring-sky-600'
+                                : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                            }`}
+                          >
+                            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                              {opt.label}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                              {opt.hint}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="sm:col-span-4 space-y-1.5">
+                    <span className="text-xs font-medium text-slate-700 dark:text-slate-300 block">
+                      Taille du logo (Entête & Footer)
+                    </span>
+                    <select
+                      value={settings.seoConfig.brandLogoSize || 'standard'}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          seoConfig: {
+                            ...settings.seoConfig,
+                            brandLogoSize: e.target.value as 'compact' | 'standard' | 'large',
+                          },
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium"
+                    >
+                      <option value="compact">Compact (32 px)</option>
+                      <option value="standard">Standard · Lisible (40 px)</option>
+                      <option value="large">Grand format (48 px)</option>
+                    </select>
+                  </div>
+                </div>
               </div>
             </div>
           </section>

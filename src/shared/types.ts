@@ -231,12 +231,43 @@ export interface AgentAiModelPreference {
   estimatedMonthlyMissions?: number;
 }
 
+export interface TocSyllabusRecord {
+  id: string;
+  title: string;
+  subject?: string;
+  chapters: string[];
+  createdAt: string;
+}
+
+export interface SharedKnowledgePack {
+  id: string;
+  roleFamily: string;
+  countryCode: string;
+  levelOrSector: string;
+  subject?: string | null;
+  language: string;
+  title: string;
+  summary: string;
+  chapters: string[];
+  keyReferences: string[];
+  sourceType: 'official_seed' | 'ai_first_comer' | 'community_approved' | 'community_pending';
+  status: 'active' | 'pending_review' | 'rejected';
+  usageCount: number;
+  contributedByOrgId?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface AgentRoleProfile {
   interventionCountry?: string;
   specificContext?: Record<string, string>;
   customNeeds?: CustomNeedField[];
   expertSystemPrompt?: string;
   userInstructions?: string;
+  selectedBlueprintId?: string;
+  selectedBlueprintTitle?: string;
+  sharedPackIds?: string[];
+  tocSyllabi?: TocSyllabusRecord[];
   platformAccessGrants?: AgentPlatformAccessGrant[];
   aiModelPreference?: AgentAiModelPreference;
   avatarCustomization?: AgentAvatarCustomization;
@@ -735,6 +766,15 @@ export type CmsProvider =
   | 'custom_app_hosting'
   | 'google_workspace'
   | 'notion'
+  | 'powerbi_api'
+  | 'bigquery_sql'
+  | 'metabase_bi'
+  | 'wazuh_siem'
+  | 'cloudflare_sec'
+  | 'owasp_scanner'
+  | 'traccar_gps'
+  | 'wialon_fleet'
+  | 'mqtt_iot_gps'
   | 'custom_rest';
 
 export type SitePermissionCategory = 'read' | 'draft' | 'publish' | 'forbidden';
@@ -1331,6 +1371,23 @@ export interface SiteSeoConfig {
   gscPropertyUrl: string;
   genuisAnalyticsEnabled: boolean;
   indexNowKey: string;
+  brandDisplayMode?: 'logo_only' | 'name_only' | 'logo_and_name';
+  brandLogoSize?: 'compact' | 'standard' | 'large';
+}
+
+export type AppInstallerPlatform = 'windows' | 'macos' | 'android' | 'ios' | 'linux';
+
+export interface AppInstallerEntry {
+  platform: AppInstallerPlatform;
+  mode: 'uploaded_file' | 'external_url' | 'auto_fallback';
+  fileName?: string;
+  fileSizeBytes?: number;
+  fileUrl?: string;
+  externalUrl?: string;
+  version?: string;
+  sha256?: string;
+  releaseNotes?: string;
+  updatedAt?: string;
 }
 
 export interface SitePublicSettings {
@@ -1366,6 +1423,7 @@ export interface SitePublicSettings {
   aboutGallery: string[];
   legalTexts: SiteLegalTextsConfig;
   seoConfig: SiteSeoConfig;
+  appInstallers?: Partial<Record<AppInstallerPlatform, AppInstallerEntry>>;
   updatedAt: string;
 }
 
@@ -1457,6 +1515,8 @@ export interface SeoGa4Snapshot {
   pageviews: number;
   conversions: number;
   bounceRate: number;
+  avgDurationSec?: number;
+  topCountry?: string;
   createdAt: string;
 }
 
@@ -1502,13 +1562,222 @@ export interface SeoAuditSnapshot {
   createdAt: string;
 }
 
+export interface SeoGscSnapshot {
+  id: string;
+  periodDays: number;
+  clicks: number;
+  impressions: number;
+  ctrPercent: number;
+  avgPosition: number;
+  indexedPages: number;
+  topQuery?: string;
+  createdAt: string;
+}
+
 export interface BotCrawlLogItem {
   id: string;
   botName: string;
   path: string;
   httpStatus: number;
   responseMs: number;
+  ipAddress?: string;
+  userAgent?: string;
   createdAt: string;
+}
+
+export interface SiteTelemetryEventRecord {
+  id: string;
+  sessionId: string;
+  visitorId: string;
+  eventType: string;
+  actionLabel?: string;
+  path: string;
+  pageTitle?: string;
+  countryCode: string;
+  countryName?: string;
+  region?: string;
+  city: string;
+  district?: string;
+  ipAddress?: string;
+  isp?: string;
+  connectionType?: string;
+  downlinkMbps?: number | null;
+  rttMs?: number | null;
+  browser?: string;
+  os?: string;
+  deviceType?: string;
+  screenResolution?: string;
+  language?: string;
+  currency?: string;
+  referrer?: string;
+  utmSource?: string;
+  utmMedium?: string;
+  utmCampaign?: string;
+  utmTerm?: string;
+  targetAudience?: string;
+  goalName?: string;
+  ageRange?: string;
+  serviceName: string;
+  prevPath?: string;
+  durationSec: number;
+  scrollDepth: number;
+  lcpMs?: number | null;
+  clsScore?: number | null;
+  inpMs?: number | null;
+  ttfbMs?: number | null;
+  isBot: boolean;
+  botName?: string;
+  httpStatus: number;
+  responseMs: number;
+  createdAt: string;
+}
+
+export interface SiteGeoStat {
+  countryCode: string;
+  countryName: string;
+  region: string;
+  city: string;
+  district: string;
+  visits: number;
+  uniqueVisitors: number;
+  actions: number;
+  conversions: number;
+  avgDurationSec: number;
+}
+
+export interface SitePageStat {
+  path: string;
+  pageviews: number;
+  uniqueVisitors: number;
+  avgDurationSec: number;
+  totalDurationSec: number;
+  avgScrollDepth: number;
+  entrances: number;
+  exits: number;
+  exitRatePct: number;
+  actions: number;
+}
+
+export interface SiteFunnelStep {
+  id: string;
+  label: string;
+  goalName: string;
+  count: number;
+  conversionRatePct: number;
+}
+
+export interface SiteTimeBucket {
+  label: string;
+  visits: number;
+  pageviews: number;
+  actions: number;
+  conversions: number;
+}
+
+export type AnalyticsPeriodWindow = '1h' | '01d' | '24h' | '7d' | '30d' | '90d' | '1y' | 'all' | 'custom';
+
+export interface GenuisAnalyticsReport {
+  periodWindow: AnalyticsPeriodWindow;
+  startDate?: string;
+  endDate?: string;
+  countryFilter: string;
+  totals: {
+    impressions: number;
+    visits: number;
+    totalVisitors: number;
+    uniqueVisitors: number;
+    newVisitors: number;
+    returningVisitors: number;
+    returningRatePct: number;
+    sessions: number;
+    engagedSessions: number;
+    engagementRatePct: number;
+    pageviews: number;
+    actions: number;
+    conversions: number;
+    conversionRatePct: number;
+    avgDurationSec: number;
+    avgScrollDepth: number;
+    bounceRatePct: number;
+  };
+  countriesMap: {
+    countryCode: string;
+    countryName: string;
+    visits: number;
+    uniqueVisitors: number;
+    avgDurationSec: number;
+    conversions: number;
+    sharePercent: number;
+  }[];
+  geoHierarchy: SiteGeoStat[];
+  pagesBreakdown: SitePageStat[];
+  impressionsBreakdown: {
+    targetKey: string;
+    label: string;
+    impressions: number;
+    clicks: number;
+    ctrPct: number;
+  }[];
+  actionsBreakdown: { eventType: string; actionLabel: string; count: number; lastSeenAt: string }[];
+  goalsBreakdown: {
+    goalName: string;
+    label: string;
+    completions: number;
+    uniqueVisitors: number;
+    conversionRatePct: number;
+  }[];
+  navigationFlows: { flow: string; count: number }[];
+  visitorLoyalty: { label: string; count: number; sharePercent: number }[];
+  browsers: { label: string; count: number; sharePercent: number }[];
+  operatingSystems: { label: string; count: number; sharePercent: number }[];
+  devices: { label: string; count: number; sharePercent: number }[];
+  connections: { label: string; count: number; avgDownlinkMbps: number | null; avgRttMs: number | null }[];
+  referrers: { label: string; count: number; sharePercent: number }[];
+  campaigns: { source: string; medium: string; campaign: string; count: number }[];
+  targets: { label: string; count: number; sharePercent: number }[];
+  ageRanges: { label: string; count: number; sharePercent: number }[];
+  funnel: SiteFunnelStep[];
+  timeseries: SiteTimeBucket[];
+  recentVisits: SiteTelemetryEventRecord[];
+}
+
+export interface GenuisSearchConsoleReport {
+  rum: {
+    sampleCount: number;
+    avgLcpMs: number | null;
+    avgInpMs: number | null;
+    avgClsScore: number | null;
+    avgTtfbMs: number | null;
+  };
+  crawlers: {
+    totalBotHits: number;
+    uniqueBots: number;
+    avgResponseMs: number;
+    error4xx5xxCount: number;
+    byBot: { botName: string; hits: number; lastSeenAt: string; avgResponseMs: number }[];
+    recentLogs: BotCrawlLogItem[];
+  };
+  urlCoverage: {
+    path: string;
+    source: 'core' | 'local_seo' | 'legal' | 'observed';
+    status: 'indexed_ready' | 'crawled' | 'error_404' | 'pending';
+    humanViews: number;
+    botHits: number;
+    lastHttpStatus: number | null;
+    avgLcpMs: number | null;
+    avgInpMs: number | null;
+    avgClsScore: number | null;
+    avgTtfbMs: number | null;
+    lastSeenAt: string | null;
+  }[];
+  entryQueries: {
+    query: string;
+    source: string;
+    visits: number;
+    avgDurationSec: number;
+    conversions: number;
+  }[];
+  gscSnapshots: SeoGscSnapshot[];
 }
 
 export interface SiteBehaviorSummary {

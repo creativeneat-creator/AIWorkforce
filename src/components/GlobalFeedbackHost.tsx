@@ -54,7 +54,7 @@ export const GlobalFeedbackHost: React.FC = () => {
       {/* Global Notification Toasts (Preceding / Progress / Success / Error) */}
       <div
         aria-live="polite"
-        className="fixed top-4 right-4 z-[90] flex flex-col gap-2.5 w-full max-w-sm pointer-events-none px-4 sm:px-0"
+        className="fixed top-4 right-4 z-[210] flex flex-col gap-2.5 w-full max-w-sm pointer-events-none px-4 sm:px-0"
       >
         {toasts.map((toast) => {
           const borderColor =
@@ -123,7 +123,7 @@ export const GlobalFeedbackHost: React.FC = () => {
               resolveCurrent(false);
             }
           }}
-          className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
+          className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
         >
           <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-6 space-y-4 studio-enter">
             <div className="flex items-start gap-3">

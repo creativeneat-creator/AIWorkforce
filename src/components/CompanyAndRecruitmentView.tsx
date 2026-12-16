@@ -112,6 +112,7 @@ import {
 } from '../shared/roleIntelligence';
 import { WorldAvatarPickerModal } from './WorldAvatarPickerModal';
 import { RoleConfigFields } from './RoleConfigFields';
+import { WorkScheduleEditor } from './WorkScheduleEditor';
 import { CountrySelect } from './CountrySelect';
 import { useBodyScrollLock } from '../lib/scrollLock';
 
@@ -348,6 +349,17 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
     buildDefaultRoleProfile({ title: '', department: '', country }),
   );
   const [savingEdit, setSavingEdit] = useState(false);
+
+  // Org-user accessible Role DNA & Shared RAG customization state
+  const [customizingAgentId, setCustomizingAgentId] = useState<string | null>(null);
+  const [customizingAgentName, setCustomizingAgentName] = useState('');
+  const [customizingRoleProfile, setCustomizingRoleProfile] = useState<AgentRoleProfile>(() =>
+    buildDefaultRoleProfile({ title: '', department: '', country }),
+  );
+  const [customizingSchedule, setCustomizingSchedule] = useState<WorkSchedulePreset>(() => ({
+    ...DEFAULT_WORK_SCHEDULE,
+  }));
+  const [savingRoleCustom, setSavingRoleCustom] = useState(false);
 
   // World Avatar Picker Modal target
   const [avatarPickerTarget, setAvatarPickerTarget] = useState<
@@ -1074,6 +1086,69 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
       setError(err?.message || 'Impossible de modifier le poste.');
     } finally {
       setSavingEdit(false);
+    }
+  }
+
+  function startCustomizingAgentRole(
+    pos: JobPosition,
+    linkedAgent: AgentRecord,
+    linkedSchedule?: AgentSchedule,
+  ) {
+    setEditingPosId(null);
+    setCustomizingAgentId(linkedAgent.id);
+    setCustomizingAgentName(linkedAgent.name || '');
+    const existingProfile = extractAgentRoleProfile(linkedAgent || pos);
+    setCustomizingRoleProfile(
+      buildDefaultRoleProfile({
+        title: pos.title,
+        department: pos.department,
+        responsibilities: pos.responsibilities,
+        country,
+        existing: existingProfile,
+      }),
+    );
+    setCustomizingSchedule(
+      linkedSchedule
+        ? {
+            timezone: linkedSchedule.timezone || 'Europe/Paris',
+            workDays:
+              Array.isArray(linkedSchedule.workDays) && linkedSchedule.workDays.length > 0
+                ? linkedSchedule.workDays
+                : ['mon', 'tue', 'wed', 'thu', 'fri'],
+            startTime: linkedSchedule.startTime || '08:30',
+            endTime: linkedSchedule.endTime || '17:30',
+            breakStart: linkedSchedule.breakWindows?.[0]?.start || '12:30',
+            breakEnd: linkedSchedule.breakWindows?.[0]?.end || '13:30',
+            availabilityMode: linkedSchedule.availabilityMode || 'business_hours',
+          }
+        : { ...DEFAULT_WORK_SCHEDULE },
+    );
+  }
+
+  async function handleSaveAgentRoleCustomization(e: React.FormEvent, linkedAgent: AgentRecord) {
+    e.preventDefault();
+    setSavingRoleCustom(true);
+    setError(null);
+    try {
+      await apiFetch(`/api/agents/${encodeURIComponent(linkedAgent.id)}/role-profile`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          organizationId,
+          name: customizingAgentName.trim() || linkedAgent.name,
+          roleProfile: customizingRoleProfile,
+          schedule: customizingSchedule,
+        }),
+      });
+      setNotice(
+        `Rôle DNA, horaires (${customizingSchedule.startTime}–${customizingSchedule.endTime}), contexte et RAG mutualisé de « ${customizingAgentName.trim() || linkedAgent.name} » mis à jour (0 crédit consommé).`,
+      );
+      setCustomizingAgentId(null);
+      await Promise.all([loadPhase2(), onRefreshWorkspace()]);
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Impossible d’enregistrer la personnalisation du rôle.');
+    } finally {
+      setSavingRoleCustom(false);
     }
   }
 
@@ -1821,6 +1896,7 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
                             <div className="lg:col-span-2 pt-1">
                               <RoleConfigFields
                                 organizationId={organizationId}
+                                agentName={draft.agentName}
                                 currency={currency}
                                 language={language}
                                 title={draft.title}
@@ -2248,7 +2324,7 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
                     Niveau hiérarchique
@@ -2264,29 +2340,6 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
                     <option value={4}>Niveau 4 (Opérationnel)</option>
                   </select>
                 </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                    Début / Fin de journée
-                  </label>
-                  <div className="flex gap-1.5">
-                    <input
-                      type="time"
-                      value={directSchedule.startTime}
-                      onChange={(e) =>
-                        setDirectSchedule((s) => ({ ...s, startTime: e.target.value }))
-                      }
-                      className="w-1/2 px-2 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono-tabular"
-                    />
-                    <input
-                      type="time"
-                      value={directSchedule.endTime}
-                      onChange={(e) =>
-                        setDirectSchedule((s) => ({ ...s, endTime: e.target.value }))
-                      }
-                      className="w-1/2 px-2 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono-tabular"
-                    />
-                  </div>
-                </div>
                 <div className="flex items-end pb-1">
                   <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
                     <input
@@ -2299,6 +2352,13 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
                   </label>
                 </div>
               </div>
+
+              <WorkScheduleEditor
+                value={directSchedule}
+                onChange={setDirectSchedule}
+                countryCode={directRoleProfile.interventionCountry}
+                compact
+              />
             </div>
 
             {/* Right Preview: Avatar 1:1 + Auto-Missions */}
@@ -2448,6 +2508,7 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
 
           <RoleConfigFields
             organizationId={organizationId}
+            agentName={directAgentName}
             currency={currency}
             language={language}
             title={directTitle || 'Nouveau poste'}
@@ -2630,16 +2691,22 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
                         </div>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOrgViewMode('cards');
-                        startEditingDeployedPosition(pos, linkedAgent, linkedSchedule);
-                      }}
-                      className="px-2.5 py-1 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1"
-                    >
-                      <Pencil className="w-3 h-3" /> Éditer
-                    </button>
+                    {(isPlatformAdmin || linkedAgent) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOrgViewMode('cards');
+                          if (isPlatformAdmin) {
+                            startEditingDeployedPosition(pos, linkedAgent, linkedSchedule);
+                          } else if (linkedAgent) {
+                            startCustomizingAgentRole(pos, linkedAgent, linkedSchedule);
+                          }
+                        }}
+                        className="px-2.5 py-1 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1"
+                      >
+                        <Pencil className="w-3 h-3" /> Éditer
+                      </button>
+                    )}
                   </div>
                   {!isCollapsed && children.map((child) => renderTreeNode(child, depth + 1))}
                 </div>
@@ -2717,6 +2784,7 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
                 : [];
               const avatarUrl = linkedAgent?.avatarConfig?.imageUrl;
               const isEditingThis = editingPosId === pos.id;
+              const isCustomizingThis = Boolean(linkedAgent && customizingAgentId === linkedAgent.id);
               const roleProf = extractAgentRoleProfile(linkedAgent || pos);
               const countrySpec = findCountrySpec(roleProf.interventionCountry);
               const enabledPlatforms = (roleProf.platformAccessGrants || []).filter((g) => g.enabled);
@@ -2857,7 +2925,21 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0 self-end lg:self-start">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0 self-end lg:self-start">
+                      {linkedAgent && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            isCustomizingThis
+                              ? setCustomizingAgentId(null)
+                              : startCustomizingAgentRole(pos, linkedAgent, linkedSchedule)
+                          }
+                          className="px-3 py-1.5 text-xs font-medium rounded-lg border border-sky-300 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/40 hover:bg-sky-100 dark:hover:bg-sky-900/60 text-sky-800 dark:text-sky-200 inline-flex items-center gap-1.5"
+                        >
+                          <Sparkles className="w-3.5 h-3.5" />
+                          {isCustomizingThis ? 'Fermer l’édition' : 'Personnaliser rôle, horaires & RAG'}
+                        </button>
+                      )}
                       {isPlatformAdmin && (
                         <button
                           type="button"
@@ -2956,6 +3038,8 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
 
                       <RoleConfigFields
                         organizationId={organizationId}
+                        agentId={editLinkedAgentId}
+                        agentName={editAgentName}
                         currency={currency}
                         language={language}
                         title={editTitle}
@@ -2971,42 +3055,29 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
                         compact
                       />
 
+                      <WorkScheduleEditor
+                        value={editSchedule}
+                        onChange={setEditSchedule}
+                        countryCode={editRoleProfile.interventionCountry}
+                        compact
+                      />
+
                       <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <CalendarClock className="w-4 h-4 text-sky-700 dark:text-sky-400" />
-                          <input
-                            type="time"
-                            value={editSchedule.startTime}
-                            onChange={(e) =>
-                              setEditSchedule((s) => ({ ...s, startTime: e.target.value }))
-                            }
-                            className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono-tabular"
-                          />
-                          <span>à</span>
-                          <input
-                            type="time"
-                            value={editSchedule.endTime}
-                            onChange={(e) =>
-                              setEditSchedule((s) => ({ ...s, endTime: e.target.value }))
-                            }
-                            className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono-tabular"
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setAvatarPickerTarget({
-                                mode: 'edit',
-                                currentAvatarId: editAvatarId,
-                                currentMode: editAvatarMode,
-                                customization: editAvatarCustomization,
-                                agentName: editAgentName,
-                              })
-                            }
-                            className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1"
-                          >
-                            <UserCircle2 className="w-3.5 h-3.5" /> Avatar, teint & habits ({editAvatarMode === 'realistic_3d' ? '3D' : 'Cartoon'})
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAvatarPickerTarget({
+                              mode: 'edit',
+                              currentAvatarId: editAvatarId,
+                              currentMode: editAvatarMode,
+                              customization: editAvatarCustomization,
+                              agentName: editAgentName,
+                            })
+                          }
+                          className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+                        >
+                          <UserCircle2 className="w-3.5 h-3.5" /> Avatar, teint & habits ({editAvatarMode === 'realistic_3d' ? '3D' : 'Cartoon'})
+                        </button>
 
                         <button
                           type="submit"
@@ -3014,6 +3085,75 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
                           className="px-4 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white font-semibold"
                         >
                           {savingEdit ? 'Enregistrement...' : 'Enregistrer modifications'}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {/* Inline Org-User Role DNA, Schedules, Context & Shared RAG Customization */}
+                  {isCustomizingThis && linkedAgent && (
+                    <form
+                      onSubmit={(e) => handleSaveAgentRoleCustomization(e, linkedAgent)}
+                      className="p-4 rounded-xl border border-sky-200 dark:border-sky-800 bg-white dark:bg-slate-900 space-y-4 text-xs studio-enter"
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
+                        <div>
+                          <div className="font-semibold text-slate-900 dark:text-slate-100">
+                            Personnalisation du Rôle DNA, Horaires, Contexte & RAG Mutualisé
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Choisissez parmi 50+ rôles experts prêts pour ce poste, configurez les horaires de service, précisez la classe/niveau et activez les packs à 0 crédit.
+                          </div>
+                        </div>
+                        <div className="sm:w-64">
+                          <input
+                            type="text"
+                            value={customizingAgentName}
+                            onChange={(e) => setCustomizingAgentName(e.target.value)}
+                            placeholder="Nom de l’agent (ex. Professeur Alex)"
+                            className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                          />
+                        </div>
+                      </div>
+
+                      <WorkScheduleEditor
+                        value={customizingSchedule}
+                        onChange={setCustomizingSchedule}
+                        countryCode={customizingRoleProfile.interventionCountry}
+                        compact
+                      />
+
+                      <RoleConfigFields
+                        organizationId={organizationId}
+                        agentId={linkedAgent.id}
+                        agentName={customizingAgentName}
+                        currency={currency}
+                        language={language}
+                        title={pos.title}
+                        department={pos.department}
+                        responsibilities={pos.responsibilities || []}
+                        defaultCountry={country}
+                        value={customizingRoleProfile}
+                        onChange={setCustomizingRoleProfile}
+                        availableConnectors={availableConnectors}
+                        compact
+                      />
+
+                      <div className="flex items-center justify-end gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setCustomizingAgentId(null)}
+                          className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium"
+                        >
+                          Annuler
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={savingRoleCustom}
+                          className="px-4 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white font-semibold inline-flex items-center gap-1.5"
+                        >
+                          {savingRoleCustom ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                          {savingRoleCustom ? 'Enregistrement...' : 'Enregistrer rôle, horaires & RAG (0 crédit)'}
                         </button>
                       </div>
                     </form>

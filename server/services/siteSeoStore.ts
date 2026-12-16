@@ -1,9 +1,12 @@
 import crypto from 'node:crypto';
 import type {
   BotCrawlLogItem,
+  GenuisAnalyticsReport,
+  GenuisSearchConsoleReport,
   SeoAuditSnapshot,
   SeoCompetitorRecord,
   SeoGa4Snapshot,
+  SeoGscSnapshot,
   SeoKeywordOpportunity,
   SeoKeywordStatus,
   SeoLocalPage,
@@ -12,9 +15,14 @@ import type {
   SiteBehaviorSummary,
   SiteContactMessage,
   SiteFaqItem,
+  SiteFunnelStep,
+  SiteGeoStat,
   SiteLegalTextsConfig,
+  SitePageStat,
   SitePublicSettings,
   SiteSeoConfig,
+  SiteTelemetryEventRecord,
+  SiteTimeBucket,
   SocialLinksConfig,
   ThemeMode,
 } from '../../src/shared/types.ts';
@@ -144,6 +152,8 @@ const DEFAULT_SEO_CONFIG: SiteSeoConfig = {
   gscPropertyUrl: '',
   genuisAnalyticsEnabled: true,
   indexNowKey: crypto.createHash('sha256').update('geniis-indexnow-default').digest('hex').slice(0, 32),
+  brandDisplayMode: 'logo_only',
+  brandLogoSize: 'standard',
 };
 
 function createDefaultSiteAdminSettings(): SiteAdminSettings {
@@ -474,16 +484,86 @@ function createDefaultKeywordOpportunities(): SeoKeywordOpportunity[] {
   ];
 }
 
-function createDefaultAnalyticsEvents(): (SiteBehaviorSummary['recentBotLogs'][number] & {
-  sessionId: string;
-  countryCode: string;
-  city: string;
-  serviceName: string;
-  prevPath?: string;
-  durationSec: number;
-  scrollDepth: number;
-  isBot: boolean;
-})[] {
+const COUNTRY_NAMES: Record<string, string> = {
+  BJ: 'Bénin',
+  CI: 'Côte d’Ivoire',
+  FR: 'France',
+  SN: 'Sénégal',
+  TG: 'Togo',
+  CM: 'Cameroun',
+  MA: 'Maroc',
+  CA: 'Canada',
+  BE: 'Belgique',
+  CH: 'Suisse',
+  US: 'États-Unis',
+  GB: 'Royaume-Uni',
+  DE: 'Allemagne',
+  ES: 'Espagne',
+  IT: 'Italie',
+  PT: 'Portugal',
+  BR: 'Brésil',
+  NG: 'Nigeria',
+  GH: 'Ghana',
+  BF: 'Burkina Faso',
+  ML: 'Mali',
+  NE: 'Niger',
+  GA: 'Gabon',
+  CG: 'Congo',
+  CD: 'RD Congo',
+  TN: 'Tunisie',
+  DZ: 'Algérie',
+  AE: 'Émirats arabes unis',
+  IN: 'Inde',
+  JP: 'Japon',
+};
+
+export function resolveCountryName(code: string, explicitName?: string): string {
+  const cleanExplicit = String(explicitName || '').trim();
+  if (cleanExplicit && cleanExplicit.toLowerCase() !== 'international') return cleanExplicit;
+  const upper = String(code || '').toUpperCase();
+  return COUNTRY_NAMES[upper] || (upper && upper !== 'XX' ? upper : 'Non localisé');
+}
+
+export function parseUserAgentDetails(userAgentRaw?: string): {
+  browser: string;
+  os: string;
+  deviceType: string;
+} {
+  const ua = String(userAgentRaw || '');
+  if (!ua) return { browser: 'Inconnu', os: 'Inconnu', deviceType: 'desktop' };
+
+  const verMatch = (re: RegExp) => {
+    const m = ua.match(re);
+    return m && m[1] ? ` ${m[1]}` : '';
+  };
+
+  let browser = 'Autre navigateur';
+  if (/Edg\//i.test(ua)) browser = `Microsoft Edge${verMatch(/Edg\/(\d+)/i)}`;
+  else if (/OPR\/|Opera/i.test(ua)) browser = `Opera${verMatch(/(?:OPR|Opera)\/(\d+)/i)}`;
+  else if (/SamsungBrowser/i.test(ua)) browser = `Samsung Internet${verMatch(/SamsungBrowser\/(\d+)/i)}`;
+  else if (/Firefox\//i.test(ua)) browser = `Firefox${verMatch(/Firefox\/(\d+)/i)}`;
+  else if (/CriOS\//i.test(ua)) browser = `Chrome iOS${verMatch(/CriOS\/(\d+)/i)}`;
+  else if (/Chrome\//i.test(ua) && !/Chromium/i.test(ua)) browser = `Chrome${verMatch(/Chrome\/(\d+)/i)}`;
+  else if (/Safari\//i.test(ua) && !/Chrome/i.test(ua)) browser = `Safari${verMatch(/Version\/(\d+)/i)}`;
+
+  let os = 'Autre OS';
+  if (/Windows NT/i.test(ua)) os = 'Windows';
+  else if (/Android/i.test(ua)) os = 'Android';
+  else if (/iPhone|iPad|iPod/i.test(ua)) os = 'iOS / iPadOS';
+  else if (/Mac OS X|Macintosh/i.test(ua)) os = 'macOS';
+  else if (/Linux/i.test(ua)) os = 'Linux';
+
+  let deviceType = 'desktop';
+  if (/iPad|Tablet|PlayBook/i.test(ua) || (/Android/i.test(ua) && !/Mobile/i.test(ua))) {
+    deviceType = 'tablet';
+  } else if (/Mobile|iPhone|iPod|Android.*Mobile|BlackBerry|IEMobile/i.test(ua)) {
+    deviceType = 'mobile';
+  }
+
+  return { browser, os, deviceType };
+}
+
+function createDefaultAnalyticsEvents(): SiteTelemetryEventRecord[] {
   return [];
 }
 
@@ -496,7 +576,8 @@ interface SiteSeoMemoryState {
   keywords: SeoKeywordOpportunity[];
   competitors: SeoCompetitorRecord[];
   ga4Snapshots: SeoGa4Snapshot[];
-  analyticsEvents: ReturnType<typeof createDefaultAnalyticsEvents>;
+  gscSnapshots: SeoGscSnapshot[];
+  analyticsEvents: SiteTelemetryEventRecord[];
   auditSnapshots: SeoAuditSnapshot[];
   contactMessages: SiteContactMessage[];
 }
@@ -512,12 +593,16 @@ if (!g.__uawSiteSeoMem) {
     keywords: createDefaultKeywordOpportunities(),
     competitors: [],
     ga4Snapshots: [],
+    gscSnapshots: [],
     analyticsEvents: createDefaultAnalyticsEvents(),
     auditSnapshots: [],
     contactMessages: [],
   };
 }
 const mem = g.__uawSiteSeoMem;
+if (!Array.isArray(mem.gscSnapshots)) {
+  mem.gscSnapshots = [];
+}
 
 const PUBLIC_CACHE_TTL_MS = 30_000;
 let settingsCache: { value: SiteAdminSettings; expiresAt: number } | null = null;
@@ -1281,16 +1366,22 @@ export const siteSeoStore = {
         .order('created_at', { ascending: false })
         .limit(10);
       if (!error && data && data.length > 0) {
-        return data.map((r: any) => ({
-          id: r.id,
-          periodDays: Number(r.period_days || 7),
-          sessions: Number(r.sessions || 0),
-          users: Number(r.users || 0),
-          pageviews: Number(r.pageviews || 0),
-          conversions: Number(r.conversions || 0),
-          bounceRate: Number(r.bounce_rate || 0),
-          createdAt: r.created_at,
-        }));
+        const memById = new Map(mem.ga4Snapshots.map((s) => [s.id, s]));
+        return data.map((r: any) => {
+          const cached = memById.get(r.id);
+          return {
+            id: r.id,
+            periodDays: Number(r.period_days || 7),
+            sessions: Number(r.sessions || 0),
+            users: Number(r.users || 0),
+            pageviews: Number(r.pageviews || 0),
+            conversions: Number(r.conversions || 0),
+            bounceRate: Number(r.bounce_rate || 0),
+            avgDurationSec: cached?.avgDurationSec ?? (r.avg_duration_sec ? Number(r.avg_duration_sec) : undefined),
+            topCountry: cached?.topCountry ?? (r.top_country || undefined),
+            createdAt: r.created_at,
+          };
+        });
       }
     }
     return mem.ga4Snapshots;
@@ -1303,10 +1394,19 @@ export const siteSeoStore = {
     pageviews: number;
     conversions: number;
     bounceRate: number;
+    avgDurationSec?: number;
+    topCountry?: string;
   }): Promise<SeoGa4Snapshot> {
     const snap: SeoGa4Snapshot = {
       id: crypto.randomUUID(),
-      ...input,
+      periodDays: input.periodDays,
+      sessions: input.sessions,
+      users: input.users,
+      pageviews: input.pageviews,
+      conversions: input.conversions,
+      bounceRate: input.bounceRate,
+      avgDurationSec: typeof input.avgDurationSec === 'number' && input.avgDurationSec > 0 ? Math.round(input.avgDurationSec) : undefined,
+      topCountry: input.topCountry?.trim() || undefined,
       createdAt: new Date().toISOString(),
     };
     mem.ga4Snapshots.unshift(snap);
@@ -1325,38 +1425,164 @@ export const siteSeoStore = {
     return snap;
   },
 
+  // --- Google Search Console Manual / API Snapshots ---
+  async listGscSnapshots(): Promise<SeoGscSnapshot[]> {
+    return mem.gscSnapshots;
+  },
+
+  async recordGscSnapshot(input: {
+    periodDays: number;
+    clicks: number;
+    impressions: number;
+    ctrPercent: number;
+    avgPosition: number;
+    indexedPages: number;
+    topQuery?: string;
+  }): Promise<SeoGscSnapshot> {
+    const snap: SeoGscSnapshot = {
+      id: crypto.randomUUID(),
+      periodDays: Math.max(1, Number(input.periodDays || 7)),
+      clicks: Math.max(0, Number(input.clicks || 0)),
+      impressions: Math.max(0, Number(input.impressions || 0)),
+      ctrPercent: Math.max(0, Number(input.ctrPercent || 0)),
+      avgPosition: Math.max(0, Number(input.avgPosition || 0)),
+      indexedPages: Math.max(0, Number(input.indexedPages || 0)),
+      topQuery: input.topQuery?.trim() || undefined,
+      createdAt: new Date().toISOString(),
+    };
+    mem.gscSnapshots.unshift(snap);
+    if (mem.gscSnapshots.length > 30) mem.gscSnapshots.length = 30;
+    return snap;
+  },
+
   async recordAnalyticsEvent(input: {
     sessionId: string;
+    visitorId?: string;
+    eventType?: string;
+    actionLabel?: string;
     path: string;
+    pageTitle?: string;
     countryCode?: string;
+    countryName?: string;
+    region?: string;
     city?: string;
+    district?: string;
+    ipAddress?: string;
+    isp?: string;
+    connectionType?: string;
+    downlinkMbps?: number | null;
+    rttMs?: number | null;
+    browser?: string;
+    os?: string;
+    deviceType?: string;
+    screenResolution?: string;
+    language?: string;
+    currency?: string;
+    referrer?: string;
+    utmSource?: string;
+    utmMedium?: string;
+    utmCampaign?: string;
+    utmTerm?: string;
+    targetAudience?: string;
+    goalName?: string;
+    ageRange?: string;
     serviceName?: string;
     prevPath?: string;
     durationSec?: number;
     scrollDepth?: number;
+    lcpMs?: number | null;
+    clsScore?: number | null;
+    inpMs?: number | null;
+    ttfbMs?: number | null;
     isBot?: boolean;
     botName?: string;
     httpStatus?: number;
     responseMs?: number;
-  }): Promise<void> {
-    const ev = {
+    userAgent?: string;
+  }): Promise<SiteTelemetryEventRecord> {
+    const cleanCountry = (input.countryCode || 'XX').toUpperCase().slice(0, 4);
+    const ev: SiteTelemetryEventRecord = {
       id: crypto.randomUUID(),
       sessionId: input.sessionId || 'anon',
+      visitorId: input.visitorId || input.sessionId || 'anon-visitor',
+      eventType: input.eventType || 'pageview',
+      actionLabel: input.actionLabel || undefined,
       path: input.path || '/',
-      countryCode: (input.countryCode || 'XX').toUpperCase(),
-      city: input.city || 'Non localisé',
+      pageTitle: input.pageTitle || undefined,
+      countryCode: cleanCountry,
+      countryName: resolveCountryName(cleanCountry, input.countryName),
+      region: input.region?.trim() || 'Non renseigné',
+      city: input.city?.trim() || 'Non localisé',
+      district: input.district?.trim() || 'Non fourni par le FAI',
+      ipAddress: input.ipAddress?.trim() || undefined,
+      isp: input.isp?.trim() || undefined,
+      connectionType: input.connectionType?.trim() || 'Inconnu',
+      downlinkMbps:
+        typeof input.downlinkMbps === 'number' && Number.isFinite(input.downlinkMbps)
+          ? Number(input.downlinkMbps)
+          : null,
+      rttMs:
+        typeof input.rttMs === 'number' && Number.isFinite(input.rttMs)
+          ? Math.round(input.rttMs)
+          : null,
+      browser: input.browser?.trim() || 'Inconnu',
+      os: input.os?.trim() || 'Inconnu',
+      deviceType: input.deviceType?.trim() || 'desktop',
+      screenResolution: input.screenResolution?.trim() || undefined,
+      language: input.language?.trim() || undefined,
+      currency: input.currency?.trim()?.toUpperCase() || undefined,
+      referrer: input.referrer?.trim() || 'Direct',
+      utmSource: input.utmSource?.trim() || undefined,
+      utmMedium: input.utmMedium?.trim() || undefined,
+      utmCampaign: input.utmCampaign?.trim() || undefined,
+      utmTerm: input.utmTerm?.trim() || undefined,
+      targetAudience: input.targetAudience?.trim() || 'Non qualifié',
+      goalName: input.goalName?.trim() || undefined,
+      ageRange: input.ageRange?.trim() || 'Non renseigné',
       serviceName: input.serviceName || 'landing',
       prevPath: input.prevPath,
-      durationSec: Number(input.durationSec || 0),
-      scrollDepth: Number(input.scrollDepth || 0),
+      durationSec: Math.max(0, Math.round(Number(input.durationSec || 0))),
+      scrollDepth: Math.min(100, Math.max(0, Math.round(Number(input.scrollDepth || 0)))),
+      lcpMs: typeof input.lcpMs === 'number' && Number.isFinite(input.lcpMs) ? Math.round(input.lcpMs) : null,
+      clsScore:
+        typeof input.clsScore === 'number' && Number.isFinite(input.clsScore)
+          ? Number(input.clsScore.toFixed(3))
+          : null,
+      inpMs: typeof input.inpMs === 'number' && Number.isFinite(input.inpMs) ? Math.round(input.inpMs) : null,
+      ttfbMs: typeof input.ttfbMs === 'number' && Number.isFinite(input.ttfbMs) ? Math.round(input.ttfbMs) : null,
       isBot: Boolean(input.isBot),
       botName: input.botName || '',
       httpStatus: Number(input.httpStatus || 200),
       responseMs: Number(input.responseMs || 12),
       createdAt: new Date().toISOString(),
     };
+    if (input.userAgent && ev.isBot) {
+      (ev as SiteTelemetryEventRecord & { userAgent?: string }).userAgent = input.userAgent;
+    }
+
+    // If a dwell_update or page_exit event updates duration/scroll on the same session + path recently,
+    // also update the latest pageview record for that session+path so page duration metrics stay exact.
+    if (ev.eventType === 'page_dwell' || ev.eventType === 'page_exit') {
+      const existingPv = mem.analyticsEvents.find(
+        (item) =>
+          !item.isBot &&
+          item.sessionId === ev.sessionId &&
+          item.path === ev.path &&
+          item.eventType === 'pageview',
+      );
+      if (existingPv) {
+        existingPv.durationSec = Math.max(existingPv.durationSec, ev.durationSec);
+        existingPv.scrollDepth = Math.max(existingPv.scrollDepth, ev.scrollDepth);
+        if (ev.lcpMs && !existingPv.lcpMs) existingPv.lcpMs = ev.lcpMs;
+        if (ev.inpMs && !existingPv.inpMs) existingPv.inpMs = ev.inpMs;
+        if (ev.clsScore !== null && existingPv.clsScore === null) existingPv.clsScore = ev.clsScore;
+        if (ev.ttfbMs && !existingPv.ttfbMs) existingPv.ttfbMs = ev.ttfbMs;
+        return existingPv;
+      }
+    }
+
     mem.analyticsEvents.unshift(ev);
-    if (mem.analyticsEvents.length > 300) mem.analyticsEvents.length = 300;
+    if (mem.analyticsEvents.length > 2000) mem.analyticsEvents.length = 2000;
 
     const admin = getSupabaseAdmin();
     if (admin) {
@@ -1379,24 +1605,37 @@ export const siteSeoStore = {
         })
         .then(() => undefined, () => undefined);
     }
+    return ev;
   },
 
-  async getBehaviorSummary(): Promise<SiteBehaviorSummary> {
-    let events = mem.analyticsEvents;
+  async _loadAllTelemetryEvents(): Promise<SiteTelemetryEventRecord[]> {
+    if (mem.analyticsEvents.length > 0) return mem.analyticsEvents;
     const admin = getSupabaseAdmin();
     if (admin) {
       const { data, error } = await admin
         .from('site_analytics_events')
         .select('*')
         .order('created_at', { ascending: false })
-        .limit(200);
+        .limit(500);
       if (!error && data && data.length > 0) {
-        events = data.map((r: any) => ({
+        const mapped: SiteTelemetryEventRecord[] = data.map((r: any) => ({
           id: r.id,
-          sessionId: r.session_id,
-          path: r.path,
-          countryCode: r.country_code || 'XX',
+          sessionId: r.session_id || 'anon',
+          visitorId: r.session_id || 'anon',
+          eventType: 'pageview',
+          path: r.path || '/',
+          countryCode: (r.country_code || 'XX').toUpperCase(),
+          countryName: resolveCountryName(r.country_code || 'XX'),
+          region: 'Non renseigné',
           city: r.city || 'Non localisé',
+          district: 'Non fourni par le FAI',
+          connectionType: 'Inconnu',
+          browser: 'Inconnu',
+          os: 'Inconnu',
+          deviceType: 'desktop',
+          referrer: 'Direct',
+          targetAudience: 'Non qualifié',
+          ageRange: 'Non renseigné',
           serviceName: r.service_name || 'landing',
           prevPath: r.prev_path || undefined,
           durationSec: Number(r.duration_sec || 0),
@@ -1407,20 +1646,27 @@ export const siteSeoStore = {
           responseMs: Number(r.response_ms || 12),
           createdAt: r.created_at,
         }));
+        mem.analyticsEvents = mapped;
       }
     }
+    return mem.analyticsEvents;
+  },
 
+  async getBehaviorSummary(): Promise<SiteBehaviorSummary> {
+    const events = await this._loadAllTelemetryEvents();
     const humanEvents = events.filter((e) => !e.isBot);
     const botEvents = events.filter((e) => e.isBot);
     const uniqueSessions = new Set(humanEvents.map((e) => e.sessionId)).size;
-    const avgDurationSec = humanEvents.length
-      ? Math.round(humanEvents.reduce((acc, e) => acc + (e.durationSec || 0), 0) / humanEvents.length)
+    const pageviews = humanEvents.filter((e) => e.eventType === 'pageview');
+    const pvList = pageviews.length > 0 ? pageviews : humanEvents;
+    const avgDurationSec = pvList.length
+      ? Math.round(pvList.reduce((acc, e) => acc + (e.durationSec || 0), 0) / pvList.length)
       : 0;
 
     const cityMap = new Map<string, number>();
     const svcMap = new Map<string, number>();
     const pathMap = new Map<string, number>();
-    for (const e of humanEvents) {
+    for (const e of pvList) {
       const ck = `${e.city} (${e.countryCode})`;
       cityMap.set(ck, (cityMap.get(ck) || 0) + 1);
       svcMap.set(e.serviceName, (svcMap.get(e.serviceName) || 0) + 1);
@@ -1436,39 +1682,662 @@ export const siteSeoStore = {
       botCountMap.set(name, (botCountMap.get(name) || 0) + 1);
     }
 
-    const recentBotLogs: BotCrawlLogItem[] = botEvents.slice(0, 15).map((b) => ({
+    const recentBotLogs: BotCrawlLogItem[] = botEvents.slice(0, 25).map((b) => ({
       id: b.id,
       botName: b.botName || 'Crawler',
       path: b.path,
       httpStatus: b.httpStatus,
       responseMs: b.responseMs,
+      ipAddress: b.ipAddress,
+      userAgent: (b as SiteTelemetryEventRecord & { userAgent?: string }).userAgent,
       createdAt: b.createdAt,
     }));
 
     return {
       sessions7d: uniqueSessions,
-      pageviews7d: humanEvents.length,
+      pageviews7d: pvList.length,
       avgDurationSec,
       cities: [...cityMap.entries()]
         .sort((a, b) => b[1] - a[1])
-        .slice(0, 6)
+        .slice(0, 8)
         .map(([label, count]) => ({ label, count })),
       services: [...svcMap.entries()]
         .sort((a, b) => b[1] - a[1])
-        .slice(0, 6)
+        .slice(0, 8)
         .map(([label, count]) => ({
           label,
           count,
-          sharePercent: humanEvents.length ? Math.round((count / humanEvents.length) * 100) : 0,
+          sharePercent: pvList.length ? Math.round((count / pvList.length) * 100) : 0,
         })),
       paths: [...pathMap.entries()]
         .sort((a, b) => b[1] - a[1])
-        .slice(0, 6)
+        .slice(0, 8)
         .map(([flow, count]) => ({ flow, count })),
       botsSummary: [...botCountMap.entries()]
         .sort((a, b) => b[1] - a[1])
         .map(([botName, hits]) => ({ botName, hits })),
       recentBotLogs,
+    };
+  },
+
+  async getGenuisAnalyticsReport(
+    periodWindow: '24h' | '7d' | '30d' | 'all' = '7d',
+    countryFilter = 'ALL',
+  ): Promise<GenuisAnalyticsReport> {
+    const allEvents = await this._loadAllTelemetryEvents();
+    const nowMs = Date.now();
+    const cutoffMs =
+      periodWindow === '24h'
+        ? nowMs - 24 * 3600_000
+        : periodWindow === '7d'
+          ? nowMs - 7 * 24 * 3600_000
+          : periodWindow === '30d'
+            ? nowMs - 30 * 24 * 3600_000
+            : 0;
+    const cleanCountryFilter = (countryFilter || 'ALL').toUpperCase();
+
+    const humanEvents = allEvents.filter((e) => {
+      if (e.isBot) return false;
+      if (cutoffMs > 0 && new Date(e.createdAt).getTime() < cutoffMs) return false;
+      if (cleanCountryFilter !== 'ALL' && e.countryCode !== cleanCountryFilter) return false;
+      return true;
+    });
+
+    const pageviewEvents = humanEvents.filter((e) => e.eventType === 'pageview');
+    const actionEvents = humanEvents.filter((e) => e.eventType !== 'pageview');
+    const conversionEvents = humanEvents.filter(
+      (e) =>
+        Boolean(e.goalName) ||
+        ['signup_completed', 'checkout_initiated', 'contact_submitted', 'plan_selected'].includes(
+          e.eventType,
+        ),
+    );
+
+    const uniqueVisitorSet = new Set(humanEvents.map((e) => e.visitorId || e.sessionId));
+    const uniqueSessionSet = new Set(humanEvents.map((e) => e.sessionId));
+
+    // Bounce rate: sessions with only 1 pageview and < 10s duration and no conversion
+    const sessionPageCount = new Map<string, { pvs: number; maxDur: number; converted: boolean }>();
+    for (const ev of humanEvents) {
+      const st = sessionPageCount.get(ev.sessionId) || { pvs: 0, maxDur: 0, converted: false };
+      if (ev.eventType === 'pageview') st.pvs += 1;
+      st.maxDur = Math.max(st.maxDur, ev.durationSec || 0);
+      if (ev.goalName || ev.eventType !== 'pageview') st.converted = true;
+      sessionPageCount.set(ev.sessionId, st);
+    }
+    const bouncedSessions = [...sessionPageCount.values()].filter(
+      (s) => s.pvs <= 1 && s.maxDur < 10 && !s.converted,
+    ).length;
+
+    const avgDurationSec = pageviewEvents.length
+      ? Math.round(pageviewEvents.reduce((acc, e) => acc + (e.durationSec || 0), 0) / pageviewEvents.length)
+      : 0;
+    const avgScrollDepth = pageviewEvents.length
+      ? Math.round(pageviewEvents.reduce((acc, e) => acc + (e.scrollDepth || 0), 0) / pageviewEvents.length)
+      : 0;
+
+    // Countries map aggregation
+    const countryAgg = new Map<
+      string,
+      {
+        countryName: string;
+        visits: number;
+        visitors: Set<string>;
+        durationSum: number;
+        pvCount: number;
+        conversions: number;
+      }
+    >();
+    const geoHierarchyMap = new Map<
+      string,
+      {
+        countryCode: string;
+        countryName: string;
+        region: string;
+        city: string;
+        district: string;
+        visits: number;
+        visitors: Set<string>;
+        actions: number;
+        conversions: number;
+        durationSum: number;
+        pvCount: number;
+      }
+    >();
+
+    for (const ev of humanEvents) {
+      const cCode = ev.countryCode || 'XX';
+      const cName = resolveCountryName(cCode, ev.countryName);
+      const cObj = countryAgg.get(cCode) || {
+        countryName: cName,
+        visits: 0,
+        visitors: new Set<string>(),
+        durationSum: 0,
+        pvCount: 0,
+        conversions: 0,
+      };
+      if (ev.eventType === 'pageview') {
+        cObj.visits += 1;
+        cObj.durationSum += ev.durationSec || 0;
+        cObj.pvCount += 1;
+      }
+      cObj.visitors.add(ev.visitorId || ev.sessionId);
+      if (ev.goalName) cObj.conversions += 1;
+      countryAgg.set(cCode, cObj);
+
+      const gKey = `${cCode}|${ev.region || 'Non renseigné'}|${ev.city || 'Non localisé'}|${ev.district || 'Non fourni par le FAI'}`;
+      const gObj = geoHierarchyMap.get(gKey) || {
+        countryCode: cCode,
+        countryName: cName,
+        region: ev.region || 'Non renseigné',
+        city: ev.city || 'Non localisé',
+        district: ev.district || 'Non fourni par le FAI',
+        visits: 0,
+        visitors: new Set<string>(),
+        actions: 0,
+        conversions: 0,
+        durationSum: 0,
+        pvCount: 0,
+      };
+      if (ev.eventType === 'pageview') {
+        gObj.visits += 1;
+        gObj.durationSum += ev.durationSec || 0;
+        gObj.pvCount += 1;
+      } else {
+        gObj.actions += 1;
+      }
+      if (ev.goalName) gObj.conversions += 1;
+      gObj.visitors.add(ev.visitorId || ev.sessionId);
+      geoHierarchyMap.set(gKey, gObj);
+    }
+
+    const totalVisitsForShare = pageviewEvents.length || humanEvents.length || 1;
+    const countriesMap = [...countryAgg.entries()]
+      .map(([countryCode, c]) => ({
+        countryCode,
+        countryName: c.countryName,
+        visits: c.visits || c.visitors.size,
+        uniqueVisitors: c.visitors.size,
+        avgDurationSec: c.pvCount > 0 ? Math.round(c.durationSum / c.pvCount) : 0,
+        conversions: c.conversions,
+        sharePercent: Math.round(((c.visits || c.visitors.size) / totalVisitsForShare) * 100),
+      }))
+      .sort((a, b) => b.visits - a.visits);
+
+    const geoHierarchy: SiteGeoStat[] = [...geoHierarchyMap.values()]
+      .map((gObj) => ({
+        countryCode: gObj.countryCode,
+        countryName: gObj.countryName,
+        region: gObj.region,
+        city: gObj.city,
+        district: gObj.district,
+        visits: gObj.visits || gObj.visitors.size,
+        uniqueVisitors: gObj.visitors.size,
+        actions: gObj.actions,
+        conversions: gObj.conversions,
+        avgDurationSec: gObj.pvCount > 0 ? Math.round(gObj.durationSum / gObj.pvCount) : 0,
+      }))
+      .sort((a, b) => b.visits - a.visits)
+      .slice(0, 40);
+
+    // Pages breakdown with exact time spent per page
+    const pageMap = new Map<
+      string,
+      {
+        pageviews: number;
+        visitors: Set<string>;
+        totalDurationSec: number;
+        scrollSum: number;
+        entrances: number;
+        exits: number;
+        actions: number;
+      }
+    >();
+    for (const ev of humanEvents) {
+      const p = ev.path || '/';
+      const st = pageMap.get(p) || {
+        pageviews: 0,
+        visitors: new Set<string>(),
+        totalDurationSec: 0,
+        scrollSum: 0,
+        entrances: 0,
+        exits: 0,
+        actions: 0,
+      };
+      st.visitors.add(ev.visitorId || ev.sessionId);
+      if (ev.eventType === 'pageview') {
+        st.pageviews += 1;
+        st.totalDurationSec += ev.durationSec || 0;
+        st.scrollSum += ev.scrollDepth || 0;
+        if (!ev.prevPath || ev.prevPath === ev.path) st.entrances += 1;
+      } else {
+        st.actions += 1;
+        if (ev.eventType === 'page_exit') st.exits += 1;
+      }
+      pageMap.set(p, st);
+    }
+
+    const pagesBreakdown: SitePageStat[] = [...pageMap.entries()]
+      .map(([p, st]) => ({
+        path: p,
+        pageviews: st.pageviews,
+        uniqueVisitors: st.visitors.size,
+        avgDurationSec: st.pageviews > 0 ? Math.round(st.totalDurationSec / st.pageviews) : 0,
+        totalDurationSec: st.totalDurationSec,
+        avgScrollDepth: st.pageviews > 0 ? Math.round(st.scrollSum / st.pageviews) : 0,
+        entrances: st.entrances,
+        exits: st.exits,
+        exitRatePct: st.pageviews > 0 ? Math.min(100, Math.round((st.exits / st.pageviews) * 100)) : 0,
+        actions: st.actions,
+      }))
+      .sort((a, b) => b.pageviews - a.pageviews)
+      .slice(0, 40);
+
+    // Tracked Actions breakdown
+    const actionAgg = new Map<string, { eventType: string; actionLabel: string; count: number; lastSeenAt: string }>();
+    for (const ev of actionEvents) {
+      const key = `${ev.eventType}::${ev.actionLabel || ev.goalName || ev.path}`;
+      const existing = actionAgg.get(key) || {
+        eventType: ev.eventType,
+        actionLabel: ev.actionLabel || ev.goalName || ev.eventType,
+        count: 0,
+        lastSeenAt: ev.createdAt,
+      };
+      existing.count += 1;
+      if (ev.createdAt > existing.lastSeenAt) existing.lastSeenAt = ev.createdAt;
+      actionAgg.set(key, existing);
+    }
+    const actionsBreakdown = [...actionAgg.values()].sort((a, b) => b.count - a.count).slice(0, 30);
+
+    // Helper for share distributions (deduplicated per session where appropriate, or per pageview)
+    const countDistribution = (extract: (ev: SiteTelemetryEventRecord) => string) => {
+      const m = new Map<string, number>();
+      const base = pageviewEvents.length > 0 ? pageviewEvents : humanEvents;
+      for (const ev of base) {
+        const val = extract(ev) || 'Non renseigné';
+        m.set(val, (m.get(val) || 0) + 1);
+      }
+      const total = base.length || 1;
+      return [...m.entries()]
+        .map(([label, count]) => ({ label, count, sharePercent: Math.round((count / total) * 100) }))
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 12);
+    };
+
+    const connAgg = new Map<
+      string,
+      { count: number; dlSum: number; dlCount: number; rttSum: number; rttCount: number }
+    >();
+    for (const ev of pageviewEvents.length > 0 ? pageviewEvents : humanEvents) {
+      const label = ev.connectionType || 'Inconnu';
+      const cur = connAgg.get(label) || { count: 0, dlSum: 0, dlCount: 0, rttSum: 0, rttCount: 0 };
+      cur.count += 1;
+      if (typeof ev.downlinkMbps === 'number') {
+        cur.dlSum += ev.downlinkMbps;
+        cur.dlCount += 1;
+      }
+      if (typeof ev.rttMs === 'number') {
+        cur.rttSum += ev.rttMs;
+        cur.rttCount += 1;
+      }
+      connAgg.set(label, cur);
+    }
+    const connections = [...connAgg.entries()]
+      .map(([label, cur]) => ({
+        label,
+        count: cur.count,
+        avgDownlinkMbps: cur.dlCount > 0 ? Number((cur.dlSum / cur.dlCount).toFixed(1)) : null,
+        avgRttMs: cur.rttCount > 0 ? Math.round(cur.rttSum / cur.rttCount) : null,
+      }))
+      .sort((a, b) => b.count - a.count);
+
+    const campAgg = new Map<string, { source: string; medium: string; campaign: string; count: number }>();
+    for (const ev of humanEvents) {
+      if (!ev.utmSource && !ev.utmMedium && !ev.utmCampaign) continue;
+      const src = ev.utmSource || 'direct';
+      const med = ev.utmMedium || 'none';
+      const cmp = ev.utmCampaign || '—';
+      const k = `${src}|${med}|${cmp}`;
+      const existing = campAgg.get(k) || { source: src, medium: med, campaign: cmp, count: 0 };
+      existing.count += 1;
+      campAgg.set(k, existing);
+    }
+
+    // Conversion goal funnel built from real recorded sessions (6 surgical stages)
+    const funnelSessions = {
+      visit: uniqueVisitorSet.size,
+      intent: new Set(
+        humanEvents
+          .filter(
+            (e) =>
+              ['hero_cta_click', 'plan_selected', 'select_credit_pack', 'app_install_click'].includes(e.eventType) ||
+              e.goalName === 'plan_intent',
+          )
+          .map((e) => e.visitorId || e.sessionId),
+      ).size,
+      signup: new Set(
+        humanEvents
+          .filter((e) => e.eventType === 'signup_completed')
+          .map((e) => e.visitorId || e.sessionId),
+      ).size,
+      agentCreated: new Set(
+        humanEvents
+          .filter((e) => e.eventType === 'agent_created' || e.goalName === 'agent_created')
+          .map((e) => e.visitorId || e.sessionId),
+      ).size,
+      checkoutStarted: new Set(
+        humanEvents
+          .filter(
+            (e) =>
+              ['checkout_initiated', 'payment_modal_opened', 'auth_opened', 'signup_started'].includes(e.eventType) ||
+              e.goalName === 'checkout_started',
+          )
+          .map((e) => e.visitorId || e.sessionId),
+      ).size,
+      paymentConfirmed: new Set(
+        humanEvents
+          .filter(
+            (e) =>
+              ['payment_confirmed', 'plan_activated', 'contact_submitted'].includes(e.eventType) ||
+              (e.goalName === 'conversion_completed' && e.eventType !== 'signup_completed' && e.eventType !== 'signin_completed'),
+          )
+          .map((e) => e.visitorId || e.sessionId),
+      ).size,
+    };
+    const baseFunnel = funnelSessions.visit || 1;
+    const funnel: SiteFunnelStep[] = [
+      {
+        id: 'step-visit',
+        label: '1. Visiteur unique',
+        goalName: 'session_start',
+        count: funnelSessions.visit,
+        conversionRatePct: funnelSessions.visit > 0 ? 100 : 0,
+      },
+      {
+        id: 'step-intent',
+        label: '2. Clic Offre / CTA',
+        goalName: 'plan_intent',
+        count: funnelSessions.intent,
+        conversionRatePct: funnelSessions.visit > 0 ? Math.round((funnelSessions.intent / baseFunnel) * 100) : 0,
+      },
+      {
+        id: 'step-signup',
+        label: '3. Inscription réussie',
+        goalName: 'signup_completed',
+        count: funnelSessions.signup,
+        conversionRatePct: funnelSessions.visit > 0 ? Math.round((funnelSessions.signup / baseFunnel) * 100) : 0,
+      },
+      {
+        id: 'step-agent',
+        label: '4. Premier Agent créé',
+        goalName: 'agent_created',
+        count: funnelSessions.agentCreated,
+        conversionRatePct: funnelSessions.visit > 0 ? Math.round((funnelSessions.agentCreated / baseFunnel) * 100) : 0,
+      },
+      {
+        id: 'step-checkout',
+        label: '5. Commande / Paiement initié',
+        goalName: 'checkout_started',
+        count: funnelSessions.checkoutStarted,
+        conversionRatePct: funnelSessions.visit > 0 ? Math.round((funnelSessions.checkoutStarted / baseFunnel) * 100) : 0,
+      },
+      {
+        id: 'step-confirmed',
+        label: '6. Paiement confirmé',
+        goalName: 'payment_confirmed',
+        count: funnelSessions.paymentConfirmed,
+        conversionRatePct: funnelSessions.visit > 0 ? Math.round((funnelSessions.paymentConfirmed / baseFunnel) * 100) : 0,
+      },
+    ];
+
+    // Time series buckets (hourly for 24h, daily otherwise)
+    const bucketMap = new Map<string, SiteTimeBucket>();
+    for (const ev of humanEvents) {
+      const dt = new Date(ev.createdAt);
+      const label =
+        periodWindow === '24h'
+          ? `${String(dt.getHours()).padStart(2, '0')}h`
+          : dt.toISOString().slice(5, 10);
+      const b = bucketMap.get(label) || { label, visits: 0, pageviews: 0, actions: 0, conversions: 0 };
+      if (ev.eventType === 'pageview') {
+        b.visits += 1;
+        b.pageviews += 1;
+      } else {
+        b.actions += 1;
+      }
+      if (ev.goalName) b.conversions += 1;
+      bucketMap.set(label, b);
+    }
+    const timeseries = [...bucketMap.values()].sort((a, b) => a.label.localeCompare(b.label));
+
+    return {
+      periodWindow,
+      countryFilter: cleanCountryFilter,
+      totals: {
+        uniqueVisitors: uniqueVisitorSet.size,
+        sessions: uniqueSessionSet.size,
+        pageviews: pageviewEvents.length,
+        actions: actionEvents.length,
+        conversions: conversionEvents.length,
+        conversionRatePct: uniqueSessionSet.size
+          ? Math.round((new Set(conversionEvents.map((e) => e.sessionId)).size / uniqueSessionSet.size) * 100)
+          : 0,
+        avgDurationSec,
+        avgScrollDepth,
+        bounceRatePct: uniqueSessionSet.size ? Math.round((bouncedSessions / uniqueSessionSet.size) * 100) : 0,
+      },
+      countriesMap,
+      geoHierarchy,
+      pagesBreakdown,
+      actionsBreakdown,
+      browsers: countDistribution((e) => e.browser || 'Inconnu'),
+      operatingSystems: countDistribution((e) => e.os || 'Inconnu'),
+      devices: countDistribution((e) => e.deviceType || 'desktop'),
+      connections,
+      referrers: countDistribution((e) => e.referrer || 'Direct'),
+      campaigns: [...campAgg.values()].sort((a, b) => b.count - a.count).slice(0, 20),
+      targets: countDistribution((e) => e.targetAudience || 'Non qualifié'),
+      ageRanges: countDistribution((e) => e.ageRange || 'Non renseigné'),
+      funnel,
+      timeseries,
+      recentVisits: humanEvents.slice(0, 80),
+    };
+  },
+
+  async getGenuisSearchConsoleReport(): Promise<GenuisSearchConsoleReport> {
+    const allEvents = await this._loadAllTelemetryEvents();
+    const humanEvents = allEvents.filter((e) => !e.isBot);
+    const botEvents = allEvents.filter((e) => e.isBot);
+
+    const lcpList = humanEvents.map((e) => e.lcpMs).filter((v): v is number => typeof v === 'number' && v > 0);
+    const inpList = humanEvents.map((e) => e.inpMs).filter((v): v is number => typeof v === 'number' && v >= 0);
+    const clsList = humanEvents.map((e) => e.clsScore).filter((v): v is number => typeof v === 'number' && v >= 0);
+    const ttfbList = humanEvents.map((e) => e.ttfbMs).filter((v): v is number => typeof v === 'number' && v > 0);
+
+    const avgOrNull = (arr: number[], decimals = 0): number | null => {
+      if (arr.length === 0) return null;
+      const sum = arr.reduce((a, b) => a + b, 0);
+      return decimals > 0 ? Number((sum / arr.length).toFixed(decimals)) : Math.round(sum / arr.length);
+    };
+
+    // Bot stats
+    const byBotMap = new Map<string, { hits: number; lastSeenAt: string; msSum: number }>();
+    let errBotCount = 0;
+    let totalBotMs = 0;
+    for (const b of botEvents) {
+      const name = b.botName || 'Crawler';
+      const cur = byBotMap.get(name) || { hits: 0, lastSeenAt: b.createdAt, msSum: 0 };
+      cur.hits += 1;
+      cur.msSum += b.responseMs || 0;
+      if (b.createdAt > cur.lastSeenAt) cur.lastSeenAt = b.createdAt;
+      byBotMap.set(name, cur);
+      if (b.httpStatus >= 400) errBotCount += 1;
+      totalBotMs += b.responseMs || 0;
+    }
+
+    // URL Coverage across public routes + local SEO pages + observed visits
+    const [settings, localPages] = await Promise.all([this.getAdminSettings(), this.listLocalPages(true)]);
+    const coverageMap = new Map<
+      string,
+      {
+        source: 'core' | 'local_seo' | 'legal' | 'observed';
+        humanViews: number;
+        botHits: number;
+        lastHttpStatus: number | null;
+        lcpSum: number;
+        lcpCount: number;
+        inpSum: number;
+        inpCount: number;
+        clsSum: number;
+        clsCount: number;
+        ttfbSum: number;
+        ttfbCount: number;
+        lastSeenAt: string | null;
+      }
+    >();
+    const registerUrl = (p: string, source: 'core' | 'local_seo' | 'legal' | 'observed') => {
+      if (!coverageMap.has(p)) {
+        coverageMap.set(p, {
+          source,
+          humanViews: 0,
+          botHits: 0,
+          lastHttpStatus: null,
+          lcpSum: 0,
+          lcpCount: 0,
+          inpSum: 0,
+          inpCount: 0,
+          clsSum: 0,
+          clsCount: 0,
+          ttfbSum: 0,
+          ttfbCount: 0,
+          lastSeenAt: null,
+        });
+      }
+    };
+    registerUrl('/', 'core');
+    registerUrl('/robots.txt', 'core');
+    registerUrl('/sitemap.xml', 'core');
+    for (const extra of settings.seoConfig.sitemapExtraPaths || []) {
+      const p = extra.startsWith('/') ? extra : `/${extra}`;
+      registerUrl(p, 'legal');
+    }
+    for (const lp of localPages) {
+      registerUrl(`/secteur/${lp.countryCode.toLowerCase()}/${lp.slug}`, 'local_seo');
+    }
+
+    for (const ev of allEvents) {
+      const p = ev.path || '/';
+      registerUrl(p, 'observed');
+      const cur = coverageMap.get(p)!;
+      if (ev.isBot) cur.botHits += 1;
+      else if (ev.eventType === 'pageview') cur.humanViews += 1;
+      if (!cur.lastSeenAt || ev.createdAt >= cur.lastSeenAt) {
+        cur.lastSeenAt = ev.createdAt;
+        cur.lastHttpStatus = ev.httpStatus;
+      }
+      if (typeof ev.lcpMs === 'number' && ev.lcpMs > 0) {
+        cur.lcpSum += ev.lcpMs;
+        cur.lcpCount += 1;
+      }
+      if (typeof ev.inpMs === 'number' && ev.inpMs >= 0) {
+        cur.inpSum += ev.inpMs;
+        cur.inpCount += 1;
+      }
+      if (typeof ev.clsScore === 'number' && ev.clsScore >= 0) {
+        cur.clsSum += ev.clsScore;
+        cur.clsCount += 1;
+      }
+      if (typeof ev.ttfbMs === 'number' && ev.ttfbMs > 0) {
+        cur.ttfbSum += ev.ttfbMs;
+        cur.ttfbCount += 1;
+      }
+    }
+
+    const urlCoverage = [...coverageMap.entries()].map(([p, cur]) => {
+      const status: 'indexed_ready' | 'crawled' | 'error_404' | 'pending' =
+        cur.lastHttpStatus && cur.lastHttpStatus >= 400
+          ? 'error_404'
+          : cur.botHits > 0
+            ? 'crawled'
+            : cur.humanViews > 0
+              ? 'indexed_ready'
+              : 'pending';
+      return {
+        path: p,
+        source: cur.source,
+        status,
+        humanViews: cur.humanViews,
+        botHits: cur.botHits,
+        lastHttpStatus: cur.lastHttpStatus,
+        avgLcpMs: cur.lcpCount > 0 ? Math.round(cur.lcpSum / cur.lcpCount) : null,
+        avgInpMs: cur.inpCount > 0 ? Math.round(cur.inpSum / cur.inpCount) : null,
+        avgClsScore: cur.clsCount > 0 ? Number((cur.clsSum / cur.clsCount).toFixed(3)) : null,
+        avgTtfbMs: cur.ttfbCount > 0 ? Math.round(cur.ttfbSum / cur.ttfbCount) : null,
+        lastSeenAt: cur.lastSeenAt,
+      };
+    });
+
+    // Entry queries from real utmTerm or search engine query params
+    const queryMap = new Map<
+      string,
+      { query: string; source: string; visits: number; durSum: number; conversions: number }
+    >();
+    for (const ev of humanEvents) {
+      const q = ev.utmTerm?.trim();
+      if (!q) continue;
+      const src = ev.utmSource || ev.referrer || 'Recherche';
+      const k = `${q.toLowerCase()}|${src}`;
+      const cur = queryMap.get(k) || { query: q, source: src, visits: 0, durSum: 0, conversions: 0 };
+      cur.visits += 1;
+      cur.durSum += ev.durationSec || 0;
+      if (ev.goalName) cur.conversions += 1;
+      queryMap.set(k, cur);
+    }
+
+    return {
+      rum: {
+        sampleCount: Math.max(lcpList.length, inpList.length, clsList.length, ttfbList.length),
+        avgLcpMs: avgOrNull(lcpList),
+        avgInpMs: avgOrNull(inpList),
+        avgClsScore: avgOrNull(clsList, 3),
+        avgTtfbMs: avgOrNull(ttfbList),
+      },
+      crawlers: {
+        totalBotHits: botEvents.length,
+        uniqueBots: byBotMap.size,
+        avgResponseMs: botEvents.length ? Math.round(totalBotMs / botEvents.length) : 0,
+        error4xx5xxCount: errBotCount,
+        byBot: [...byBotMap.entries()]
+          .map(([botName, cur]) => ({
+            botName,
+            hits: cur.hits,
+            lastSeenAt: cur.lastSeenAt,
+            avgResponseMs: cur.hits ? Math.round(cur.msSum / cur.hits) : 0,
+          }))
+          .sort((a, b) => b.hits - a.hits),
+        recentLogs: botEvents.slice(0, 40).map((b) => ({
+          id: b.id,
+          botName: b.botName || 'Crawler',
+          path: b.path,
+          httpStatus: b.httpStatus,
+          responseMs: b.responseMs,
+          ipAddress: b.ipAddress,
+          userAgent: (b as SiteTelemetryEventRecord & { userAgent?: string }).userAgent,
+          createdAt: b.createdAt,
+        })),
+      },
+      urlCoverage,
+      entryQueries: [...queryMap.values()]
+        .map((q) => ({
+          query: q.query,
+          source: q.source,
+          visits: q.visits,
+          avgDurationSec: q.visits ? Math.round(q.durSum / q.visits) : 0,
+          conversions: q.conversions,
+        }))
+        .sort((a, b) => b.visits - a.visits)
+        .slice(0, 30),
+      gscSnapshots: mem.gscSnapshots,
     };
   },
 

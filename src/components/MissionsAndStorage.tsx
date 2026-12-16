@@ -102,6 +102,7 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
   const [editSteps, setEditSteps] = useState<MissionStep[]>([]);
   const [editReplan, setEditReplan] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
   const [perfMap, setPerfMap] = useState<Record<string, AgentPerformanceSummary>>({});
 
   useEffect(() => {
@@ -139,7 +140,7 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
   useEffect(() => {
     if (!editingMission) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setEditingMission(null);
+      if (e.key === 'Escape') closeEditModal();
     };
     window.addEventListener('keydown', onKey);
     return () => {
@@ -161,6 +162,13 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
     setEditResultSummary(mission.resultSummary || '');
     setEditSteps((mission.steps || []).map((s, idx) => ({ ...s, index: idx + 1 })));
     setEditReplan(false);
+    setEditError(null);
+  }
+
+  function closeEditModal() {
+    setEditingMission(null);
+    setEditError(null);
+    setSavingEdit(false);
   }
 
   const filteredMissions = useMemo(() => {
@@ -348,6 +356,7 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
     if (!editingMission || !editTitle.trim() || !editObjective.trim()) return;
     setSavingEdit(true);
     setError(null);
+    setEditError(null);
     try {
       const normalizedSteps = editSteps.map((s, idx) => ({ ...s, index: idx + 1 }));
       await apiFetch(`/api/missions/${editingMission.id}`, {
@@ -372,11 +381,13 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
           ? `Mission « ${editTitle.trim()} » mise à jour et re-planifiée par l’agent.`
           : `Mission « ${editTitle.trim()} » modifiée.`,
       );
-      setEditingMission(null);
+      closeEditModal();
       await onRefresh();
     } catch (err: any) {
       if (isActionCancelled(err)) return;
-      setError(err?.message || 'Impossible de enregistrer les modifications.');
+      const msg = err?.message || 'Impossible d’enregistrer les modifications.';
+      setEditError(msg);
+      setError(msg);
     } finally {
       setSavingEdit(false);
     }
@@ -899,7 +910,7 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label={`Éditer mission ${editingMission.title}`}
-            onClick={() => setEditingMission(null)}
+            onClick={closeEditModal}
             className="fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-6 bg-slate-950/75 backdrop-blur-sm overflow-y-auto overscroll-contain"
           >
             <form
@@ -918,7 +929,7 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setEditingMission(null)}
+                  onClick={closeEditModal}
                   className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
                 >
                   <X className="w-5 h-5" />
@@ -1046,7 +1057,7 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
                       Re-planifier automatiquement les étapes par l’agent selon le nouvel objectif & pays
                     </div>
                     <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
-                      Si activé, l’agent recalculera entièrement les étapes, la synthèse et les références réglementaires du pays sélectionné.
+                      Si activé (nécessite un fournisseur IA configuré), l’agent recalculera entièrement les étapes, la synthèse et les références réglementaires du pays sélectionné. Laissez décoché pour enregistrer directement vos modifications sans appel IA.
                     </p>
                   </div>
                 </label>
@@ -1179,10 +1190,17 @@ export const MissionsView: React.FC<MissionsViewProps> = ({
                 )}
               </div>
 
+              {editError && (
+                <div className="mx-5 mb-3 px-3.5 py-2.5 rounded-xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 text-xs text-red-700 dark:text-red-300 flex items-start gap-2 shrink-0">
+                  <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{editError}</span>
+                </div>
+              )}
+
               <div className="px-5 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex items-center justify-end gap-2.5 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setEditingMission(null)}
+                  onClick={closeEditModal}
                   className="px-4 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
                 >
                   Annuler

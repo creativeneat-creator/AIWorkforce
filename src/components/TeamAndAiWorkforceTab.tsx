@@ -4,42 +4,73 @@ import {
   Award,
   BriefcaseBusiness,
   Building2,
+  CalendarClock,
+  Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Cpu,
   Download,
   Globe2,
   Laptop,
+  Loader2,
   Mail,
   MessagesSquare,
   Network,
+  PauseCircle,
+  Pencil,
   Plus,
+  RotateCcw,
   Search,
   Shield,
+  SlidersHorizontal,
+  Sparkles,
   Trash2,
   UserPlus,
   Users,
+  X,
 } from 'lucide-react';
 import type {
   AgentAssignment,
   AgentPerformanceSummary,
   AgentRecord,
+  AgentRoleProfile,
   AgentSchedule,
+  AgentStatus,
+  AutonomyLevel,
+  CmsConnection,
   CreditWallet,
   JobPosition,
   MissionRecord,
   OrganizationQuotaStatus,
   PermissionPolicy,
   ProfessionDefinition,
+  RiskClass,
+  SupportedLanguage,
   TeamMemberRecord,
   TeamMemberRole,
+  WorkSchedulePreset,
 } from '../shared/types';
+import { AUTONOMY_LABELS, RISK_LABELS } from '../lib/i18n';
+import type { SupportedCurrency } from '../lib/localeCurrency';
 import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
 import { confirmAndRunAction } from '../lib/actionConfirmBus';
+import { useBodyScrollLock } from '../lib/scrollLock';
+import { DEFAULT_WORK_SCHEDULE } from '../shared/worldCompanyTemplates';
+import {
+  buildExpertSystemPrompt,
+  extractAgentRoleProfile,
+  getSuggestedPlatformGrants,
+} from '../shared/roleIntelligence';
+import { RoleConfigFields } from './RoleConfigFields';
+import { WorkScheduleEditor } from './WorkScheduleEditor';
 
 interface TeamAndAiWorkforceTabProps {
   organizationId: string;
   organizationName: string;
+  language?: SupportedLanguage;
+  currency?: SupportedCurrency;
+  country?: string;
   agents?: AgentRecord[];
   professions?: ProfessionDefinition[];
   schedules?: AgentSchedule[];
@@ -55,6 +86,9 @@ interface TeamAndAiWorkforceTabProps {
 export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
   organizationId,
   organizationName,
+  language = 'fr',
+  currency = 'EUR',
+  country = 'FR',
   agents = [],
   schedules = [],
   permissions = [],
@@ -86,6 +120,45 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [perfMap, setPerfMap] = useState<Record<string, AgentPerformanceSummary>>({});
+  const [availableConnectors, setAvailableConnectors] = useState<CmsConnection[]>([]);
+
+  // Card dropdown menu ("sélection dépliante") & Edit Modal state
+  const [openDropdownAgentId, setOpenDropdownAgentId] = useState<string | null>(null);
+  const [editingAgent, setEditingAgent] = useState<AgentRecord | null>(null);
+  const [editModalTab, setEditModalTab] = useState<'general_schedule' | 'role_rag'>('general_schedule');
+  const [editName, setEditName] = useState('');
+  const [editRoleTitle, setEditRoleTitle] = useState('');
+  const [editDepartment, setEditDepartment] = useState('');
+  const [editMissionSummary, setEditMissionSummary] = useState('');
+  const [editStatus, setEditStatus] = useState<AgentStatus>('active');
+  const [editAutonomyLevel, setEditAutonomyLevel] = useState<AutonomyLevel>(2);
+  const [editRiskCeiling, setEditRiskCeiling] = useState<RiskClass>('B');
+  const [editSchedule, setEditSchedule] = useState<WorkSchedulePreset>(() => ({
+    ...DEFAULT_WORK_SCHEDULE,
+  }));
+  const [editRoleProfile, setEditRoleProfile] = useState<AgentRoleProfile>(() => ({
+    interventionCountry: country || 'FR',
+    specificContext: {},
+    customNeeds: [],
+  }));
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  useBodyScrollLock(Boolean(editingAgent));
+
+  useEffect(() => {
+    if (!openDropdownAgentId) return;
+    const closeOnOutside = () => setOpenDropdownAgentId(null);
+    const closeOnEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenDropdownAgentId(null);
+    };
+    window.addEventListener('click', closeOnOutside);
+    window.addEventListener('keydown', closeOnEsc);
+    return () => {
+      window.removeEventListener('click', closeOnOutside);
+      window.removeEventListener('keydown', closeOnEsc);
+    };
+  }, [openDropdownAgentId]);
+
   const [monthlyAutoExport, setMonthlyAutoExport] = useState<boolean>(() => {
     try {
       return localStorage.getItem(`uaw_hr_auto_export_${organizationId}`) === '1';
@@ -118,14 +191,20 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
 
   async function loadStudioState() {
     try {
-      const stateRes = await apiFetch<{
-        positions?: JobPosition[];
-        assignments?: AgentAssignment[];
-        quota?: OrganizationQuotaStatus;
-      }>(`/api/phase2/state?organizationId=${encodeURIComponent(organizationId)}`);
+      const [stateRes, runtimeRes] = await Promise.all([
+        apiFetch<{
+          positions?: JobPosition[];
+          assignments?: AgentAssignment[];
+          quota?: OrganizationQuotaStatus;
+        }>(`/api/phase2/state?organizationId=${encodeURIComponent(organizationId)}`),
+        apiFetch<{ cmsConnections?: CmsConnection[] }>(
+          `/api/phase46/state?organizationId=${encodeURIComponent(organizationId)}`,
+        ).catch(() => null),
+      ]);
       setPhase2Positions(stateRes.positions || []);
       setPhase2Assignments(stateRes.assignments || []);
       if (stateRes.quota) setQuota(stateRes.quota);
+      if (runtimeRes?.cmsConnections) setAvailableConnectors(runtimeRes.cmsConnections);
     } catch {
       // non blocking
     }
@@ -216,17 +295,23 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
     }
   }
 
-  async function handleToggleAgentStatus(agent: AgentRecord) {
+  async function handleSetAgentStatus(
+    agent: AgentRecord,
+    targetStatus: 'active' | 'paused',
+    intent: 'pause' | 'relancer',
+  ) {
+    setOpenDropdownAgentId(null);
     setError(null);
     setNotice(null);
-    const nextStatus = agent.status === 'active' ? 'paused' : 'active';
     try {
       await apiFetch(`/api/agents/${encodeURIComponent(agent.id)}`, {
         method: 'PATCH',
-        body: JSON.stringify({ organizationId, status: nextStatus }),
+        body: JSON.stringify({ organizationId, status: targetStatus }),
       });
       setNotice(
-        `${agent.name} est maintenant ${nextStatus === 'active' ? 'actif' : 'en pause'}.`,
+        intent === 'relancer'
+          ? `${agent.name} a été relancé et est maintenant actif.`
+          : `${agent.name} a été mis en pause.`,
       );
       if (onRefreshWorkspace) {
         await onRefreshWorkspace();
@@ -234,6 +319,105 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
     } catch (err: any) {
       if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible de modifier le statut de cet agent.');
+    }
+  }
+
+  async function handleToggleAgentStatus(agent: AgentRecord) {
+    const nextStatus = agent.status === 'active' ? 'paused' : 'active';
+    await handleSetAgentStatus(agent, nextStatus, nextStatus === 'active' ? 'relancer' : 'pause');
+  }
+
+  function openAgentEditModal(
+    agent: AgentRecord,
+    initialTab: 'general_schedule' | 'role_rag' = 'general_schedule',
+  ) {
+    setOpenDropdownAgentId(null);
+    setError(null);
+    setEditingAgent(agent);
+    setEditModalTab(initialTab);
+    setEditName(agent.name || '');
+    setEditRoleTitle(agent.roleTitle || '');
+    setEditDepartment(agent.department || 'Opérations');
+    setEditMissionSummary(agent.missionSummary || '');
+    setEditStatus(agent.status || 'active');
+    setEditAutonomyLevel(agent.autonomyLevel || 2);
+    setEditRiskCeiling(agent.riskCeiling || 'B');
+
+    const linkedSchedule = schedules.find((s) => s.agentId === agent.id);
+    setEditSchedule(
+      linkedSchedule
+        ? {
+            timezone: linkedSchedule.timezone || 'Europe/Paris',
+            workDays:
+              Array.isArray(linkedSchedule.workDays) && linkedSchedule.workDays.length > 0
+                ? linkedSchedule.workDays
+                : ['mon', 'tue', 'wed', 'thu', 'fri'],
+            startTime: linkedSchedule.startTime || '08:30',
+            endTime: linkedSchedule.endTime || '17:30',
+            breakStart: linkedSchedule.breakWindows?.[0]?.start || '12:30',
+            breakEnd: linkedSchedule.breakWindows?.[0]?.end || '13:30',
+            availabilityMode: linkedSchedule.availabilityMode || 'business_hours',
+          }
+        : { ...DEFAULT_WORK_SCHEDULE },
+    );
+
+    const existingProfile = extractAgentRoleProfile(agent);
+    const effectiveCountry = existingProfile.interventionCountry || country || 'FR';
+    setEditRoleProfile({
+      ...existingProfile,
+      interventionCountry: effectiveCountry,
+      specificContext: existingProfile.specificContext || {},
+      customNeeds: existingProfile.customNeeds || [],
+      expertSystemPrompt:
+        existingProfile.expertSystemPrompt ||
+        buildExpertSystemPrompt({
+          title: agent.roleTitle,
+          department: agent.department,
+          interventionCountry: effectiveCountry,
+          specificContext: existingProfile.specificContext,
+        }),
+      platformAccessGrants:
+        existingProfile.platformAccessGrants && existingProfile.platformAccessGrants.length > 0
+          ? existingProfile.platformAccessGrants
+          : getSuggestedPlatformGrants(agent.roleTitle || '', agent.department || ''),
+    });
+  }
+
+  async function handleSaveAgentEditModal(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingAgent) return;
+    setSavingEdit(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await apiFetch(`/api/agents/${encodeURIComponent(editingAgent.id)}/role-profile`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          organizationId,
+          name: editName.trim() || editingAgent.name,
+          roleTitle: editRoleTitle.trim() || editingAgent.roleTitle,
+          department: editDepartment.trim() || editingAgent.department,
+          missionSummary: editMissionSummary.trim() || editingAgent.missionSummary,
+          status: editStatus,
+          autonomyLevel: editAutonomyLevel,
+          riskCeiling: editRiskCeiling,
+          roleProfile: editRoleProfile,
+          schedule: editSchedule,
+        }),
+      });
+      setNotice(
+        `Poste « ${editName.trim() || editingAgent.name} », horaires (${editSchedule.startTime}–${editSchedule.endTime}), rôle DNA et RAG enregistrés (0 crédit).`,
+      );
+      setEditingAgent(null);
+      await Promise.all([
+        loadStudioState(),
+        onRefreshWorkspace ? onRefreshWorkspace() : Promise.resolve(),
+      ]);
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Impossible d’enregistrer les modifications de ce poste.');
+    } finally {
+      setSavingEdit(false);
     }
   }
 
@@ -770,14 +954,69 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
                                   Bureau IA
                                 </button>
                               )}
-                              <button
-                                type="button"
-                                onClick={() => handleDismissAgent(agent)}
-                                className="px-2.5 py-1.5 rounded-lg border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/30 text-xs font-semibold inline-flex items-center gap-1"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                Licencier
-                              </button>
+                              <div className="relative" onClick={(e) => e.stopPropagation()}>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setOpenDropdownAgentId((curr) =>
+                                      curr === `tree-${agent.id}` ? null : `tree-${agent.id}`,
+                                    )
+                                  }
+                                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1"
+                                >
+                                  Actions <ChevronDown className="w-3.5 h-3.5" />
+                                </button>
+                                {openDropdownAgentId === `tree-${agent.id}` && (
+                                  <div className="absolute right-0 mt-1.5 w-56 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg py-1.5 z-30 text-xs">
+                                    <button
+                                      type="button"
+                                      onClick={() => openAgentEditModal(agent, 'general_schedule')}
+                                      className="w-full px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 flex items-center gap-2 font-medium"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5 text-sky-600" />
+                                      Éditer poste & horaires
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => openAgentEditModal(agent, 'role_rag')}
+                                      className="w-full px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 flex items-center gap-2 font-medium"
+                                    >
+                                      <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
+                                      Configurer Rôle & RAG
+                                    </button>
+                                    <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                                    <button
+                                      type="button"
+                                      disabled={agent.status === 'paused'}
+                                      onClick={() => handleSetAgentStatus(agent, 'paused', 'pause')}
+                                      className="w-full px-3 py-2 text-left hover:bg-amber-50 dark:hover:bg-amber-950/30 disabled:opacity-40 text-amber-700 dark:text-amber-300 flex items-center gap-2 font-medium"
+                                    >
+                                      <PauseCircle className="w-3.5 h-3.5" />
+                                      Mettre en pause
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleSetAgentStatus(agent, 'active', 'relancer')}
+                                      className="w-full px-3 py-2 text-left hover:bg-emerald-50 dark:hover:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 flex items-center gap-2 font-medium"
+                                    >
+                                      <RotateCcw className="w-3.5 h-3.5" />
+                                      Relancer l’agent
+                                    </button>
+                                    <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenDropdownAgentId(null);
+                                        void handleDismissAgent(agent);
+                                      }}
+                                      className="w-full px-3 py-2 text-left hover:bg-red-50 dark:hover:bg-red-950/30 text-red-700 dark:text-red-300 flex items-center gap-2 font-medium"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                      Licencier l’agent
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
                             </div>
                           </div>
                         );
@@ -967,7 +1206,7 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
                       )}
                     </div>
 
-                    {/* Footer Tags & Direct Desk Chat */}
+                    {/* Footer Tags, Direct Desk Chat, Role/RAG & Dropdown Actions */}
                     <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
                       <div className="flex items-center justify-between gap-2 text-[11px] font-mono-tabular text-slate-500">
                         <span>
@@ -978,12 +1217,12 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
                           Risque : {assignedPerm?.riskClass || agent.riskCeiling || 'B'}
                         </span>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         {onOpenAgentDesk && (
                           <button
                             type="button"
                             onClick={() => onOpenAgentDesk(agent.id)}
-                            className="flex-1 py-2 px-3 rounded-lg bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/40 dark:hover:bg-sky-900/50 border border-sky-200 dark:border-sky-800 text-sky-800 dark:text-sky-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                            className="flex-1 min-w-[120px] py-2 px-3 rounded-lg bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/40 dark:hover:bg-sky-900/50 border border-sky-200 dark:border-sky-800 text-sky-800 dark:text-sky-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
                           >
                             <MessagesSquare className="w-3.5 h-3.5" />
                             Bureau & Chat IA
@@ -991,13 +1230,79 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
                         )}
                         <button
                           type="button"
-                          onClick={() => handleDismissAgent(agent)}
-                          title="Licencier cet agent (supprime l'agent et son poste recruté de partout)"
-                          className="py-2 px-2.5 rounded-lg border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/30 text-xs font-semibold inline-flex items-center gap-1 transition-colors shrink-0"
+                          onClick={() => openAgentEditModal(agent, 'role_rag')}
+                          title="Configurer le Rôle DNA, les packs programmes & RAG mutualisé (0 crédit)"
+                          className="py-2 px-2.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-800 dark:text-indigo-200 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors shrink-0"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          Licencier
+                          <Sparkles className="w-3.5 h-3.5" />
+                          Rôle & RAG
                         </button>
+                        <div className="relative" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOpenDropdownAgentId((curr) =>
+                                curr === agent.id ? null : agent.id,
+                              )
+                            }
+                            aria-expanded={openDropdownAgentId === agent.id}
+                            className="py-2 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1 transition-colors shrink-0"
+                          >
+                            <SlidersHorizontal className="w-3.5 h-3.5" />
+                            Éditer
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          </button>
+                          {openDropdownAgentId === agent.id && (
+                            <div className="absolute right-0 bottom-full mb-1.5 w-56 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl py-1.5 z-30 text-xs">
+                              <button
+                                type="button"
+                                onClick={() => openAgentEditModal(agent, 'general_schedule')}
+                                className="w-full px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 flex items-center gap-2 font-medium"
+                              >
+                                <Pencil className="w-3.5 h-3.5 text-sky-600" />
+                                Éditer poste & horaires
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openAgentEditModal(agent, 'role_rag')}
+                                className="w-full px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 flex items-center gap-2 font-medium"
+                              >
+                                <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
+                                Configurer Rôle & RAG
+                              </button>
+                              <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                              <button
+                                type="button"
+                                disabled={agent.status === 'paused'}
+                                onClick={() => handleSetAgentStatus(agent, 'paused', 'pause')}
+                                className="w-full px-3 py-2 text-left hover:bg-amber-50 dark:hover:bg-amber-950/30 disabled:opacity-40 text-amber-700 dark:text-amber-300 flex items-center gap-2 font-medium"
+                              >
+                                <PauseCircle className="w-3.5 h-3.5" />
+                                Mettre en pause
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleSetAgentStatus(agent, 'active', 'relancer')}
+                                className="w-full px-3 py-2 text-left hover:bg-emerald-50 dark:hover:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 flex items-center gap-2 font-medium"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                Relancer
+                              </button>
+                              <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenDropdownAgentId(null);
+                                  void handleDismissAgent(agent);
+                                }}
+                                className="w-full px-3 py-2 text-left hover:bg-red-50 dark:hover:bg-red-950/30 text-red-700 dark:text-red-300 flex items-center gap-2 font-medium"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                Licencier
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -1228,6 +1533,220 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
                 >
                   {inviteBusy ? 'Envoi...' : 'Envoyer l’invitation'}
                 </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* ========================================================
+          EDIT POSITION, SCHEDULE, ROLE DNA & RAG MODAL
+         ======================================================== */}
+      {editingAgent && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Édition du poste ${editingAgent.name}`}
+        >
+          <div className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden my-auto">
+            {/* Modal Header */}
+            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 bg-slate-50/70 dark:bg-slate-950/60">
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 truncate">
+                  Édition du poste · {editName || editingAgent.name}
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  {editRoleTitle || editingAgent.roleTitle} · {editDepartment || editingAgent.department} · Horaires {editSchedule.startTime}–{editSchedule.endTime}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingAgent(null)}
+                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                aria-label="Fermer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Modal Section Switcher */}
+            <div className="px-6 pt-3 pb-2 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-2 bg-white dark:bg-slate-900">
+              <button
+                type="button"
+                onClick={() => setEditModalTab('general_schedule')}
+                className={`px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                  editModalTab === 'general_schedule'
+                    ? 'bg-sky-700 text-white'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                }`}
+              >
+                <CalendarClock className="w-3.5 h-3.5" />
+                Poste, Statut & Horaires
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditModalTab('role_rag')}
+                className={`px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                  editModalTab === 'role_rag'
+                    ? 'bg-sky-700 text-white'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Configuration Rôle DNA & RAG (0 crédit)
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveAgentEditModal} className="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
+              {editModalTab === 'general_schedule' ? (
+                <div className="space-y-5">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                        Nom de l’agent
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={editName}
+                        onChange={(e) => setEditName(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                        Intitulé du poste
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={editRoleTitle}
+                        onChange={(e) => setEditRoleTitle(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                        Département / Pôle
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={editDepartment}
+                        onChange={(e) => setEditDepartment(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Mission principale résumée
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={editMissionSummary}
+                      onChange={(e) => setEditMissionSummary(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                        Statut opérationnel
+                      </label>
+                      <select
+                        value={editStatus}
+                        onChange={(e) => setEditStatus(e.target.value as AgentStatus)}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                      >
+                        <option value="active">Actif (en service)</option>
+                        <option value="paused">En pause</option>
+                        <option value="suspended">Suspendu</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                        Niveau d’autonomie (1 à 5)
+                      </label>
+                      <select
+                        value={editAutonomyLevel}
+                        onChange={(e) => setEditAutonomyLevel(Number(e.target.value) as AutonomyLevel)}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                      >
+                        {[1, 2, 3, 4, 5].map((lvl) => (
+                          <option key={lvl} value={lvl}>
+                            {AUTONOMY_LABELS[lvl]?.simple || `Niveau ${lvl}`}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                        Plafond de risque autorisé
+                      </label>
+                      <select
+                        value={editRiskCeiling}
+                        onChange={(e) => setEditRiskCeiling(e.target.value as RiskClass)}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                      >
+                        {(['A', 'B', 'C', 'D', 'E'] as RiskClass[]).map((rc) => (
+                          <option key={rc} value={rc}>
+                            {RISK_LABELS[rc]?.simple || `Classe ${rc}`}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Full Schedule Editor inside the Edit Modal */}
+                  <WorkScheduleEditor
+                    value={editSchedule}
+                    onChange={setEditSchedule}
+                    countryCode={editRoleProfile.interventionCountry || country}
+                  />
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <RoleConfigFields
+                    organizationId={organizationId}
+                    agentId={editingAgent.id}
+                    agentName={editName}
+                    currency={currency}
+                    language={language}
+                    title={editRoleTitle || editingAgent.roleTitle}
+                    department={editDepartment || editingAgent.department}
+                    defaultCountry={country}
+                    value={editRoleProfile}
+                    onChange={setEditRoleProfile}
+                    availableConnectors={availableConnectors}
+                    compact
+                  />
+                </div>
+              )}
+
+              <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Enregistre simultanément le poste, les horaires ({editSchedule.startTime}–{editSchedule.endTime}), le rôle DNA et le RAG à 0 crédit.
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingAgent(null)}
+                    className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-semibold"
+                  >
+                    Annuler
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingEdit}
+                    className="px-4 py-2 rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white font-semibold inline-flex items-center gap-1.5"
+                  >
+                    {savingEdit ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                    {savingEdit ? 'Enregistrement...' : 'Enregistrer modifications'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>

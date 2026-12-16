@@ -38,6 +38,7 @@ import {
 } from './lib/supabaseClient';
 import { resetAllBodyScrollLocks } from './lib/scrollLock';
 import { confirmAndRunAction, emitGlobalToast } from './lib/actionConfirmBus';
+import { trackSiteAction, trackSitePageview } from './lib/siteTracker';
 import { DesktopSidebar, MobileBottomNav } from './components/Navigation';
 import { LandingPage } from './components/LandingPage';
 import type { LegalDocTab } from './components/LegalPagesView';
@@ -177,6 +178,7 @@ export default function App() {
   const [deskTargetAgentId, setDeskTargetAgentId] = useState<string | null>(null);
   const [selectedDepartmentFilter, setSelectedDepartmentFilter] = useState<string | null>(null);
   const [preselectedRecruitIntent, setPreselectedRecruitIntent] = useState<CatalogRecruitIntent | null>(null);
+  const [preselectedPlanId, setPreselectedPlanId] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [uiMode, setUiMode] = useState<UiMode>('simple');
   const [appsModalOpen, setAppsModalOpen] = useState(false);
@@ -339,6 +341,50 @@ export default function App() {
     setActiveSection('workforce');
   }, []);
 
+  const consumePendingPlanChoice = useCallback(() => {
+    try {
+      const pendingPlan = localStorage.getItem('uaw_pending_plan_choice');
+      if (pendingPlan) {
+        localStorage.removeItem('uaw_pending_plan_choice');
+        setPreselectedPlanId(pendingPlan);
+        setWorkspaceViewMode('user');
+        setActiveSection('payments');
+        return true;
+      }
+    } catch {
+      // ignore
+    }
+    return false;
+  }, []);
+
+  const handleSelectPlanFromLanding = useCallback(
+    (planId: string) => {
+      const isSignedIn = Boolean(authUser || platformUser || getPlatformSessionToken());
+      trackSiteAction({
+        eventType: 'plan_selected',
+        actionLabel: `Choix forfait ${planId}`,
+        goalName: 'plan_intent',
+        serviceName: 'pricing',
+        countryCode: geoContext.countryCode || 'XX',
+      });
+      if (isSignedIn) {
+        setPreselectedPlanId(planId);
+        setWorkspaceViewMode('user');
+        setActiveSection('payments');
+        setAppView('workspace');
+      } else {
+        try {
+          localStorage.setItem('uaw_pending_plan_choice', planId);
+        } catch {
+          // ignore
+        }
+        setAuthMode('signup');
+        setAppView('auth');
+      }
+    },
+    [authUser, platformUser, geoContext.countryCode],
+  );
+
   const handleSwitchWorkspaceView = useCallback((nextMode: 'user' | 'admin') => {
     setWorkspaceViewMode(nextMode);
     resetAllBodyScrollLocks();
@@ -422,33 +468,38 @@ export default function App() {
           ? `/${legalTab}`
           : appView === 'workspace'
             ? `/app/${activeSection}`
-            : '/';
-    const sid = (() => {
-      try {
-        let s = sessionStorage.getItem('uaw_sid');
-        if (!s) {
-          s = Math.random().toString(36).slice(2, 12);
-          sessionStorage.setItem('uaw_sid', s);
-        }
-        return s;
-      } catch {
-        return 'web-visitor';
-      }
-    })();
-    void fetch('/api/site/track', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        sessionId: sid,
-        path,
-        countryCode: geoContext.countryCode || 'FR',
-        city: geoContext.countryLabel || 'International',
-        serviceName: appView === 'workspace' ? activeSection : appView,
-        durationSec: 45,
-        scrollDepth: 85,
-      }),
-    }).catch(() => undefined);
-  }, [appView, activeSection, legalTab, localRoute, geoContext.countryCode, geoContext.countryLabel]);
+            : appView === 'auth'
+              ? '/auth'
+              : '/';
+    const orgCountry = data?.activeOrganization?.country || geoContext.countryCode || 'XX';
+    const orgSector = data?.activeOrganization?.sector;
+    const isAdminAccount = data?.isPlatformAdmin;
+    const targetAudience = orgSector
+      ? `Entreprise · ${orgSector}`
+      : isAdminAccount
+        ? 'Administrateur'
+        : authUser || platformUser
+          ? 'Compte connecté'
+          : undefined;
+    trackSitePageview({
+      path,
+      serviceName: appView === 'workspace' ? activeSection : appView,
+      countryCode: orgCountry,
+      city: data?.activeOrganization?.country ? undefined : undefined,
+      targetAudience,
+    });
+  }, [
+    appView,
+    activeSection,
+    legalTab,
+    localRoute,
+    geoContext.countryCode,
+    data?.activeOrganization?.country,
+    data?.activeOrganization?.sector,
+    data?.isPlatformAdmin,
+    authUser,
+    platformUser,
+  ]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -497,12 +548,14 @@ export default function App() {
           const currentUser = sessionRes.data.session?.user ?? null;
           setAuthUser(currentUser);
           if (currentUser) {
+            consumePendingPlanChoice();
             setAppView('workspace');
           }
           const { data: listener } = client.auth.onAuthStateChange((evt, session) => {
             const nextUser = session?.user ?? null;
             setAuthUser(nextUser);
             if (nextUser) {
+              consumePendingPlanChoice();
               setAppView('workspace');
             } else if (evt === 'SIGNED_OUT' && !getPlatformSessionToken()) {
               setData(null);
@@ -520,7 +573,7 @@ export default function App() {
     return () => {
       if (unsub) unsub();
     };
-  }, [loadWorkspace, selectedOrgId]);
+  }, [loadWorkspace, selectedOrgId, consumePendingPlanChoice]);
 
   useEffect(() => {
     if (authReady && appView === 'workspace') {
@@ -630,6 +683,7 @@ export default function App() {
         faqs={publicFaqs}
         localPages={publicLocalPages}
         plans={publicPlans}
+        onSelectPlan={handleSelectPlanFromLanding}
         onOpenLocalPage={handleOpenLocalPage}
         onSignOut={handleSignOut}
       />
@@ -656,7 +710,10 @@ export default function App() {
           onSuccessOrPreview={(isPreview, userInfo) => {
             if (isPreview) setPreviewBypassed(true);
             if (userInfo) setPlatformUser(userInfo);
-            setActiveSection('overview');
+            const redirectedToPlan = consumePendingPlanChoice();
+            if (!redirectedToPlan) {
+              setActiveSection('overview');
+            }
             setAppView('workspace');
           }}
         />
@@ -707,6 +764,8 @@ export default function App() {
         onSelectDepartment={(dept) => setSelectedDepartmentFilter(dept)}
         siteName={siteSettings?.siteName}
         logoUrl={siteSettings?.logoUrl}
+        brandDisplayMode={siteSettings?.seoConfig?.brandDisplayMode}
+        brandLogoSize={siteSettings?.seoConfig?.brandLogoSize}
         userEmail={platformUser?.email || authUser?.email || null}
         onSignOut={handleSignOut}
       />
@@ -715,9 +774,41 @@ export default function App() {
         {/* Top Bar Contract */}
         <header className="h-16 px-4 lg:px-8 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <span className="lg:hidden font-display font-semibold text-base whitespace-nowrap truncate">
-              {siteSettings?.siteName || texts.appTitle}
-            </span>
+            {(() => {
+              const mode = siteSettings?.seoConfig?.brandDisplayMode || 'logo_only';
+              const size = siteSettings?.seoConfig?.brandLogoSize || 'standard';
+              const mobH = size === 'large' ? 'h-9 max-w-[165px]' : size === 'compact' ? 'h-7 max-w-[125px]' : 'h-8 max-w-[145px]';
+              if (siteSettings?.logoUrl && mode === 'logo_only') {
+                return (
+                  <img
+                    src={siteSettings.logoUrl}
+                    alt={siteSettings.siteName || texts.appTitle}
+                    referrerPolicy="no-referrer"
+                    className={`lg:hidden ${mobH} w-auto object-contain`}
+                  />
+                );
+              }
+              if (siteSettings?.logoUrl && mode === 'logo_and_name') {
+                return (
+                  <div className="lg:hidden flex items-center gap-2 min-w-0">
+                    <img
+                      src={siteSettings.logoUrl}
+                      alt={siteSettings.siteName || texts.appTitle}
+                      referrerPolicy="no-referrer"
+                      className="h-7 w-auto max-w-[100px] object-contain shrink-0"
+                    />
+                    <span className="font-display font-semibold text-base whitespace-nowrap truncate">
+                      {siteSettings.siteName || texts.appTitle}
+                    </span>
+                  </div>
+                );
+              }
+              return (
+                <span className="lg:hidden font-display font-semibold text-base whitespace-nowrap truncate">
+                  {siteSettings?.siteName || texts.appTitle}
+                </span>
+              );
+            })()}
             <button
               type="button"
               onClick={() => setAppView('landing')}
@@ -922,6 +1013,7 @@ export default function App() {
                       organizationName={data.activeOrganization.name}
                       agents={data.agents}
                       schedules={data.schedules}
+                      isPlatformAdmin={Boolean(data.isPlatformAdmin)}
                       initialAgentId={deskTargetAgentId}
                       onClearInitialAgent={() => setDeskTargetAgentId(null)}
                       onNavigate={setActiveSection}
@@ -977,6 +1069,9 @@ export default function App() {
                       <TeamAndAiWorkforceTab
                         organizationId={data.activeOrganization.id}
                         organizationName={data.activeOrganization.name}
+                        language={language}
+                        currency={currency}
+                        country={data.activeOrganization.country}
                         agents={data.agents}
                         professions={data.professions}
                         schedules={data.schedules}
@@ -1119,8 +1214,11 @@ export default function App() {
                       language={language}
                       currency={currency}
                       organizationId={data.activeOrganization.id}
+                      currentPlanTier={data.activeOrganization.planTier}
                       wallet={data.wallet}
                       isPlatformAdmin={Boolean(data.isPlatformAdmin)}
+                      preselectedPlanId={preselectedPlanId}
+                      onClearPreselectedPlan={() => setPreselectedPlanId(null)}
                       onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
                     />
                   )}

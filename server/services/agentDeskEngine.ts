@@ -2494,15 +2494,32 @@ export async function runAgentDeskMessageTurn(input: {
         ? agentDevices.map((d) => `  • Appareil="${d.deviceName}" (${d.platform}) | Mode=${d.autonomyMode || 'assistant'}`).join('\n')
         : '  (Aucun PC / Téléphone relié)';
 
+    const rp = ag.roleProfile || ag.agentOsMemory?.roleProfile;
+    const specCtxEntries = Object.entries(rp?.specificContext || {}).filter(
+      ([, val]) => typeof val === 'string' && val.trim().length > 0,
+    );
+    const customNeedLines = (rp?.customNeeds || []).filter((n) => n.label.trim() && n.value.trim());
+    const tocLines = (rp?.tocSyllabi || []).slice(0, 3).map(
+      (t) => `${t.title}${t.subject ? ` (${t.subject})` : ''} : ${t.chapters.slice(0, 6).join(' | ')}`,
+    );
+
     participantContexts.push(
       [
         `=== EMPLOYÉ ID=${ag.id} ===`,
         `Nom : ${ag.name}`,
         `Poste : ${ag.roleTitle} | Département : ${ag.department}`,
         `Mission : ${ag.missionSummary}`,
-        `Pays / Contexte : ${ag.roleProfile?.interventionCountry || 'International'} | Autonomie : ${ag.autonomyLevel}/5 | Plafond risque : ${ag.riskCeiling}`,
+        `Pays / Contexte : ${rp?.interventionCountry || 'International'} | Autonomie : ${ag.autonomyLevel}/5 | Plafond risque : ${ag.riskCeiling}`,
         `Heures de travail : ${scheduleLine}`,
-        ag.roleProfile?.userInstructions ? `Consignes permanentes : ${ag.roleProfile.userInstructions}` : '',
+        rp?.expertSystemPrompt ? `ADN Rôle & Posture Expert :\n${rp.expertSystemPrompt.slice(0, 2200)}` : '',
+        specCtxEntries.length > 0
+          ? `Paramètres métier du poste : ${specCtxEntries.map(([k, v]) => `${k}=${v}`).join(' | ')}`
+          : '',
+        customNeedLines.length > 0
+          ? `Besoins spécifiques : ${customNeedLines.map((n) => `${n.label}: ${n.value}`).join(' | ')}`
+          : '',
+        rp?.userInstructions ? `Consignes permanentes : ${rp.userInstructions}` : '',
+        tocLines.length > 0 ? `Sommaires & Programmes indexés : ${tocLines.join(' ; ')}` : '',
         ag.agentOsMemory?.facts?.length ? `Mémoire métier : ${ag.agentOsMemory.facts.slice(0, 6).join(' ; ')}` : '',
         activeMemoryDigest ? `${activeMemoryDigest}` : '',
         `Sites Web / Outils CMS reliés :\n${sitesText}`,

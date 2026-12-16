@@ -120,6 +120,18 @@ export const GeneralPaymentForm: React.FC<GeneralPaymentFormProps> = ({
   const [packId, setPackId] = useState(selectedPackId);
   const [planId, setPlanId] = useState(selectedPlanId || plans[0]?.id || 'starter');
 
+  useEffect(() => {
+    setCurrentItemType(itemType);
+  }, [itemType]);
+
+  useEffect(() => {
+    if (selectedPackId) setPackId(selectedPackId);
+  }, [selectedPackId]);
+
+  useEffect(() => {
+    if (selectedPlanId) setPlanId(selectedPlanId);
+  }, [selectedPlanId]);
+
   // Customer contact info
   const [payerName, setPayerName] = useState(userName || '');
   const [payerEmail, setPayerEmail] = useState(userEmail || '');
@@ -163,14 +175,14 @@ export const GeneralPaymentForm: React.FC<GeneralPaymentFormProps> = ({
     if (currentItemType === 'plan') {
       const plan = plans.find((p) => p.id === planId) || plans[0];
       const title = plan ? `Forfait ${plan.name}` : 'Abonnement Plateforme';
-      let amount = 19000;
-      if (currency === 'EUR') amount = Number(plan?.monthlyPriceEur || 29);
-      else if (currency === 'USD') amount = Number(plan?.monthlyPriceUsd || 32);
-      else amount = Number(plan?.monthlyPriceXof || 19000);
+      let amount = 0;
+      if (currency === 'EUR') amount = Number(plan?.monthlyPriceEur ?? 0);
+      else if (currency === 'USD') amount = Number(plan?.monthlyPriceUsd ?? Math.round(Number(plan?.monthlyPriceEur ?? 0) * 1.09));
+      else amount = Number(plan?.monthlyPriceXof ?? 0);
       return {
         title,
-        description: `Abonnement mensuel · ${plan?.maxAgents || 50} agents IA inclus`,
-        credits: plan?.monthlyIncludedCredits || 300,
+        description: `Abonnement mensuel · ${plan?.maxAgents || 15} agents IA inclus`,
+        credits: plan?.monthlyIncludedCredits ?? 50,
         amount,
         currency,
       };

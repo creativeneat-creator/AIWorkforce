@@ -1479,6 +1479,30 @@ CREATE TABLE IF NOT EXISTS public.enterprise_clauses_and_norms (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS public.shared_knowledge_packs (
+  id TEXT PRIMARY KEY,
+  role_family TEXT NOT NULL,
+  country_code TEXT NOT NULL,
+  level_or_sector TEXT NOT NULL,
+  subject TEXT,
+  language TEXT NOT NULL DEFAULT 'fr',
+  title TEXT NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
+  chapters JSONB NOT NULL DEFAULT '[]'::JSONB,
+  key_references JSONB NOT NULL DEFAULT '[]'::JSONB,
+  source_type TEXT NOT NULL DEFAULT 'official_seed' CHECK (source_type IN (
+    'official_seed',
+    'ai_first_comer',
+    'community_approved',
+    'community_pending'
+  )),
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'pending_review', 'rejected')),
+  usage_count INTEGER NOT NULL DEFAULT 0,
+  contributed_by_org_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE INDEX IF NOT EXISTS idx_org_team_members_org ON public.organization_team_members(organization_id);
 CREATE INDEX IF NOT EXISTS idx_ticket_replies_ticket ON public.support_ticket_replies(ticket_id, created_at ASC);
 CREATE INDEX IF NOT EXISTS idx_desk_threads_org ON public.agent_desk_threads(organization_id, updated_at DESC);
@@ -1488,6 +1512,7 @@ CREATE INDEX IF NOT EXISTS idx_desk_goals_org_agent ON public.agent_desk_goals(o
 CREATE INDEX IF NOT EXISTS idx_ai_ledger_created ON public.platform_ai_finance_ledger(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_ai_cache_lookup ON public.agent_intelligence_cache(organization_id, agent_id, model_id, prompt_hash);
 CREATE INDEX IF NOT EXISTS idx_enterprise_clauses_org ON public.enterprise_clauses_and_norms(organization_id, priority ASC);
+CREATE INDEX IF NOT EXISTS idx_shared_packs_lookup ON public.shared_knowledge_packs(role_family, country_code, status);
 
 ALTER TABLE public.organization_team_members ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.platform_plans ENABLE ROW LEVEL SECURITY;
@@ -1509,6 +1534,7 @@ ALTER TABLE public.agent_desk_tasks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.agent_desk_goals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.agent_intelligence_cache ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.enterprise_clauses_and_norms ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.shared_knowledge_packs ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "team_members_org_member" ON public.organization_team_members;
 CREATE POLICY "team_members_org_member" ON public.organization_team_members FOR ALL USING (public.is_org_member(organization_id));
@@ -1530,6 +1556,9 @@ CREATE POLICY "cache_org_member" ON public.agent_intelligence_cache FOR ALL USIN
 
 DROP POLICY IF EXISTS "clauses_org_member" ON public.enterprise_clauses_and_norms;
 CREATE POLICY "clauses_org_member" ON public.enterprise_clauses_and_norms FOR ALL USING (public.is_org_member(organization_id));
+
+DROP POLICY IF EXISTS "shared_packs_public_read" ON public.shared_knowledge_packs;
+CREATE POLICY "shared_packs_public_read" ON public.shared_knowledge_packs FOR SELECT USING (status = 'active');
 
 DROP POLICY IF EXISTS "Public read active platform plans" ON public.platform_plans;
 CREATE POLICY "Public read active platform plans" ON public.platform_plans FOR SELECT USING (is_active = TRUE);

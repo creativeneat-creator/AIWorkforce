@@ -94,6 +94,7 @@ interface AgentDeskViewProps {
   organizationName: string;
   agents: AgentRecord[];
   schedules: AgentSchedule[];
+  isPlatformAdmin?: boolean;
   initialAgentId?: string | null;
   onClearInitialAgent?: () => void;
   onNavigate?: (section: NavSectionId) => void;
@@ -178,6 +179,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
   organizationName,
   agents,
   schedules,
+  isPlatformAdmin = false,
   initialAgentId,
   onClearInitialAgent,
   onNavigate,
@@ -4986,6 +4988,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
         <AgentGrandRagModal
           organizationId={organizationId}
           agents={agents}
+          isPlatformAdmin={isPlatformAdmin}
           onClose={() => setGrandRagModalOpen(false)}
           onNotice={(msg) => setNotice(msg)}
         />

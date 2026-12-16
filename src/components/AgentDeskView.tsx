@@ -63,6 +63,7 @@ import {
 import { AgentSiteAutopilotModal } from './AgentSiteAutopilotModal';
 import { AgentDeviceAutopilotModal } from './AgentDeviceAutopilotModal';
 import { AgentGrandRagModal } from './AgentGrandRagModal';
+import { SmartDelegationCard } from './SmartDelegationCard';
 import type {
   AgentInteractionMode,
   AgentRecord,
@@ -183,6 +184,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
   initialAgentId,
   onClearInitialAgent,
   onNavigate,
+  onRefreshWorkspace,
 }) => {
   const [threads, setThreads] = useState<DeskChatThread[]>([]);
   const [goals, setGoals] = useState<AgentWorkGoal[]>([]);
@@ -224,6 +226,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
   const [pendingPreviews, setPendingPreviews] = useState<Record<string, string>>({});
   const [horizonHint, setHorizonHint] = useState<WorkHorizon | ''>('');
   const [sending, setSending] = useState(false);
+  const [delegationBusyMsgId, setDelegationBusyMsgId] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
@@ -1106,10 +1109,76 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
         }, 300);
       }
     } catch (err: any) {
-      if (isActionCancelled(err)) return;
+      if (err && isActionCancelled(err)) return;
       setError(err?.message || 'Impossible d’envoyer le message.');
     } finally {
       setSending(false);
+    }
+  }
+
+  async function handleGenerateHdImageForMessage(messageId: string) {
+    if (delegationBusyMsgId) return;
+    setDelegationBusyMsgId(messageId);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiFetch<{ thread: DeskChatThread; creditsSpent: number }>(
+        `/api/desk/messages/${encodeURIComponent(messageId)}/generate-hd-image`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ organizationId }),
+          confirmTitle: 'Générer l’image HD photoréaliste',
+          confirmDescription:
+            'Notre Studio Graphique IA va générer le visuel haute définition pour ce message (2 crédits).',
+          successMessage: 'Image HD générée par le Studio Graphique IA.',
+        },
+      );
+      setThreads((prev) => prev.map((t) => (t.id === res.thread.id ? res.thread : t)));
+      setNotice('Image HD générée par le Studio Graphique IA.');
+      void onRefreshWorkspace?.();
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Impossible de générer l’image HD.');
+    } finally {
+      setDelegationBusyMsgId(null);
+    }
+  }
+
+  async function handleResolveCodeDelegation(
+    messageId: string,
+    decision: 'execute_code' | 'theory_only',
+  ) {
+    if (delegationBusyMsgId) return;
+    setDelegationBusyMsgId(messageId);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiFetch<{ thread: DeskChatThread; creditsSpent: number }>(
+        `/api/desk/messages/${encodeURIComponent(messageId)}/resolve-delegation`,
+        {
+          method: 'POST',
+          skipConfirm: true,
+          body: JSON.stringify({
+            organizationId,
+            decision,
+            language,
+          }),
+        },
+      );
+      setThreads((prev) => prev.map((t) => (t.id === res.thread.id ? res.thread : t)));
+      setNotice(
+        decision === 'execute_code'
+          ? 'Code complet généré par le Pôle Ingénierie IA.'
+          : 'Explication théorique ajoutée sans frais.',
+      );
+      if (decision === 'execute_code') {
+        void onRefreshWorkspace?.();
+      }
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Impossible de traiter votre choix.');
+    } finally {
+      setDelegationBusyMsgId(null);
     }
   }
 
@@ -2612,6 +2681,20 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                                 )}
                               </div>
                             </div>
+                          )}
+
+                          {/* Smart Model Delegation Card (SVG Free + HD Option / Studio Graphique / Code Consent) */}
+                          {msg.smartDelegation && !isUser && (
+                            <SmartDelegationCard
+                              smartDelegation={msg.smartDelegation}
+                              deliverableFiles={msg.deliverableFiles}
+                              busy={delegationBusyMsgId === msg.id}
+                              onGenerateHdImage={() => void handleGenerateHdImageForMessage(msg.id)}
+                              onResolveCodeDelegation={(decision) =>
+                                void handleResolveCodeDelegation(msg.id, decision)
+                              }
+                              onOpenUpgradeOrCredits={() => onNavigate?.('payments')}
+                            />
                           )}
 
                           {/* Generated Downloadable Deliverables on Chat Turn */}

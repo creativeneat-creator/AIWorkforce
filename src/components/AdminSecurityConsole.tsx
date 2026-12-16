@@ -935,14 +935,18 @@ export const AdminSecurityConsole: React.FC<{
             </p>
 
             <div className="space-y-2.5">
-              <label className="flex items-center justify-between p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                <span>Exiger un code OTP à 6 chiffres à l’inscription</span>
+              <label className="flex items-center justify-between gap-3 p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                <span>
+                  Exiger un code OTP à 6 chiffres à l’inscription{' '}
+                  <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                    (Obligatoire · toujours actif)
+                  </span>
+                </span>
                 <input
                   type="checkbox"
-                  checked={settingsDraft.otpRequiredOnSignup}
-                  onChange={(e) =>
-                    setSettingsDraft({ ...settingsDraft, otpRequiredOnSignup: e.target.checked })
-                  }
+                  checked={true}
+                  disabled
+                  aria-label="Vérification OTP obligatoire à l'inscription"
                 />
               </label>
               <label className="flex items-center justify-between p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">

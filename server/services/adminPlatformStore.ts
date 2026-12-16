@@ -8,11 +8,13 @@ import type {
   AdminUserSummary,
   BillingIssuerSettings,
   CreditPackConfig,
+  DirectAiProvider,
   FreeTierEconomyConfig,
   HelpArticleSpec,
   InvoiceRecord,
   ManagedExtensionSpec,
   ManagedSoftwareSpec,
+  ModelTargetedCreditAllocation,
   PaymentOrder,
   PlanCustomOption,
   PlanFeatureKey,
@@ -349,7 +351,12 @@ function mapPlanRow(r: any): AdminPlanSpec {
     monthlyPriceUsd: Number(r.monthly_price_usd || 0),
     annualDiscountPercent: Number(r.annual_discount_percent || 0),
     maxAgents: Number(r.max_agents || 15),
-    monthlyIncludedCredits: Number(r.monthly_included_credits || 50),
+    monthlyIncludedCredits:
+      r.monthly_included_credits !== undefined && r.monthly_included_credits !== null
+        ? Number(r.monthly_included_credits)
+        : r.id === 'free'
+          ? 0
+          : 50,
     maxOrganizations: Number(r.max_organizations || 1),
     byomAllowed: Boolean(r.byom_allowed),
     digitalTwinAllowed: Boolean(r.digital_twin_allowed),
@@ -564,6 +571,8 @@ class AdminPlatformStore {
   >();
   private earnedBonusesLoaded = false;
   private earnedBonusesMap = new Map<string, string[]>();
+  private modelCreditsLoaded = false;
+  private modelCreditsByOrg = new Map<string, Record<string, ModelTargetedCreditAllocation>>();
   private dailyUsageCounter = new Map<string, { date: string; count: number }>();
   private previewTicketImages = new Map<
     string,
@@ -602,15 +611,43 @@ class AdminPlatformStore {
 
   private hydratePlan(plan: AdminPlanSpec): AdminPlanSpec {
     const stored = this.planMetaRegistry[plan.id];
+    const sanitizedHighlights =
+      plan.id === 'free'
+        ? plan.highlights.map((h) =>
+            /50\s*cr[eé]dits?\s*mensuels?/i.test(h)
+              ? 'Accès IA selon disponibilité serveur (capacité partagée & limites journalières)'
+              : h,
+          )
+        : plan.highlights;
+    const sanitizedPlan: AdminPlanSpec =
+      plan.id === 'free'
+        ? {
+            ...plan,
+            monthlyIncludedCredits:
+              sanitizedHighlights.some((h) => h !== plan.highlights[plan.highlights.indexOf(h)]) &&
+              plan.monthlyIncludedCredits === 50
+                ? 0
+                : plan.monthlyIncludedCredits,
+            highlights: sanitizedHighlights,
+          }
+        : plan;
+
     const customOptions = stored?.customOptions
-      ? stored.customOptions
+      ? stored.customOptions.map((opt) =>
+          plan.id === 'free' && /50\s*cr[eé]dits?\s*mensuels?/i.test(opt.label)
+            ? {
+                ...opt,
+                label: 'Accès IA selon disponibilité serveur (capacité partagée & limites journalières)',
+              }
+            : opt,
+        )
       : buildDefaultCustomOptionsForPlan(
-          plan,
-          resolvePlanEntitlements({ ...plan, entitlements: stored?.entitlements }),
+          sanitizedPlan,
+          resolvePlanEntitlements({ ...sanitizedPlan, entitlements: stored?.entitlements }),
         );
     const entitlements = resolvePlanEntitlements({
-      ...plan,
-      entitlements: stored?.entitlements || plan.entitlements,
+      ...sanitizedPlan,
+      entitlements: stored?.entitlements || sanitizedPlan.entitlements,
       customOptions,
     });
     const enabledHighlights = customOptions
@@ -618,12 +655,12 @@ class AdminPlatformStore {
       .map((opt) => (opt.valueBadge ? `${opt.label} (${opt.valueBadge})` : opt.label));
 
     return {
-      ...plan,
+      ...sanitizedPlan,
       byomAllowed: entitlements.byomAllowed,
       digitalTwinAllowed: entitlements.digitalTwinAllowed,
       entitlements,
       customOptions,
-      highlights: enabledHighlights.length > 0 ? enabledHighlights : plan.highlights,
+      highlights: enabledHighlights.length > 0 ? enabledHighlights : sanitizedPlan.highlights,
     };
   }
 
@@ -825,6 +862,106 @@ class AdminPlatformStore {
     };
   }
 
+  private async ensureModelCreditsLoaded(): Promise<void> {
+    if (this.modelCreditsLoaded) return;
+    try {
+      const raw = await readVaultSecret({
+        organizationId: PLATFORM_VAULT_SCOPE,
+        kind: 'platform_secret',
+        targetId: 'model_credit_balances_v1',
+      });
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          Object.entries(parsed).forEach(([orgId, mapObj]: [string, any]) => {
+            if (mapObj && typeof mapObj === 'object') {
+              this.modelCreditsByOrg.set(orgId, mapObj);
+            }
+          });
+        }
+      }
+    } catch {
+      // ignore
+    } finally {
+      this.modelCreditsLoaded = true;
+    }
+  }
+
+  private async persistModelCredits(): Promise<void> {
+    await storeVaultSecret({
+      organizationId: PLATFORM_VAULT_SCOPE,
+      kind: 'platform_secret',
+      targetId: 'model_credit_balances_v1',
+      plaintext: JSON.stringify(Object.fromEntries(this.modelCreditsByOrg.entries())),
+    }).catch(() => undefined);
+  }
+
+  async listModelCreditBalances(organizationId: string): Promise<ModelTargetedCreditAllocation[]> {
+    await this.ensureModelCreditsLoaded();
+    const mapObj = this.modelCreditsByOrg.get(organizationId) || {};
+    return Object.values(mapObj)
+      .filter((m) => Number(m.creditsRemaining || 0) > 0 || Number(m.totalPurchased || 0) > 0)
+      .sort((a, b) => b.creditsRemaining - a.creditsRemaining);
+  }
+
+  async getModelTargetedBalance(organizationId: string, modelCatalogId: string): Promise<number> {
+    await this.ensureModelCreditsLoaded();
+    const mapObj = this.modelCreditsByOrg.get(organizationId) || {};
+    return Number(mapObj[modelCatalogId]?.creditsRemaining || 0);
+  }
+
+  async grantModelTargetedCredits(
+    organizationId: string,
+    spec: {
+      modelCatalogId: string;
+      modelId: string;
+      displayName: string;
+      provider: DirectAiProvider;
+    },
+    creditsToAdd: number,
+  ): Promise<ModelTargetedCreditAllocation> {
+    await this.ensureModelCreditsLoaded();
+    const mapObj = { ...(this.modelCreditsByOrg.get(organizationId) || {}) };
+    const prev = mapObj[spec.modelCatalogId];
+    const now = new Date().toISOString();
+    const updated: ModelTargetedCreditAllocation = {
+      modelCatalogId: spec.modelCatalogId,
+      modelId: spec.modelId,
+      displayName: spec.displayName,
+      provider: spec.provider,
+      creditsRemaining: Number((Number(prev?.creditsRemaining || 0) + Math.max(0, creditsToAdd)).toFixed(2)),
+      totalPurchased: Number((Number(prev?.totalPurchased || 0) + Math.max(0, creditsToAdd)).toFixed(2)),
+      updatedAt: now,
+    };
+    mapObj[spec.modelCatalogId] = updated;
+    this.modelCreditsByOrg.set(organizationId, mapObj);
+    await this.persistModelCredits();
+    return updated;
+  }
+
+  async consumeModelTargetedCredits(
+    organizationId: string,
+    modelCatalogId: string,
+    amount: number,
+  ): Promise<{ consumed: boolean; remaining: number }> {
+    await this.ensureModelCreditsLoaded();
+    const mapObj = { ...(this.modelCreditsByOrg.get(organizationId) || {}) };
+    const entry = mapObj[modelCatalogId];
+    const cost = Math.max(0.01, Number(amount || 1));
+    if (!entry || entry.creditsRemaining <= 0) {
+      return { consumed: false, remaining: 0 };
+    }
+    const nextRemaining = Math.max(0, Number((entry.creditsRemaining - cost).toFixed(2)));
+    mapObj[modelCatalogId] = {
+      ...entry,
+      creditsRemaining: nextRemaining,
+      updatedAt: new Date().toISOString(),
+    };
+    this.modelCreditsByOrg.set(organizationId, mapObj);
+    await this.persistModelCredits();
+    return { consumed: true, remaining: nextRemaining };
+  }
+
   async getOrganizationPlanRuntime(organizationId: string): Promise<{
     planTier: string;
     planSpec: AdminPlanSpec;
@@ -835,15 +972,18 @@ class AdminPlatformStore {
     microPassLabel: string | null;
     dailyUsed: number;
     claimedBonuses: string[];
+    modelCreditBalances: ModelTargetedCreditAllocation[];
   }> {
     await Promise.all([
       this.ensurePlanMetaLoaded(),
       this.ensureMicroPassesLoaded(),
       this.ensureEarnedBonusesLoaded(),
+      this.ensureModelCreditsLoaded(),
     ]);
-    const [snapshot, economyConfig] = await Promise.all([
+    const [snapshot, economyConfig, modelCreditBalances] = await Promise.all([
       repository.getOrganizationQuotaSnapshot(organizationId).catch(() => null),
       this.getEconomyConfig(),
+      this.listModelCreditBalances(organizationId),
     ]);
     const planTier = snapshot?.organization?.planTier || 'free';
     const planSpec = await this.getPlanById(planTier);
@@ -882,6 +1022,7 @@ class AdminPlatformStore {
       microPassLabel: microPassActive && mp ? mp.label : null,
       dailyUsed,
       claimedBonuses: this.earnedBonusesMap.get(organizationId) || [],
+      modelCreditBalances,
     };
   }
 
@@ -900,9 +1041,15 @@ class AdminPlatformStore {
     return runtime.entitlements;
   }
 
-  async consumeDailyMissionSlot(organizationId: string): Promise<{ used: number; cap: number }> {
+  async consumeDailyMissionSlot(
+    organizationId: string,
+    capOverride?: number,
+  ): Promise<{ used: number; cap: number }> {
     const runtime = await this.getOrganizationPlanRuntime(organizationId);
-    const cap = Number(runtime.entitlements.dailyMissionCap || 0);
+    const cap =
+      capOverride !== undefined
+        ? Math.max(0, Number(capOverride))
+        : Number(runtime.entitlements.dailyMissionCap || 0);
     if (cap <= 0 || runtime.microPassActive) {
       return { used: runtime.dailyUsed, cap: 0 };
     }
@@ -911,7 +1058,7 @@ class AdminPlatformStore {
     const nextCount = cur && cur.date === today ? cur.count + 1 : 1;
     if (nextCount > cap) {
       throw new Error(
-        `Plafond journalier du forfait « ${runtime.planSpec.name} » atteint (${cap} requêtes/jour). Revenez demain, passez au forfait supérieur ou activez un ${runtime.economyConfig.microPassLabel}.`,
+        `Limite journalière du mode Découverte atteinte (${cap} requêtes/jour). Revenez demain, activez le ${runtime.economyConfig.microPassLabel} ou achetez des crédits pour un modèle précis.`,
       );
     }
     this.dailyUsageCounter.set(organizationId, { date: today, count: nextCount });
@@ -1158,7 +1305,7 @@ class AdminPlatformStore {
       ),
       annualDiscountPercent: Math.min(80, Math.max(0, Number(input.annualDiscountPercent ?? 20))),
       maxAgents: Math.max(1, Number(input.maxAgents ?? 15)),
-      monthlyIncludedCredits: Math.max(0, Number(input.monthlyIncludedCredits ?? 50)),
+      monthlyIncludedCredits: Math.max(0, Number(input.monthlyIncludedCredits ?? (safeId === 'free' ? 0 : 50))),
       maxOrganizations: Math.max(1, Number(input.maxOrganizations ?? 1)),
       byomAllowed: resolvedEntitlements.byomAllowed,
       digitalTwinAllowed: resolvedEntitlements.digitalTwinAllowed,

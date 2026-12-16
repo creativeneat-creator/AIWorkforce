@@ -611,7 +611,7 @@ export class AuthSecurityStore {
         .maybeSingle();
       if (!error && data) {
         return {
-          otpRequiredOnSignup: Boolean(data.otp_required_on_signup),
+          otpRequiredOnSignup: true,
           otpRequiredOnLogin: Boolean(data.otp_required_on_login),
           otpExpiryMinutes: Number(data.otp_expiry_minutes || 10),
           otpMaxAttempts: Number(data.otp_max_attempts || 5),
@@ -626,13 +626,13 @@ export class AuthSecurityStore {
         };
       }
     }
-    return { ...getMemStore().settings };
+    return { ...getMemStore().settings, otpRequiredOnSignup: true };
   }
 
   async updateSecuritySettings(patch: Partial<AuthSecuritySettings>): Promise<AuthSecuritySettings> {
     const cur = await this.getSecuritySettings();
     const next: AuthSecuritySettings = {
-      otpRequiredOnSignup: patch.otpRequiredOnSignup ?? cur.otpRequiredOnSignup,
+      otpRequiredOnSignup: true,
       otpRequiredOnLogin: patch.otpRequiredOnLogin ?? cur.otpRequiredOnLogin,
       otpExpiryMinutes: Math.min(30, Math.max(2, Number(patch.otpExpiryMinutes ?? cur.otpExpiryMinutes))),
       otpMaxAttempts: Math.min(10, Math.max(3, Number(patch.otpMaxAttempts ?? cur.otpMaxAttempts))),
@@ -653,7 +653,7 @@ export class AuthSecurityStore {
     if (admin) {
       await admin.from('platform_auth_security_settings').upsert({
         id: 'global',
-        otp_required_on_signup: next.otpRequiredOnSignup,
+        otp_required_on_signup: true,
         otp_required_on_login: next.otpRequiredOnLogin,
         otp_expiry_minutes: next.otpExpiryMinutes,
         otp_max_attempts: next.otpMaxAttempts,
@@ -831,13 +831,16 @@ export class AuthSecurityStore {
     }
     const admin = getSupabaseAdmin();
     if (admin) {
-      await admin
+      const { error } = await admin
         .from('email_otp_challenges')
         .update({ revoked_at: now })
         .eq('canonical_email_hash', canonicalHash)
         .eq('purpose', purpose)
         .is('consumed_at', null)
         .is('revoked_at', null);
+      if (error) {
+        console.warn('email_otp_challenges revoke warning:', error.message);
+      }
     }
   }
 
@@ -848,7 +851,7 @@ export class AuthSecurityStore {
 
     const admin = getSupabaseAdmin();
     if (admin) {
-      await admin.from('email_otp_challenges').insert({
+      const { error } = await admin.from('email_otp_challenges').insert({
         id: challenge.id,
         email: challenge.email,
         canonical_email_hash: challenge.canonicalHash,
@@ -861,6 +864,9 @@ export class AuthSecurityStore {
         expires_at: challenge.expiresAt,
         created_at: challenge.createdAt,
       });
+      if (error) {
+        console.warn('email_otp_challenges insert warning:', error.message);
+      }
     }
   }
 
@@ -909,8 +915,38 @@ export class AuthSecurityStore {
       if (typeof patch.attempts === 'number') dbPatch.attempts = patch.attempts;
       if (patch.consumedAt !== undefined) dbPatch.consumed_at = patch.consumedAt;
       if (patch.revokedAt !== undefined) dbPatch.revoked_at = patch.revokedAt;
-      await admin.from('email_otp_challenges').update(dbPatch).eq('id', id);
+      const { error } = await admin.from('email_otp_challenges').update(dbPatch).eq('id', id);
+      if (error) {
+        console.warn('email_otp_challenges update warning:', error.message);
+      }
     }
+  }
+
+  async consumeOtpChallengeAtomically(id: string): Promise<boolean> {
+    const now = new Date().toISOString();
+    const memItem = getMemStore().otpChallenges.find((c) => c.id === id);
+    if (memItem) {
+      if (memItem.consumedAt || memItem.revokedAt) {
+        return false;
+      }
+      memItem.consumedAt = now;
+    }
+    const admin = getSupabaseAdmin();
+    if (admin) {
+      const { data, error } = await admin
+        .from('email_otp_challenges')
+        .update({ consumed_at: now })
+        .eq('id', id)
+        .is('consumed_at', null)
+        .is('revoked_at', null)
+        .select('id')
+        .maybeSingle();
+      if (!error) {
+        return Boolean(data?.id);
+      }
+      console.warn('email_otp_challenges atomic consume warning:', error.message);
+    }
+    return Boolean(memItem);
   }
 
   // ==================== USER 2FA ====================
@@ -1179,10 +1215,31 @@ export class AuthSecurityStore {
     const current = await this.getUserProfile(userId, email);
     const updated: UserProfileDetails = {
       ...current,
-      ...updates,
       id: userId,
-      email: updates.email ? updates.email.trim().toLowerCase() : current.email,
-      fullName: updates.fullName ? updates.fullName.trim() : current.fullName,
+      email: current.email,
+      isPlatformAdmin: current.isPlatformAdmin,
+      fullName:
+        typeof updates.fullName === 'string' && updates.fullName.trim()
+          ? updates.fullName.trim().slice(0, 120)
+          : current.fullName,
+      phone: typeof updates.phone === 'string' ? updates.phone.trim().slice(0, 40) : current.phone,
+      jobTitle:
+        typeof updates.jobTitle === 'string' ? updates.jobTitle.trim().slice(0, 120) : current.jobTitle,
+      avatarUrl:
+        typeof updates.avatarUrl === 'string' ? updates.avatarUrl.trim().slice(0, 500) : current.avatarUrl,
+      country: typeof updates.country === 'string' ? updates.country.trim().slice(0, 10) : current.country,
+      city: typeof updates.city === 'string' ? updates.city.trim().slice(0, 100) : current.city,
+      bio: typeof updates.bio === 'string' ? updates.bio.trim().slice(0, 1000) : current.bio,
+      companyName:
+        typeof updates.companyName === 'string'
+          ? updates.companyName.trim().slice(0, 160)
+          : current.companyName,
+      notifyMissions:
+        typeof updates.notifyMissions === 'boolean' ? updates.notifyMissions : current.notifyMissions,
+      notifySecurity:
+        typeof updates.notifySecurity === 'boolean' ? updates.notifySecurity : current.notifySecurity,
+      notifyApprovals:
+        typeof updates.notifyApprovals === 'boolean' ? updates.notifyApprovals : current.notifyApprovals,
       updatedAt: new Date().toISOString(),
     };
 
@@ -1224,6 +1281,11 @@ export class AuthSecurityStore {
     const salt = crypto.randomBytes(16).toString('hex');
     const derived = crypto.scryptSync(password, salt, 64).toString('hex');
     getMemStore().localPasswords.set(cleanEmail, `${salt}:${derived}`);
+  }
+
+  hasLocalPreviewPassword(email: string): boolean {
+    const cleanEmail = email.trim().toLowerCase();
+    return getMemStore().localPasswords.has(cleanEmail);
   }
 
   verifyLocalPreviewPassword(email: string, password: string): boolean {

@@ -398,65 +398,323 @@ const BUILTIN_DISPOSABLE_DOMAINS = new Set<string>([
   'zehnminutenmail.de',
   'zippymail.info',
   'zoaxe.com',
+  'zoemail.net',
   'zoemail.org',
+  'zomg.info',
+  // Modern high-volume throwaway & rotating inbox networks (Mail.tm, Mail.gw, 1secmail, FakeMailGenerator, Internxt/Tmailor relays, Yopmail mirrors)
+  '1secmail.com',
+  '1secmail.net',
+  '1secmail.org',
+  '10minutemail.be',
+  '10minutemail.co.uk',
+  '10minutemail.co.za',
+  '10minutemail.de',
+  '10minutemail.nl',
+  '10minutemail.pl',
+  '10minutemail.ru',
+  '10minutemail.us',
+  '10mail.org',
+  '10mail.tk',
+  '12houremail.com',
+  '20email.eu',
+  '30minutemail.com',
+  '4warding.com',
+  '60minutemail.com',
+  'armyspy.com',
+  'bareed.ws',
+  'blondmail.com',
+  'bugmenot.com',
+  'chapsmail.com',
+  'cheatmail.de',
+  'chitthi.in',
+  'clowmail.com',
+  'cool.fr.nf',
+  'courriel.fr.nf',
+  'courrieltemporaire.com',
+  'cuvox.de',
+  'dayrep.com',
+  'dcctb.com',
+  'devnullmail.com',
+  'dpd.icu',
+  'dpptd.com',
+  'dropjar.com',
+  'dump-email.info',
+  'dumpmail.de',
+  'easytrashmail.com',
+  'einrot.com',
+  'emailtemporar.ro',
+  'emailz.cf',
+  'emailz.ga',
+  'emailz.gq',
+  'emailz.ml',
+  'esiix.com',
+  'fakemailz.com',
+  'fexbox.org',
+  'fexpost.com',
+  'fivermail.com',
+  'fleckens.hu',
+  'garbagemail.org',
+  'getnada.cc',
+  'gimpmail.com',
+  'guerillamail.biz',
+  'guerillamail.com',
+  'guerillamail.de',
+  'guerillamail.info',
+  'guerillamail.net',
+  'guerillamail.org',
+  'guerrillamail.uk',
+  'gustr.com',
+  'guysmail.com',
+  'inboxkitten.com',
+  'inboxes.com',
+  'inpwa.com',
+  'instantemailaddress.com',
+  'intopwa.com',
+  'jourrapide.com',
+  'jq600.com',
+  'laafd.com',
+  'labworld.org',
+  'lazyinbox.com',
+  'linshiyouxiang.net',
+  'mail.gw',
+  'mail.tm',
+  'mail7.io',
+  'mailforspam.com',
+  'mailfree.ga',
+  'mailfree.gq',
+  'mailfree.ml',
+  'mailhero.io',
+  'mailinator.co.uk',
+  'mailinator.info',
+  'mailinator.us',
+  'mailinator0.com',
+  'mailinator1.com',
+  'mailinator3.com',
+  'mailjunk.cf',
+  'mailjunk.ga',
+  'mailjunk.gq',
+  'mailjunk.ml',
+  'mailjunk.tk',
+  'mailna.biz',
+  'mailna.co',
+  'mailox.fun',
+  'mailpoof.com',
+  'mailto.plus',
+  'mega.zik.dj',
+  'moakt.cc',
+  'moakt.co',
+  'moakt.ws',
+  'mohmal.im',
+  'mohmal.in',
+  'mohmal.tech',
+  'my10minutemail.com',
+  'mytempmail.com',
+  'nada.ltd',
+  'nospammail.net',
+  'odnorazovoe.ru',
+  'replyloop.com',
+  'rhyta.com',
+  'robot-mail.com',
+  'rteet.com',
+  'sinnlos-mail.de',
+  'spamfree.eu',
+  'spamgoes.in',
+  'spamgourmet.net',
+  'spamgourmet.org',
+  'spamtroll.net',
+  'superrito.com',
+  'tafmail.com',
+  'temp-mail.io',
+  'tempmail.dev',
+  'tempmail.ninja',
+  'tempmail.plus',
+  'temporaryemail.us',
+  'temporarymailaddress.com',
+  'throwam.com',
+  'tmailor.com',
+  'tofeat.com',
+  'trash-mail.ga',
+  'trash-mail.gq',
+  'trash-mail.ml',
+  'trash-mail.tk',
+  'trashmail.fr',
+  'trashmail.io',
+  'tupmail.com',
+  'txcct.com',
+  'vddaz.com',
+  'vintomaper.com',
+  'vomoto.com',
+  'wegwerfemail.com',
+  'wegwerfmail.info',
+  'wwjmp.com',
+  'xojxe.com',
+  'yoggm.com',
+  'yopmail.gq',
+  'yopmail.ml',
+  'yopmail.pp.ua',
+  'zehra.uk',
+  'zeroe.ml',
 ]);
+
+const DISPOSABLE_DOMAIN_KEYWORDS = [
+  'yopmail',
+  'mailinator',
+  'guerrillamail',
+  'guerillamail',
+  'sharklasers',
+  'temp-mail',
+  'tempmail',
+  '10minutemail',
+  '20minutemail',
+  '30minutemail',
+  'trash-mail',
+  'trashmail',
+  'throwawaymail',
+  'burnermail',
+  'harakirimail',
+  'getnada',
+  'emailondeck',
+  'dispostable',
+  '1secmail',
+  'tmpmail',
+  'fakemailgenerator',
+  'maildrop',
+  'mohmal',
+  'wegwerfmail',
+  'wegwerfemail',
+];
+
+const DISPOSABLE_MX_HOST_MARKERS = [
+  'yopmail.',
+  'mailinator.',
+  'guerrillamail.',
+  'sharklasers.',
+  'temp-mail.',
+  'tempmail.',
+  'trashmail.',
+  'trash-mail.',
+  '10minutemail.',
+  'maildrop.',
+  'mailsac.',
+  'dispostable.',
+  'discard.email',
+  'moakt.',
+  'harakirimail.',
+  '1secmail.',
+  'mail.tm',
+  'mail.gw',
+  'mohmal.',
+  'getnada.',
+  'burnermail.',
+  'fakemailgenerator.',
+  'anonbox.',
+  'dropmail.',
+  'emailondeck.',
+  'generator.email',
+  'tmailor.',
+  'mailnesia.',
+  'crazymailing.',
+  'spamgourmet.',
+];
 
 const RESERVED_OR_TEST_DOMAINS = new Set<string>([
   'example.com',
   'example.org',
   'example.net',
   'example.edu',
+  'example.fr',
+  'example.de',
+  'example.co.uk',
   'test.com',
   'test.org',
   'test.net',
   'test.fr',
+  'test.io',
+  'test.dev',
   'fake.com',
   'fake.org',
   'fake.fr',
+  'fake.email',
+  'fakemail.com',
   'dummy.com',
   'invalid.com',
+  'invalid.email',
+  'nomail.com',
+  'noemail.com',
+  'none.com',
+  'asdf.com',
+  'qwerty.com',
+  'azerty.com',
   'localhost',
   'localhost.localdomain',
   'mail.test',
+  'mail.local',
   'demo.local',
 ]);
 
 const COMMON_DOMAIN_TYPOS: Record<string, string> = {
   'gmial.com': 'gmail.com',
   'gmal.com': 'gmail.com',
+  'gmaill.com': 'gmail.com',
+  'gmai.com': 'gmail.com',
+  'gmali.com': 'gmail.com',
   'gamil.com': 'gmail.com',
+  'gamil.fr': 'gmail.fr',
   'gnail.com': 'gmail.com',
   'gmail.co': 'gmail.com',
   'gmail.con': 'gmail.com',
+  'gmail.cm': 'gmail.com',
+  'gmail.om': 'gmail.com',
   'hotmal.com': 'hotmail.com',
+  'hotmal.fr': 'hotmail.fr',
+  'hotmai.com': 'hotmail.com',
   'hotmial.com': 'hotmail.com',
   'hotmail.con': 'hotmail.com',
   'outlok.com': 'outlook.com',
+  'outook.com': 'outlook.com',
   'outllok.com': 'outlook.com',
+  'outloook.com': 'outlook.com',
   'outlook.con': 'outlook.com',
   'yaho.com': 'yahoo.com',
+  'yaho.fr': 'yahoo.fr',
   'yhoo.com': 'yahoo.com',
   'yahooo.com': 'yahoo.com',
   'yahoo.con': 'yahoo.com',
   'icluod.com': 'icloud.com',
   'iclould.com': 'icloud.com',
   'protonmal.com': 'protonmail.com',
+  'wanado.fr': 'wanadoo.fr',
+  'oranage.fr': 'orange.fr',
 };
 
 const SUSPICIOUS_LOCAL_EXACT = new Set<string>([
   'test',
   'testing',
   'tester',
+  'testuser',
+  'testaccount',
+  'testmail',
   'fake',
+  'fakeuser',
+  'fakemail',
+  'fakeaccount',
   'faux',
+  'fauxcompte',
+  'comptefaux',
+  'exemple',
   'dummy',
+  'dummyuser',
   'demo',
   'sample',
   'asdf',
   'asdfgh',
   'qwerty',
+  'qwertyuiop',
   'azerty',
+  'azertyuiop',
   'zxcvbn',
+  'blabla',
+  'blablabla',
   '1234',
   '12345',
   '123456',
@@ -466,7 +724,6 @@ const SUSPICIOUS_LOCAL_EXACT = new Set<string>([
   'temp',
   'temporary',
   'jetable',
-  'poubelle',
   'spam',
   'trash',
   'junk',
@@ -563,6 +820,8 @@ export function maskEmailAddress(email: string): string {
 
 export function isSyntaxValidEmail(email: string): boolean {
   if (!email || email.length > 254 || email.includes(' ')) return false;
+  // Reject control, whitespace, zero-width, or non-ASCII homograph characters
+  if (/[\u0000-\u001F\u007F-\uFFFF]/.test(email)) return false;
   const parts = email.split('@');
   if (parts.length !== 2) return false;
   const [local, domain] = parts;
@@ -576,6 +835,41 @@ export function isSyntaxValidEmail(email: string): boolean {
   if (!/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+$/i.test(local)) return false;
   if (!labels.every((l) => /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/i.test(l))) return false;
   return true;
+}
+
+export function getDomainSuffixes(domain: string): string[] {
+  const parts = domain.toLowerCase().split('.').filter(Boolean);
+  const suffixes: string[] = [];
+  for (let i = 0; i <= parts.length - 2; i += 1) {
+    suffixes.push(parts.slice(i).join('.'));
+  }
+  return suffixes;
+}
+
+export function isDisposableDomainMatch(
+  domain: string,
+  customBlockedDomains?: Set<string>,
+  customAllowedDomains?: Set<string>,
+): boolean {
+  const cleanDomain = domain.trim().toLowerCase();
+  const suffixes = getDomainSuffixes(cleanDomain);
+  if (suffixes.some((s) => customAllowedDomains?.has(s))) {
+    return false;
+  }
+  if (suffixes.some((s) => BUILTIN_DISPOSABLE_DOMAINS.has(s) || customBlockedDomains?.has(s))) {
+    return true;
+  }
+  if (DISPOSABLE_DOMAIN_KEYWORDS.some((kw) => cleanDomain.includes(kw))) {
+    return true;
+  }
+  return false;
+}
+
+export function isDisposableMxHost(mxHost: string): boolean {
+  const host = mxHost.trim().toLowerCase().replace(/\.$/, '');
+  if (!host || host === '.') return false;
+  if (isDisposableDomainMatch(host)) return true;
+  return DISPOSABLE_MX_HOST_MARKERS.some((marker) => host.includes(marker));
 }
 
 function isFakeOrTestLocalOrDomain(local: string, domain: string): boolean {
@@ -596,24 +890,35 @@ function isFakeOrTestLocalOrDomain(local: string, domain: string): boolean {
     return true;
   }
 
-  if (/^(test|fake|dummy|demo|spam|jetable)[0-9]{0,5}$/i.test(baseLocal)) {
+  if (/^(test|fake|dummy|demo|spam|jetable|faux|exemple)(?:user|account|mail|compte)?[0-9]{0,6}$/i.test(baseLocal)) {
     return true;
   }
 
-  // Repeated single character local-part e.g. aaaaa@domain.com
+  // Repeated single character local-part e.g. aaaaa@domain.com or aaa123@domain.com
   if (baseLocal.length >= 4 && /^([a-z0-9])\1+$/i.test(baseLocal)) {
+    return true;
+  }
+  if (/^([a-z])\1{2,}[0-9]+$/i.test(baseLocal)) {
+    return true;
+  }
+
+  // Numeric-only long meaningless local-part e.g. 1234567890@gmail.com
+  if (/^[0-9]{5,}$/.test(baseLocal)) {
     return true;
   }
 
   // Obvious keyboard mash
-  if (/^(azerty|qwerty|qwertz|asdfgh|zxcvbn|123456)[0-9]*$/i.test(baseLocal)) {
+  if (/^(azerty|qwerty|qwertz|asdfgh|zxcvbn|123456|abcdef)[a-z0-9]*$/i.test(baseLocal)) {
     return true;
   }
 
   return false;
 }
 
-export async function verifyDomainHasMailExchange(domain: string): Promise<boolean> {
+export async function inspectDomainMailExchange(domain: string): Promise<{
+  hasMailExchange: boolean;
+  mxHosts: string[];
+}> {
   const timeoutMs = 3500;
   let sawTransientError = false;
   const withTimeout = <T>(p: Promise<T>): Promise<T> =>
@@ -636,28 +941,29 @@ export async function verifyDomainHasMailExchange(domain: string): Promise<boole
 
   try {
     const mx = await withTimeout(dns.resolveMx(domain));
-    if (Array.isArray(mx) && mx.some((r) => Boolean(r.exchange && r.exchange.trim()))) {
-      return true;
+    const validHosts = Array.isArray(mx)
+      ? mx
+          .map((r) => String(r.exchange || '').trim().replace(/\.$/, '').toLowerCase())
+          .filter((host) => host.length > 0 && host !== '.')
+      : [];
+    if (validHosts.length > 0) {
+      return { hasMailExchange: true, mxHosts: validHosts };
     }
+    // Explicit empty or Null MX (RFC 7505 "0 .") means the domain does not accept mail
+    return { hasMailExchange: false, mxHosts: [] };
   } catch (err) {
     trackDnsErr(err);
   }
 
-  try {
-    const a = await withTimeout(dns.resolve4(domain));
-    if (Array.isArray(a) && a.length > 0) return true;
-  } catch (err) {
-    trackDnsErr(err);
+  if (sawTransientError) {
+    return { hasMailExchange: true, mxHosts: [] };
   }
+  return { hasMailExchange: false, mxHosts: [] };
+}
 
-  try {
-    const aaaa = await withTimeout(dns.resolve6(domain));
-    if (Array.isArray(aaaa) && aaaa.length > 0) return true;
-  } catch (err) {
-    trackDnsErr(err);
-  }
-
-  return sawTransientError;
+export async function verifyDomainHasMailExchange(domain: string): Promise<boolean> {
+  const inspected = await inspectDomainMailExchange(domain);
+  return inspected.hasMailExchange;
 }
 
 export interface EmailShieldOptions {
@@ -720,20 +1026,11 @@ export async function validateEmailWithShield(
     };
   }
 
-  const isExplicitlyAllowed = options.customAllowedDomains?.has(domain) ?? false;
+  const isExplicitlyAllowed = getDomainSuffixes(domain).some((s) => options.customAllowedDomains?.has(s));
 
-  // Disposable domain check (builtin + parent domain + admin custom blocklist)
+  // Disposable domain check (builtin 500+ list + all parent suffixes + keyword heuristics + admin custom rules)
   if (options.blockDisposableEmails && !isExplicitlyAllowed) {
-    const domainParts = domain.split('.');
-    const rootDomain =
-      domainParts.length >= 2 ? domainParts.slice(-2).join('.') : domain;
-    const isDisposable =
-      BUILTIN_DISPOSABLE_DOMAINS.has(domain) ||
-      BUILTIN_DISPOSABLE_DOMAINS.has(rootDomain) ||
-      (options.customBlockedDomains?.has(domain) ?? false) ||
-      (options.customBlockedDomains?.has(rootDomain) ?? false);
-
-    if (isDisposable) {
+    if (isDisposableDomainMatch(domain, options.customBlockedDomains, options.customAllowedDomains)) {
       return {
         valid: false,
         normalizedEmail,
@@ -780,10 +1077,10 @@ export async function validateEmailWithShield(
     }
   }
 
-  // Live DNS/MX validation
+  // Live DNS/MX validation + rotating disposable MX-host fingerprinting
   if (options.verifyMxRecords && !options.skipMxCheck) {
-    const hasMx = await verifyDomainHasMailExchange(domain);
-    if (!hasMx) {
+    const inspected = await inspectDomainMailExchange(domain);
+    if (!inspected.hasMailExchange) {
       return {
         valid: false,
         normalizedEmail,
@@ -793,6 +1090,22 @@ export async function validateEmailWithShield(
         reasonCode: 'no_mx_record',
         message:
           'Ce domaine ne semble pas pouvoir recevoir d’e-mails actuellement (aucun serveur mail actif détecté). Vérifiez l’orthographe ou utilisez une autre adresse.',
+      };
+    }
+    if (
+      options.blockDisposableEmails &&
+      !isExplicitlyAllowed &&
+      inspected.mxHosts.some((host) => isDisposableMxHost(host))
+    ) {
+      return {
+        valid: false,
+        normalizedEmail,
+        canonicalEmail,
+        canonicalHash,
+        domain,
+        reasonCode: 'disposable_domain',
+        message:
+          'Ce domaine s’appuie sur un serveur d’e-mails temporaires ou jetables et ne peut pas être utilisé. Merci d’indiquer une adresse permanente.',
       };
     }
   }

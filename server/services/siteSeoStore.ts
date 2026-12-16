@@ -697,8 +697,11 @@ function rowToSettings(row: any): SiteAdminSettings {
       'Universal AI Workforce Platform',
     ]),
     slogan: row.slogan || defaults.slogan,
-    logoUrl: row.logo_url || (rawSeoConfig.logoUrlLight as string) || (rawSeoConfig.logoUrl as string) || '',
-    logoUrlLight: (rawSeoConfig.logoUrlLight as string) || row.logo_url || '',
+    logoUrl: row.logo_url || (rawSeoConfig.logoUrlLight as string) || (rawSeoConfig.logoUrlDark as string) || (rawSeoConfig.logoUrl as string) || '',
+    logoUrlLight:
+      rawSeoConfig.logoUrlLight !== undefined
+        ? String(rawSeoConfig.logoUrlLight || '')
+        : row.logo_url || '',
     logoUrlDark: (rawSeoConfig.logoUrlDark as string) || '',
     faviconUrl: row.favicon_url || '',
     companyLegalName: normalizeLegacyBrand(row.company_legal_name, defaults.companyLegalName, [
@@ -1019,7 +1022,7 @@ export const siteSeoStore = {
         id: 'default',
         site_name: next.siteName,
         slogan: next.slogan,
-        logo_url: next.logoUrlLight || next.logoUrl || '',
+        logo_url: next.logoUrlLight || next.logoUrlDark || next.logoUrl || '',
         favicon_url: next.faviconUrl,
         company_legal_name: next.companyLegalName,
         developer_credit_name: next.developerCreditName,
@@ -1048,8 +1051,8 @@ export const siteSeoStore = {
         legal_texts: next.legalTexts,
         seo_config: {
           ...next.seoConfig,
-          logoUrlLight: next.logoUrlLight || next.logoUrl || '',
-          logoUrlDark: next.logoUrlDark || '',
+          logoUrlLight: next.logoUrlLight ?? '',
+          logoUrlDark: next.logoUrlDark ?? '',
           appInstallers: next.appInstallers,
           _installerStorageMeta: installerMetaObj,
         },

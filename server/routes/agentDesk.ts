@@ -16,11 +16,13 @@ import {
   decideOnDeskTask,
   deleteGoalForAgent,
   ensureDirectThreadForAgent,
+  generateHdImageForDeskMessage,
   getOrSeedGoalsForAgent,
   getThreadById,
   listAllOrganizationGoals,
   listThreadsForOrganization,
   processUploadedDeskFiles,
+  resolveCodeDelegationForDeskMessage,
   reviseDeskTaskDeliverable,
   rollbackDeskTaskSiteAction,
   runAgentDeskMessageTurn,
@@ -682,7 +684,12 @@ agentDeskRouter.post(
       });
 
       const wasCreditBlocked = result.createdTasks.some((t) => t.blockerCategory === 'credit_exhausted');
-      if (!wasCreditBlocked && !result.cacheHit) {
+      const handledBySmartDelegationCost = result.agentMessages.some(
+        (m) =>
+          m.smartDelegation?.status === 'proposal' ||
+          (m.smartDelegation?.kind === 'image_generation' && m.smartDelegation?.status === 'completed'),
+      );
+      if (!wasCreditBlocked && !result.cacheHit && !handledBySmartDelegationCost) {
         await repository
           .meterCredits(
             orgId,
@@ -709,6 +716,100 @@ agentDeskRouter.post(
     }
   },
 );
+
+// Proposition 2 (Option B): Upgrade free SVG diagram to HD image via Studio Graphique IA (2 credits)
+agentDeskRouter.post('/desk/messages/:messageId/generate-hd-image', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.body?.organizationId || '').trim();
+    const messageId = String(req.params.messageId || '').trim();
+    if (!orgId || !messageId) {
+      res.status(400).json({ error: 'organizationId et messageId requis.' });
+      return;
+    }
+    const boot = await resolveOrgData(req, orgId);
+    const availableCredits =
+      Number(boot.wallet?.monthlyIncludedCredits || 0) + Number(boot.wallet?.purchasedCredits || 0);
+
+    const out = await generateHdImageForDeskMessage({
+      organizationId: orgId,
+      messageId,
+      agents: boot.agents,
+      availableCredits,
+    });
+
+    if (!out.ok) {
+      res.status(out.insufficientCredits ? 402 : 400).json({
+        error: out.message,
+        insufficientCredits: out.insufficientCredits,
+        requiredCredits: out.requiredCredits,
+      });
+      return;
+    }
+
+    res.json({
+      message: out.message,
+      thread: out.thread,
+      file: out.file,
+      creditsSpent: out.creditsSpent,
+    });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Impossible de générer l’image HD.' });
+  }
+});
+
+// Proposition 3: Resolve Just-In-Time consent for complex code execution (1 credit) vs free theory explanation
+agentDeskRouter.post('/desk/messages/:messageId/resolve-delegation', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.body?.organizationId || '').trim();
+    const messageId = String(req.params.messageId || '').trim();
+    const decision = String(req.body?.decision || '').trim();
+    const rawLang = String(req.body?.language || 'fr').trim();
+
+    if (!orgId || !messageId) {
+      res.status(400).json({ error: 'organizationId et messageId requis.' });
+      return;
+    }
+    if (decision !== 'execute_code' && decision !== 'theory_only') {
+      res.status(400).json({ error: 'Décision invalide (execute_code ou theory_only requis).' });
+      return;
+    }
+
+    const boot = await resolveOrgData(req, orgId);
+    const availableCredits =
+      Number(boot.wallet?.monthlyIncludedCredits || 0) + Number(boot.wallet?.purchasedCredits || 0);
+    const safeLang = (
+      SUPPORTED_LANGUAGES.includes(rawLang as SupportedLanguage) ? rawLang : 'fr'
+    ) as SupportedLanguage;
+
+    const out = await resolveCodeDelegationForDeskMessage({
+      organizationId: orgId,
+      userId: getActor(req).userId,
+      messageId,
+      decision,
+      agents: boot.agents,
+      availableCredits,
+      language: safeLang,
+    });
+
+    if (!out.ok) {
+      res.status(out.insufficientCredits ? 402 : 400).json({
+        error: out.message,
+        insufficientCredits: out.insufficientCredits,
+        requiredCredits: out.requiredCredits,
+      });
+      return;
+    }
+
+    res.json({
+      updatedMessage: out.updatedMessage,
+      replyMessage: out.replyMessage,
+      thread: out.thread,
+      creditsSpent: out.creditsSpent,
+    });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Impossible de résoudre la délégation.' });
+  }
+});
 
 // Boss verification / approval / rejection of a task step
 agentDeskRouter.post('/desk/tasks/:taskId/decision', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {

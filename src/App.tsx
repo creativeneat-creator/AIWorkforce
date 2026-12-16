@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { Component, Suspense, lazy, useCallback, useEffect, useState, type ComponentType, type ErrorInfo, type ReactNode } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { ExternalLink, Home, Loader2, Lock, LogOut, Moon, ShieldCheck, Sparkles, Sun, UserCheck } from 'lucide-react';
 import type {
@@ -43,70 +43,147 @@ import { confirmAndRunAction, emitGlobalToast } from './lib/actionConfirmBus';
 import { trackSiteAction, trackSitePageview } from './lib/siteTracker';
 import { DesktopSidebar, MobileBottomNav } from './components/Navigation';
 import { LandingPage } from './components/LandingPage';
+import { AuthGate } from './components/AuthGate';
 import type { LegalDocTab } from './components/LegalPagesView';
 import { LocaleCurrencySelector } from './components/LocaleCurrencySelector';
 import type { CatalogRecruitIntent } from './components/AgentAndProfessionViews';
 import { AppsDownloadModal, OfflineIndicator, PWAInstallButton } from './components/PWAInstallControls';
 import { SmartBrandLogo } from './components/SmartBrandLogo';
 
-const AuthGate = lazy(() => import('./components/AuthGate').then((m) => ({ default: m.AuthGate })));
-const LegalPagesView = lazy(() =>
+function lazyWithRetry<T extends ComponentType<any>>(
+  loader: () => Promise<{ default: T }>,
+) {
+  return lazy(async () => {
+    let lastErr: unknown;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        return await loader();
+      } catch (err) {
+        lastErr = err;
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
+        }
+      }
+    }
+    throw lastErr;
+  });
+}
+
+class ViewErrorBoundary extends Component<
+  { children: ReactNode; onReset?: () => void },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: ReactNode; onReset?: () => void }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return {
+      hasError: true,
+      message: error?.message || 'Erreur de chargement du module.',
+    };
+  }
+
+  componentDidCatch(_error: Error, _info: ErrorInfo) {
+    // Handled gracefully by UI fallback
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-[45vh] flex flex-col items-center justify-center p-6 text-center space-y-3">
+          <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 max-w-md w-full space-y-3 shadow-sm">
+            <h2 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
+              Chargement interrompu
+            </h2>
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              {this.state.message}
+            </p>
+            <div className="flex justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  this.setState({ hasError: false, message: '' });
+                  this.props.onReset?.();
+                }}
+                className="px-4 py-2 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold"
+              >
+                Réessayer
+              </button>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium"
+              >
+                Actualiser la page
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+const LegalPagesView = lazyWithRetry(() =>
   import('./components/LegalPagesView').then((m) => ({ default: m.LegalPagesView })),
 );
-const LocalSeoPageView = lazy(() =>
+const LocalSeoPageView = lazyWithRetry(() =>
   import('./components/LocalSeoPageView').then((m) => ({ default: m.LocalSeoPageView })),
 );
-const AdminSuperCenterView = lazy(() =>
+const AdminSuperCenterView = lazyWithRetry(() =>
   import('./components/AdminSuperCenterView').then((m) => ({ default: m.AdminSuperCenterView })),
 );
-const ControlRoomView = lazy(() =>
+const ControlRoomView = lazyWithRetry(() =>
   import('./components/OverviewAndControl').then((m) => ({ default: m.ControlRoomView })),
 );
-const OverviewView = lazy(() =>
+const OverviewView = lazyWithRetry(() =>
   import('./components/OverviewAndControl').then((m) => ({ default: m.OverviewView })),
 );
-const WorkforceStudioView = lazy(() =>
+const WorkforceStudioView = lazyWithRetry(() =>
   import('./components/WorkforceStudioView').then((m) => ({ default: m.WorkforceStudioView })),
 );
-const MissionsView = lazy(() =>
+const MissionsView = lazyWithRetry(() =>
   import('./components/MissionsAndStorage').then((m) => ({ default: m.MissionsView })),
 );
-const StorageView = lazy(() =>
+const StorageView = lazyWithRetry(() =>
   import('./components/MissionsAndStorage').then((m) => ({ default: m.StorageView })),
 );
-const SettingsView = lazy(() =>
+const SettingsView = lazyWithRetry(() =>
   import('./components/SettingsAndAuth').then((m) => ({ default: m.SettingsView })),
 );
-const TutorView = lazy(() => import('./components/TutorView').then((m) => ({ default: m.TutorView })));
-const TeacherView = lazy(() => import('./components/TeacherView').then((m) => ({ default: m.TeacherView })));
-const CreativeStudioView = lazy(() =>
+const TutorView = lazyWithRetry(() => import('./components/TutorView').then((m) => ({ default: m.TutorView })));
+const TeacherView = lazyWithRetry(() => import('./components/TeacherView').then((m) => ({ default: m.TeacherView })));
+const CreativeStudioView = lazyWithRetry(() =>
   import('./components/CreativeStudioView').then((m) => ({ default: m.CreativeStudioView })),
 );
-const SeoAndDevStudioView = lazy(() =>
+const SeoAndDevStudioView = lazyWithRetry(() =>
   import('./components/SeoAndDevStudioView').then((m) => ({ default: m.SeoAndDevStudioView })),
 );
-const SoftwareAndRuntimeView = lazy(() =>
+const SoftwareAndRuntimeView = lazyWithRetry(() =>
   import('./components/SoftwareAndRuntimeView').then((m) => ({ default: m.SoftwareAndRuntimeView })),
 );
-const NetworkAndPerformanceView = lazy(() =>
+const NetworkAndPerformanceView = lazyWithRetry(() =>
   import('./components/NetworkAndPerformanceView').then((m) => ({ default: m.NetworkAndPerformanceView })),
 );
-const PaymentsAndTwinView = lazy(() =>
+const PaymentsAndTwinView = lazyWithRetry(() =>
   import('./components/PaymentsAndTwinView').then((m) => ({ default: m.PaymentsAndTwinView })),
 );
-const BYOMView = lazy(() =>
+const BYOMView = lazyWithRetry(() =>
   import('./components/ByomAndAdminView').then((m) => ({ default: m.BYOMView })),
 );
-const HelpAndSupportView = lazy(() =>
+const HelpAndSupportView = lazyWithRetry(() =>
   import('./components/ByomAndAdminView').then((m) => ({ default: m.HelpAndSupportView })),
 );
-const TeamAndAiWorkforceTab = lazy(() =>
+const TeamAndAiWorkforceTab = lazyWithRetry(() =>
   import('./components/TeamAndAiWorkforceTab').then((m) => ({ default: m.TeamAndAiWorkforceTab })),
 );
-const AgentDeskView = lazy(() =>
+const AgentDeskView = lazyWithRetry(() =>
   import('./components/AgentDeskView').then((m) => ({ default: m.AgentDeskView })),
 );
-const TrainAgentView = lazy(() =>
+const TrainAgentView = lazyWithRetry(() =>
   import('./components/TrainAgentView').then((m) => ({ default: m.TrainAgentView })),
 );
 
@@ -654,39 +731,45 @@ export default function App() {
 
   if (appView === 'local_seo' && localRoute) {
     return (
-      <Suspense fallback={<LazyViewFallback />}>
-        <LocalSeoPageView
-          countryCode={localRoute.countryCode}
-          slug={localRoute.slug}
-          siteSettings={siteSettings}
-          onBack={() => {
-            setAppView('landing');
-            try {
-              window.history.pushState({}, '', '/');
-            } catch {
-              // ignore
-            }
-          }}
-          onOpenAuth={(mode) => {
-            setAuthMode(mode);
-            setAppView('auth');
-          }}
-        />
-      </Suspense>
+      <ViewErrorBoundary>
+        <Suspense fallback={<LazyViewFallback />}>
+          <LocalSeoPageView
+            countryCode={localRoute.countryCode}
+            slug={localRoute.slug}
+            siteSettings={siteSettings}
+            theme={theme}
+            onBack={() => {
+              setAppView('landing');
+              try {
+                window.history.pushState({}, '', '/');
+              } catch {
+                // ignore
+              }
+            }}
+            onOpenAuth={(mode) => {
+              setAuthMode(mode);
+              setAppView('auth');
+            }}
+          />
+        </Suspense>
+      </ViewErrorBoundary>
     );
   }
 
   if (appView === 'legal') {
     return (
-      <Suspense fallback={<LazyViewFallback />}>
-        <LegalPagesView
-          activeTab={legalTab}
-          language={language}
-          onSelectTab={setLegalTab}
-          onBack={() => setAppView(returnViewFromLegal)}
-          siteSettings={siteSettings}
-        />
-      </Suspense>
+      <ViewErrorBoundary>
+        <Suspense fallback={<LazyViewFallback />}>
+          <LegalPagesView
+            activeTab={legalTab}
+            language={language}
+            onSelectTab={setLegalTab}
+            onBack={() => setAppView(returnViewFromLegal)}
+            siteSettings={siteSettings}
+            theme={theme}
+          />
+        </Suspense>
+      </ViewErrorBoundary>
     );
   }
 
@@ -722,58 +805,58 @@ export default function App() {
 
   if (appView === 'auth') {
     return (
-      <Suspense fallback={<LazyViewFallback />}>
-        <AuthGate
-          initialMode={authMode}
-          readiness={publicReadiness}
-          language={language}
-          currency={currency}
-          detectedCountryLabel={geoContext.countryLabel}
-          theme={theme}
-          onChangeLanguage={handleChangeLanguage}
-          onChangeCurrency={handleChangeCurrency}
-          onResetAuto={handleResetAutoLocale}
-          onToggleTheme={handleToggleTheme}
-          onOpenLegal={(tab) => handleOpenLegal(tab, 'auth')}
-          onBackToLanding={() => setAppView('landing')}
-          siteSettings={siteSettings}
-          onSuccessOrPreview={(isPreview, userInfo) => {
-            if (isPreview) setPreviewBypassed(true);
-            if (userInfo) setPlatformUser(userInfo);
-            const redirectedToPlan = consumePendingPlanChoice();
-            if (!redirectedToPlan) {
-              setActiveSection('overview');
-            }
-            setAppView('workspace');
-          }}
-        />
-      </Suspense>
+      <AuthGate
+        initialMode={authMode}
+        readiness={publicReadiness}
+        language={language}
+        currency={currency}
+        detectedCountryLabel={geoContext.countryLabel}
+        theme={theme}
+        onChangeLanguage={handleChangeLanguage}
+        onChangeCurrency={handleChangeCurrency}
+        onResetAuto={handleResetAutoLocale}
+        onToggleTheme={handleToggleTheme}
+        onOpenLegal={(tab) => handleOpenLegal(tab, 'auth')}
+        onBackToLanding={() => setAppView('landing')}
+        siteSettings={siteSettings}
+        onSuccessOrPreview={(isPreview, userInfo) => {
+          if (isPreview) setPreviewBypassed(true);
+          if (userInfo) setPlatformUser(userInfo);
+          const redirectedToPlan = consumePendingPlanChoice();
+          if (!redirectedToPlan) {
+            setActiveSection('overview');
+          }
+          setAppView('workspace');
+        }}
+      />
     );
   }
 
   if (appView === 'workspace' && workspaceViewMode === 'admin' && data?.isPlatformAdmin) {
     return (
-      <Suspense fallback={<LazyViewFallback />}>
-        <AdminSuperCenterView
-          organizationId={data.activeOrganization.id}
-          organizationName={data.activeOrganization.name}
-          userEmail={platformUser?.email || authUser?.email || null}
-          siteName={siteSettings?.siteName}
-          logoUrl={siteSettings?.logoUrl}
-          logoUrlLight={siteSettings?.logoUrlLight || siteSettings?.logoUrl}
-          logoUrlDark={siteSettings?.logoUrlDark}
-          language={language}
-          currency={currency}
-          theme={theme}
-          onToggleTheme={handleToggleTheme}
-          onSwitchToUserView={() => handleSwitchWorkspaceView('user')}
-          onGoHomeLanding={() => setAppView('landing')}
-          onSignOut={handleSignOut}
-          onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
-          onSiteContentChanged={refreshPublicSiteConfig}
-          onOpenLocalPagePreview={(countryCode, slug) => handleOpenLocalPage(countryCode, slug)}
-        />
-      </Suspense>
+      <ViewErrorBoundary>
+        <Suspense fallback={<LazyViewFallback />}>
+          <AdminSuperCenterView
+            organizationId={data.activeOrganization.id}
+            organizationName={data.activeOrganization.name}
+            userEmail={platformUser?.email || authUser?.email || null}
+            siteName={siteSettings?.siteName}
+            logoUrl={siteSettings?.logoUrl}
+            logoUrlLight={siteSettings?.logoUrlLight || siteSettings?.logoUrl}
+            logoUrlDark={siteSettings?.logoUrlDark}
+            language={language}
+            currency={currency}
+            theme={theme}
+            onToggleTheme={handleToggleTheme}
+            onSwitchToUserView={() => handleSwitchWorkspaceView('user')}
+            onGoHomeLanding={() => setAppView('landing')}
+            onSignOut={handleSignOut}
+            onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
+            onSiteContentChanged={refreshPublicSiteConfig}
+            onOpenLocalPagePreview={(countryCode, slug) => handleOpenLocalPage(countryCode, slug)}
+          />
+        </Suspense>
+      </ViewErrorBoundary>
     );
   }
 
@@ -1094,6 +1177,7 @@ export default function App() {
                   </div>
                 </div>
               ) : (
+                <ViewErrorBoundary>
                 <Suspense fallback={<LazyViewFallback />}>
                   {activeSection === 'overview' && (
                     <OverviewView
@@ -1385,6 +1469,7 @@ export default function App() {
                     />
                   )}
                 </Suspense>
+                </ViewErrorBoundary>
               )}
             </>
           ) : null}

@@ -35,6 +35,7 @@ import {
   isActionCancelled,
 } from '../lib/supabaseClient';
 import { confirmAndRunAction } from '../lib/actionConfirmBus';
+import { SmartDelegationCard } from './SmartDelegationCard';
 
 interface TutorViewProps {
   uiMode: UiMode;
@@ -121,6 +122,7 @@ export const TutorView: React.FC<TutorViewProps> = ({
 
   const [passport, setPassport] = useState<StudentEducativePassport | null>(null);
   const [loading, setLoading] = useState(false);
+  const [delegationBusyIdx, setDelegationBusyIdx] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function loadState() {
@@ -280,6 +282,77 @@ export const TutorView: React.FC<TutorViewProps> = ({
       setError(err?.message || 'Erreur lors de la réponse du répétiteur.');
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleTutorGenerateHdImage(msgIdx: number, messageId?: string) {
+    if (!activeSession || delegationBusyIdx !== null) return;
+    setDelegationBusyIdx(msgIdx);
+    setError(null);
+    try {
+      const res = await apiFetch<{ session: TutorSession }>(
+        `/api/phase3/tutor/sessions/${encodeURIComponent(activeSession.id)}/hd-image`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            organizationId,
+            messageId,
+            messageIndex: msgIdx,
+          }),
+          confirmTitle: 'Générer l’illustration HD',
+          confirmDescription:
+            'Notre Studio Graphique IA va générer l’illustration photoréaliste haute définition (2 crédits).',
+          successMessage: 'Illustration HD générée pour ce cours.',
+        },
+      );
+      setState((prev) => ({
+        ...prev,
+        tutorSessions: prev.tutorSessions.map((s) =>
+          s.id === res.session.id ? res.session : s,
+        ),
+      }));
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Impossible de générer l’image HD.');
+    } finally {
+      setDelegationBusyIdx(null);
+    }
+  }
+
+  async function handleTutorResolveDelegation(
+    msgIdx: number,
+    decision: 'execute_code' | 'theory_only',
+    messageId?: string,
+  ) {
+    if (!activeSession || delegationBusyIdx !== null) return;
+    setDelegationBusyIdx(msgIdx);
+    setError(null);
+    try {
+      const res = await apiFetch<{ session: TutorSession }>(
+        `/api/phase3/tutor/sessions/${encodeURIComponent(activeSession.id)}/resolve-delegation`,
+        {
+          method: 'POST',
+          skipConfirm: true,
+          body: JSON.stringify({
+            organizationId,
+            messageId,
+            messageIndex: msgIdx,
+            decision,
+            language,
+          }),
+        },
+      );
+      setState((prev) => ({
+        ...prev,
+        tutorSessions: prev.tutorSessions.map((s) =>
+          s.id === res.session.id ? res.session : s,
+        ),
+      }));
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Impossible de traiter votre choix.');
+    } finally {
+      setDelegationBusyIdx(null);
     }
   }
 
@@ -945,6 +1018,36 @@ export const TutorView: React.FC<TutorViewProps> = ({
                             </div>
                           )}
                           <div>{msg.content}</div>
+                          {msg.role === 'tutor' && msg.smartDelegation && (
+                            <SmartDelegationCard
+                              smartDelegation={msg.smartDelegation}
+                              deliverableFiles={msg.deliverableFiles}
+                              busy={delegationBusyIdx === i}
+                              onGenerateHdImage={() =>
+                                void handleTutorGenerateHdImage(i, msg.id)
+                              }
+                              onResolveCodeDelegation={(decision) =>
+                                void handleTutorResolveDelegation(i, decision, msg.id)
+                              }
+                            />
+                          )}
+                          {msg.role === 'tutor' &&
+                            msg.deliverableFiles &&
+                            msg.deliverableFiles.length > 0 && (
+                              <div className="mt-2 flex flex-wrap gap-2">
+                                {msg.deliverableFiles.map((df) => (
+                                  <a
+                                    key={df.id}
+                                    href={df.downloadUrl}
+                                    download={df.filename}
+                                    className="px-2.5 py-1 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                                  >
+                                    <Download className="w-3 h-3" />
+                                    {df.filename}
+                                  </a>
+                                ))}
+                              </div>
+                            )}
                           {msg.role === 'tutor' && (
                             <button
                               type="button"

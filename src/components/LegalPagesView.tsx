@@ -1,7 +1,8 @@
 import React from 'react';
 import { ArrowLeft, Building2, FileText, Lock, Scale, ShieldCheck } from 'lucide-react';
-import type { SitePublicSettings, SupportedLanguage } from '../shared/types';
+import type { SitePublicSettings, SupportedLanguage, ThemeMode } from '../shared/types';
 import { getUiTexts } from '../lib/i18n';
+import { SmartBrandLogo } from './SmartBrandLogo';
 
 export type LegalDocTab = 'about' | 'legal' | 'privacy' | 'terms';
 
@@ -11,6 +12,7 @@ interface LegalPagesViewProps {
   onSelectTab: (tab: LegalDocTab) => void;
   onBack: () => void;
   siteSettings?: SitePublicSettings | null;
+  theme?: ThemeMode;
 }
 
 export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
@@ -19,6 +21,7 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
   onSelectTab,
   onBack,
   siteSettings,
+  theme = 'light',
 }) => {
   const texts = getUiTexts(language, 'simple');
   const brand = siteSettings?.siteName || 'Geniis';
@@ -29,19 +32,33 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
     activeTab === 'about' && siteSettings?.aboutHeroUrl
       ? siteSettings.aboutHeroUrl
       : '/src/assets/images/security_vault_trust_1797193931703.jpg';
+  const hasLogo = Boolean(siteSettings?.logoUrl || siteSettings?.logoUrlLight || siteSettings?.logoUrlDark);
+  const displayMode = siteSettings?.seoConfig?.brandDisplayMode || 'logo_only';
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       <header className="sticky top-0 z-20 bg-white/95 dark:bg-slate-950/95 backdrop-blur border-b border-slate-200 dark:border-slate-800">
-        <div className="max-w-[1040px] mx-auto px-6 h-16 flex items-center justify-between gap-6">
-          <button
-            type="button"
-            onClick={onBack}
-            className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:text-sky-700 dark:hover:text-sky-400 transition-colors whitespace-nowrap"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            Retour à la plateforme
-          </button>
+        <div className="max-w-[1040px] mx-auto px-6 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-4 min-w-0">
+            <button
+              type="button"
+              onClick={onBack}
+              className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:text-sky-700 dark:hover:text-sky-400 transition-colors whitespace-nowrap"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              Retour
+            </button>
+            {hasLogo && displayMode !== 'name_only' && (
+              <SmartBrandLogo
+                src={siteSettings?.logoUrl}
+                logoUrlLight={siteSettings?.logoUrlLight || siteSettings?.logoUrl}
+                logoUrlDark={siteSettings?.logoUrlDark || siteSettings?.logoUrl}
+                theme={theme}
+                alt={brand}
+                className="h-8 w-auto max-w-[150px] object-contain hidden sm:block"
+              />
+            )}
+          </div>
 
           <nav className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-x-auto">
             {[

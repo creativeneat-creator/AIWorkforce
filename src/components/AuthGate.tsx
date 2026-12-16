@@ -36,6 +36,7 @@ import type { SupportedCurrency } from '../lib/localeCurrency';
 import { LocaleCurrencySelector } from './LocaleCurrencySelector';
 import type { LegalDocTab } from './LegalPagesView';
 import { setVisitorDemographicContext, trackSiteAction } from '../lib/siteTracker';
+import { SmartBrandLogo } from './SmartBrandLogo';
 
 interface AuthGateProps {
   initialMode?: 'signin' | 'signup';
@@ -417,18 +418,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           throw signupErr;
         }
 
-        if (!data.otpRequired && data.sessionToken) {
-          setPlatformSessionToken(data.sessionToken);
-          if (ageRange) setVisitorDemographicContext({ ageRange });
-          trackSiteAction({
-            eventType: 'signup_completed',
-            actionLabel: 'Inscription directe réussie',
-            goalName: 'conversion_completed',
-            ageRange: ageRange || undefined,
-            serviceName: 'auth',
-          });
-          onSuccessOrPreview(false, data.user);
-          return;
+        if (data.otpRequired === false || !data.challengeId) {
+          throw new Error(
+            'La vérification par code OTP à 6 chiffres est obligatoire avant de finaliser l’inscription.',
+          );
         }
 
         if (ageRange) setVisitorDemographicContext({ ageRange });
@@ -439,7 +432,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           ageRange: ageRange || undefined,
           serviceName: 'auth',
         });
-        setOtpChallengeId(data.challengeId || '');
+        setOtpChallengeId(data.challengeId);
         setOtpEmailMasked(data.emailMasked || email.trim());
         setOtpCooldown(Number(data.cooldownSeconds || 60));
         setOtpPreviewCode(data.previewCode || null);
@@ -546,10 +539,18 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           fullName: fullName.trim(),
         }),
       });
+      if (!data.challengeId) {
+        throw new Error('Impossible de générer un nouveau code de vérification.');
+      }
       setOtpChallengeId(data.challengeId);
       setOtpCooldown(Number(data.cooldownSeconds || 60));
       setOtpPreviewCode(data.previewCode || null);
-      setMessage(`Nouveau code à 6 chiffres généré pour ${data.emailMasked}.`);
+      setOtpCode('');
+      setMessage(
+        data.realEmailDispatched
+          ? `Nouveau code à 6 chiffres envoyé à ${data.emailMasked}.`
+          : `Nouveau code à 6 chiffres généré pour ${data.emailMasked}.`,
+      );
     } catch (err: any) {
       if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible de renvoyer le code.');
@@ -615,9 +616,30 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             <ArrowLeft className="w-3.5 h-3.5" />
             {texts.homeSite}
           </button>
-          <span className="font-display font-semibold text-sm text-white/90">
-            {siteSettings?.siteName || 'Geniis'} · Groupe Genuis Box
-          </span>
+          <div className="flex items-center gap-2.5 min-w-0">
+            {(siteSettings?.logoUrl || siteSettings?.logoUrlLight || siteSettings?.logoUrlDark) &&
+            (siteSettings?.seoConfig?.brandDisplayMode || 'logo_only') !== 'name_only' ? (
+              <>
+                <SmartBrandLogo
+                  src={siteSettings?.logoUrl}
+                  logoUrlLight={siteSettings?.logoUrlLight || siteSettings?.logoUrl}
+                  logoUrlDark={siteSettings?.logoUrlDark || siteSettings?.logoUrl}
+                  theme="dark"
+                  alt={siteSettings?.siteName || 'Geniis'}
+                  className="h-9 w-auto max-w-[165px] object-contain"
+                />
+                {(siteSettings?.seoConfig?.brandDisplayMode || 'logo_only') === 'logo_and_name' && (
+                  <span className="font-display font-semibold text-sm text-white/90 truncate">
+                    {siteSettings?.siteName || 'Geniis'}
+                  </span>
+                )}
+              </>
+            ) : (
+              <span className="font-display font-semibold text-sm text-white/90">
+                {siteSettings?.siteName || 'Geniis'} · Groupe Genuis Box
+              </span>
+            )}
+          </div>
         </div>
 
         <div className="relative z-10 p-8 lg:p-12 space-y-6 text-white max-w-xl">
@@ -682,24 +704,43 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
       {/* Right Authentication Form Panel */}
       <div className="lg:col-span-6 flex flex-col justify-between px-6 py-8 lg:px-14 lg:py-10 overflow-y-auto">
-        <div className="flex items-center justify-end gap-2 studio-enter">
-          <LocaleCurrencySelector
-            language={language}
-            currency={currency}
-            detectedCountryLabel={detectedCountryLabel}
-            onChangeLanguage={onChangeLanguage}
-            onChangeCurrency={onChangeCurrency}
-            onResetAuto={onResetAuto}
-            compact
-          />
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            aria-label="Basculer thème clair ou sombre"
-            className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all duration-200 active:scale-95"
-          >
-            {theme === 'light' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
-          </button>
+        <div className="flex items-center justify-between lg:justify-end gap-2 studio-enter">
+          <div className="lg:hidden flex items-center gap-2 min-w-0">
+            {(siteSettings?.logoUrl || siteSettings?.logoUrlLight || siteSettings?.logoUrlDark) &&
+            (siteSettings?.seoConfig?.brandDisplayMode || 'logo_only') !== 'name_only' ? (
+              <SmartBrandLogo
+                src={siteSettings?.logoUrl}
+                logoUrlLight={siteSettings?.logoUrlLight || siteSettings?.logoUrl}
+                logoUrlDark={siteSettings?.logoUrlDark || siteSettings?.logoUrl}
+                theme={theme}
+                alt={siteSettings?.siteName || 'Geniis'}
+                className="h-8 w-auto max-w-[140px] object-contain"
+              />
+            ) : (
+              <span className="font-display font-bold text-sm truncate">
+                {siteSettings?.siteName || 'Geniis'}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <LocaleCurrencySelector
+              language={language}
+              currency={currency}
+              detectedCountryLabel={detectedCountryLabel}
+              onChangeLanguage={onChangeLanguage}
+              onChangeCurrency={onChangeCurrency}
+              onResetAuto={onResetAuto}
+              compact
+            />
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label="Basculer thème clair ou sombre"
+              className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all duration-200 active:scale-95"
+            >
+              {theme === 'light' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
+            </button>
+          </div>
         </div>
 
         <div key={step} className="max-w-md w-full mx-auto my-auto py-6 space-y-5 studio-enter">
@@ -732,6 +773,8 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   <input
                     type="text"
                     inputMode="numeric"
+                    autoComplete="one-time-code"
+                    autoFocus
                     pattern="[0-9]{6}"
                     maxLength={6}
                     required
@@ -1003,9 +1046,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     {busy
                       ? 'Vérification en cours...'
                       : mode === 'signup'
-                        ? providersState.otpRequiredOnSignup
-                          ? 'Recevoir mon code à 6 chiffres'
-                          : 'Créer mon compte sécurisé'
+                        ? 'Recevoir mon code à 6 chiffres'
                         : 'Accéder au tableau de bord'}
                   </span>
                 </button>

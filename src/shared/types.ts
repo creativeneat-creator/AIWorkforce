@@ -672,10 +672,13 @@ export interface StudentProfile {
 }
 
 export interface TutorMessage {
+  id?: string;
   role: 'student' | 'tutor';
   content: string;
   hintLevel?: number;
   imageAttachmentName?: string;
+  deliverableFiles?: DeskDeliverableFile[];
+  smartDelegation?: DeskSmartDelegationInfo | null;
   createdAt: string;
 }
 
@@ -2263,9 +2266,13 @@ export interface DeskSmartDelegationInfo {
   title: string;
   creditCost?: number;
   delegatedAgentName?: string;
+  delegatedAgentRole?: string;
+  delegatedPrompt?: string;
   svgMarkup?: string;
   hdRequested?: boolean;
   hdAvailable?: boolean;
+  theoryOnlyChosen?: boolean;
+  insufficientCreditsNotice?: string;
   confirmationQuestion?: string;
 }
 
@@ -2766,5 +2773,143 @@ export interface OmnichannelDispatchResult {
   deviceActionOutcome?: string | null;
   cacheHit?: boolean;
 }
+
+// --- Moteur de Gratuité Intelligente (Free Pool) & Crédits Ciblés par Modèle ---
+
+export type FreePoolProviderId =
+  | 'google_free'
+  | 'groq'
+  | 'openrouter_free'
+  | 'nvidia_nim'
+  | 'github_models'
+  | 'cohere_trial'
+  | 'cerebras_trial';
+
+export type FreePoolDurationType = 'permanent_daily' | 'monthly_limit' | 'trial_days';
+
+export interface FreePoolProviderConfig {
+  provider: FreePoolProviderId;
+  label: string;
+  description: string;
+  portalUrl: string;
+  apiBaseUrl: string;
+  envVarHint: string;
+  isEnabled: boolean;
+  hasKey: boolean;
+  keyMasked: string;
+  keySource: 'admin_vault' | 'env' | 'unconfigured';
+  status: 'unconfigured' | 'configured' | 'verified' | 'error' | 'exhausted' | 'expired';
+  lastTestedAt?: string | null;
+  lastError?: string | null;
+  durationType: FreePoolDurationType;
+  trialStartAt?: string | null;
+  trialDurationDays?: number | null;
+  dailyRequestLimit: number;
+  monthlyRequestLimit: number;
+  dailyTokenLimit: number;
+  priorityOrder: number;
+  notes?: string;
+}
+
+export interface FreePoolModelSpec {
+  id: string;
+  provider: FreePoolProviderId;
+  modelId: string;
+  displayName: string;
+  isEnabled: boolean;
+  priorityRank: number;
+  domains: AiRoleDomain[];
+  bestForSummary: string;
+  contextWindowK: number;
+  maxOutputTokens: number;
+  updatedAt: string;
+}
+
+export interface FreePoolGlobalConfig {
+  engineEnabled: boolean;
+  autoFailoverEnabled: boolean;
+  fallbackToPlatformKeyWhenUnconfigured: boolean;
+  userDailyFairUseCap: number;
+  publicStatusMessage: string;
+  updatedAt: string;
+}
+
+export interface FreePoolProviderTelemetry {
+  provider: FreePoolProviderId;
+  requestsToday: number;
+  requestsThisMonth: number;
+  tokensToday: number;
+  tokensThisMonth: number;
+  errorsToday: number;
+  failoversOutToday: number;
+  dailyCapacityRemainingPercent: number;
+  monthlyCapacityRemainingPercent: number;
+  trialDaysRemaining: number | null;
+  isAvailableNow: boolean;
+  unavailableReason?: string | null;
+  nextResetAt: string;
+}
+
+export interface FreePoolFailoverEvent {
+  id: string;
+  at: string;
+  fromProvider: FreePoolProviderId;
+  fromModelId: string;
+  toProvider?: FreePoolProviderId | null;
+  toModelId?: string | null;
+  reason: string;
+  domain: AiRoleDomain;
+}
+
+export interface FreePoolTelemetrySummary {
+  dayKey: string;
+  monthKey: string;
+  totalRequestsToday: number;
+  totalRequestsThisMonth: number;
+  totalTokensToday: number;
+  totalDailyCapacityRequests: number;
+  totalRemainingRequestsToday: number;
+  globalRemainingPercent: number;
+  activeReadyProvidersCount: number;
+  totalEnabledProvidersCount: number;
+  failoversToday: number;
+  lastFailoverAt?: string | null;
+  recentFailovers: FreePoolFailoverEvent[];
+  byProvider: Record<FreePoolProviderId, FreePoolProviderTelemetry>;
+}
+
+export interface AdminFreePoolStatePayload {
+  global: FreePoolGlobalConfig;
+  providers: FreePoolProviderConfig[];
+  models: FreePoolModelSpec[];
+  telemetry: FreePoolTelemetrySummary;
+}
+
+export interface ModelTargetedCreditAllocation {
+  modelCatalogId: string;
+  modelId: string;
+  displayName: string;
+  provider: DirectAiProvider;
+  creditsRemaining: number;
+  totalPurchased: number;
+  updatedAt: string;
+}
+
+export interface UserFreeAvailabilityStatus {
+  planTier: string;
+  isFreeTier: boolean;
+  microPassActive: boolean;
+  microPassExpiresAt: string | null;
+  availabilityLevel: 'optimal' | 'moderate' | 'busy' | 'unavailable';
+  availabilityLabel: string;
+  availabilityDetail: string;
+  dailyUsed: number;
+  dailyCap: number;
+  dailyRemaining: number;
+  freeEngineOperational: boolean;
+  modelCreditsTotal: number;
+  modelCreditBalances: ModelTargetedCreditAllocation[];
+}
+
 
 

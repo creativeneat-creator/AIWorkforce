@@ -70,18 +70,58 @@ function getActorId(req: AuthenticatedRequest): string {
   return req.authUser?.id || 'preview-user';
 }
 
+async function findExistingRegisteredUserId(cleanEmail: string): Promise<string | undefined> {
+  const admin = getSupabaseAdmin();
+  if (!admin) {
+    return authSecurityStore.hasLocalPreviewPassword(cleanEmail) ? `local:${cleanEmail}` : undefined;
+  }
+
+  const { data: existingCanonical } = await admin
+    .from('user_canonical_emails')
+    .select('user_id')
+    .eq('raw_email', cleanEmail)
+    .maybeSingle();
+  if (existingCanonical?.user_id) {
+    return String(existingCanonical.user_id);
+  }
+
+  const { data: prof } = await admin
+    .from('user_profiles')
+    .select('id')
+    .eq('email', cleanEmail)
+    .maybeSingle();
+  if (prof?.id) {
+    return String(prof.id);
+  }
+
+  // Paginate auth.users cleanly so lookup works beyond page 1
+  for (let page = 1; page <= 5; page += 1) {
+    const { data: listed } = await admin.auth.admin.listUsers({ page, perPage: 200 });
+    const users = listed?.users || [];
+    const found = users.find((u) => (u.email || '').toLowerCase() === cleanEmail);
+    if (found) return found.id;
+    if (users.length < 200) break;
+  }
+
+  return undefined;
+}
+
 async function ensureAuthAdminUser(params: {
   email: string;
   password?: string;
   fullName?: string;
   isPlatformAdmin?: boolean;
   demoKey?: DemoKey;
+  forbidExistingUser?: boolean;
 }): Promise<{ userId: string; email: string; fullName: string }> {
   const cleanEmail = params.email.trim().toLowerCase();
   const fullName = (params.fullName || cleanEmail.split('@')[0]).trim();
   const admin = getSupabaseAdmin();
 
   if (!admin) {
+    if (params.forbidExistingUser && authSecurityStore.hasLocalPreviewPassword(cleanEmail)) {
+      throw new Error('Un compte existe déjà avec cette adresse e-mail. Connectez-vous ou utilisez une autre adresse.');
+    }
     if (params.password) {
       authSecurityStore.setLocalPreviewPassword(cleanEmail, params.password);
     }
@@ -90,32 +130,15 @@ async function ensureAuthAdminUser(params: {
       .update(`uaw-preview-user:${cleanEmail}`)
       .digest('hex')
       .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12}).*$/, '$1-$2-4$3-8$4-$5');
+    if (params.forbidExistingUser) {
+      await authSecurityStore.registerCanonicalEmail(cleanEmail, deterministicUuid, true);
+    }
     return { userId: deterministicUuid, email: cleanEmail, fullName };
   }
 
-  // Look up existing user via canonical registry or listUsers
-  const { data: existingCanonical } = await admin
-    .from('user_canonical_emails')
-    .select('user_id')
-    .eq('raw_email', cleanEmail)
-    .maybeSingle();
-
-  let userId = existingCanonical?.user_id as string | undefined;
-
-  if (!userId) {
-    // Check user_profiles by email
-    const { data: prof } = await admin
-      .from('user_profiles')
-      .select('id')
-      .eq('email', cleanEmail)
-      .maybeSingle();
-    if (prof?.id) userId = String(prof.id);
-  }
-
-  if (!userId) {
-    const { data: listed } = await admin.auth.admin.listUsers({ page: 1, perPage: 200 });
-    const found = listed?.users?.find((u) => (u.email || '').toLowerCase() === cleanEmail);
-    if (found) userId = found.id;
+  let userId = await findExistingRegisteredUserId(cleanEmail);
+  if (params.forbidExistingUser && userId) {
+    throw new Error('Un compte existe déjà avec cette adresse e-mail. Connectez-vous ou utilisez une autre adresse.');
   }
 
   if (!userId) {
@@ -388,6 +411,24 @@ async function issueOtpAndSend(params: {
   const allowOtpPreview =
     process.env.ALLOW_OTP_PREVIEW === 'true' || process.env.NODE_ENV !== 'production';
 
+  if (!dispatch.dispatched && !dispatch.previewMode) {
+    await authSecurityStore.updateOtpChallengeState(challengeId, {
+      revokedAt: new Date().toISOString(),
+    });
+    throw new Error(
+      `Impossible d’envoyer le code OTP par e-mail (${dispatch.error || 'erreur fournisseur mail'}). Vérifiez la configuration SMTP/e-mail ou contactez l’administrateur.`,
+    );
+  }
+
+  if (dispatch.previewMode && !allowOtpPreview) {
+    await authSecurityStore.updateOtpChallengeState(challengeId, {
+      revokedAt: new Date().toISOString(),
+    });
+    throw new Error(
+      'Aucun fournisseur d’envoi d’e-mail actif n’est configuré pour délivrer votre code de vérification à 6 chiffres. Contactez l’administrateur.',
+    );
+  }
+
   return {
     challengeId,
     expiresInMinutes: settings.otpExpiryMinutes,
@@ -459,9 +500,10 @@ async function verifyOtpChallengeCode(params: {
     );
   }
 
-  await authSecurityStore.updateOtpChallengeState(challenge.id, {
-    consumedAt: new Date().toISOString(),
-  });
+  const claimed = await authSecurityStore.consumeOtpChallengeAtomically(challenge.id);
+  if (!claimed) {
+    throw new Error('Ce code a déjà été utilisé ou invalidé. Demandez un nouveau code.');
+  }
   await authSecurityStore.logSecurityEvent({
     eventType: 'otp_verified',
     emailMasked: maskEmailAddress(challenge.email),
@@ -486,7 +528,7 @@ authSecurityApiRouter.get('/auth/providers/public', async (_req, res) => {
         enabled: o.enabled,
       })),
       demos: demos.filter((d) => d.status === 'active'),
-      otpRequiredOnSignup: settings.otpRequiredOnSignup,
+      otpRequiredOnSignup: true,
       otpRequiredOnLogin: settings.otpRequiredOnLogin,
       twoFactorPolicy: settings.twoFactorPolicy,
     });
@@ -497,8 +539,37 @@ authSecurityApiRouter.get('/auth/providers/public', async (_req, res) => {
 
 // ==================== 5-LAYER EMAIL SHIELD ====================
 
+const emailValidateRateWindow = new Map<string, number[]>();
+
+function isEmailValidateRateLimited(ip: string): boolean {
+  const now = Date.now();
+  const windowStart = now - 60_000;
+  const recent = (emailValidateRateWindow.get(ip) || []).filter((ts) => ts >= windowStart);
+  if (recent.length >= 25) {
+    emailValidateRateWindow.set(ip, recent);
+    return true;
+  }
+  recent.push(now);
+  emailValidateRateWindow.set(ip, recent);
+  if (emailValidateRateWindow.size > 500) {
+    for (const [key, list] of emailValidateRateWindow.entries()) {
+      if (list.every((ts) => ts < windowStart)) {
+        emailValidateRateWindow.delete(key);
+      }
+    }
+  }
+  return false;
+}
+
 authSecurityApiRouter.post('/auth/email/validate', async (req, res) => {
   try {
+    const clientIp = getClientIp(req);
+    if (isEmailValidateRateLimited(clientIp)) {
+      res.status(429).json({
+        error: 'Trop de vérifications d’adresses e-mail en peu de temps. Réessayez dans une minute.',
+      });
+      return;
+    }
     const { email, checkDuplicate = true } = req.body || {};
     if (!email || typeof email !== 'string') {
       res.status(400).json({ error: 'Adresse e-mail requise.' });
@@ -509,7 +580,7 @@ authSecurityApiRouter.post('/auth/email/validate', async (req, res) => {
       await authSecurityStore.logSecurityEvent({
         eventType: `email_blocked_${result.reasonCode || 'invalid'}`,
         emailMasked: maskEmailAddress(email),
-        ipAddress: getClientIp(req),
+        ipAddress: clientIp,
         riskReason: result.reasonCode || 'invalid',
       });
     }
@@ -519,7 +590,7 @@ authSecurityApiRouter.post('/auth/email/validate', async (req, res) => {
   }
 });
 
-// ==================== 6-DIGIT OTP SIGNUP FLOW ====================
+// ==================== 6-DIGIT OTP SIGNUP FLOW (MANDATORY ON ALL SIGNUPS) ====================
 
 authSecurityApiRouter.post('/auth/signup/request-otp', async (req, res) => {
   try {
@@ -553,23 +624,17 @@ authSecurityApiRouter.post('/auth/signup/request-otp', async (req, res) => {
       return;
     }
 
-    const settings = await authSecurityStore.getSecuritySettings();
-    if (!settings.otpRequiredOnSignup) {
-      const user = await ensureAuthAdminUser({
-        email: validation.normalizedEmail,
-        password,
-        fullName: fullName.trim(),
+    // Never allow signup OTP flow to target an already-registered user
+    const existingUserId = await findExistingRegisteredUserId(validation.normalizedEmail);
+    if (existingUserId) {
+      res.status(400).json({
+        error: 'Un compte existe déjà avec cette adresse e-mail. Connectez-vous ou utilisez une autre adresse.',
+        reasonCode: 'duplicate_canonical',
       });
-      const sessionToken = createPlatformSessionToken({
-        sub: user.userId,
-        email: user.email,
-        fullName: user.fullName,
-        authProvider: 'email_otp',
-      });
-      res.json({ otpRequired: false, sessionToken, user });
       return;
     }
 
+    // OTP verification is unconditionally mandatory before account creation
     const otpMeta = await issueOtpAndSend({
       email: validation.normalizedEmail,
       purpose: 'signup_verify',
@@ -592,6 +657,14 @@ authSecurityApiRouter.post('/auth/signup/verify-otp', async (req, res) => {
       res.status(400).json({ error: 'Code de vérification et mot de passe requis.' });
       return;
     }
+    if (typeof password !== 'string' || password.length < 6) {
+      res.status(400).json({ error: 'Votre mot de passe doit contenir au moins 6 caractères.' });
+      return;
+    }
+    if (fullName !== undefined && (typeof fullName !== 'string' || fullName.trim().length < 2)) {
+      res.status(400).json({ error: 'Merci d’indiquer votre nom complet ou raison sociale (2 caractères minimum).' });
+      return;
+    }
 
     const verified = await verifyOtpChallengeCode({
       challengeId: String(challengeId),
@@ -600,10 +673,23 @@ authSecurityApiRouter.post('/auth/signup/verify-otp', async (req, res) => {
       requesterIp: getClientIp(req),
     });
 
+    const settings = await authSecurityStore.getSecuritySettings();
+    if (
+      settings.blockDuplicateCanonicalEmails &&
+      (await authSecurityStore.isCanonicalEmailRegistered(verified.canonicalHash))
+    ) {
+      res.status(400).json({
+        error: 'Un compte existe déjà pour cette boîte e-mail. Connectez-vous à votre compte existant.',
+        reasonCode: 'duplicate_canonical',
+      });
+      return;
+    }
+
     const user = await ensureAuthAdminUser({
       email: verified.email,
       password: String(password),
-      fullName: typeof fullName === 'string' ? fullName : undefined,
+      fullName: typeof fullName === 'string' ? fullName.trim() : undefined,
+      forbidExistingUser: true,
     });
 
     const sessionToken = createPlatformSessionToken({
@@ -1900,8 +1986,13 @@ authSecurityApiRouter.post('/organizations/:id/members', verifySupabaseAuth, asy
       await repository.assertOrgAdminAuthority(req.authUser.id, orgId);
     }
     const { email, fullName, role, department } = req.body || {};
-    if (!email || !fullName) {
+    if (!email || typeof email !== 'string' || !fullName || typeof fullName !== 'string') {
       res.status(400).json({ error: 'E-mail et nom complet requis.' });
+      return;
+    }
+    const inviteEmailCheck = await runEmailValidation(email, false);
+    if (!inviteEmailCheck.valid) {
+      res.status(400).json({ error: inviteEmailCheck.message });
       return;
     }
     const safeRole = ['admin', 'manager', 'viewer'].includes(String(role))

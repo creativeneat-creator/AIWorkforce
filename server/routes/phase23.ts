@@ -63,6 +63,13 @@ import {
 } from '../services/byomRouter.ts';
 import { exportToDocxBuffer, exportToPdfBuffer, exportToXlsxBuffer } from '../services/documentExporter.ts';
 import { adminPlatformStore } from '../services/adminPlatformStore.ts';
+import {
+  detectSmartDelegationIntent,
+  executeCodeDelegation,
+  executeHdImageDelegation,
+  generatePedagogicalSvgWithAi,
+  HD_IMAGE_CREDIT_COST,
+} from '../services/smartDelegationEngine.ts';
 
 export const EXTRA_AGENT_PRICE_EUR = 5;
 export const EXTRA_AGENT_PRICE_XOF = 3250;
@@ -2182,8 +2189,202 @@ router.post(
       }
 
       const studentMsg = String(message || 'Analyse cet exercice et guide-moi étape par étape.').trim();
+      const orgId = String(organizationId);
+      const now = new Date().toISOString();
+      const studentMsgObj = {
+        id: `tmsg-${crypto.randomUUID().slice(0, 8)}`,
+        role: 'student' as const,
+        content: studentMsg,
+        imageAttachmentName: req.file?.originalname,
+        createdAt: now,
+      };
+
+      const planRuntime = await adminPlatformStore
+        .getOrganizationPlanRuntime(orgId)
+        .catch(() => null);
+      const isFreePlan = planRuntime
+        ? planRuntime.planTier === 'free' && !planRuntime.microPassActive
+        : false;
+
+      const smartDecision = detectSmartDelegationIntent({
+        message: studentMsg,
+        interactionMode: 'tutor',
+        isFreePlan,
+        hasAttachments: Boolean(filePart),
+      });
+
+      if (smartDecision.action === 'paid_code_consent_proposal') {
+        const session = await phase23Repo.upsertTutorSession({
+          sessionId,
+          organizationId: orgId,
+          studentId: String(studentId),
+          subject: String(subject || 'Général'),
+          topic: String(topic || 'Révision'),
+          mode: safeMode,
+          newMessages: [
+            studentMsgObj,
+            {
+              id: `tmsg-${crypto.randomUUID().slice(0, 8)}`,
+              role: 'tutor',
+              content: smartDecision.confirmationQuestion,
+              smartDelegation: {
+                kind: 'code_execution',
+                status: 'proposal',
+                isFreePlan: false,
+                title: smartDecision.title,
+                creditCost: smartDecision.creditCost,
+                delegatedAgentName: smartDecision.delegatedAgentName,
+                delegatedAgentRole: smartDecision.delegatedAgentRole,
+                delegatedPrompt: studentMsg,
+                confirmationQuestion: smartDecision.confirmationQuestion,
+              },
+              createdAt: new Date().toISOString(),
+            },
+          ],
+          masteryNote: 'Demande technique détectée · Consentement de crédit proposé.',
+          nextReviewDays: 2,
+        });
+        res.json({ session });
+        return;
+      }
+
+      if (smartDecision.action === 'free_svg_with_hd_option') {
+        const svgOut = await generatePedagogicalSvgWithAi({
+          organizationId: orgId,
+          userId: getActorId(req),
+          agentName: 'Répétiteur Scolaire IA',
+          agentRole: `${subject || 'Cours'} · ${gradeLevel}`,
+          topicPrompt: studentMsg,
+          subjectContext: `${subject || 'Général'} (${topic || 'Révision'})`,
+          language: language as SupportedLanguage,
+        });
+        const session = await phase23Repo.upsertTutorSession({
+          sessionId,
+          organizationId: orgId,
+          studentId: String(studentId),
+          subject: String(subject || 'Général'),
+          topic: String(topic || 'Révision'),
+          mode: safeMode,
+          newMessages: [
+            studentMsgObj,
+            {
+              id: `tmsg-${crypto.randomUUID().slice(0, 8)}`,
+              role: 'tutor',
+              content: svgOut.explanation,
+              smartDelegation: {
+                kind: 'svg_pedagogical',
+                status: 'free_svg_provided',
+                isFreePlan: true,
+                title: smartDecision.title,
+                creditCost: HD_IMAGE_CREDIT_COST,
+                delegatedAgentName: 'Studio Graphique IA',
+                delegatedAgentRole: 'Illustration & Design HD',
+                delegatedPrompt: studentMsg,
+                svgMarkup: svgOut.svgMarkup,
+                hdAvailable: true,
+                hdRequested: false,
+              },
+              createdAt: new Date().toISOString(),
+            },
+          ],
+          masteryNote: 'Schéma vectoriel SVG généré pour mémorisation.',
+          nextReviewDays: 3,
+        });
+        res.json({ session });
+        return;
+      }
+
+      if (smartDecision.action === 'paid_auto_delegate_image') {
+        const boot = await repository.getBootstrapData(
+          getActorId(req),
+          req.authUser?.email || 'session@locale.privee',
+          orgId,
+        );
+        const availableCredits =
+          Number(boot.wallet?.monthlyIncludedCredits || 0) + Number(boot.wallet?.purchasedCredits || 0);
+        const hdRes = await executeHdImageDelegation({
+          organizationId: orgId,
+          prompt: studentMsg,
+          title: smartDecision.title,
+          availableCredits,
+          requestedByAgentName: 'Répétiteur Scolaire IA',
+          isFreePlan: false,
+        });
+
+        if (hdRes.ok) {
+          const session = await phase23Repo.upsertTutorSession({
+            sessionId,
+            organizationId: orgId,
+            studentId: String(studentId),
+            subject: String(subject || 'Général'),
+            topic: String(topic || 'Révision'),
+            mode: safeMode,
+            newMessages: [
+              studentMsgObj,
+              {
+                id: `tmsg-${crypto.randomUUID().slice(0, 8)}`,
+                role: 'tutor',
+                content: `Très bonne idée pour mieux mémoriser ce cours ! J’ai demandé immédiatement à notre Studio Graphique IA de nous illustrer « ${smartDecision.title} » (${HD_IMAGE_CREDIT_COST} crédits). Voici le visuel HD prêt à consulter et télécharger ci-dessous.`,
+                deliverableFiles: [hdRes.file],
+                smartDelegation: hdRes.smartDelegation,
+                createdAt: new Date().toISOString(),
+              },
+            ],
+            masteryNote: `Illustration HD générée pour : ${smartDecision.title}`,
+            nextReviewDays: 3,
+          });
+          res.json({ session });
+          return;
+        }
+
+        const svgFallback = await generatePedagogicalSvgWithAi({
+          organizationId: orgId,
+          userId: getActorId(req),
+          agentName: 'Répétiteur Scolaire IA',
+          agentRole: `${subject || 'Cours'} · ${gradeLevel}`,
+          topicPrompt: studentMsg,
+          subjectContext: `${subject || 'Général'} (${topic || 'Révision'})`,
+          language: language as SupportedLanguage,
+        });
+        const session = await phase23Repo.upsertTutorSession({
+          sessionId,
+          organizationId: orgId,
+          studentId: String(studentId),
+          subject: String(subject || 'Général'),
+          topic: String(topic || 'Révision'),
+          mode: safeMode,
+          newMessages: [
+            studentMsgObj,
+            {
+              id: `tmsg-${crypto.randomUUID().slice(0, 8)}`,
+              role: 'tutor',
+              content: `${svgFallback.explanation}\n\nℹ️ ${hdRes.message}`,
+              smartDelegation: {
+                kind: 'svg_pedagogical',
+                status: 'free_svg_provided',
+                isFreePlan: false,
+                title: smartDecision.title,
+                creditCost: HD_IMAGE_CREDIT_COST,
+                delegatedAgentName: 'Studio Graphique IA',
+                delegatedAgentRole: 'Illustration & Design HD',
+                delegatedPrompt: studentMsg,
+                svgMarkup: svgFallback.svgMarkup,
+                hdAvailable: true,
+                hdRequested: false,
+                insufficientCreditsNotice: hdRes.message,
+              },
+              createdAt: new Date().toISOString(),
+            },
+          ],
+          masteryNote: 'Schéma vectoriel SVG fourni en repli.',
+          nextReviewDays: 3,
+        });
+        res.json({ session });
+        return;
+      }
+
       const aiReply = await runSocraticTutorTurnWithUAIE({
-        organizationId: String(organizationId),
+        organizationId: orgId,
         studentName: String(studentName || 'Élève'),
         country: String(country),
         curriculum: String(curriculum),
@@ -2198,34 +2399,33 @@ router.post(
         language: language as SupportedLanguage,
       });
 
-      const now = new Date().toISOString();
       const session = await phase23Repo.upsertTutorSession({
         sessionId,
-        organizationId: String(organizationId),
+        organizationId: orgId,
         studentId: String(studentId),
         subject: String(subject || 'Général'),
         topic: String(topic || 'Révision'),
         mode: safeMode,
         newMessages: [
+          studentMsgObj,
           {
-            role: 'student',
-            content: studentMsg,
-            imageAttachmentName: req.file?.originalname,
-            createdAt: now,
+            id: `tmsg-${crypto.randomUUID().slice(0, 8)}`,
+            role: 'tutor',
+            content: aiReply.reply,
+            createdAt: new Date().toISOString(),
           },
-          { role: 'tutor', content: aiReply.reply, createdAt: now },
         ],
         masteryNote: aiReply.masteryObservation,
         nextReviewDays: aiReply.suggestedNextReviewDays || 3,
       });
 
       await repository.meterCredits(
-        String(organizationId),
+        orgId,
         'ai_reasoning',
         -0.25,
         `Séance répétiteur : ${subject || 'Général'} (${topic || 'Révision'})`,
-        `tutor-${session.id}`,
-      );
+        `tutor-${session.id}-${Date.now()}`,
+      ).catch(() => undefined);
 
       res.json({ session, aiReply });
     } catch (err: any) {
@@ -2233,6 +2433,211 @@ router.post(
     }
   },
 );
+
+router.post('/phase3/tutor/sessions/:sessionId/hd-image', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId, messageId, messageIndex } = req.body || {};
+    const sessionId = String(req.params.sessionId || '').trim();
+    if (!organizationId || !sessionId) {
+      res.status(400).json({ error: 'organizationId et sessionId requis.' });
+      return;
+    }
+    const orgId = String(organizationId);
+    await ensureAccess(req, orgId);
+
+    const session = await phase23Repo.getTutorSessionById(orgId, sessionId);
+    if (!session) {
+      res.status(404).json({ error: 'Séance répétiteur introuvable.' });
+      return;
+    }
+
+    const idx =
+      typeof messageIndex === 'number' && messageIndex >= 0 && messageIndex < session.messages.length
+        ? messageIndex
+        : session.messages.findIndex((m) => m.id && m.id === messageId);
+    if (idx < 0 || !session.messages[idx]) {
+      res.status(404).json({ error: 'Message cible introuvable dans cette séance.' });
+      return;
+    }
+
+    const targetMsg = session.messages[idx];
+    const sd = targetMsg.smartDelegation;
+    const targetPrompt = sd?.delegatedPrompt || sd?.title || targetMsg.content;
+
+    const boot = await repository.getBootstrapData(
+      getActorId(req),
+      req.authUser?.email || 'session@locale.privee',
+      orgId,
+    );
+    const availableCredits =
+      Number(boot.wallet?.monthlyIncludedCredits || 0) + Number(boot.wallet?.purchasedCredits || 0);
+
+    const hdRes = await executeHdImageDelegation({
+      organizationId: orgId,
+      prompt: targetPrompt,
+      title: sd?.title || `${session.subject} · ${session.topic}`,
+      availableCredits,
+      requestedByAgentName: 'Répétiteur Scolaire IA',
+      isFreePlan: sd?.isFreePlan ?? true,
+    });
+
+    if (!hdRes.ok) {
+      const updated = session.messages.map((m, i) =>
+        i === idx && m.smartDelegation
+          ? {
+              ...m,
+              smartDelegation: {
+                ...m.smartDelegation,
+                insufficientCreditsNotice: hdRes.message,
+              },
+            }
+          : m,
+      );
+      await phase23Repo.replaceTutorSessionMessages(orgId, sessionId, updated);
+      res.status(hdRes.insufficientCredits ? 402 : 400).json({
+        error: hdRes.message,
+        insufficientCredits: hdRes.insufficientCredits,
+        requiredCredits: hdRes.requiredCredits,
+      });
+      return;
+    }
+
+    const nextMessages = session.messages.map((m, i) => {
+      if (i !== idx) return m;
+      const existingFiles = Array.isArray(m.deliverableFiles) ? m.deliverableFiles : [];
+      return {
+        ...m,
+        deliverableFiles: [...existingFiles, hdRes.file],
+        smartDelegation: {
+          ...(m.smartDelegation || {
+            kind: 'svg_pedagogical' as const,
+            isFreePlan: true,
+            title: hdRes.smartDelegation.title,
+          }),
+          status: 'completed' as const,
+          hdRequested: true,
+          hdAvailable: false,
+          creditCost: hdRes.creditsSpent,
+          delegatedAgentName: 'Studio Graphique IA',
+          delegatedAgentRole: 'Illustration & Design HD',
+          insufficientCreditsNotice: undefined,
+        },
+      };
+    });
+
+    const updatedSession = await phase23Repo.replaceTutorSessionMessages(orgId, sessionId, nextMessages);
+    res.json({ session: updatedSession || { ...session, messages: nextMessages }, file: hdRes.file });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur génération image HD répétiteur.' });
+  }
+});
+
+router.post('/phase3/tutor/sessions/:sessionId/resolve-delegation', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId, messageId, messageIndex, decision, language = 'fr' } = req.body || {};
+    const sessionId = String(req.params.sessionId || '').trim();
+    if (!organizationId || !sessionId) {
+      res.status(400).json({ error: 'organizationId et sessionId requis.' });
+      return;
+    }
+    if (decision !== 'execute_code' && decision !== 'theory_only') {
+      res.status(400).json({ error: 'Décision invalide (execute_code ou theory_only requis).' });
+      return;
+    }
+    const orgId = String(organizationId);
+    await ensureAccess(req, orgId);
+
+    const session = await phase23Repo.getTutorSessionById(orgId, sessionId);
+    if (!session) {
+      res.status(404).json({ error: 'Séance répétiteur introuvable.' });
+      return;
+    }
+
+    const idx =
+      typeof messageIndex === 'number' && messageIndex >= 0 && messageIndex < session.messages.length
+        ? messageIndex
+        : session.messages.findIndex((m) => m.id && m.id === messageId);
+    if (idx < 0 || !session.messages[idx] || session.messages[idx].smartDelegation?.kind !== 'code_execution') {
+      res.status(404).json({ error: 'Proposition de délégation introuvable dans cette séance.' });
+      return;
+    }
+
+    const targetMsg = session.messages[idx];
+    const sd = targetMsg.smartDelegation!;
+    const boot = await repository.getBootstrapData(
+      getActorId(req),
+      req.authUser?.email || 'session@locale.privee',
+      orgId,
+    );
+    const availableCredits =
+      Number(boot.wallet?.monthlyIncludedCredits || 0) + Number(boot.wallet?.purchasedCredits || 0);
+
+    const out = await executeCodeDelegation({
+      organizationId: orgId,
+      userId: getActorId(req),
+      agentName: 'Répétiteur Scolaire IA',
+      agentRole: `${session.subject} · ${session.topic}`,
+      prompt: sd.delegatedPrompt || sd.title || targetMsg.content,
+      title: sd.title,
+      decision,
+      availableCredits,
+      language: language as SupportedLanguage,
+    });
+
+    if (!out.ok) {
+      const updated = session.messages.map((m, i) =>
+        i === idx && m.smartDelegation
+          ? {
+              ...m,
+              smartDelegation: {
+                ...m.smartDelegation,
+                insufficientCreditsNotice: out.message,
+              },
+            }
+          : m,
+      );
+      await phase23Repo.replaceTutorSessionMessages(orgId, sessionId, updated);
+      res.status(out.insufficientCredits ? 402 : 400).json({
+        error: out.message,
+        insufficientCredits: out.insufficientCredits,
+        requiredCredits: out.requiredCredits,
+      });
+      return;
+    }
+
+    const replyMsg = {
+      id: `tmsg-${crypto.randomUUID().slice(0, 8)}`,
+      role: 'tutor' as const,
+      content: out.reply,
+      deliverableFiles: out.deliverableFiles,
+      smartDelegation: out.smartDelegation,
+      createdAt: new Date().toISOString(),
+    };
+
+    const nextMessages = [
+      ...session.messages.map((m, i) =>
+        i === idx
+          ? {
+              ...m,
+              smartDelegation: {
+                ...sd,
+                status: 'completed' as const,
+                theoryOnlyChosen: decision === 'theory_only',
+                creditCost: out.creditsSpent,
+                insufficientCreditsNotice: undefined,
+              },
+            }
+          : m,
+      ),
+      replyMsg,
+    ];
+
+    const updatedSession = await phase23Repo.replaceTutorSessionMessages(orgId, sessionId, nextMessages);
+    res.json({ session: updatedSession || { ...session, messages: nextMessages } });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur résolution délégation répétiteur.' });
+  }
+});
 
 router.post('/phase3/tutor/tts', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {

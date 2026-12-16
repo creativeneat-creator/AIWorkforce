@@ -1,6 +1,12 @@
 import crypto from 'node:crypto';
 import { GoogleGenAI } from '@google/genai';
-import type { ByomProvider, ByomProviderConfig, PlanTier, PlanTierSpec } from '../../src/shared/types.ts';
+import type {
+  ByomProvider,
+  ByomProviderConfig,
+  FreePoolProviderId,
+  PlanTier,
+  PlanTierSpec,
+} from '../../src/shared/types.ts';
 import { getSupabaseAdmin } from './supabase.ts';
 import { readVaultSecret, storeVaultSecret } from './vault.ts';
 import { assertSafeExternalHttpsUrl } from './cmsAndRuntime.ts';
@@ -12,11 +18,15 @@ export const PLAN_CATALOG: PlanTierSpec[] = [
     monthlyPriceEur: 0,
     monthlyPriceXof: 0,
     maxAgents: 15,
-    monthlyIncludedCredits: 50,
+    monthlyIncludedCredits: 0,
     maxOrganizations: 1,
     byomAllowed: false,
     digitalTwinAllowed: false,
-    highlights: ['Jusqu’à 15 agents spécialisés actifs', '50 crédits mensuels inclus', 'Répétiteur scolaire, Entreprises & Studio de base'],
+    highlights: [
+      'Jusqu’à 15 agents spécialisés actifs',
+      'Accès IA selon disponibilité serveur (capacité partagée & limites journalières)',
+      'Option Pass Journée 24h ou crédits pour modèle précis',
+    ],
   },
   {
     id: 'starter',
@@ -250,7 +260,7 @@ export interface DirectProviderCompletionResult {
 }
 
 export async function callDirectProviderCompletionWithUsage(input: {
-  provider: ByomProvider | 'google';
+  provider: ByomProvider | 'google' | FreePoolProviderId;
   modelName: string;
   apiKey: string;
   prompt: string;
@@ -261,7 +271,7 @@ export async function callDirectProviderCompletionWithUsage(input: {
 }): Promise<DirectProviderCompletionResult> {
   const maxTokens = Math.max(128, Math.min(8192, input.maxTokens || 2400));
 
-  if (input.provider === 'google') {
+  if (input.provider === 'google' || input.provider === 'google_free') {
     const ai = new GoogleGenAI({
       apiKey: input.apiKey,
       httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
@@ -311,7 +321,7 @@ export async function callDirectProviderCompletionWithUsage(input: {
     };
   }
 
-  if (input.provider === 'cohere') {
+  if (input.provider === 'cohere' || input.provider === 'cohere_trial') {
     const endpoint = input.endpointUrl || 'https://api.cohere.com/v2/chat';
     assertSafeExternalHttpsUrl(endpoint);
     const messages: { role: string; content: string }[] = [];
@@ -342,7 +352,7 @@ export async function callDirectProviderCompletionWithUsage(input: {
     };
   }
 
-  // Direct 1st-party OpenAI-compatible endpoints (DeepSeek, Mistral, Alibaba Qwen, OpenAI, Ollama-compatible)
+  // OpenAI-compatible 1st-party & Free Pool endpoints
   const defaultBase =
     input.provider === 'deepseek'
       ? 'https://api.deepseek.com/v1/chat/completions'
@@ -352,7 +362,17 @@ export async function callDirectProviderCompletionWithUsage(input: {
           ? 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions'
           : input.provider === 'openai'
             ? 'https://api.openai.com/v1/chat/completions'
-            : `${(input.endpointUrl || '').replace(/\/$/, '')}/v1/chat/completions`;
+            : input.provider === 'groq'
+              ? 'https://api.groq.com/openai/v1/chat/completions'
+              : input.provider === 'openrouter_free'
+                ? 'https://openrouter.ai/api/v1/chat/completions'
+                : input.provider === 'nvidia_nim'
+                  ? 'https://integrate.api.nvidia.com/v1/chat/completions'
+                  : input.provider === 'github_models'
+                    ? 'https://models.inference.ai.azure.com/chat/completions'
+                    : input.provider === 'cerebras_trial'
+                      ? 'https://api.cerebras.ai/v1/chat/completions'
+                      : `${(input.endpointUrl || '').replace(/\/$/, '')}/v1/chat/completions`;
 
   const endpoint =
     input.provider === 'ollama_compatible'
@@ -365,6 +385,10 @@ export async function callDirectProviderCompletionWithUsage(input: {
 
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (input.apiKey) headers.Authorization = `Bearer ${input.apiKey}`;
+  if (input.provider === 'openrouter_free') {
+    headers['HTTP-Referer'] = process.env.APP_URL || 'https://geniis.ai';
+    headers['X-Title'] = 'Geniis AI Platform';
+  }
 
   const messages: { role: string; content: string }[] = [];
   if (input.systemInstruction) {
@@ -377,7 +401,13 @@ export async function callDirectProviderCompletionWithUsage(input: {
     messages,
     max_tokens: maxTokens,
   };
-  if (input.jsonMode && input.provider !== 'deepseek' && input.modelName !== 'deepseek-reasoner') {
+  if (
+    input.jsonMode &&
+    input.provider !== 'deepseek' &&
+    input.modelName !== 'deepseek-reasoner' &&
+    input.provider !== 'openrouter_free' &&
+    input.provider !== 'nvidia_nim'
+  ) {
     bodyPayload.response_format = { type: 'json_object' };
   }
 
@@ -388,7 +418,7 @@ export async function callDirectProviderCompletionWithUsage(input: {
     signal: AbortSignal.timeout(30000),
   });
   const json: any = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(json?.error?.message || `Provider HTTP ${res.status}`);
+  if (!res.ok) throw new Error(json?.error?.message || json?.message || `Provider HTTP ${res.status}`);
   const text = json?.choices?.[0]?.message?.content || '';
   return {
     text,

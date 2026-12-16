@@ -97,7 +97,7 @@ export const PLAN_FEATURE_CATALOG: PlanFeatureMetadata[] = [
 
 export const DEFAULT_FREE_TIER_ECONOMY_CONFIG: FreeTierEconomyConfig = {
   earnedCreditsEnabled: true,
-  signupBaseCredits: 15,
+  signupBaseCredits: 0,
   emailVerifiedBonus: 10,
   appInstallBonus: 15,
   referralBonus: 25,
@@ -237,6 +237,21 @@ export function buildDefaultCustomOptionsForPlan(
     });
   }
 
+  const creditOption: PlanCustomOption =
+    plan.id === 'free'
+      ? {
+          id: `opt-${plan.id}-credits`,
+          label: 'Accès IA selon disponibilité serveur (capacité partagée & limites journalières)',
+          enabled: true,
+          linkedFeature: 'none',
+        }
+      : {
+          id: `opt-${plan.id}-credits`,
+          label: `${Number(plan.monthlyIncludedCredits || 0).toLocaleString('fr-FR')} crédits mensuels inclus`,
+          enabled: true,
+          linkedFeature: 'none',
+        };
+
   return [
     {
       id: `opt-${plan.id}-agents`,
@@ -244,17 +259,15 @@ export function buildDefaultCustomOptionsForPlan(
       enabled: true,
       linkedFeature: 'enterpriseWorkforceEnabled',
     },
-    {
-      id: `opt-${plan.id}-credits`,
-      label: `${Number(plan.monthlyIncludedCredits || 0).toLocaleString('fr-FR')} crédits mensuels inclus`,
-      enabled: true,
-      linkedFeature: 'none',
-    },
+    creditOption,
     {
       id: `opt-${plan.id}-vault`,
-      label: 'Coffre documentaire chiffré & Exports PDF/DOCX/XLSX',
-      enabled: entitlements.vaultEnabled,
-      linkedFeature: 'vaultEnabled',
+      label:
+        plan.id === 'free'
+          ? 'Option Pass Journée 24h ou crédits pour modèle précis'
+          : 'Coffre documentaire chiffré & Exports PDF/DOCX/XLSX',
+      enabled: plan.id === 'free' ? true : entitlements.vaultEnabled,
+      linkedFeature: plan.id === 'free' ? 'none' : 'vaultEnabled',
     },
   ];
 }
@@ -317,7 +330,7 @@ export function getDisplayOptionsForPlan(plan: Partial<AdminPlanSpec>): PlanCust
     {
       id: plan.id || 'free',
       maxAgents: plan.maxAgents ?? 15,
-      monthlyIncludedCredits: plan.monthlyIncludedCredits ?? 50,
+      monthlyIncludedCredits: plan.monthlyIncludedCredits ?? (plan.id === 'free' ? 0 : 50),
       highlights: plan.highlights || [],
     },
     ent,

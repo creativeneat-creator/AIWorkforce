@@ -122,6 +122,8 @@ interface AdminSuperCenterViewProps {
   userEmail: string | null;
   siteName?: string;
   logoUrl?: string;
+  logoUrlLight?: string;
+  logoUrlDark?: string;
   language: SupportedLanguage;
   currency: SupportedCurrency;
   theme: ThemeMode;
@@ -160,6 +162,8 @@ export const AdminSuperCenterView: React.FC<AdminSuperCenterViewProps> = ({
   userEmail,
   siteName,
   logoUrl,
+  logoUrlLight,
+  logoUrlDark,
   language,
   currency,
   theme,
@@ -1213,8 +1217,12 @@ table{width:100%;border-collapse:collapse;margin-top:24px}th,td{padding:10px;bor
       <aside className="w-[270px] shrink-0 hidden lg:flex flex-col bg-slate-900 text-slate-100 border-r border-slate-800">
         <div className="h-20 px-4 border-b border-slate-800 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
-            {logoUrl ? (
-              <SmartBrandLogo src={logoUrl} alt={siteName || 'Admin'} className="h-10 w-auto max-w-[130px] rounded object-contain shrink-0" />
+            {logoUrlDark || logoUrlLight || logoUrl ? (
+              <SmartBrandLogo
+                src={logoUrlDark || logoUrlLight || logoUrl}
+                alt={siteName || 'Admin'}
+                className="h-10 w-auto max-w-[130px] rounded object-contain shrink-0"
+              />
             ) : (
               <div className="w-7 h-7 rounded-lg bg-amber-500 text-slate-950 flex items-center justify-center font-bold text-xs shrink-0">
                 A

@@ -1135,3 +1135,365 @@ test('Exclusive Brand Logo/Name Switch & Surgical Genuis Analytics + Search Cons
   assert.ok(gscList.some((s) => s.id === gscSnap.id));
 });
 
+test('Smart Model Delegation routes Free (Proposition 2 SVG + HD), Paid Image (Proposition 1), Paid Code Consent (Proposition 3), and sanitizes SVG safely', async () => {
+  const {
+    sanitizeSvgMarkup,
+    buildDeterministicFallbackSvg,
+    detectSmartDelegationIntent,
+    executeHdImageDelegation,
+    executeCodeDelegation,
+  } = await import('../server/services/smartDelegationEngine.ts');
+
+  const dirtySvg =
+    '<svg width="400" height="300" onload="alert(1)"><script>evil()</script><foreignObject><div>bad</div></foreignObject><a href="javascript:alert(2)"><rect x="10" y="10" width="80" height="80" onclick="hack()"/></a></svg>';
+  const cleaned = sanitizeSvgMarkup(dirtySvg);
+  assert.ok(cleaned, 'Valid SVG shell should be preserved after sanitization');
+  assert.ok(!cleaned!.includes('<script'), 'Script tags must be stripped');
+  assert.ok(!cleaned!.includes('<foreignObject'), 'foreignObject tags must be stripped');
+  assert.ok(!/on(?:load|click)=/i.test(cleaned!), 'Event handlers must be stripped');
+  assert.ok(!/javascript:/i.test(cleaned!), 'javascript: URIs must be stripped');
+  assert.ok(cleaned!.includes('xmlns="http://www.w3.org/2000/svg"'), 'xmlns must be enforced');
+  assert.ok(cleaned!.includes('viewBox="0 0 800 480"'), 'Default viewBox must be enforced when missing');
+
+  const fallbackSvg = buildDeterministicFallbackSvg('Schéma du cœur humain & circulation <test>');
+  assert.ok(fallbackSvg.startsWith('<svg ') && fallbackSvg.includes('&lt;test&gt;'));
+
+  const tutorAgent = {
+    roleTitle: 'Répétiteur Scolaire Adaptatif',
+    department: 'Éducation',
+    professionId: 'tutor',
+  };
+  const devAgent = {
+    roleTitle: 'Développeur Full-Stack Senior',
+    department: 'Ingénierie & Tech',
+    professionId: 'dev_fullstack',
+  };
+
+  // Free plan + image request -> Proposition 2 (SVG + HD option)
+  const freeImg = detectSmartDelegationIntent({
+    message: 'Fais-moi le schéma du cœur humain en image',
+    agent: tutorAgent,
+    isFreePlan: true,
+  });
+  assert.equal(freeImg.action, 'free_svg_with_hd_option');
+
+  // Paid plan + image request -> Proposition 1 (Invisible team delegation to Studio Graphique IA)
+  const paidImg = detectSmartDelegationIntent({
+    message: 'Fais-moi le schéma du cœur humain en image',
+    agent: tutorAgent,
+    isFreePlan: false,
+  });
+  assert.equal(paidImg.action, 'paid_auto_delegate_image');
+  if (paidImg.action === 'paid_auto_delegate_image') {
+    assert.equal(paidImg.delegatedAgentName, 'Studio Graphique IA');
+    assert.equal(paidImg.creditCost, 2);
+  }
+
+  // Paid plan + complex code request on non-dev agent -> Proposition 3 (Consent proposal)
+  const paidCodeTutor = detectSmartDelegationIntent({
+    message: 'Écris-moi une application Python complète avec interface graphique',
+    agent: tutorAgent,
+    isFreePlan: false,
+  });
+  assert.equal(paidCodeTutor.action, 'paid_code_consent_proposal');
+  if (paidCodeTutor.action === 'paid_code_consent_proposal') {
+    assert.equal(paidCodeTutor.delegatedAgentName, 'Pôle Ingénierie IA');
+    assert.equal(paidCodeTutor.creditCost, 1);
+  }
+
+  // Paid plan + complex code request on dev agent -> direct normal handling (no redundant consent)
+  const paidCodeDev = detectSmartDelegationIntent({
+    message: 'Écris-moi une application Python complète avec interface graphique',
+    agent: devAgent,
+    isFreePlan: false,
+  });
+  assert.equal(paidCodeDev.action, 'none');
+
+  // Credit guard for HD image upgrade (requires 2 credits)
+  const deniedHd = await executeHdImageDelegation({
+    organizationId: 'preview-org-default',
+    prompt: 'Schéma du cœur humain',
+    availableCredits: 1,
+    isFreePlan: true,
+  });
+  assert.equal(deniedHd.ok, false);
+  if (!deniedHd.ok) {
+    assert.equal(deniedHd.insufficientCredits, true);
+    assert.equal(deniedHd.requiredCredits, 2);
+  }
+
+  // Free theory option on Proposition 3 works at 0 credits
+  const theoryOut = await executeCodeDelegation({
+    organizationId: 'preview-org-default',
+    agentName: 'Répétiteur',
+    agentRole: 'Pédagogie',
+    prompt: 'Application Python avec interface graphique',
+    decision: 'theory_only',
+    availableCredits: 0,
+  });
+  assert.equal(theoryOut.ok, true);
+  if (theoryOut.ok) {
+    assert.equal(theoryOut.creditsSpent, 0);
+    assert.equal(theoryOut.smartDelegation.theoryOnlyChosen, true);
+  }
+});
+
+test('Dual-mode logo persistence preserves explicit empty logoUrlLight when logoUrlDark is set', async () => {
+  const { siteSeoStore } = await import('../server/services/siteSeoStore.ts');
+  const original = await siteSeoStore.getAdminSettings();
+  try {
+    const updated = await siteSeoStore.saveAdminSettings({
+      logoUrlLight: 'https://cdn.example.com/logo-light.png',
+      logoUrlDark: 'https://cdn.example.com/logo-dark.png',
+    });
+    assert.equal(updated.logoUrlLight, 'https://cdn.example.com/logo-light.png');
+    assert.equal(updated.logoUrlDark, 'https://cdn.example.com/logo-dark.png');
+
+    const clearedLight = await siteSeoStore.saveAdminSettings({
+      logoUrlLight: '',
+      logoUrlDark: 'https://cdn.example.com/logo-dark.png',
+    });
+    assert.equal(clearedLight.logoUrlLight, '');
+    assert.equal(clearedLight.logoUrlDark, 'https://cdn.example.com/logo-dark.png');
+  } finally {
+    await siteSeoStore.saveAdminSettings({
+      logoUrl: original.logoUrl,
+      logoUrlLight: original.logoUrlLight,
+      logoUrlDark: original.logoUrlDark,
+    });
+  }
+});
+
+test('Signup OTP verification is strictly mandatory end-to-end and blocks bypass, wrong code, replay, and duplicate accounts', async () => {
+  const express = (await import('express')).default;
+  const http = await import('node:http');
+  const { authSecurityStore } = await import('../server/services/authSecurityStore.ts');
+  const { authSecurityApiRouter } = await import('../server/routes/authSecurity.ts');
+
+  const originalSettings = await authSecurityStore.getSecuritySettings();
+  // Even if someone attempts to disable otpRequiredOnSignup, it must remain forced to true
+  const afterToggle = await authSecurityStore.updateSecuritySettings({
+    otpRequiredOnSignup: false,
+    verifyMxRecords: false,
+  });
+  assert.equal(afterToggle.otpRequiredOnSignup, true);
+
+  const app = express();
+  app.use(express.json());
+  app.use('/api', authSecurityApiRouter);
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+
+  try {
+    const addr = server.address();
+    assert.ok(addr && typeof addr === 'object');
+    const baseUrl = `http://127.0.0.1:${addr.port}/api`;
+    const uniqueEmail = `aminata.otp.${Date.now()}@gmail.com`;
+
+    // 1. Public discovery must advertise mandatory signup OTP
+    const pubRes = await fetch(`${baseUrl}/auth/providers/public`);
+    const pubJson = await pubRes.json();
+    assert.equal(pubRes.status, 200);
+    assert.equal(pubJson.otpRequiredOnSignup, true);
+
+    // 2. Request OTP must NOT create account or return sessionToken before verification
+    const reqRes = await fetch(`${baseUrl}/auth/signup/request-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: uniqueEmail,
+        password: 'StrongPassword123!',
+        fullName: 'Aminata Diallo',
+      }),
+    });
+    const reqJson = await reqRes.json();
+    assert.equal(reqRes.status, 200);
+    assert.equal(reqJson.otpRequired, true);
+    assert.ok(reqJson.challengeId);
+    assert.match(reqJson.previewCode, /^\d{6}$/);
+    assert.equal(reqJson.sessionToken, undefined);
+
+    // 3. Logging in BEFORE OTP verification must fail
+    const earlyLoginRes = await fetch(`${baseUrl}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: uniqueEmail,
+        password: 'StrongPassword123!',
+      }),
+    });
+    assert.equal(earlyLoginRes.status, 401);
+
+    // 4. Short password (< 6 chars) must fail BEFORE consuming the OTP
+    const shortPwdRes = await fetch(`${baseUrl}/auth/signup/verify-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        challengeId: reqJson.challengeId,
+        code: reqJson.previewCode,
+        password: '123',
+        fullName: 'Aminata Diallo',
+      }),
+    });
+    assert.equal(shortPwdRes.status, 400);
+
+    // 5. Wrong 6-digit OTP code must fail cleanly without creating a session
+    const wrongCode = reqJson.previewCode === '000000' ? '000001' : '000000';
+    const badOtpRes = await fetch(`${baseUrl}/auth/signup/verify-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        challengeId: reqJson.challengeId,
+        code: wrongCode,
+        password: 'StrongPassword123!',
+        fullName: 'Aminata Diallo',
+      }),
+    });
+    const badOtpJson = await badOtpRes.json();
+    assert.equal(badOtpRes.status, 400);
+    assert.equal(badOtpJson.sessionToken, undefined);
+
+    // 6. Valid 6-digit OTP code completes registration and issues a signed sessionToken
+    const okOtpRes = await fetch(`${baseUrl}/auth/signup/verify-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        challengeId: reqJson.challengeId,
+        code: reqJson.previewCode,
+        password: 'StrongPassword123!',
+        fullName: 'Aminata Diallo',
+      }),
+    });
+    const okOtpJson = await okOtpRes.json();
+    assert.equal(okOtpRes.status, 201);
+    assert.ok(typeof okOtpJson.sessionToken === 'string' && okOtpJson.sessionToken.startsWith('uaw1.'));
+    assert.equal(okOtpJson.user.email, uniqueEmail);
+
+    // 7. Replaying the same OTP code must be rejected
+    const replayRes = await fetch(`${baseUrl}/auth/signup/verify-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        challengeId: reqJson.challengeId,
+        code: reqJson.previewCode,
+        password: 'StrongPassword123!',
+        fullName: 'Aminata Diallo',
+      }),
+    });
+    assert.equal(replayRes.status, 400);
+
+    // 8. Duplicate signup on canonical alias (+alias) must be blocked
+    const dupAlias = uniqueEmail.replace('@gmail.com', '+second@gmail.com');
+    const dupRes = await fetch(`${baseUrl}/auth/signup/request-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: dupAlias,
+        password: 'StrongPassword123!',
+        fullName: 'Aminata Clone',
+      }),
+    });
+    assert.equal(dupRes.status, 400);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await authSecurityStore.updateSecuritySettings({
+      verifyMxRecords: originalSettings.verifyMxRecords,
+      otpRequiredOnLogin: originalSettings.otpRequiredOnLogin,
+    });
+  }
+});
+
+test('Hardened Email Shield blocks modern throwaway networks, multi-level subdomains, MX-host aliases, fake locals, and profile privilege escalation', async () => {
+  const {
+    isDisposableDomainMatch,
+    isDisposableMxHost,
+    validateEmailWithShield,
+  } = await import('../server/services/emailShield.ts');
+  const { authSecurityStore } = await import('../server/services/authSecurityStore.ts');
+
+  // Modern throwaway networks & 3-level subdomain bypasses must be blocked
+  for (const badEmail of [
+    'user@mail.tm',
+    'user@1secmail.com',
+    'user@armyspy.com',
+    'user@rhyta.com',
+    'sub.alias@jetable.fr.nf',
+    'nested@a.b.yopmail.pp.ua',
+    'custom@fresh-tempmail-relay.org',
+  ]) {
+    const res = await validateEmailWithShield(badEmail, {
+      blockDisposableEmails: true,
+      blockFakeAndTestEmails: true,
+      blockDuplicateCanonicalEmails: false,
+      verifyMxRecords: false,
+      skipMxCheck: true,
+    });
+    assert.equal(res.valid, false, `Expected ${badEmail} to be blocked as disposable`);
+    assert.equal(res.reasonCode, 'disposable_domain');
+  }
+
+  // Admin custom allowlist still overrides cleanly across subdomains
+  assert.equal(
+    isDisposableDomainMatch('team.yopmail.com', undefined, new Set(['yopmail.com'])),
+    false,
+  );
+
+  // MX-host disposable fingerprinting catches rotating burner domains pointing to disposable mail servers
+  assert.equal(isDisposableMxHost('mail.yopmail.com'), true);
+  assert.equal(isDisposableMxHost('mx.mailinator.com'), true);
+  assert.equal(isDisposableMxHost('in.mail.tm'), true);
+  assert.equal(isDisposableMxHost('aspmx.l.google.com'), false);
+
+  // Expanded fake/test local-parts and reserved domains must be blocked
+  for (const fakeEmail of [
+    'testuser@gmail.com',
+    'fakeaccount@yahoo.fr',
+    '1234567890@gmail.com',
+    'aaa123@outlook.com',
+    'alice@example.fr',
+    'bob@fake.email',
+  ]) {
+    const res = await validateEmailWithShield(fakeEmail, {
+      blockDisposableEmails: true,
+      blockFakeAndTestEmails: true,
+      blockDuplicateCanonicalEmails: false,
+      verifyMxRecords: false,
+      skipMxCheck: true,
+    });
+    assert.equal(res.valid, false, `Expected ${fakeEmail} to be blocked as fake/test`);
+    assert.equal(res.reasonCode, 'fake_or_test_email');
+  }
+
+  // Zero-width / non-ASCII homograph tricks must be rejected at syntax layer
+  const homographRes = await validateEmailWithShield('alice\u200B@gmail.com', {
+    blockDisposableEmails: true,
+    blockFakeAndTestEmails: true,
+    blockDuplicateCanonicalEmails: false,
+    verifyMxRecords: false,
+    skipMxCheck: true,
+  });
+  assert.equal(homographRes.valid, false);
+  assert.equal(homographRes.reasonCode, 'invalid_syntax');
+
+  // Legitimate permanent emails continue to pass cleanly
+  const validRes = await validateEmailWithShield('roland.antic@gmail.com', {
+    blockDisposableEmails: true,
+    blockFakeAndTestEmails: true,
+    blockDuplicateCanonicalEmails: false,
+    verifyMxRecords: false,
+    skipMxCheck: true,
+  });
+  assert.equal(validRes.valid, true);
+
+  // Profile update must never allow privilege escalation or arbitrary email overwrite
+  const updated = await authSecurityStore.updateUserProfile('u-nonadmin-test', 'member@entreprise.com', {
+    fullName: 'Membre Légitime',
+    isPlatformAdmin: true,
+    email: 'hijacked.admin@entreprise.com',
+  });
+  assert.equal(updated.isPlatformAdmin, false);
+  assert.equal(updated.email, 'member@entreprise.com');
+  assert.equal(updated.fullName, 'Membre Légitime');
+});
+
+

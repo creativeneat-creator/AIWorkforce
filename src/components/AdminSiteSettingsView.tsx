@@ -17,6 +17,7 @@ import {
   Link2,
   MessageSquare,
   Monitor,
+  Moon,
   Phone,
   Plus,
   Radar,
@@ -25,6 +26,7 @@ import {
   Save,
   Share2,
   Smartphone,
+  Sun,
   Terminal,
   Trash2,
   Upload,
@@ -166,8 +168,8 @@ export const AdminSiteSettingsView: React.FC<AdminSiteSettingsViewProps> = ({
     onLoaded: (dataUrl: string) => void,
   ) => {
     if (!file) return;
-    if (file.size > 2 * 1024 * 1024) {
-      setError('Image trop volumineuse (max 2 Mo).');
+    if (file.size > 3 * 1024 * 1024) {
+      setError('Image trop volumineuse (max 3 Mo).');
       return;
     }
     const reader = new FileReader();
@@ -211,6 +213,7 @@ export const AdminSiteSettingsView: React.FC<AdminSiteSettingsViewProps> = ({
         patch.logoUrl = url;
       }
       setSettings({ ...settings, ...patch });
+      setNotice(`Logo ${mode === 'dark' ? 'thème sombre' : 'thème clair'} importé. Enregistrez pour appliquer.`);
     });
   };
 
@@ -575,13 +578,13 @@ export const AdminSiteSettingsView: React.FC<AdminSiteSettingsViewProps> = ({
                     </span>
                     <input
                       type="url"
-                      value={settings.logoUrlLight || (settings.logoUrl && !settings.logoUrlDark ? settings.logoUrl : '')}
+                      value={settings.logoUrlLight ?? ''}
                       onChange={(e) => {
                         const val = e.target.value;
                         setSettings({
                           ...settings,
                           logoUrlLight: val,
-                          logoUrl: val || settings.logoUrl,
+                          logoUrl: val || settings.logoUrlDark || '',
                         });
                       }}
                       placeholder="https://.../logo-light.png"
@@ -706,8 +709,6 @@ export const AdminSiteSettingsView: React.FC<AdminSiteSettingsViewProps> = ({
                 />
               </div>
             </div>
-                  />
-                </label>
 
                 <div className="pt-2 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
                   <div className="sm:col-span-8 space-y-1.5">
@@ -784,8 +785,6 @@ export const AdminSiteSettingsView: React.FC<AdminSiteSettingsViewProps> = ({
                     </select>
                   </div>
                 </div>
-              </div>
-            </div>
           </section>
 
           {/* Brand & Legal Identity */}

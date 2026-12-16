@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, Globe2 } from 'lucide-react';
-import type { SeoLocalPage, SiteFaqItem, SitePublicSettings } from '../shared/types';
+import type { SeoLocalPage, SiteFaqItem, SitePublicSettings, ThemeMode } from '../shared/types';
+import { SmartBrandLogo } from './SmartBrandLogo';
 
 interface LocalSeoPageViewProps {
   countryCode: string;
   slug: string;
   siteSettings?: SitePublicSettings | null;
+  theme?: ThemeMode;
   onBack: () => void;
   onOpenAuth: (mode: 'signup' | 'signin') => void;
 }
@@ -14,6 +16,7 @@ export const LocalSeoPageView: React.FC<LocalSeoPageViewProps> = ({
   countryCode,
   slug,
   siteSettings,
+  theme = 'light',
   onBack,
   onOpenAuth,
 }) => {
@@ -49,14 +52,27 @@ export const LocalSeoPageView: React.FC<LocalSeoPageViewProps> = ({
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       <header className="sticky top-0 z-20 bg-white/95 dark:bg-slate-950/95 backdrop-blur border-b border-slate-200 dark:border-slate-800">
         <div className="max-w-[1040px] mx-auto px-6 h-16 flex items-center justify-between gap-4">
-          <button
-            type="button"
-            onClick={onBack}
-            className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:text-sky-700 dark:hover:text-sky-400"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            Retour à {siteSettings?.siteName || 'Geniis'}
-          </button>
+          <div className="flex items-center gap-4 min-w-0">
+            <button
+              type="button"
+              onClick={onBack}
+              className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:text-sky-700 dark:hover:text-sky-400 whitespace-nowrap"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              Retour à {siteSettings?.siteName || 'Geniis'}
+            </button>
+            {(siteSettings?.logoUrl || siteSettings?.logoUrlLight || siteSettings?.logoUrlDark) &&
+            (siteSettings?.seoConfig?.brandDisplayMode || 'logo_only') !== 'name_only' && (
+              <SmartBrandLogo
+                src={siteSettings?.logoUrl}
+                logoUrlLight={siteSettings?.logoUrlLight || siteSettings?.logoUrl}
+                logoUrlDark={siteSettings?.logoUrlDark || siteSettings?.logoUrl}
+                theme={theme}
+                alt={siteSettings?.siteName || 'Geniis'}
+                className="h-8 w-auto max-w-[150px] object-contain hidden sm:block"
+              />
+            )}
+          </div>
 
           <button
             type="button"

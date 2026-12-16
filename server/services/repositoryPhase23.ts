@@ -1125,6 +1125,78 @@ export class Phase23Repository {
     };
   }
 
+  async getTutorSessionById(organizationId: string, sessionId: string): Promise<TutorSession | null> {
+    const mem = preview23.tutorSessions.find(
+      (s) => s.id === sessionId && s.organizationId === organizationId,
+    );
+    const admin = getSupabaseAdmin();
+    if (!admin) return mem || null;
+
+    const { data, error } = await admin
+      .from('tutor_sessions')
+      .select('*')
+      .eq('id', sessionId)
+      .eq('organization_id', organizationId)
+      .maybeSingle();
+
+    if (error && isMissingSchemaTableError(error)) return mem || null;
+    if (!data) return mem || null;
+    return {
+      id: data.id,
+      organizationId: data.organization_id,
+      studentId: data.student_id,
+      subject: data.subject,
+      topic: data.topic,
+      mode: data.mode,
+      messages: data.messages || [],
+      masteryNotes: data.mastery_notes || [],
+      nextReviewAt: data.next_review_at,
+      createdAt: data.created_at,
+    };
+  }
+
+  async replaceTutorSessionMessages(
+    organizationId: string,
+    sessionId: string,
+    messages: TutorMessage[],
+  ): Promise<TutorSession | null> {
+    const mem = preview23.tutorSessions.find(
+      (s) => s.id === sessionId && s.organizationId === organizationId,
+    );
+    if (mem) {
+      mem.messages = messages;
+    }
+
+    const admin = getSupabaseAdmin();
+    if (!admin) return mem || null;
+
+    const { data, error } = await admin
+      .from('tutor_sessions')
+      .update({
+        messages,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', sessionId)
+      .eq('organization_id', organizationId)
+      .select('*')
+      .maybeSingle();
+
+    if (error && isMissingSchemaTableError(error)) return mem || null;
+    if (!data) return mem || null;
+    return {
+      id: data.id,
+      organizationId: data.organization_id,
+      studentId: data.student_id,
+      subject: data.subject,
+      topic: data.topic,
+      mode: data.mode,
+      messages: data.messages || [],
+      masteryNotes: data.mastery_notes || [],
+      nextReviewAt: data.next_review_at,
+      createdAt: data.created_at,
+    };
+  }
+
   async createTeacherClass(input: Omit<TeacherClass, 'id' | 'createdAt'>): Promise<TeacherClass> {
     const createMem = (): TeacherClass => {
       const c: TeacherClass = { ...input, id: crypto.randomUUID(), createdAt: new Date().toISOString() };

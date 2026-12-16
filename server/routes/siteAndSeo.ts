@@ -5,7 +5,8 @@ import express, { type Request, type Response } from 'express';
 import multer from 'multer';
 import { verifySupabaseAuth, type AuthenticatedRequest } from '../services/supabase.ts';
 import { repository } from '../services/repository.ts';
-import { getAppBaseUrl } from '../services/authSecurityStore.ts';
+import { authSecurityStore, getAppBaseUrl } from '../services/authSecurityStore.ts';
+import { validateEmailWithShield } from '../services/emailShield.ts';
 import {
   generateSitemapXml,
   parseUserAgentDetails,
@@ -301,8 +302,23 @@ siteAndSeoApiRouter.post('/site/contact', async (req: Request, res: Response) =>
       res.status(400).json({ error: 'Veuillez renseigner votre nom.' });
       return;
     }
-    if (!senderEmail || typeof senderEmail !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(senderEmail.trim())) {
+    if (!senderEmail || typeof senderEmail !== 'string') {
       res.status(400).json({ error: 'Adresse e-mail invalide.' });
+      return;
+    }
+    const settings = await authSecurityStore.getSecuritySettings();
+    const customRules = await authSecurityStore.listCustomDomainRules();
+    const emailCheck = await validateEmailWithShield(senderEmail, {
+      blockDisposableEmails: settings.blockDisposableEmails,
+      blockFakeAndTestEmails: settings.blockFakeAndTestEmails,
+      blockDuplicateCanonicalEmails: false,
+      verifyMxRecords: false,
+      customBlockedDomains: new Set(customRules.filter((r) => r.action === 'block').map((r) => r.domain)),
+      customAllowedDomains: new Set(customRules.filter((r) => r.action === 'allow').map((r) => r.domain)),
+      skipMxCheck: true,
+    });
+    if (!emailCheck.valid) {
+      res.status(400).json({ error: emailCheck.message, reasonCode: emailCheck.reasonCode });
       return;
     }
     if (!message || typeof message !== 'string' || message.trim().length < 8) {

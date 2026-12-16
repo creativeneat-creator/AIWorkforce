@@ -15,6 +15,7 @@ import type {
   DeskDeliverableFile,
   DeskDeliverableFormat,
   DeskLinkPrompt,
+  DeskSmartDelegationInfo,
   DeskTaskProgressReport,
   DeskTaskSiteAction,
   DeskTaskStatus,
@@ -42,6 +43,14 @@ import {
   ingestDeliverableAsGoldStandard,
   purgeAgentIntelligenceCache,
 } from './grandRagAndCacheService.ts';
+import { adminPlatformStore } from './adminPlatformStore.ts';
+import {
+  detectSmartDelegationIntent,
+  executeCodeDelegation,
+  executeHdImageDelegation,
+  generatePedagogicalSvgWithAi,
+  HD_IMAGE_CREDIT_COST,
+} from './smartDelegationEngine.ts';
 
 import { getActiveStorageDriver } from './cloudflareStore.ts';
 
@@ -516,12 +525,13 @@ function buildMessageAttachmentsForDb(msg: DeskChatMessage): DeskChatAttachment[
     .filter((a) => a.filename !== MSG_META_FILENAME)
     .map(sanitizeAttachmentForDb);
   const files = (msg.deliverableFiles || []).map(compactDeliverableFileForDb);
-  if (files.length > 0 || msg.linkPrompt) {
+  if (files.length > 0 || msg.linkPrompt || msg.smartDelegation) {
     try {
       const encoded = Buffer.from(
         JSON.stringify({
           deliverableFiles: files.length > 0 ? files : undefined,
           linkPrompt: msg.linkPrompt || undefined,
+          smartDelegation: msg.smartDelegation || undefined,
         }),
         'utf8',
       ).toString('base64');
@@ -544,6 +554,7 @@ function mapMessageRow(r: any): DeskChatMessage {
   const rawList: DeskChatAttachment[] = Array.isArray(r.attachments) ? r.attachments : [];
   let deliverableFiles: DeskDeliverableFile[] | undefined;
   let linkPrompt: DeskLinkPrompt | null | undefined;
+  let smartDelegation: DeskSmartDelegationInfo | null | undefined;
   const visibleAttachments: DeskChatAttachment[] = [];
   for (const att of rawList) {
     if (att && att.filename === MSG_META_FILENAME && att.extractedSummary) {
@@ -551,6 +562,7 @@ function mapMessageRow(r: any): DeskChatMessage {
         const meta = JSON.parse(Buffer.from(String(att.extractedSummary), 'base64').toString('utf8'));
         if (Array.isArray(meta.deliverableFiles)) deliverableFiles = meta.deliverableFiles;
         if (meta.linkPrompt) linkPrompt = meta.linkPrompt;
+        if (meta.smartDelegation) smartDelegation = meta.smartDelegation;
       } catch {
         // ignore corrupt meta marker
       }
@@ -570,6 +582,7 @@ function mapMessageRow(r: any): DeskChatMessage {
     attachments: visibleAttachments,
     deliverableFiles,
     linkPrompt: linkPrompt ?? null,
+    smartDelegation: smartDelegation ?? null,
     taskIds: Array.isArray(r.task_ids) ? r.task_ids : [],
     modelUsed: r.model_used || null,
     createdAt: r.created_at,
@@ -1097,6 +1110,24 @@ async function persistThreadMessage(organizationId: string, msg: DeskChatMessage
     model_used: msg.modelUsed || null,
     created_at: msg.createdAt,
   });
+  if (error && !isMissingSchemaTableError(error)) {
+    throw new Error(error.message);
+  }
+}
+
+async function updatePersistedThreadMessage(organizationId: string, msg: DeskChatMessage): Promise<void> {
+  if (!canUseSupabaseDesk(organizationId)) return;
+  const admin = getSupabaseAdmin()!;
+  const safeAttachments = buildMessageAttachmentsForDb(msg);
+  const { error } = await admin
+    .from('agent_desk_messages')
+    .update({
+      content: msg.content || '',
+      attachments: safeAttachments,
+      model_used: msg.modelUsed || null,
+    })
+    .eq('organization_id', organizationId)
+    .eq('id', msg.id);
   if (error && !isMissingSchemaTableError(error)) {
     throw new Error(error.message);
   }
@@ -2437,6 +2468,226 @@ export async function runAgentDeskMessageTurn(input: {
     };
   }
 
+  // Smart Model Delegation (Propositions 1, 2 & 3)
+  const planRuntime = await adminPlatformStore
+    .getOrganizationPlanRuntime(organizationId)
+    .catch(() => null);
+  const isFreePlan = planRuntime
+    ? planRuntime.planTier === 'free' && !planRuntime.microPassActive
+    : false;
+  const leadAgent = participants[0];
+  const smartDecision = detectSmartDelegationIntent({
+    message: trimmedUserMsg,
+    agent: leadAgent,
+    interactionMode: thread.interactionMode,
+    isFreePlan,
+    hasAttachments: uploads.length > 0,
+  });
+
+  // Proposition 3 (Forfait Payant + Code complexe sur agent non-développeur -> Consentement Just-In-Time)
+  if (smartDecision.action === 'paid_code_consent_proposal') {
+    const proposalMsg: DeskChatMessage = {
+      id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+      threadId: thread.id,
+      senderType: 'agent',
+      senderAgentId: leadAgent.id,
+      senderName: leadAgent.name,
+      senderRole: leadAgent.roleTitle,
+      senderAvatarUrl: leadAgent.avatarConfig?.imageUrl || null,
+      content: smartDecision.confirmationQuestion,
+      attachments: [],
+      deliverableFiles: [],
+      smartDelegation: {
+        kind: 'code_execution',
+        status: 'proposal',
+        isFreePlan: false,
+        title: smartDecision.title,
+        creditCost: smartDecision.creditCost,
+        delegatedAgentName: smartDecision.delegatedAgentName,
+        delegatedAgentRole: smartDecision.delegatedAgentRole,
+        delegatedPrompt: trimmedUserMsg,
+        confirmationQuestion: smartDecision.confirmationQuestion,
+      },
+      taskIds: [],
+      modelUsed: null,
+      createdAt: new Date().toISOString(),
+    };
+    thread.messages.push(proposalMsg);
+    thread.updatedAt = proposalMsg.createdAt;
+    await persistThreadMessage(organizationId, proposalMsg);
+    if (canUseSupabaseDesk(organizationId)) {
+      const admin = getSupabaseAdmin()!;
+      await admin
+        .from('agent_desk_threads')
+        .update({ updated_at: thread.updatedAt })
+        .eq('organization_id', organizationId)
+        .eq('id', thread.id);
+    }
+    return {
+      userMsg,
+      agentMessages: [proposalMsg],
+      createdTasks: [],
+      updatedThread: thread,
+    };
+  }
+
+  // Proposition 2 (Forfait Gratuit + Demande d'image/schéma -> SVG gratuit Option A + bouton HD Option B)
+  if (smartDecision.action === 'free_svg_with_hd_option') {
+    const svgOut = await generatePedagogicalSvgWithAi({
+      organizationId,
+      userId: input.userId,
+      agentId: leadAgent.id,
+      agentName: leadAgent.name,
+      agentRole: leadAgent.roleTitle,
+      topicPrompt: trimmedUserMsg,
+      subjectContext: leadAgent.roleTitle,
+      language: input.language,
+    });
+    const svgMsg: DeskChatMessage = {
+      id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+      threadId: thread.id,
+      senderType: 'agent',
+      senderAgentId: leadAgent.id,
+      senderName: leadAgent.name,
+      senderRole: leadAgent.roleTitle,
+      senderAvatarUrl: leadAgent.avatarConfig?.imageUrl || null,
+      content: svgOut.explanation,
+      attachments: [],
+      deliverableFiles: [],
+      smartDelegation: {
+        kind: 'svg_pedagogical',
+        status: 'free_svg_provided',
+        isFreePlan: true,
+        title: smartDecision.title,
+        creditCost: HD_IMAGE_CREDIT_COST,
+        delegatedAgentName: 'Studio Graphique IA',
+        delegatedAgentRole: 'Illustration & Design HD',
+        delegatedPrompt: trimmedUserMsg,
+        svgMarkup: svgOut.svgMarkup,
+        hdAvailable: true,
+        hdRequested: false,
+      },
+      taskIds: [],
+      modelUsed: svgOut.modelUsed,
+      createdAt: new Date().toISOString(),
+    };
+    thread.messages.push(svgMsg);
+    thread.updatedAt = svgMsg.createdAt;
+    await persistThreadMessage(organizationId, svgMsg);
+    if (canUseSupabaseDesk(organizationId)) {
+      const admin = getSupabaseAdmin()!;
+      await admin
+        .from('agent_desk_threads')
+        .update({ updated_at: thread.updatedAt })
+        .eq('organization_id', organizationId)
+        .eq('id', thread.id);
+    }
+    return {
+      userMsg,
+      agentMessages: [svgMsg],
+      createdTasks: [],
+      updatedThread: thread,
+    };
+  }
+
+  // Proposition 1 (Forfait Payant + Demande d'image/schéma -> Coopération d'équipe invisible Studio Graphique IA)
+  if (smartDecision.action === 'paid_auto_delegate_image') {
+    const hdRes = await executeHdImageDelegation({
+      organizationId,
+      prompt: trimmedUserMsg,
+      title: smartDecision.title,
+      availableCredits: input.availableCredits,
+      requestedByAgentName: leadAgent.name,
+      isFreePlan: false,
+    });
+
+    if (hdRes.ok) {
+      const delegatedMsg: DeskChatMessage = {
+        id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+        threadId: thread.id,
+        senderType: 'agent',
+        senderAgentId: leadAgent.id,
+        senderName: leadAgent.name,
+        senderRole: leadAgent.roleTitle,
+        senderAvatarUrl: leadAgent.avatarConfig?.imageUrl || null,
+        content: `Excellente idée ! Pour vous offrir un rendu visuel optimal sur « ${smartDecision.title} », j’ai immédiatement mobilisé notre Studio Graphique IA en coulisses (${HD_IMAGE_CREDIT_COST} crédits). Voici le visuel HD prêt à consulter et télécharger ci-dessous.`,
+        attachments: [],
+        deliverableFiles: [hdRes.file],
+        smartDelegation: hdRes.smartDelegation,
+        taskIds: [],
+        modelUsed: 'Studio Graphique IA',
+        createdAt: new Date().toISOString(),
+      };
+      thread.messages.push(delegatedMsg);
+      thread.updatedAt = delegatedMsg.createdAt;
+      await persistThreadMessage(organizationId, delegatedMsg);
+      if (canUseSupabaseDesk(organizationId)) {
+        const admin = getSupabaseAdmin()!;
+        await admin
+          .from('agent_desk_threads')
+          .update({ updated_at: thread.updatedAt })
+          .eq('organization_id', organizationId)
+          .eq('id', thread.id);
+      }
+      return {
+        userMsg,
+        agentMessages: [delegatedMsg],
+        createdTasks: [],
+        updatedThread: thread,
+      };
+    }
+
+    // Crédits insuffisants pour l'image HD : repli bienveillant vers un schéma SVG gratuit + notice claire
+    const svgFallback = await generatePedagogicalSvgWithAi({
+      organizationId,
+      userId: input.userId,
+      agentId: leadAgent.id,
+      agentName: leadAgent.name,
+      agentRole: leadAgent.roleTitle,
+      topicPrompt: trimmedUserMsg,
+      subjectContext: leadAgent.roleTitle,
+      language: input.language,
+    });
+    const fallbackMsg: DeskChatMessage = {
+      id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+      threadId: thread.id,
+      senderType: 'agent',
+      senderAgentId: leadAgent.id,
+      senderName: leadAgent.name,
+      senderRole: leadAgent.roleTitle,
+      senderAvatarUrl: leadAgent.avatarConfig?.imageUrl || null,
+      content: `${svgFallback.explanation}\n\nℹ️ ${hdRes.message}`,
+      attachments: [],
+      deliverableFiles: [],
+      smartDelegation: {
+        kind: 'svg_pedagogical',
+        status: 'free_svg_provided',
+        isFreePlan: false,
+        title: smartDecision.title,
+        creditCost: HD_IMAGE_CREDIT_COST,
+        delegatedAgentName: 'Studio Graphique IA',
+        delegatedAgentRole: 'Illustration & Design HD',
+        delegatedPrompt: trimmedUserMsg,
+        svgMarkup: svgFallback.svgMarkup,
+        hdAvailable: true,
+        hdRequested: false,
+        insufficientCreditsNotice: hdRes.message,
+      },
+      taskIds: [],
+      modelUsed: svgFallback.modelUsed,
+      createdAt: new Date().toISOString(),
+    };
+    thread.messages.push(fallbackMsg);
+    thread.updatedAt = fallbackMsg.createdAt;
+    await persistThreadMessage(organizationId, fallbackMsg);
+    return {
+      userMsg,
+      agentMessages: [fallbackMsg],
+      createdTasks: [],
+      updatedThread: thread,
+    };
+  }
+
   const historyText = thread.messages
     .slice(-10)
     .map((m) => `[${m.senderName}${m.senderRole ? ` (${m.senderRole})` : ''}]: ${m.content}`)
@@ -3620,4 +3871,223 @@ export async function purgeAgentFromDeskStore(organizationId: string, agentId: s
     }
   }
 }
+
+async function findThreadMessageById(
+  organizationId: string,
+  messageId: string,
+  agents: AgentRecord[],
+): Promise<{ thread: DeskChatThread; message: DeskChatMessage } | null> {
+  const threads = await listThreadsForOrganization(organizationId, agents);
+  for (const thread of threads) {
+    const found = thread.messages.find((m) => m.id === messageId);
+    if (found) {
+      return { thread, message: found };
+    }
+  }
+  return null;
+}
+
+export async function generateHdImageForDeskMessage(input: {
+  organizationId: string;
+  messageId: string;
+  agents: AgentRecord[];
+  availableCredits?: number;
+}): Promise<
+  | {
+      ok: true;
+      message: DeskChatMessage;
+      thread: DeskChatThread;
+      file: DeskDeliverableFile;
+      creditsSpent: number;
+    }
+  | {
+      ok: false;
+      insufficientCredits: boolean;
+      requiredCredits: number;
+      message: string;
+    }
+> {
+  const match = await findThreadMessageById(input.organizationId, input.messageId, input.agents);
+  if (!match) {
+    throw new Error('Message introuvable dans cette organisation.');
+  }
+
+  const { thread, message } = match;
+  const sd = message.smartDelegation;
+  const targetPrompt =
+    sd?.delegatedPrompt ||
+    sd?.title ||
+    message.content ||
+    'Illustration pédagogique haute définition';
+
+  const hdRes = await executeHdImageDelegation({
+    organizationId: input.organizationId,
+    prompt: targetPrompt,
+    title: sd?.title || 'Illustration HD',
+    availableCredits: input.availableCredits,
+    requestedByAgentName: message.senderName,
+    isFreePlan: sd?.isFreePlan ?? true,
+  });
+
+  if (!hdRes.ok) {
+    if (message.smartDelegation) {
+      message.smartDelegation = {
+        ...message.smartDelegation,
+        insufficientCreditsNotice: hdRes.message,
+      };
+      await updatePersistedThreadMessage(input.organizationId, message).catch(() => undefined);
+    }
+    return hdRes;
+  }
+
+  const existingFiles = Array.isArray(message.deliverableFiles) ? message.deliverableFiles : [];
+  message.deliverableFiles = [...existingFiles, hdRes.file];
+  message.smartDelegation = {
+    ...(sd || {
+      kind: 'svg_pedagogical',
+      isFreePlan: true,
+      title: hdRes.smartDelegation.title,
+    }),
+    status: 'completed',
+    hdRequested: true,
+    hdAvailable: false,
+    creditCost: hdRes.creditsSpent,
+    delegatedAgentName: 'Studio Graphique IA',
+    delegatedAgentRole: 'Illustration & Design HD',
+    insufficientCreditsNotice: undefined,
+  };
+
+  const now = new Date().toISOString();
+  thread.updatedAt = now;
+  await updatePersistedThreadMessage(input.organizationId, message);
+
+  if (canUseSupabaseDesk(input.organizationId)) {
+    const admin = getSupabaseAdmin()!;
+    await admin
+      .from('agent_desk_threads')
+      .update({ updated_at: now })
+      .eq('organization_id', input.organizationId)
+      .eq('id', thread.id);
+  }
+
+  return {
+    ok: true,
+    message,
+    thread,
+    file: hdRes.file,
+    creditsSpent: hdRes.creditsSpent,
+  };
+}
+
+export async function resolveCodeDelegationForDeskMessage(input: {
+  organizationId: string;
+  userId?: string;
+  messageId: string;
+  decision: 'execute_code' | 'theory_only';
+  agents: AgentRecord[];
+  availableCredits?: number;
+  language?: SupportedLanguage;
+}): Promise<
+  | {
+      ok: true;
+      updatedMessage: DeskChatMessage;
+      replyMessage: DeskChatMessage;
+      thread: DeskChatThread;
+      creditsSpent: number;
+    }
+  | {
+      ok: false;
+      insufficientCredits: boolean;
+      requiredCredits: number;
+      message: string;
+    }
+> {
+  const match = await findThreadMessageById(input.organizationId, input.messageId, input.agents);
+  if (!match) {
+    throw new Error('Proposition de délégation introuvable dans cette organisation.');
+  }
+
+  const { thread, message } = match;
+  const sd = message.smartDelegation;
+  if (!sd || sd.kind !== 'code_execution') {
+    throw new Error('Ce message ne contient pas de proposition de délégation de code.');
+  }
+
+  const targetPrompt = sd.delegatedPrompt || sd.title || message.content;
+  const res = await executeCodeDelegation({
+    organizationId: input.organizationId,
+    userId: input.userId,
+    agentName: message.senderName,
+    agentRole: message.senderRole || 'Employé IA',
+    prompt: targetPrompt,
+    title: sd.title,
+    decision: input.decision,
+    availableCredits: input.availableCredits,
+    language: input.language,
+  });
+
+  if (!res.ok) {
+    message.smartDelegation = {
+      ...sd,
+      insufficientCreditsNotice: res.message,
+    };
+    await updatePersistedThreadMessage(input.organizationId, message).catch(() => undefined);
+    return res;
+  }
+
+  message.smartDelegation = {
+    ...sd,
+    status: 'completed',
+    theoryOnlyChosen: input.decision === 'theory_only',
+    creditCost: res.creditsSpent,
+    insufficientCreditsNotice: undefined,
+  };
+  await updatePersistedThreadMessage(input.organizationId, message);
+
+  const now = new Date().toISOString();
+  const replyMessage: DeskChatMessage = {
+    id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+    threadId: thread.id,
+    senderType: 'agent',
+    senderAgentId: message.senderAgentId || null,
+    senderName:
+      input.decision === 'execute_code'
+        ? `${message.senderName} × Pôle Ingénierie IA`
+        : message.senderName,
+    senderRole:
+      input.decision === 'execute_code'
+        ? 'Coopération Technique'
+        : message.senderRole || 'Explication Pédagogique',
+    senderAvatarUrl: message.senderAvatarUrl || null,
+    content: res.reply,
+    attachments: [],
+    deliverableFiles: res.deliverableFiles,
+    smartDelegation: res.smartDelegation,
+    taskIds: [],
+    modelUsed: res.modelUsed || null,
+    createdAt: now,
+  };
+
+  thread.messages.push(replyMessage);
+  thread.updatedAt = now;
+  await persistThreadMessage(input.organizationId, replyMessage);
+
+  if (canUseSupabaseDesk(input.organizationId)) {
+    const admin = getSupabaseAdmin()!;
+    await admin
+      .from('agent_desk_threads')
+      .update({ updated_at: now })
+      .eq('organization_id', input.organizationId)
+      .eq('id', thread.id);
+  }
+
+  return {
+    ok: true,
+    updatedMessage: message,
+    replyMessage,
+    thread,
+    creditsSpent: res.creditsSpent,
+  };
+}
+
 

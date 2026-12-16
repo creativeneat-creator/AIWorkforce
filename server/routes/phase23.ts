@@ -720,6 +720,16 @@ router.post('/phase2/company-blueprint', verifySupabaseAuth, async (req: Authent
       return;
     }
     await ensureAccess(req, String(organizationId));
+    try {
+      await adminPlatformStore.assertPlanFeature(
+        String(organizationId),
+        'enterpriseWorkforceEnabled',
+        'L’architecte IA & déploiement d’équipe entreprise est désactivé sur votre forfait actuel.',
+      );
+    } catch (entErr: any) {
+      res.status(403).json({ error: entErr?.message || 'Module Entreprises désactivé par votre forfait.' });
+      return;
+    }
     const result = await generateCompanyBlueprintWithUAIE({
       organizationId: String(organizationId),
       description: description.trim(),
@@ -751,6 +761,16 @@ router.post('/phase2/company-recruit-blueprint', verifySupabaseAuth, async (req:
       return;
     }
     await ensureAccess(req, organizationId);
+    try {
+      await adminPlatformStore.assertPlanFeature(
+        organizationId,
+        'enterpriseWorkforceEnabled',
+        'Le déploiement d’organigramme entreprise est désactivé sur votre forfait actuel.',
+      );
+    } catch (entErr: any) {
+      res.status(403).json({ error: entErr?.message || 'Module Entreprises désactivé par votre forfait.' });
+      return;
+    }
 
     const createdPositionByTitle = new Map<string, string>();
     const createdAgentByTitle = new Map<string, string>();
@@ -2068,6 +2088,16 @@ router.post('/phase3/tutor/students', verifySupabaseAuth, async (req: Authentica
       return;
     }
     await ensureAccess(req, String(body.organizationId));
+    try {
+      await adminPlatformStore.assertPlanFeature(
+        String(body.organizationId),
+        'tutorEducationEnabled',
+        'Le module Répétiteur scolaire & Éducation est désactivé sur votre forfait actuel.',
+      );
+    } catch (entErr: any) {
+      res.status(403).json({ error: entErr?.message || 'Module Éducation désactivé par votre forfait.' });
+      return;
+    }
     const student = await phase23Repo.createStudent({
       organizationId: String(body.organizationId),
       fullName: String(body.fullName).trim(),
@@ -2112,6 +2142,16 @@ router.post(
         return;
       }
       await ensureAccess(req, String(organizationId));
+      try {
+        await adminPlatformStore.assertPlanFeature(
+          String(organizationId),
+          'tutorEducationEnabled',
+          'Le module Répétiteur scolaire est désactivé sur votre forfait actuel.',
+        );
+      } catch (entErr: any) {
+        res.status(403).json({ error: entErr?.message || 'Module Éducation désactivé par votre forfait.' });
+        return;
+      }
 
       const safeMode =
         mode === 'quiz' || mode === 'research_outline' ? mode : 'socratic';
@@ -2281,6 +2321,13 @@ router.get('/phase3/tutor/sessions/:id/export', verifySupabaseAuth, async (req: 
       return;
     }
     await ensureAccess(req, orgId);
+    try {
+      await adminPlatformStore.assertPlanFeature(orgId, 'tutorEducationEnabled', 'Le module Répétiteur scolaire est désactivé sur votre forfait.');
+      await adminPlatformStore.assertPlanFeature(orgId, 'exportsEnabled', 'Les exports de fiches ne sont pas inclus dans votre forfait actuel.');
+    } catch (entErr: any) {
+      res.status(403).json({ error: entErr?.message || 'Export désactivé sur votre forfait.' });
+      return;
+    }
     const state = await phase23Repo.getPhase3State(orgId);
     const session = state.tutorSessions.find((s) => s.id === req.params.id);
     if (!session) {
@@ -2333,6 +2380,16 @@ router.post('/phase3/tutor/quiz', verifySupabaseAuth, async (req: AuthenticatedR
       return;
     }
     await ensureAccess(req, String(organizationId));
+    try {
+      await adminPlatformStore.assertPlanFeature(
+        String(organizationId),
+        'tutorEducationEnabled',
+        'Le module Répétiteur scolaire est désactivé sur votre forfait actuel.',
+      );
+    } catch (entErr: any) {
+      res.status(403).json({ error: entErr?.message || 'Module Éducation désactivé par votre forfait.' });
+      return;
+    }
     const questions = await generateAdaptiveQuizWithUAIE({
       organizationId: String(organizationId),
       country: String(country),
@@ -2477,6 +2534,13 @@ router.get('/phase3/tutor/students/:id/passport.pdf', verifySupabaseAuth, async 
       return;
     }
     await ensureAccess(req, orgId);
+    try {
+      await adminPlatformStore.assertPlanFeature(orgId, 'tutorEducationEnabled', 'Le module Répétiteur scolaire est désactivé sur votre forfait.');
+      await adminPlatformStore.assertPlanFeature(orgId, 'exportsEnabled', 'Les exports PDF ne sont pas inclus dans votre forfait actuel.');
+    } catch (entErr: any) {
+      res.status(403).json({ error: entErr?.message || 'Export désactivé sur votre forfait.' });
+      return;
+    }
     const passport = await buildStudentEducativePassport(orgId, req.params.id);
     if (!passport) {
       res.status(404).json({ error: 'Profil élève introuvable.' });
@@ -2532,6 +2596,16 @@ router.post('/phase3/teacher/classes', verifySupabaseAuth, async (req: Authentic
       return;
     }
     await ensureAccess(req, String(body.organizationId));
+    try {
+      await adminPlatformStore.assertPlanFeature(
+        String(body.organizationId),
+        'tutorEducationEnabled',
+        'L’Espace Enseignant & Répétiteur scolaire est désactivé sur votre forfait actuel.',
+      );
+    } catch (entErr: any) {
+      res.status(403).json({ error: entErr?.message || 'Module Éducation désactivé par votre forfait.' });
+      return;
+    }
     const cls = await phase23Repo.createTeacherClass({
       organizationId: String(body.organizationId),
       name: String(body.name).trim(),
@@ -2565,6 +2639,16 @@ router.post('/phase3/teacher/assessments', verifySupabaseAuth, async (req: Authe
       return;
     }
     await ensureAccess(req, String(organizationId));
+    try {
+      await adminPlatformStore.assertPlanFeature(
+        String(organizationId),
+        'tutorEducationEnabled',
+        'L’Espace Enseignant est désactivé sur votre forfait actuel.',
+      );
+    } catch (entErr: any) {
+      res.status(403).json({ error: entErr?.message || 'Module Éducation désactivé par votre forfait.' });
+      return;
+    }
 
     let lessonPlan: string | null = null;
     let rubric: { criterion: string; maxPoints: number }[] = [
@@ -2632,6 +2716,16 @@ router.post(
         return;
       }
       await ensureAccess(req, String(organizationId));
+      try {
+        await adminPlatformStore.assertPlanFeature(
+          String(organizationId),
+          'tutorEducationEnabled',
+          'L’Espace Enseignant est désactivé sur votre forfait actuel.',
+        );
+      } catch (entErr: any) {
+        res.status(403).json({ error: entErr?.message || 'Module Éducation désactivé par votre forfait.' });
+        return;
+      }
 
       let r2AssetId: string | null = null;
       let filePart: { mimeType: string; base64Data: string } | undefined;
@@ -2938,6 +3032,13 @@ router.get('/phase3/teacher/classes/:id/export-report', verifySupabaseAuth, asyn
       return;
     }
     await ensureAccess(req, orgId);
+    try {
+      await adminPlatformStore.assertPlanFeature(orgId, 'tutorEducationEnabled', 'L’Espace Enseignant est désactivé sur votre forfait.');
+      await adminPlatformStore.assertPlanFeature(orgId, 'exportsEnabled', 'Les exports de bulletins ne sont pas inclus dans votre forfait actuel.');
+    } catch (entErr: any) {
+      res.status(403).json({ error: entErr?.message || 'Export désactivé sur votre forfait.' });
+      return;
+    }
     const state = await phase23Repo.getPhase3State(orgId);
     const cls = state.classes.find((c) => c.id === req.params.id);
     if (!cls) {

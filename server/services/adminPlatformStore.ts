@@ -8,11 +8,15 @@ import type {
   AdminUserSummary,
   BillingIssuerSettings,
   CreditPackConfig,
+  FreeTierEconomyConfig,
   HelpArticleSpec,
   InvoiceRecord,
   ManagedExtensionSpec,
   ManagedSoftwareSpec,
   PaymentOrder,
+  PlanCustomOption,
+  PlanFeatureKey,
+  PlanModuleEntitlements,
   RiskClass,
   SharedWorkforceResource,
   SiteContactMessage,
@@ -21,6 +25,11 @@ import type {
   SupportTicketAttachment,
   TaxRuleSpec,
 } from '../../src/shared/types.ts';
+import {
+  DEFAULT_FREE_TIER_ECONOMY_CONFIG,
+  buildDefaultCustomOptionsForPlan,
+  resolvePlanEntitlements,
+} from '../../src/shared/planCapabilities.ts';
 import { PLATFORM_CONNECTORS_CATALOG } from '../../src/shared/roleIntelligence.ts';
 import { listByomConfigs, PLAN_CATALOG } from './byomRouter.ts';
 import { CREDIT_PACKS } from './paymentsPhase711.ts';
@@ -541,10 +550,373 @@ function mapHelpRow(r: any): HelpArticleSpec {
 class AdminPlatformStore {
   private memFallback: PersistedAdminPlatformState = buildDefaultState();
   private seededSupabase = false;
+  private planMetaLoaded = false;
+  private planMetaRegistry: Record<
+    string,
+    { entitlements?: PlanModuleEntitlements; customOptions?: PlanCustomOption[] }
+  > = {};
+  private economyConfigLoaded = false;
+  private economyConfigCache: FreeTierEconomyConfig = { ...DEFAULT_FREE_TIER_ECONOMY_CONFIG };
+  private microPassesLoaded = false;
+  private activeMicroPasses = new Map<
+    string,
+    { expiresAt: string; activatedAt: string; label: string }
+  >();
+  private earnedBonusesLoaded = false;
+  private earnedBonusesMap = new Map<string, string[]>();
+  private dailyUsageCounter = new Map<string, { date: string; count: number }>();
   private previewTicketImages = new Map<
     string,
     { id: string; organizationId: string; filename: string; mimeType: string; sizeBytes: number; buffer: Buffer }
   >();
+
+  private async ensurePlanMetaLoaded(): Promise<void> {
+    if (this.planMetaLoaded) return;
+    try {
+      const raw = await readVaultSecret({
+        organizationId: PLATFORM_VAULT_SCOPE,
+        kind: 'platform_secret',
+        targetId: 'plan_entitlements_registry_v1',
+      });
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          this.planMetaRegistry = parsed;
+        }
+      }
+    } catch {
+      // keep empty fallback
+    } finally {
+      this.planMetaLoaded = true;
+    }
+  }
+
+  private async savePlanMetaRegistry(): Promise<void> {
+    await storeVaultSecret({
+      organizationId: PLATFORM_VAULT_SCOPE,
+      kind: 'platform_secret',
+      targetId: 'plan_entitlements_registry_v1',
+      plaintext: JSON.stringify(this.planMetaRegistry),
+    }).catch(() => undefined);
+  }
+
+  private hydratePlan(plan: AdminPlanSpec): AdminPlanSpec {
+    const stored = this.planMetaRegistry[plan.id];
+    const customOptions = stored?.customOptions
+      ? stored.customOptions
+      : buildDefaultCustomOptionsForPlan(
+          plan,
+          resolvePlanEntitlements({ ...plan, entitlements: stored?.entitlements }),
+        );
+    const entitlements = resolvePlanEntitlements({
+      ...plan,
+      entitlements: stored?.entitlements || plan.entitlements,
+      customOptions,
+    });
+    const enabledHighlights = customOptions
+      .filter((opt) => opt.enabled && opt.label.trim())
+      .map((opt) => (opt.valueBadge ? `${opt.label} (${opt.valueBadge})` : opt.label));
+
+    return {
+      ...plan,
+      byomAllowed: entitlements.byomAllowed,
+      digitalTwinAllowed: entitlements.digitalTwinAllowed,
+      entitlements,
+      customOptions,
+      highlights: enabledHighlights.length > 0 ? enabledHighlights : plan.highlights,
+    };
+  }
+
+  async getEconomyConfig(): Promise<FreeTierEconomyConfig> {
+    if (!this.economyConfigLoaded) {
+      try {
+        const raw = await readVaultSecret({
+          organizationId: PLATFORM_VAULT_SCOPE,
+          kind: 'platform_secret',
+          targetId: 'free_economy_config_v1',
+        });
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') {
+            this.economyConfigCache = { ...DEFAULT_FREE_TIER_ECONOMY_CONFIG, ...parsed };
+          }
+        }
+      } catch {
+        // default config
+      } finally {
+        this.economyConfigLoaded = true;
+      }
+    }
+    return { ...this.economyConfigCache };
+  }
+
+  async saveEconomyConfig(patch: Partial<FreeTierEconomyConfig>): Promise<FreeTierEconomyConfig> {
+    const current = await this.getEconomyConfig();
+    const next: FreeTierEconomyConfig = {
+      ...current,
+      ...patch,
+      signupBaseCredits: Math.max(0, Number(patch.signupBaseCredits ?? current.signupBaseCredits)),
+      emailVerifiedBonus: Math.max(0, Number(patch.emailVerifiedBonus ?? current.emailVerifiedBonus)),
+      appInstallBonus: Math.max(0, Number(patch.appInstallBonus ?? current.appInstallBonus)),
+      referralBonus: Math.max(0, Number(patch.referralBonus ?? current.referralBonus)),
+      microPassDurationHours: Math.max(1, Number(patch.microPassDurationHours ?? current.microPassDurationHours)),
+      microPassPriceEur: Math.max(0.5, Number(patch.microPassPriceEur ?? current.microPassPriceEur)),
+      microPassPriceXof: Math.max(100, Number(patch.microPassPriceXof ?? current.microPassPriceXof)),
+      microPassCreditsGranted: Math.max(0, Number(patch.microPassCreditsGranted ?? current.microPassCreditsGranted)),
+      freeWatermarkText: String(patch.freeWatermarkText ?? current.freeWatermarkText).trim(),
+      sponsorCardBadge: String(patch.sponsorCardBadge ?? current.sponsorCardBadge).trim(),
+      sponsorCardTitle: String(patch.sponsorCardTitle ?? current.sponsorCardTitle).trim(),
+      sponsorCardText: String(patch.sponsorCardText ?? current.sponsorCardText).trim(),
+      sponsorCardCtaLabel: String(patch.sponsorCardCtaLabel ?? current.sponsorCardCtaLabel).trim(),
+      sponsorCardUrl: String(patch.sponsorCardUrl ?? current.sponsorCardUrl).trim() || '#tarifs',
+      microPassLabel: String(patch.microPassLabel ?? current.microPassLabel).trim() || 'Pass Journée 24h',
+    };
+    this.economyConfigCache = next;
+    this.economyConfigLoaded = true;
+    await storeVaultSecret({
+      organizationId: PLATFORM_VAULT_SCOPE,
+      kind: 'platform_secret',
+      targetId: 'free_economy_config_v1',
+      plaintext: JSON.stringify(next),
+    }).catch(() => undefined);
+    return { ...next };
+  }
+
+  private async ensureMicroPassesLoaded(): Promise<void> {
+    if (this.microPassesLoaded) return;
+    try {
+      const raw = await readVaultSecret({
+        organizationId: PLATFORM_VAULT_SCOPE,
+        kind: 'platform_secret',
+        targetId: 'micro_passes_v1',
+      });
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          Object.entries(parsed).forEach(([orgId, val]: [string, any]) => {
+            if (val?.expiresAt) {
+              this.activeMicroPasses.set(orgId, val);
+            }
+          });
+        }
+      }
+    } catch {
+      // ignore
+    } finally {
+      this.microPassesLoaded = true;
+    }
+  }
+
+  async activateMicroPass(
+    organizationId: string,
+    durationHours?: number,
+    label?: string,
+  ): Promise<{ expiresAt: string; activatedAt: string; label: string }> {
+    await this.ensureMicroPassesLoaded();
+    const cfg = await this.getEconomyConfig();
+    const hours = Math.max(1, durationHours ?? cfg.microPassDurationHours ?? 24);
+    const now = Date.now();
+    const existing = this.activeMicroPasses.get(organizationId);
+    const baseMs =
+      existing && Date.parse(existing.expiresAt) > now ? Date.parse(existing.expiresAt) : now;
+    const record = {
+      activatedAt: new Date(now).toISOString(),
+      expiresAt: new Date(baseMs + hours * 3600 * 1000).toISOString(),
+      label: label || cfg.microPassLabel || `Pass ${hours}h`,
+    };
+    this.activeMicroPasses.set(organizationId, record);
+    await storeVaultSecret({
+      organizationId: PLATFORM_VAULT_SCOPE,
+      kind: 'platform_secret',
+      targetId: 'micro_passes_v1',
+      plaintext: JSON.stringify(Object.fromEntries(this.activeMicroPasses.entries())),
+    }).catch(() => undefined);
+    return record;
+  }
+
+  private async ensureEarnedBonusesLoaded(): Promise<void> {
+    if (this.earnedBonusesLoaded) return;
+    try {
+      const raw = await readVaultSecret({
+        organizationId: PLATFORM_VAULT_SCOPE,
+        kind: 'platform_secret',
+        targetId: 'earned_bonuses_v1',
+      });
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          Object.entries(parsed).forEach(([orgId, list]) => {
+            if (Array.isArray(list)) {
+              this.earnedBonusesMap.set(orgId, list.map(String));
+            }
+          });
+        }
+      }
+    } catch {
+      // ignore
+    } finally {
+      this.earnedBonusesLoaded = true;
+    }
+  }
+
+  async claimEarnedCreditBonus(
+    organizationId: string,
+    bonusType: 'email_verified' | 'app_install' | 'referral',
+  ): Promise<{ credited: boolean; creditsAdded: number; claimedBonuses: string[]; message: string }> {
+    await this.ensureEarnedBonusesLoaded();
+    const cfg = await this.getEconomyConfig();
+    if (!cfg.earnedCreditsEnabled) {
+      return {
+        credited: false,
+        creditsAdded: 0,
+        claimedBonuses: this.earnedBonusesMap.get(organizationId) || [],
+        message: 'Les bonus au mérite sont désactivés par l’administrateur.',
+      };
+    }
+    const existing = this.earnedBonusesMap.get(organizationId) || [];
+    if (existing.includes(bonusType)) {
+      return {
+        credited: false,
+        creditsAdded: 0,
+        claimedBonuses: existing,
+        message: 'Bonus déjà réclamé pour ce compte.',
+      };
+    }
+    const amount =
+      bonusType === 'email_verified'
+        ? cfg.emailVerifiedBonus
+        : bonusType === 'app_install'
+          ? cfg.appInstallBonus
+          : cfg.referralBonus;
+    if (amount <= 0) {
+      return {
+        credited: false,
+        creditsAdded: 0,
+        claimedBonuses: existing,
+        message: 'Aucun crédit configuré pour ce palier.',
+      };
+    }
+    const nextClaimed = [...existing, bonusType];
+    this.earnedBonusesMap.set(organizationId, nextClaimed);
+    await storeVaultSecret({
+      organizationId: PLATFORM_VAULT_SCOPE,
+      kind: 'platform_secret',
+      targetId: 'earned_bonuses_v1',
+      plaintext: JSON.stringify(Object.fromEntries(this.earnedBonusesMap.entries())),
+    }).catch(() => undefined);
+
+    const labels = {
+      email_verified: 'Bonus vérification email / compte humain',
+      app_install: 'Bonus installation application PC/Mobile',
+      referral: 'Bonus parrainage actif',
+    };
+    await repository.meterCredits(
+      organizationId,
+      'purchase',
+      amount,
+      labels[bonusType],
+      `earned-${bonusType}-${organizationId}`,
+    );
+    return {
+      credited: true,
+      creditsAdded: amount,
+      claimedBonuses: nextClaimed,
+      message: `+${amount} crédits ajoutés (${labels[bonusType]}).`,
+    };
+  }
+
+  async getOrganizationPlanRuntime(organizationId: string): Promise<{
+    planTier: string;
+    planSpec: AdminPlanSpec;
+    entitlements: PlanModuleEntitlements;
+    economyConfig: FreeTierEconomyConfig;
+    microPassActive: boolean;
+    microPassExpiresAt: string | null;
+    microPassLabel: string | null;
+    dailyUsed: number;
+    claimedBonuses: string[];
+  }> {
+    await Promise.all([
+      this.ensurePlanMetaLoaded(),
+      this.ensureMicroPassesLoaded(),
+      this.ensureEarnedBonusesLoaded(),
+    ]);
+    const [snapshot, economyConfig] = await Promise.all([
+      repository.getOrganizationQuotaSnapshot(organizationId).catch(() => null),
+      this.getEconomyConfig(),
+    ]);
+    const planTier = snapshot?.organization?.planTier || 'free';
+    const planSpec = await this.getPlanById(planTier);
+    const mp = this.activeMicroPasses.get(organizationId);
+    const microPassActive = Boolean(mp && Date.parse(mp.expiresAt) > Date.now());
+    const baseEntitlements = resolvePlanEntitlements(planSpec);
+
+    const effectiveEntitlements: PlanModuleEntitlements = microPassActive
+      ? {
+          ...baseEntitlements,
+          vaultEnabled: true,
+          exportsEnabled: true,
+          studioCreationEnabled: true,
+          tutorEducationEnabled: true,
+          enterpriseWorkforceEnabled: true,
+          seoAuditEnabled: true,
+          digitalTwinAllowed: true,
+          exportWatermarkEnabled: false,
+          sponsorBannerEnabled: false,
+          dailyMissionCap: 0,
+          allowedAiModelTiers: ['best_value_power', 'affordable_elite', 'premium_frontier'],
+        }
+      : baseEntitlements;
+
+    const today = new Date().toISOString().slice(0, 10);
+    const counter = this.dailyUsageCounter.get(organizationId);
+    const dailyUsed = counter && counter.date === today ? counter.count : 0;
+
+    return {
+      planTier: planSpec.id,
+      planSpec,
+      entitlements: effectiveEntitlements,
+      economyConfig,
+      microPassActive,
+      microPassExpiresAt: microPassActive && mp ? mp.expiresAt : null,
+      microPassLabel: microPassActive && mp ? mp.label : null,
+      dailyUsed,
+      claimedBonuses: this.earnedBonusesMap.get(organizationId) || [],
+    };
+  }
+
+  async assertPlanFeature(
+    organizationId: string,
+    feature: PlanFeatureKey,
+    customErrorMessage?: string,
+  ): Promise<PlanModuleEntitlements> {
+    const runtime = await this.getOrganizationPlanRuntime(organizationId);
+    if (!runtime.entitlements[feature]) {
+      throw new Error(
+        customErrorMessage ||
+          `Cette fonctionnalité n’est pas incluse dans votre forfait actuel (« ${runtime.planSpec.name} »). Passez à une formule supérieure ou activez un Pass 24h.`,
+      );
+    }
+    return runtime.entitlements;
+  }
+
+  async consumeDailyMissionSlot(organizationId: string): Promise<{ used: number; cap: number }> {
+    const runtime = await this.getOrganizationPlanRuntime(organizationId);
+    const cap = Number(runtime.entitlements.dailyMissionCap || 0);
+    if (cap <= 0 || runtime.microPassActive) {
+      return { used: runtime.dailyUsed, cap: 0 };
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    const cur = this.dailyUsageCounter.get(organizationId);
+    const nextCount = cur && cur.date === today ? cur.count + 1 : 1;
+    if (nextCount > cap) {
+      throw new Error(
+        `Plafond journalier du forfait « ${runtime.planSpec.name} » atteint (${cap} requêtes/jour). Revenez demain, passez au forfait supérieur ou activez un ${runtime.economyConfig.microPassLabel}.`,
+      );
+    }
+    this.dailyUsageCounter.set(organizationId, { date: today, count: nextCount });
+    return { used: nextCount, cap };
+  }
 
   savePreviewTicketImage(
     organizationId: string,
@@ -709,6 +1081,7 @@ class AdminPlatformStore {
   // ==================== PLANS ====================
 
   async listPlans(includeInactive = false): Promise<AdminPlanSpec[]> {
+    await this.ensurePlanMetaLoaded();
     const admin = getSupabaseAdmin();
     if (admin) {
       await this.seedDefaultsToSupabaseIfEmpty();
@@ -717,11 +1090,13 @@ class AdminPlatformStore {
         .select('*')
         .order('sort_order', { ascending: true });
       if (!error && data) {
-        const mapped = data.map(mapPlanRow);
+        const mapped = data.map(mapPlanRow).map((p) => this.hydratePlan(p));
         return includeInactive ? mapped : mapped.filter((p) => p.isActive);
       }
     }
-    const sorted = [...this.memFallback.plans].sort((a, b) => a.sortOrder - b.sortOrder);
+    const sorted = [...this.memFallback.plans]
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .map((p) => this.hydratePlan(p));
     return includeInactive ? sorted : sorted.filter((p) => p.isActive);
   }
 
@@ -731,6 +1106,7 @@ class AdminPlatformStore {
   }
 
   async upsertPlan(input: Partial<AdminPlanSpec> & { name: string }): Promise<AdminPlanSpec> {
+    await this.ensurePlanMetaLoaded();
     const existingList = await this.listPlans(true);
     const now = new Date().toISOString();
     const safeId =
@@ -738,6 +1114,37 @@ class AdminPlatformStore {
         .trim()
         .toLowerCase()
         .replace(/[^a-z0-9_]+/g, '_') || `plan_${crypto.randomUUID().slice(0, 6)}`;
+
+    const existing = existingList.find((p) => p.id === safeId);
+    const mergedCustomOptions = Array.isArray(input.customOptions)
+      ? input.customOptions
+          .map((opt, idx) => ({
+            id: String(opt.id || `opt-${safeId}-${idx + 1}`),
+            label: String(opt.label || '').trim(),
+            enabled: Boolean(opt.enabled),
+            linkedFeature: (opt.linkedFeature || 'none') as PlanCustomOption['linkedFeature'],
+            valueBadge: opt.valueBadge ? String(opt.valueBadge).trim() : undefined,
+          }))
+          .filter((opt) => opt.label.length > 0)
+      : existing?.customOptions;
+
+    const resolvedEntitlements = resolvePlanEntitlements({
+      id: safeId,
+      byomAllowed: input.byomAllowed ?? input.entitlements?.byomAllowed ?? existing?.byomAllowed,
+      digitalTwinAllowed:
+        input.digitalTwinAllowed ?? input.entitlements?.digitalTwinAllowed ?? existing?.digitalTwinAllowed,
+      entitlements: input.entitlements || existing?.entitlements,
+      customOptions: mergedCustomOptions,
+    });
+
+    const syncedHighlights =
+      mergedCustomOptions && mergedCustomOptions.length > 0
+        ? mergedCustomOptions
+            .filter((o) => o.enabled)
+            .map((o) => (o.valueBadge ? `${o.label} (${o.valueBadge})` : o.label))
+        : Array.isArray(input.highlights)
+          ? input.highlights.map((h) => String(h).trim()).filter(Boolean)
+          : [];
 
     const nextPlan: AdminPlanSpec = {
       id: safeId,
@@ -753,16 +1160,22 @@ class AdminPlatformStore {
       maxAgents: Math.max(1, Number(input.maxAgents ?? 15)),
       monthlyIncludedCredits: Math.max(0, Number(input.monthlyIncludedCredits ?? 50)),
       maxOrganizations: Math.max(1, Number(input.maxOrganizations ?? 1)),
-      byomAllowed: Boolean(input.byomAllowed ?? true),
-      digitalTwinAllowed: Boolean(input.digitalTwinAllowed ?? true),
-      highlights: Array.isArray(input.highlights)
-        ? input.highlights.map((h) => String(h).trim()).filter(Boolean)
-        : [],
+      byomAllowed: resolvedEntitlements.byomAllowed,
+      digitalTwinAllowed: resolvedEntitlements.digitalTwinAllowed,
+      highlights: syncedHighlights,
+      entitlements: resolvedEntitlements,
+      customOptions: mergedCustomOptions,
       isActive: input.isActive !== undefined ? Boolean(input.isActive) : true,
       isPopular: Boolean(input.isPopular),
       sortOrder: Number(input.sortOrder ?? (existingList.length + 1) * 10),
       updatedAt: now,
     };
+
+    this.planMetaRegistry[safeId] = {
+      entitlements: resolvedEntitlements,
+      customOptions: mergedCustomOptions,
+    };
+    await this.savePlanMetaRegistry();
 
     const admin = getSupabaseAdmin();
     if (admin) {
@@ -772,7 +1185,7 @@ class AdminPlatformStore {
         .upsert(planToRow(nextPlan), { onConflict: 'id' })
         .select('*')
         .single();
-      if (!error && data) return mapPlanRow(data);
+      if (!error && data) return this.hydratePlan(mapPlanRow(data));
       if (error && !isMissingSchemaTableError(error)) {
         throw new Error(error.message);
       }
@@ -781,7 +1194,7 @@ class AdminPlatformStore {
     const idx = this.memFallback.plans.findIndex((p) => p.id === safeId);
     if (idx >= 0) this.memFallback.plans[idx] = nextPlan;
     else this.memFallback.plans.push(nextPlan);
-    return nextPlan;
+    return this.hydratePlan(nextPlan);
   }
 
   async duplicatePlan(sourceId: string): Promise<AdminPlanSpec> {
@@ -795,6 +1208,8 @@ class AdminPlatformStore {
       isPopular: false,
       sortOrder: src.sortOrder + 5,
       highlights: [...src.highlights],
+      entitlements: src.entitlements ? { ...src.entitlements } : undefined,
+      customOptions: src.customOptions ? src.customOptions.map((o) => ({ ...o })) : undefined,
     });
   }
 
@@ -811,6 +1226,8 @@ class AdminPlatformStore {
       }
     }
     this.memFallback.plans = this.memFallback.plans.filter((p) => p.id !== id);
+    delete this.planMetaRegistry[id];
+    await this.savePlanMetaRegistry();
   }
 
   // ==================== CREDIT PACKS ====================

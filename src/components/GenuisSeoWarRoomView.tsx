@@ -27,6 +27,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type {
+  AnalyticsPeriodWindow,
   GenuisAnalyticsReport,
   GenuisSearchConsoleReport,
   SeoAuditSnapshot,
@@ -151,7 +152,13 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
   const [activeSubTab, setActiveSubTab] = useState<AdminSeoSubTab>('analytics');
 
   // Genuis Analytics Filters & Controls
-  const [analyticsPeriod, setAnalyticsPeriod] = useState<'24h' | '7d' | '30d' | 'all'>('7d');
+  const [analyticsPeriod, setAnalyticsPeriod] = useState<AnalyticsPeriodWindow>('7d');
+  const [analyticsStartDate, setAnalyticsStartDate] = useState<string>(() =>
+    new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10),
+  );
+  const [analyticsEndDate, setAnalyticsEndDate] = useState<string>(() =>
+    new Date().toISOString().slice(0, 10),
+  );
   const [analyticsCountry, setAnalyticsCountry] = useState<string>('ALL');
   const [revealIps, setRevealIps] = useState<boolean>(false);
 
@@ -211,6 +218,10 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
         period: analyticsPeriod,
         country: analyticsCountry,
       });
+      if (analyticsPeriod === 'custom') {
+        if (analyticsStartDate) qs.set('startDate', analyticsStartDate);
+        if (analyticsEndDate) qs.set('endDate', analyticsEndDate);
+      }
       const res = await apiFetch<OverviewPayload>(`/api/admin/genuis-seo/overview?${qs.toString()}`);
       setData(res);
     } catch (err: any) {
@@ -219,7 +230,7 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [organizationId, analyticsPeriod, analyticsCountry]);
+  }, [organizationId, analyticsPeriod, analyticsCountry, analyticsStartDate, analyticsEndDate]);
 
   useEffect(() => {
     loadOverview();
@@ -914,10 +925,15 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
             <div className="flex flex-wrap items-center gap-2">
               {([
-                { id: '24h', label: '24 heures' },
+                { id: '1h', label: '1 heure (Direct)' },
+                { id: '01d', label: '01 jour (Aujourd’hui)' },
+                { id: '24h', label: '24h glissantes' },
                 { id: '7d', label: '7 jours' },
                 { id: '30d', label: '30 jours' },
-                { id: 'all', label: 'Tout l’historique' },
+                { id: '90d', label: '90 jours' },
+                { id: '1y', label: '1 an' },
+                { id: 'all', label: 'Tout' },
+                { id: 'custom', label: 'Plage personnalisée' },
               ] as const).map((p) => (
                 <button
                   key={p.id}
@@ -932,6 +948,26 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
                   {p.label}
                 </button>
               ))}
+
+              {analyticsPeriod === 'custom' && (
+                <div className="flex flex-wrap items-center gap-2 pl-1">
+                  <input
+                    type="date"
+                    value={analyticsStartDate}
+                    onChange={(e) => setAnalyticsStartDate(e.target.value)}
+                    aria-label="Date de début"
+                    className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono-tabular"
+                  />
+                  <span className="text-xs text-slate-400">→</span>
+                  <input
+                    type="date"
+                    value={analyticsEndDate}
+                    onChange={(e) => setAnalyticsEndDate(e.target.value)}
+                    aria-label="Date de fin"
+                    className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono-tabular"
+                  />
+                </div>
+              )}
 
               <select
                 value={analyticsCountry}
@@ -976,54 +1012,99 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
             </div>
           </div>
 
-          {/* 6 KPI Summary Cards */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
-            {[
+          {/* 8 Complete Real-Time KPI Summary Cards */}
+          {(() => {
+            const prev = analytics.previousTotals;
+            const formatDelta = (curr: number, prevVal?: number) => {
+              if (prevVal === undefined || prevVal === null) return null;
+              if (prevVal === 0) return curr > 0 ? '+100%' : '0%';
+              const pct = Math.round(((curr - prevVal) / prevVal) * 100);
+              return `${pct >= 0 ? '+' : ''}${pct}%`;
+            };
+            const kpiCards = [
+              {
+                label: 'Impressions réelles',
+                val: String(analytics.totals.impressions),
+                sub: 'Affichages sections & offres',
+                delta: formatDelta(analytics.totals.impressions, prev?.impressions),
+              },
+              {
+                label: 'Visites (Sessions)',
+                val: String(analytics.totals.visits),
+                sub: `Engagement : ${analytics.totals.engagementRatePct}% · Rebond : ${analytics.totals.bounceRatePct}%`,
+                delta: formatDelta(analytics.totals.visits, prev?.visits),
+              },
               {
                 label: 'Visiteurs uniques',
                 val: String(analytics.totals.uniqueVisitors),
-                sub: 'Identifiants persistants',
+                sub: `Nouveaux : ${analytics.totals.newVisitors}`,
+                delta: formatDelta(analytics.totals.uniqueVisitors, prev?.uniqueVisitors),
               },
               {
-                label: 'Sessions réelles',
-                val: String(analytics.totals.sessions),
-                sub: `Rebond : ${analytics.totals.bounceRatePct}%`,
+                label: 'Visiteurs revenus',
+                val: String(analytics.totals.returningVisitors),
+                sub: `Taux retour : ${analytics.totals.returningRatePct}%`,
+                delta: null,
               },
               {
                 label: 'Pages consultées',
                 val: String(analytics.totals.pageviews),
                 sub: `Scroll moy. : ${analytics.totals.avgScrollDepth}%`,
+                delta: formatDelta(analytics.totals.pageviews, prev?.pageviews),
               },
               {
                 label: 'Actions trackées',
                 val: String(analytics.totals.actions),
-                sub: 'Clics, CTA, formulaires',
+                sub: `Sessions engagées : ${analytics.totals.engagedSessions}`,
+                delta: formatDelta(analytics.totals.actions, prev?.actions),
               },
               {
                 label: 'Temps moyen / page',
                 val: formatDuration(analytics.totals.avgDurationSec),
                 sub: 'Mesure sendBeacon réelle',
+                delta: null,
               },
               {
                 label: 'Objectifs & Conversions',
                 val: String(analytics.totals.conversions),
                 sub: `Taux : ${analytics.totals.conversionRatePct}%`,
+                delta: formatDelta(analytics.totals.conversions, prev?.conversions),
               },
-            ].map((card) => (
-              <div
-                key={card.label}
-                className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1"
-              >
-                <div className="text-xs text-slate-500 dark:text-slate-400 truncate">{card.label}</div>
-                <div className="font-mono-tabular text-2xl font-bold text-slate-900 dark:text-slate-100">
-                  {card.val}
-                </div>
-                <div className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400 truncate">
-                  {card.sub}
-                </div>
+            ];
+            return (
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-4 xl:grid-cols-8 gap-3">
+                {kpiCards.map((card) => (
+                  <div
+                    key={card.label}
+                    className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        {card.label}
+                      </span>
+                      {card.delta && (
+                        <span
+                          className={`text-[10px] font-mono-tabular font-bold px-1.5 py-0.5 rounded ${
+                            card.delta.startsWith('-')
+                              ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                              : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          }`}
+                        >
+                          {card.delta}
+                        </span>
+                      )}
+                    </div>
+                    <div className="font-mono-tabular text-2xl font-bold text-slate-900 dark:text-slate-100">
+                      {card.val}
+                    </div>
+                    <div className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400 truncate" title={card.sub}>
+                      {card.sub}
+                    </div>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
+            );
+          })()}
 
           {/* World Map + TimeSeries / Funnel */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -1037,6 +1118,119 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
             <div className="lg:col-span-5 space-y-6">
               <GenuisTimeSeriesChart buckets={analytics.timeseries} />
               <GenuisFunnelCard funnel={analytics.funnel} />
+            </div>
+          </div>
+
+          {/* Impressions, Objectifs, Parcours de Navigation & Fidélité Visiteurs */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
+            <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+              <div className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
+                Impressions & CTR sur site
+              </div>
+              {analytics.impressionsBreakdown.length === 0 ? (
+                <div className="text-xs text-slate-500">
+                  Aucune impression enregistrée sur la période.
+                </div>
+              ) : (
+                <div className="space-y-2 text-xs max-h-56 overflow-y-auto">
+                  {analytics.impressionsBreakdown.slice(0, 8).map((imp) => (
+                    <div
+                      key={imp.targetKey}
+                      className="flex items-center justify-between gap-2 py-1 border-b border-slate-100 dark:border-slate-800"
+                    >
+                      <span className="truncate text-slate-800 dark:text-slate-200" title={imp.label}>
+                        {imp.label}
+                      </span>
+                      <span className="font-mono-tabular font-semibold text-sky-700 dark:text-sky-400 shrink-0">
+                        {imp.impressions} ({imp.ctrPct}% CTR)
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+              <div className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
+                Objectifs Atteints (Détail)
+              </div>
+              {analytics.goalsBreakdown.length === 0 ? (
+                <div className="text-xs text-slate-500">
+                  Aucun objectif converti sur la période.
+                </div>
+              ) : (
+                <div className="space-y-2 text-xs max-h-56 overflow-y-auto">
+                  {analytics.goalsBreakdown.map((g) => (
+                    <div
+                      key={g.goalName}
+                      className="flex items-center justify-between gap-2 py-1 border-b border-slate-100 dark:border-slate-800"
+                    >
+                      <span className="truncate text-slate-800 dark:text-slate-200" title={g.label}>
+                        {g.label}
+                      </span>
+                      <span className="font-mono-tabular font-semibold text-emerald-700 dark:text-emerald-400 shrink-0">
+                        {g.completions} ({g.conversionRatePct}%)
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+              <div className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
+                Parcours de Navigation Réels
+              </div>
+              {analytics.navigationFlows.length === 0 ? (
+                <div className="text-xs text-slate-500">
+                  Aucune transition inter-pages enregistrée.
+                </div>
+              ) : (
+                <div className="space-y-2 text-xs max-h-56 overflow-y-auto">
+                  {analytics.navigationFlows.slice(0, 8).map((f) => (
+                    <div
+                      key={f.flow}
+                      className="flex items-center justify-between gap-2 py-1 border-b border-slate-100 dark:border-slate-800"
+                    >
+                      <span className="truncate font-mono text-[11px] text-slate-700 dark:text-slate-300" title={f.flow}>
+                        {f.flow}
+                      </span>
+                      <span className="font-mono-tabular font-semibold text-slate-900 dark:text-slate-100 shrink-0">
+                        {f.count}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+              <div className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
+                Fidélité : Nouveaux vs Revenus
+              </div>
+              <div className="space-y-2.5 text-xs">
+                {analytics.visitorLoyalty.map((item) => (
+                  <div key={item.label} className="space-y-1">
+                    <div className="flex justify-between">
+                      <span className="text-slate-700 dark:text-slate-300">{item.label}</span>
+                      <span className="font-mono-tabular font-semibold text-slate-900 dark:text-slate-100">
+                        {item.count} ({item.sharePercent}%)
+                      </span>
+                    </div>
+                    <div className="h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full ${
+                          item.label.includes('récurrents') ? 'bg-emerald-500' : 'bg-sky-500'
+                        }`}
+                        style={{ width: `${Math.min(100, item.sharePercent)}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+                <div className="pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-500">
+                  Engagement sessions : <strong className="text-slate-800 dark:text-slate-200">{analytics.totals.engagedSessions}/{analytics.totals.sessions}</strong> ({analytics.totals.engagementRatePct}%)
+                </div>
+              </div>
             </div>
           </div>
 

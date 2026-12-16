@@ -15,6 +15,7 @@ import {
   Laptop,
   Layers,
   LayoutDashboard,
+  Lock,
   LogOut,
   MessagesSquare,
   Palette,
@@ -25,9 +26,10 @@ import {
   Sparkles,
   Users,
 } from 'lucide-react';
-import type { AgentRecord, SupportedLanguage, UiMode } from '../shared/types';
+import type { AgentRecord, OrganizationPlanRuntime, SupportedLanguage, ThemeMode, UiMode } from '../shared/types';
 import { computeUnlockedRoleCapabilities } from '../shared/roleIntelligence';
 import { getUiTexts, type NavSectionId } from '../lib/i18n';
+import { SmartBrandLogo } from './SmartBrandLogo';
 
 interface NavigationProps {
   activeSection: NavSectionId;
@@ -42,8 +44,12 @@ interface NavigationProps {
   agents?: AgentRecord[];
   activeDepartmentFilter?: string | null;
   onSelectDepartment?: (department: string | null) => void;
+  planRuntime?: OrganizationPlanRuntime | null;
   siteName?: string;
   logoUrl?: string;
+  logoUrlLight?: string;
+  logoUrlDark?: string;
+  theme?: ThemeMode;
   brandDisplayMode?: 'logo_only' | 'name_only' | 'logo_and_name';
   brandLogoSize?: 'compact' | 'standard' | 'large';
   userEmail?: string | null;
@@ -98,8 +104,12 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
   agents = [],
   activeDepartmentFilter = null,
   onSelectDepartment,
+  planRuntime = null,
   siteName,
   logoUrl,
+  logoUrlLight,
+  logoUrlDark,
+  theme,
   brandDisplayMode = 'logo_only',
   brandLogoSize = 'standard',
   userEmail,
@@ -107,6 +117,20 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
 }) => {
   const texts = getUiTexts(language, uiMode);
   const caps = computeUnlockedRoleCapabilities(agents, isPlatformAdmin);
+
+  const isLockedByPlan = (sectionId: NavSectionId): boolean => {
+    const ent = planRuntime?.entitlements;
+    if (!ent) return false;
+    if (sectionId === 'storage') return !ent.vaultEnabled;
+    if (sectionId === 'network') return !ent.sharedNetworkEnabled;
+    if (sectionId === 'tutor' || sectionId === 'teacher') return !ent.tutorEducationEnabled;
+    if (sectionId === 'creative' || sectionId === 'dev_studio') return !ent.studioCreationEnabled;
+    if (sectionId === 'seo_studio') return !ent.seoAuditEnabled;
+    if (sectionId === 'byom') {
+      return !ent.byomAllowed && !planRuntime?.economyConfig?.allowFreeTierUserKeyOrLocal;
+    }
+    return false;
+  };
 
   const unlockedSpecialtyStudios: NavItemSpec[] = [
     ...(caps.canTutor ? [{ id: 'tutor' as const, icon: BookOpen }] : []),
@@ -127,6 +151,7 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
       activeSection === item.id &&
       !(item.id === 'workforce' && Boolean(activeDepartmentFilter));
     const label = texts.label(item.id);
+    const locked = isLockedByPlan(item.id);
     return (
       <button
         key={item.id}
@@ -135,15 +160,20 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
           onSelectDepartment?.(null);
           onSelect(item.id);
         }}
-        title={collapsed ? label : undefined}
+        title={collapsed ? (locked ? `${label} (Forfait)` : label) : undefined}
         className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-sky-600 ${
           active
             ? 'bg-sky-50/90 text-sky-900 dark:bg-sky-950/70 dark:text-sky-200 font-semibold shadow-xs ring-1 ring-sky-200/70 dark:ring-sky-800/60'
-            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-slate-100'
+            : locked
+              ? 'text-slate-400 dark:text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800/60'
+              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-slate-100'
         }`}
       >
         <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-sky-600 dark:text-sky-400' : ''}`} />
         {!collapsed && <span className="truncate flex-1 text-left">{label}</span>}
+        {!collapsed && locked && (
+          <Lock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+        )}
         {!collapsed && item.id === 'missions' && pendingApprovalsCount > 0 && (
           <span className="font-mono-tabular text-xs font-semibold text-amber-700 dark:text-amber-400">
             {pendingApprovalsCount}
@@ -159,25 +189,29 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
         collapsed ? 'w-[72px]' : 'w-[272px]'
       }`}
     >
-      <div className="h-16 flex items-center justify-between px-4 border-b border-slate-200 dark:border-slate-800">
+      <div className="h-20 flex items-center justify-between px-4 border-b border-slate-200 dark:border-slate-800">
         {!collapsed && (
           <div className="flex items-center gap-2.5 min-w-0">
-            {logoUrl && brandDisplayMode === 'logo_only' ? (
-              <img
+            {(logoUrl || logoUrlLight || logoUrlDark) && brandDisplayMode === 'logo_only' ? (
+              <SmartBrandLogo
                 src={logoUrl}
+                logoUrlLight={logoUrlLight}
+                logoUrlDark={logoUrlDark}
+                theme={theme}
                 alt={siteName || texts.appTitle}
-                referrerPolicy="no-referrer"
                 className={`${
-                  brandLogoSize === 'large' ? 'h-9 max-w-[175px]' : brandLogoSize === 'compact' ? 'h-7 max-w-[140px]' : 'h-8 max-w-[160px]'
+                  brandLogoSize === 'large' ? 'h-12 max-w-[195px]' : brandLogoSize === 'compact' ? 'h-9 max-w-[155px]' : 'h-10 max-w-[175px]'
                 } w-auto object-contain`}
               />
-            ) : logoUrl && brandDisplayMode === 'logo_and_name' ? (
+            ) : (logoUrl || logoUrlLight || logoUrlDark) && brandDisplayMode === 'logo_and_name' ? (
               <>
-                <img
+                <SmartBrandLogo
                   src={logoUrl}
+                  logoUrlLight={logoUrlLight}
+                  logoUrlDark={logoUrlDark}
+                  theme={theme}
                   alt={siteName || texts.appTitle}
-                  referrerPolicy="no-referrer"
-                  className="h-7 w-auto max-w-[110px] object-contain shrink-0"
+                  className="h-9 w-auto max-w-[115px] object-contain shrink-0"
                 />
                 <span className="font-display font-semibold text-base tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap truncate">
                   {siteName || texts.appTitle}
@@ -298,14 +332,21 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
           </button>
         )}
         {!collapsed && (
-          <div className="px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 space-y-0.5">
+          <div className="px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 space-y-1">
             {userEmail && (
               <div className="text-[11px] font-semibold text-slate-800 dark:text-slate-200 truncate">
                 {userEmail}
               </div>
             )}
-            <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 truncate">
-              Groupe Genuis Box
+            <div className="flex items-center justify-between gap-1.5 text-[10px] font-medium text-slate-500 dark:text-slate-400">
+              <span className="truncate">
+                {planRuntime?.planSpec?.name ? `Forfait ${planRuntime.planSpec.name}` : 'Groupe Genuis Box'}
+              </span>
+              {planRuntime?.microPassActive && (
+                <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 font-bold shrink-0">
+                  Pass 24h
+                </span>
+              )}
             </div>
           </div>
         )}

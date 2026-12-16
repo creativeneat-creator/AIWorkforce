@@ -175,6 +175,16 @@ router.post('/phase711/network/share', verifySupabaseAuth, async (req: Authentic
       return;
     }
     await ensureAccess(req, String(organizationId));
+    try {
+      await adminPlatformStore.assertPlanFeature(
+        String(organizationId),
+        'sharedNetworkEnabled',
+        'Le partage sur le réseau inter-entreprises est désactivé sur votre forfait actuel.',
+      );
+    } catch (entErr: any) {
+      res.status(403).json({ error: entErr?.message || 'Réseau partagé désactivé par votre forfait.' });
+      return;
+    }
 
     const safeType = ['profession', 'skill', 'procedure'].includes(resourceType)
       ? resourceType
@@ -400,6 +410,21 @@ router.post('/phase711/payments/create', verifySupabaseAuth, async (req: Authent
         amount = Number(spec.monthlyPriceUsd || 32);
       } else {
         amount = Number(spec.monthlyPriceXof || 19000);
+      }
+    } else if (itemType === 'micro_pass') {
+      const cfg = await adminPlatformStore.getEconomyConfig();
+      if (!cfg.microPassEnabled) {
+        res.status(403).json({ error: 'Le Micro-Pass temporaire est actuellement désactivé par l’administrateur.' });
+        return;
+      }
+      planOrPackLabel = `micro_pass:${cfg.microPassDurationHours}h`;
+      totalCredits = Number(cfg.microPassCreditsGranted || 0);
+      if (safeCurrency === 'EUR') {
+        amount = Number(cfg.microPassPriceEur || 2);
+      } else if (safeCurrency === 'USD') {
+        amount = Number(((cfg.microPassPriceEur || 2) * 1.1).toFixed(2));
+      } else {
+        amount = Number(cfg.microPassPriceXof || 1500);
       }
     } else if (itemType === 'invoice' && invoiceId) {
       const inv = await adminPlatformStore.getInvoiceById(String(invoiceId));
@@ -641,6 +666,8 @@ router.post(
       if (order.planOrPack.startsWith('extra_slots:')) {
         const slots = Math.max(1, Number(order.planOrPack.split(':')[1] || 1));
         await repository.incrementExtraAgentSlots(userId, order.organizationId, slots);
+      } else if (order.planOrPack.startsWith('micro_pass:')) {
+        await adminPlatformStore.activateMicroPass(order.organizationId);
       } else if (order.planOrPack.startsWith('plan_upgrade:')) {
         const planTier = order.planOrPack.slice('plan_upgrade:'.length).trim() as PlanTier;
         const spec = await adminPlatformStore.getPlanById(planTier);
@@ -702,6 +729,8 @@ async function settleOrderFromVerifiedWebhook(order: any, railLabel: string) {
   if (order.planOrPack.startsWith('extra_slots:')) {
     const slots = Math.max(1, Number(order.planOrPack.split(':')[1] || 1));
     await repository.incrementExtraAgentSlots(`${railLabel}-webhook`, order.organizationId, slots);
+  } else if (order.planOrPack.startsWith('micro_pass:')) {
+    await adminPlatformStore.activateMicroPass(order.organizationId);
   } else if (order.planOrPack.startsWith('plan_upgrade:')) {
     const planTier = order.planOrPack.slice('plan_upgrade:'.length).trim() as PlanTier;
     const spec = await adminPlatformStore.getPlanById(planTier);
@@ -811,6 +840,16 @@ router.post('/phase711/twin/simulate', verifySupabaseAuth, async (req: Authentic
       return;
     }
     await ensureAccess(req, String(organizationId));
+    try {
+      await adminPlatformStore.assertPlanFeature(
+        String(organizationId),
+        'digitalTwinAllowed',
+        'Le Jumeau Numérique d’entreprise n’est pas inclus dans votre forfait actuel.',
+      );
+    } catch (entErr: any) {
+      res.status(403).json({ error: entErr?.message || 'Jumeau Numérique désactivé par votre forfait.' });
+      return;
+    }
 
     const userId = getActorId(req);
     const email = req.authUser?.email || 'session@locale.privee';
@@ -966,8 +1005,62 @@ router.post(
 // ==================== SUBSCRIPTION PLANS & QUOTAS ====================
 
 router.get('/phase711/plans', async (_req, res) => {
-  const plans = await adminPlatformStore.listPlans(false);
-  res.json({ plans: plans.length > 0 ? plans : PLAN_CATALOG });
+  const [plans, economyConfig] = await Promise.all([
+    adminPlatformStore.listPlans(false),
+    adminPlatformStore.getEconomyConfig().catch(() => null),
+  ]);
+  res.json({ plans: plans.length > 0 ? plans : PLAN_CATALOG, economyConfig });
+});
+
+router.post('/phase711/earned-credits/claim', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId, bonusType } = req.body || {};
+    if (!organizationId || !['email_verified', 'app_install', 'referral'].includes(String(bonusType))) {
+      res.status(400).json({ error: 'Organisation et type de bonus valide requis.' });
+      return;
+    }
+    await ensureAccess(req, String(organizationId));
+    const result = await adminPlatformStore.claimEarnedCreditBonus(
+      String(organizationId),
+      bonusType as 'email_verified' | 'app_install' | 'referral',
+    );
+    res.json(result);
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Impossible de réclamer le bonus.' });
+  }
+});
+
+router.post('/phase711/micro-pass/activate-free', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId } = req.body || {};
+    if (!organizationId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await ensureAccess(req, String(organizationId));
+    const cfg = await adminPlatformStore.getEconomyConfig();
+    if (!cfg.microPassEnabled) {
+      res.status(403).json({ error: 'Le Micro-Pass temporaire est désactivé.' });
+      return;
+    }
+    if (cfg.microPassPriceEur > 0 || cfg.microPassPriceXof > 0) {
+      res.status(402).json({ error: 'Ce Micro-Pass requiert un règlement préalable.' });
+      return;
+    }
+    const record = await adminPlatformStore.activateMicroPass(String(organizationId));
+    if (cfg.microPassCreditsGranted > 0) {
+      await repository.meterCredits(
+        String(organizationId),
+        'purchase',
+        cfg.microPassCreditsGranted,
+        `Activation ${record.label}`,
+        `micropass-free-${organizationId}-${Date.now()}`,
+      );
+    }
+    res.json({ ok: true, microPass: record });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Impossible d’activer le Micro-Pass.' });
+  }
 });
 
 router.post('/phase711/plans/upgrade', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
@@ -1022,6 +1115,13 @@ router.post('/phase711/byom', verifySupabaseAuth, async (req: AuthenticatedReque
       return;
     }
     await ensureAccess(req, String(organizationId));
+    const rt = await adminPlatformStore.getOrganizationPlanRuntime(String(organizationId));
+    if (!rt.entitlements.byomAllowed && !rt.economyConfig.allowFreeTierUserKeyOrLocal) {
+      res.status(403).json({
+        error: `Les moteurs IA externes (BYOM / Clé personnelle) ne sont pas activés sur votre forfait « ${rt.planSpec.name} ».`,
+      });
+      return;
+    }
     const config = await saveByomConfig({
       organizationId: String(organizationId),
       provider,

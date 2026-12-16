@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowRight,
@@ -30,6 +30,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type {
+  FreeTierEconomyConfig,
   PlanTierSpec,
   SeoLocalPage,
   SiteFaqItem,
@@ -37,13 +38,18 @@ import type {
   SupportedLanguage,
   ThemeMode,
 } from '../shared/types';
+import {
+  formatStorageQuotaLabel,
+  getDisplayOptionsForPlan,
+  resolvePlanEntitlements,
+} from '../shared/planCapabilities';
 import { getUiTexts } from '../lib/i18n';
 import { formatCurrencyAmount, type SupportedCurrency } from '../lib/localeCurrency';
 import { LocaleCurrencySelector } from './LocaleCurrencySelector';
 import type { LegalDocTab } from './LegalPagesView';
 import { useBodyScrollLock } from '../lib/scrollLock';
 import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
-import { trackSiteAction } from '../lib/siteTracker';
+import { trackSiteAction, trackSiteImpression } from '../lib/siteTracker';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { AppsDownloadHubContent, OfflineIndicator, PWAInstallButton } from './PWAInstallControls';
 import {
@@ -53,6 +59,7 @@ import {
   StudioEngineeringAnimatedScene,
   WorldProfessionsAnimatedScene,
 } from './LandingAnimatedScenes';
+import { SmartBrandLogo } from './SmartBrandLogo';
 
 interface LandingPageProps {
   onOpenAuth: (mode: 'signup' | 'signin') => void;
@@ -71,6 +78,7 @@ interface LandingPageProps {
   faqs?: SiteFaqItem[];
   localPages?: SeoLocalPage[];
   plans?: any[];
+  economyConfig?: FreeTierEconomyConfig | null;
   onSelectPlan?: (planId: string) => void;
   onOpenLocalPage?: (countryCode: string, slug: string) => void;
   onSignOut?: () => void;
@@ -90,7 +98,7 @@ const DEFAULT_PLANS: PlanTierSpec[] = [
     highlights: [
       'Jusqu’à 15 agents spécialisés actifs',
       '50 crédits mensuels inclus',
-      'Répétiteur scolaire, Entreprises & Studio de base',
+      'Illustrations et schémas vectoriels SVG 100% gratuits',
     ],
   },
   {
@@ -388,6 +396,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   faqs,
   localPages,
   plans,
+  economyConfig,
   onSelectPlan,
   onOpenLocalPage,
   onSignOut,
@@ -516,6 +525,34 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   const { platform: detectedClientOs, canInstallNatively, promptInstall } = usePWAInstall();
 
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof IntersectionObserver === 'undefined') return;
+    const targets = Array.from(document.querySelectorAll<HTMLElement>('[data-track-impression]'));
+    if (targets.length === 0) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting || entry.intersectionRatio < 0.2) continue;
+          const el = entry.target as HTMLElement;
+          const targetKey = el.dataset.trackImpression;
+          if (!targetKey) continue;
+          trackSiteImpression({
+            targetKey,
+            actionLabel: el.dataset.impressionLabel || targetKey,
+            serviceName: el.dataset.impressionService || 'landing',
+            path: '/',
+          });
+          observer.unobserve(el);
+        }
+      },
+      { threshold: [0.25] },
+    );
+
+    for (const el of targets) observer.observe(el);
+    return () => observer.disconnect();
+  }, [activePlans.length]);
+
   const copyrightDisplay = (() => {
     const base = siteSettings?.renderedCopyright || `© ${new Date().getFullYear()} ${brandName}`;
     if (/genuis box/i.test(base)) return base;
@@ -563,28 +600,30 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       {/* Top Bar Contract: strictly 3 zones separated by gap-8 with right-aligned icon controls */}
       <header className="sticky top-0 z-40 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 shadow-sm">
-        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4 lg:gap-8">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 h-20 sm:h-[88px] flex items-center justify-between gap-4 lg:gap-8">
           <a
             href="#top"
-            className="flex items-center gap-2.5 font-display font-bold text-lg tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 group"
+            className="flex items-center gap-3 font-display font-bold text-lg tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 group"
           >
             {(() => {
               const mode = siteSettings?.seoConfig?.brandDisplayMode || 'logo_only';
-              const hasLogo = Boolean(siteSettings?.logoUrl);
+              const hasLogo = Boolean(siteSettings?.logoUrl || siteSettings?.logoUrlLight || siteSettings?.logoUrlDark);
               const size = siteSettings?.seoConfig?.brandLogoSize || 'standard';
               const logoHeightClass =
                 size === 'large'
-                  ? 'h-11 sm:h-12 max-w-[220px]'
+                  ? 'h-13 sm:h-[62px] max-w-[310px]'
                   : size === 'compact'
-                    ? 'h-8 max-w-[160px]'
-                    : 'h-9 sm:h-10 max-w-[190px]';
+                    ? 'h-9 sm:h-10 max-w-[195px]'
+                    : 'h-11 sm:h-[50px] max-w-[260px]';
 
               if (hasLogo && mode === 'logo_only') {
                 return (
-                  <img
-                    src={siteSettings!.logoUrl}
+                  <SmartBrandLogo
+                    src={siteSettings?.logoUrl}
+                    logoUrlLight={siteSettings?.logoUrlLight || siteSettings?.logoUrl}
+                    logoUrlDark={siteSettings?.logoUrlDark || siteSettings?.logoUrl}
+                    theme={theme}
                     alt={brandName}
-                    referrerPolicy="no-referrer"
                     className={`${logoHeightClass} w-auto object-contain transition-transform duration-200 group-hover:scale-[1.02]`}
                   />
                 );
@@ -592,11 +631,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               if (hasLogo && mode === 'logo_and_name') {
                 return (
                   <>
-                    <img
-                      src={siteSettings!.logoUrl}
+                    <SmartBrandLogo
+                      src={siteSettings?.logoUrl}
+                      logoUrlLight={siteSettings?.logoUrlLight || siteSettings?.logoUrl}
+                      logoUrlDark={siteSettings?.logoUrlDark || siteSettings?.logoUrl}
+                      theme={theme}
                       alt={brandName}
-                      referrerPolicy="no-referrer"
-                      className={`${logoHeightClass} w-auto object-contain`}
+                      className="h-9 sm:h-10 w-auto max-w-[160px] object-contain"
                     />
                     <span>{brandName}</span>
                   </>
@@ -638,6 +679,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="hidden md:block">
               <PWAInstallButton
                 compact
+                appInstallers={siteSettings?.appInstallers}
                 onOpenAppsHub={() =>
                   document.getElementById('applications')?.scrollIntoView({ behavior: 'smooth' })
                 }
@@ -725,7 +767,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
       <main id="top">
         {/* Hero Split — balanced 6/6 grid with full panoramic 1376x768 image */}
-        <section className="max-w-[1280px] mx-auto px-4 sm:px-6 py-10 lg:py-16">
+        <section
+          data-track-impression="hero_accueil"
+          data-impression-label="Section Héro Accueil"
+          data-impression-service="landing"
+          className="max-w-[1280px] mx-auto px-4 sm:px-6 py-10 lg:py-16"
+        >
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
             <div className="lg:col-span-6 flex flex-col justify-center">
               <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300 text-xs font-semibold mb-4 w-fit shadow-sm">
@@ -867,7 +914,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </section>
 
         {/* 01. Tous les métiers du monde entier par catégorie et secteur */}
-        <section id="metiers" className="max-w-[1240px] mx-auto px-6 py-16 space-y-10">
+        <section
+          id="metiers"
+          data-track-impression="section_metiers"
+          data-impression-label="Catalogue Métiers du Monde"
+          data-impression-service="workforce"
+          className="max-w-[1240px] mx-auto px-6 py-16 space-y-10"
+        >
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
             <div className="lg:col-span-6 space-y-3">
               <div className="text-xs font-semibold text-sky-700 dark:text-sky-400">
@@ -945,7 +998,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </section>
 
         {/* 02. Trois Univers Illustrés */}
-        <section id="univers" className="border-y border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+        <section
+          id="univers"
+          data-track-impression="section_univers"
+          data-impression-label="Univers & Capacités IA"
+          data-impression-service="studios"
+          className="border-y border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+        >
           <div className="max-w-[1240px] mx-auto px-6 py-16 space-y-12">
             <div className="max-w-2xl">
               <div className="text-xs font-semibold text-sky-700 dark:text-sky-400 mb-2">
@@ -1052,7 +1111,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </section>
 
         {/* 03. Confiance, Sécurité & Protection des données */}
-        <section id="securite" className="max-w-[1240px] mx-auto px-6 py-16">
+        <section
+          id="securite"
+          data-track-impression="section_securite"
+          data-impression-label="Sécurité & Souveraineté"
+          data-impression-service="security"
+          className="max-w-[1240px] mx-auto px-6 py-16"
+        >
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
             <div className="lg:col-span-5">
               <SecurityVaultAnimatedScene />
@@ -1124,7 +1189,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </section>
 
         {/* 04. Tarifs Multi-Devises — Animated Living Plan Cards */}
-        <section id="tarifs" className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+        <section
+          id="tarifs"
+          data-track-impression="section_tarifs"
+          data-impression-label="Grille Tarifs & Forfaits"
+          data-impression-service="pricing"
+          className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+        >
           <div className="max-w-[1240px] mx-auto px-6 py-16">
             <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-10">
               <div>
@@ -1224,9 +1295,21 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 const displayEur = Math.round((Number(plan.monthlyPriceEur) || 0) * priceFactor);
                 const displayXof = Math.round((Number(plan.monthlyPriceXof) || 0) * priceFactor);
 
+                const ent = resolvePlanEntitlements(plan);
+                const displayOptions = getDisplayOptionsForPlan(plan);
+                const deviceLabel =
+                  ent.companionDevicesMax < 0
+                    ? 'Appareils illimités'
+                    : ent.companionDevicesMax === 0
+                      ? 'Sans compagnon PC/Mobile'
+                      : `${ent.companionDevicesMax} appareil${ent.companionDevicesMax > 1 ? 's' : ''} PC/Mobile`;
+
                 return (
                   <div
                     key={plan.id}
+                    data-track-impression={`plan_${plan.id}`}
+                    data-impression-label={`Forfait ${plan.name}`}
+                    data-impression-service="pricing"
                     className={`group relative overflow-hidden p-6 rounded-2xl bg-slate-50/80 dark:bg-slate-950/80 border flex flex-col justify-between transition-all duration-300 transform hover:-translate-y-1.5 ${
                       isPro
                         ? `${themeCfg.accentBorder} ${themeCfg.glow} scale-[1.01]`
@@ -1261,6 +1344,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-300 animate-ping" />
                             Recommandé
                           </span>
+                        ) : plan.badge ? (
+                          <span className="font-mono-tabular text-[10px] font-bold text-sky-700 dark:text-sky-300 px-2.5 py-0.5 rounded-full bg-sky-100 dark:bg-sky-950 border border-sky-200 dark:border-sky-800">
+                            {plan.badge}
+                          </span>
                         ) : (
                           <span className="font-mono-tabular text-xs font-semibold text-slate-600 dark:text-slate-300 px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                             {plan.maxAgents} agents
@@ -1288,11 +1375,39 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         </div>
                       </div>
 
-                      <ul className="mt-5 space-y-2.5 text-xs text-slate-700 dark:text-slate-300">
-                        {(plan.highlights || []).map((h: string) => (
-                          <li key={h} className="flex items-start gap-2 group-hover:translate-x-0.5 transition-transform">
-                            <Check className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
-                            <span>{h}</span>
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] font-mono-tabular text-slate-500 dark:text-slate-400">
+                        <span className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800">
+                          {formatStorageQuotaLabel(ent.storageQuotaMb)}
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800">
+                          {deviceLabel}
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800">
+                          {ent.dailyMissionCap > 0 ? `${ent.dailyMissionCap} req./jour` : 'Missions illimitées'}
+                        </span>
+                      </div>
+
+                      <ul className="mt-4 space-y-2 text-xs text-slate-700 dark:text-slate-300">
+                        {displayOptions.map((opt) => (
+                          <li
+                            key={opt.id}
+                            className={`flex items-start gap-2 group-hover:translate-x-0.5 transition-transform ${
+                              opt.enabled ? '' : 'text-slate-400 dark:text-slate-500'
+                            }`}
+                          >
+                            {opt.enabled ? (
+                              <Check className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
+                            ) : (
+                              <X className="w-3.5 h-3.5 text-slate-400 dark:text-slate-600 shrink-0 mt-0.5" />
+                            )}
+                            <span className={opt.enabled ? 'flex-1' : 'flex-1 line-through'}>
+                              {opt.label}
+                            </span>
+                            {opt.valueBadge && (
+                              <span className="px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-700 dark:text-sky-300 text-[10px] font-semibold shrink-0">
+                                {opt.valueBadge}
+                              </span>
+                            )}
                           </li>
                         ))}
                       </ul>
@@ -1301,6 +1416,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     <button
                       type="button"
                       onClick={() => {
+                        trackSiteAction({
+                          eventType: 'plan_selected',
+                          actionLabel: `Choix forfait ${plan.name}`,
+                          goalName: 'plan_intent',
+                          serviceName: 'pricing',
+                        });
                         if (onSelectPlan) {
                           onSelectPlan(plan.id);
                         } else if (isAuthenticated && onEnterWorkspaceIfAuthenticated) {
@@ -1325,12 +1446,72 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 );
               })}
             </div>
+
+            {economyConfig && (economyConfig.microPassEnabled || economyConfig.earnedCreditsEnabled) && (
+              <div className="mt-8 p-5 rounded-2xl border border-sky-200/80 dark:border-sky-900/70 bg-gradient-to-r from-sky-50/80 via-white to-indigo-50/70 dark:from-slate-950 dark:via-slate-900 dark:to-sky-950/30 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-bold text-sky-700 dark:text-sky-400">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Formule Flexible Découverte · Sans engagement mensuel</span>
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {economyConfig.earnedCreditsEnabled && (
+                      <span>
+                        Gagnez jusqu’à{' '}
+                        <strong className="text-slate-900 dark:text-slate-100">
+                          {Number(economyConfig.emailVerifiedBonus || 0) +
+                            Number(economyConfig.appInstallBonus || 0) +
+                            Number(economyConfig.referralBonus || 0)}{' '}
+                          crédits offerts au mérite
+                        </strong>{' '}
+                        (validation e-mail, installation app PC/mobile, parrainage).{' '}
+                      </span>
+                    )}
+                    {economyConfig.microPassEnabled && (
+                      <span>
+                        Besoin de tous les modules ponctuellement ? Activez le{' '}
+                        <strong className="text-slate-900 dark:text-slate-100">
+                          {economyConfig.microPassLabel} ({economyConfig.microPassDurationHours}h)
+                        </strong>{' '}
+                        à{' '}
+                        <strong className="font-mono-tabular text-sky-700 dark:text-sky-300">
+                          {formatCurrencyAmount(
+                            economyConfig.microPassPriceEur,
+                            currency,
+                            language,
+                            economyConfig.microPassPriceXof,
+                          )}
+                        </strong>{' '}
+                        (+{economyConfig.microPassCreditsGranted} crédits).
+                      </span>
+                    )}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isAuthenticated && onEnterWorkspaceIfAuthenticated) {
+                      onEnterWorkspaceIfAuthenticated();
+                    } else {
+                      onOpenAuth('signup');
+                    }
+                  }}
+                  className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-sky-600 hover:bg-slate-800 dark:hover:bg-sky-500 text-white text-xs font-semibold whitespace-nowrap inline-flex items-center gap-1.5 shrink-0"
+                >
+                  <span>Tester gratuitement</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
           </div>
         </section>
 
         {/* 05. Applications Desktop (Windows / Mac / Linux) & Mobile (Android / iOS) */}
         <section
           id="applications"
+          data-track-impression="section_applications"
+          data-impression-label="Hub Applications PC & Mobile"
+          data-impression-service="applications"
           className="border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/80"
         >
           <div className="max-w-[1240px] mx-auto px-6 py-16 space-y-8">
@@ -1350,12 +1531,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               detectedPlatform={detectedClientOs}
               canInstallNatively={canInstallNatively}
               onPromptPwaInstall={promptInstall}
+              appInstallers={siteSettings?.appInstallers}
             />
           </div>
         </section>
 
         {/* 06. FAQ — Interactive Knowledge Hub */}
-        <section id="faq" className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+        <section
+          id="faq"
+          data-track-impression="section_faq"
+          data-impression-label="FAQ Interactive"
+          data-impression-service="faq"
+          className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+        >
           <div className="max-w-[1180px] mx-auto px-6 py-16 space-y-8">
             <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5">
               <div className="space-y-1.5 max-w-2xl">
@@ -1550,21 +1738,23 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div className="font-display font-semibold text-sm text-slate-900 dark:text-slate-100 flex items-center gap-2.5">
                 {(() => {
                   const mode = siteSettings?.seoConfig?.brandDisplayMode || 'logo_only';
-                  const hasLogo = Boolean(siteSettings?.logoUrl);
+                  const hasLogo = Boolean(siteSettings?.logoUrl || siteSettings?.logoUrlLight || siteSettings?.logoUrlDark);
                   const size = siteSettings?.seoConfig?.brandLogoSize || 'standard';
                   const footerLogoHeightClass =
                     size === 'large'
-                      ? 'h-11 max-w-[200px]'
+                      ? 'h-13 sm:h-[64px] max-w-[310px]'
                       : size === 'compact'
-                        ? 'h-7 max-w-[150px]'
-                        : 'h-9 max-w-[180px]';
+                        ? 'h-9 max-w-[195px]'
+                        : 'h-11 sm:h-[52px] max-w-[260px]';
 
                   if (hasLogo && mode === 'logo_only') {
                     return (
-                      <img
-                        src={siteSettings!.logoUrl}
+                      <SmartBrandLogo
+                        src={siteSettings?.logoUrl}
+                        logoUrlLight={siteSettings?.logoUrlLight || siteSettings?.logoUrl}
+                        logoUrlDark={siteSettings?.logoUrlDark || siteSettings?.logoUrl}
+                        theme={theme}
                         alt={brandName}
-                        referrerPolicy="no-referrer"
                         className={`${footerLogoHeightClass} w-auto object-contain`}
                       />
                     );
@@ -1572,10 +1762,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   if (hasLogo && mode === 'logo_and_name') {
                     return (
                       <>
-                        <img
-                          src={siteSettings!.logoUrl}
+                        <SmartBrandLogo
+                          src={siteSettings?.logoUrl}
+                          logoUrlLight={siteSettings?.logoUrlLight || siteSettings?.logoUrl}
+                          logoUrlDark={siteSettings?.logoUrlDark || siteSettings?.logoUrl}
+                          theme={theme}
                           alt={brandName}
-                          referrerPolicy="no-referrer"
                           className={`${footerLogoHeightClass} w-auto object-contain`}
                         />
                         <span>{brandName}</span>

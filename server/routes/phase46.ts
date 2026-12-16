@@ -76,6 +76,17 @@ async function assertTechStudioAccess(
   studio: 'seo' | 'dev',
 ) {
   await ensureAccess(req, orgId);
+  try {
+    await adminPlatformStore.assertPlanFeature(
+      orgId,
+      studio === 'seo' ? 'seoAuditEnabled' : 'studioCreationEnabled',
+      studio === 'seo'
+        ? 'L’audit SEO & visibilité web n’est pas activé sur votre forfait actuel.'
+        : 'L’Atelier Technique & Studio de création n’est pas activé sur votre forfait actuel.',
+    );
+  } catch (entErr: any) {
+    throw new StudioAccessError(entErr?.message || 'Module désactivé par votre forfait.');
+  }
   const boot = await repository.getBootstrapData(getActorId(req), getActorEmail(req), orgId);
   const caps = computeUnlockedRoleCapabilities(boot.agents, Boolean(boot.isPlatformAdmin));
   if (studio === 'seo' && !caps.canSeoStudio) {
@@ -136,6 +147,19 @@ router.post('/phase46/creative/generate', verifySupabaseAuth, async (req: Authen
     ];
     const safeModality: CreativeModality = allowedModalities.includes(modality) ? modality : 'document';
     await ensureAccess(req, String(organizationId));
+    const reqFeature = safeModality === 'seo_audit' ? 'seoAuditEnabled' : 'studioCreationEnabled';
+    try {
+      await adminPlatformStore.assertPlanFeature(
+        String(organizationId),
+        reqFeature,
+        safeModality === 'seo_audit'
+          ? 'L’audit SEO n’est pas activé sur votre forfait actuel.'
+          : 'Le Studio créatif & documentaire n’est pas inclus dans votre forfait actuel.',
+      );
+    } catch (entErr: any) {
+      res.status(403).json({ error: entErr?.message || 'Module désactivé sur ce forfait.' });
+      return;
+    }
 
     const generated = await generateCreativeArtifactWithUAIE({
       organizationId: String(organizationId),
@@ -189,6 +213,16 @@ router.post('/phase46/creative/:id/save-r2', verifySupabaseAuth, async (req: Aut
       return;
     }
     await ensureAccess(req, String(organizationId));
+    try {
+      await adminPlatformStore.assertPlanFeature(
+        String(organizationId),
+        'vaultEnabled',
+        'L’archivage dans le coffre documentaire n’est pas activé sur votre forfait actuel.',
+      );
+    } catch (entErr: any) {
+      res.status(403).json({ error: entErr?.message || 'Coffre documentaire désactivé par votre forfait.' });
+      return;
+    }
 
     const artifact = await phase46Repo.findArtifact(String(organizationId), req.params.id);
     if (!artifact) {
@@ -588,13 +622,24 @@ router.get('/phase46/creative/:id/export-binary', verifySupabaseAuth, async (req
       return;
     }
     await ensureAccess(req, orgId);
+    const rt = await adminPlatformStore.getOrganizationPlanRuntime(orgId);
+    if (!rt.entitlements.exportsEnabled) {
+      res.status(403).json({
+        error: `Les exports de livrables (PDF, DOCX, XLSX, PPTX, WAV) ne sont pas inclus dans votre forfait « ${rt.planSpec.name} ».`,
+      });
+      return;
+    }
     const artifact = await phase46Repo.findArtifact(orgId, req.params.id);
     if (!artifact) {
       res.status(404).json({ error: 'Livrable introuvable.' });
       return;
     }
 
-    const plainBody = artifact.exportContent.replace(/<[^>]+>/g, ' ').replace(/\s+\n/g, '\n').trim();
+    const watermarkNote =
+      rt.entitlements.exportWatermarkEnabled && rt.economyConfig.freeWatermarkText
+        ? `\n\n---\n${rt.economyConfig.freeWatermarkText}`
+        : '';
+    const plainBody = `${artifact.exportContent.replace(/<[^>]+>/g, ' ').replace(/\s+\n/g, '\n').trim()}${watermarkNote}`;
     const safeName = artifact.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 48) || 'livrable';
 
     if (format === 'wav') {

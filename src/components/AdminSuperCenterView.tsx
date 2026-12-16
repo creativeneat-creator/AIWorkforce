@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   Award,
   BadgeCheck,
   Bot,
@@ -16,6 +18,7 @@ import {
   Database,
   Eye,
   FileText,
+  Gift,
   Globe2,
   HelpCircle,
   Home,
@@ -58,8 +61,10 @@ import type {
   AdminTeamSummary,
   AdminUserFullDetails,
   AdminUserSummary,
+  AiModelPriorityTier,
   BillingIssuerSettings,
   CreditPackConfig,
+  FreeTierEconomyConfig,
   GlobalRagRule,
   HelpArticleSpec,
   IntegrationLayer,
@@ -67,6 +72,9 @@ import type {
   ManagedExtensionSpec,
   ManagedSoftwareSpec,
   PaymentOrder,
+  PlanCustomOption,
+  PlanFeatureKey,
+  PlanModuleEntitlements,
   RiskClass,
   RuntimePlatform,
   SharedWorkforceResource,
@@ -75,6 +83,14 @@ import type {
   TaxRuleSpec,
   ThemeMode,
 } from '../shared/types';
+import {
+  DEFAULT_FREE_TIER_ECONOMY_CONFIG,
+  PLAN_FEATURE_CATALOG,
+  formatStorageQuotaLabel,
+  getDefaultEntitlementsForPlan,
+  getDisplayOptionsForPlan,
+  resolvePlanEntitlements,
+} from '../shared/planCapabilities';
 import type { SupportedCurrency } from '../lib/localeCurrency';
 import { apiFetch, downloadAuthenticatedBinary, isActionCancelled } from '../lib/supabaseClient';
 import { confirmAndRunAction } from '../lib/actionConfirmBus';
@@ -84,6 +100,7 @@ import { AdminSiteSettingsView, type SiteSettingsTab } from './AdminSiteSettings
 import { GenuisSeoWarRoomView } from './GenuisSeoWarRoomView';
 import { AdminDatabaseView } from './AdminDatabaseView';
 import { AdminSupportHelpCenter } from './AdminSupportHelpCenter';
+import { SmartBrandLogo } from './SmartBrandLogo';
 
 export type AdminCenterSectionId =
   | 'overview'
@@ -169,7 +186,14 @@ export const AdminSuperCenterView: React.FC<AdminSuperCenterViewProps> = ({
   const [plans, setPlans] = useState<AdminPlanSpec[]>([]);
   const [packs, setPacks] = useState<CreditPackConfig[]>([]);
   const [editingPlan, setEditingPlan] = useState<Partial<AdminPlanSpec> | null>(null);
-  const [planHighlightsText, setPlanHighlightsText] = useState('');
+  const [editingEntitlements, setEditingEntitlements] = useState<PlanModuleEntitlements>(
+    getDefaultEntitlementsForPlan('free'),
+  );
+  const [editingCustomOptions, setEditingCustomOptions] = useState<PlanCustomOption[]>([]);
+  const [newOptionLabel, setNewOptionLabel] = useState('');
+  const [newOptionBadge, setNewOptionBadge] = useState('');
+  const [newOptionFeature, setNewOptionFeature] = useState<PlanFeatureKey | 'none'>('none');
+  const [economyConfig, setEconomyConfig] = useState<FreeTierEconomyConfig>(DEFAULT_FREE_TIER_ECONOMY_CONFIG);
   const [editingPack, setEditingPack] = useState<Partial<CreditPackConfig> | null>(null);
 
   // 3. Users & Teams
@@ -267,11 +291,19 @@ export const AdminSuperCenterView: React.FC<AdminSuperCenterViewProps> = ({
   }, [organizationId]);
 
   const loadPlansAndPacks = useCallback(async () => {
-    const res = await apiFetch<{ plans: AdminPlanSpec[]; creditPacks: CreditPackConfig[] }>(
-      `/api/admin/super/plans?organizationId=${encodeURIComponent(organizationId)}`,
-    );
+    const [res, ecoRes] = await Promise.all([
+      apiFetch<{ plans: AdminPlanSpec[]; creditPacks: CreditPackConfig[] }>(
+        `/api/admin/super/plans?organizationId=${encodeURIComponent(organizationId)}`,
+      ),
+      apiFetch<{ economyConfig: FreeTierEconomyConfig }>(
+        `/api/admin/super/economy-config?organizationId=${encodeURIComponent(organizationId)}`,
+      ).catch(() => ({ economyConfig: DEFAULT_FREE_TIER_ECONOMY_CONFIG })),
+    ]);
     setPlans(res.plans || []);
     setPacks(res.creditPacks || []);
+    if (ecoRes?.economyConfig) {
+      setEconomyConfig(ecoRes.economyConfig);
+    }
   }, [organizationId]);
 
   const loadUsersAndTeams = useCallback(async () => {
@@ -378,28 +410,105 @@ export const AdminSuperCenterView: React.FC<AdminSuperCenterViewProps> = ({
 
   // ==================== HANDLERS ====================
 
+  function openPlanEditor(plan: Partial<AdminPlanSpec>) {
+    const resolved = resolvePlanEntitlements(plan);
+    const options = getDisplayOptionsForPlan(plan);
+    setEditingPlan({
+      ...plan,
+      byomAllowed: resolved.byomAllowed,
+      digitalTwinAllowed: resolved.digitalTwinAllowed,
+    });
+    setEditingEntitlements(resolved);
+    setEditingCustomOptions(options);
+    setNewOptionLabel('');
+    setNewOptionBadge('');
+    setNewOptionFeature('none');
+  }
+
+  function handleEntitlementToggle(key: PlanFeatureKey, checked: boolean) {
+    setEditingEntitlements((prev) => ({ ...prev, [key]: checked }));
+    if (key === 'byomAllowed' || key === 'digitalTwinAllowed') {
+      setEditingPlan((prev) => (prev ? { ...prev, [key]: checked } : prev));
+    }
+    setEditingCustomOptions((prev) =>
+      prev.map((opt) => (opt.linkedFeature === key ? { ...opt, enabled: checked } : opt)),
+    );
+  }
+
+  function handleAddCustomOption() {
+    const clean = newOptionLabel.trim();
+    if (!clean) return;
+    const enabled =
+      newOptionFeature !== 'none' ? Boolean(editingEntitlements[newOptionFeature]) : true;
+    const item: PlanCustomOption = {
+      id: `opt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+      label: clean,
+      enabled,
+      linkedFeature: newOptionFeature,
+      valueBadge: newOptionBadge.trim() || undefined,
+    };
+    setEditingCustomOptions((prev) => [...prev, item]);
+    setNewOptionLabel('');
+    setNewOptionBadge('');
+    setNewOptionFeature('none');
+  }
+
   async function handleSavePlan(e: React.FormEvent) {
     e.preventDefault();
     if (!editingPlan?.name) return;
     setBusy(true);
     try {
-      const highlights = planHighlightsText
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean);
+      const cleanedOptions = editingCustomOptions
+        .map((o) => ({ ...o, label: o.label.trim() }))
+        .filter((o) => o.label.length > 0);
+      const syncedHighlights = cleanedOptions
+        .filter((o) => o.enabled)
+        .map((o) => (o.valueBadge ? `${o.label} (${o.valueBadge})` : o.label));
       await apiFetch('/api/admin/super/plans', {
         method: 'POST',
-        body: JSON.stringify({ organizationId, ...editingPlan, highlights }),
-        confirmTitle: 'Enregistrer le forfait',
-        confirmDescription: `Confirmez la mise à jour du forfait « ${editingPlan.name} ».`,
-        successMessage: `Forfait « ${editingPlan.name} » enregistré.`,
+        body: JSON.stringify({
+          organizationId,
+          ...editingPlan,
+          byomAllowed: editingEntitlements.byomAllowed,
+          digitalTwinAllowed: editingEntitlements.digitalTwinAllowed,
+          entitlements: editingEntitlements,
+          customOptions: cleanedOptions,
+          highlights: syncedHighlights,
+        }),
+        confirmTitle: 'Enregistrer le forfait & ses droits',
+        confirmDescription: `Les options et modules du forfait « ${editingPlan.name} » prendront immédiatement effet sur le site et chez tous les utilisateurs abonnés.`,
+        successMessage: `Forfait « ${editingPlan.name} » enregistré et activé.`,
       });
       setEditingPlan(null);
-      setNotice(`Forfait « ${editingPlan.name} » enregistré et appliqué immédiatement.`);
-      await Promise.all([loadPlansAndPacks(), loadOverview()]);
+      setNotice(`Forfait « ${editingPlan.name} » enregistré et appliqué en temps réel.`);
+      await Promise.all([loadPlansAndPacks(), loadOverview(), onRefreshWorkspace()]);
+      onSiteContentChanged();
     } catch (err: any) {
       if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur sauvegarde forfait.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSaveEconomyConfig(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const res = await apiFetch<{ economyConfig: FreeTierEconomyConfig }>('/api/admin/super/economy-config', {
+        method: 'PUT',
+        body: JSON.stringify({ organizationId, ...economyConfig }),
+        confirmTitle: 'Enregistrer la stratégie Forfait Gratuit & Micro-Pass',
+        confirmDescription: 'Met à jour les bonus au mérite, le sponsoring, le filigrane et le Micro-Pass 24h en temps réel.',
+        successMessage: 'Stratégie économique enregistrée.',
+      });
+      if (res.economyConfig) setEconomyConfig(res.economyConfig);
+      setNotice('Stratégie Forfait Gratuit, Bonus & Micro-Pass enregistrée et appliquée.');
+      await onRefreshWorkspace();
+      onSiteContentChanged();
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Erreur sauvegarde stratégie économique.');
     } finally {
       setBusy(false);
     }
@@ -1102,10 +1211,10 @@ table{width:100%;border-collapse:collapse;margin-top:24px}th,td{padding:10px;bor
     <div className="min-h-screen flex bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       {/* Dedicated Standalone Super-Admin Sidebar */}
       <aside className="w-[270px] shrink-0 hidden lg:flex flex-col bg-slate-900 text-slate-100 border-r border-slate-800">
-        <div className="h-16 px-4 border-b border-slate-800 flex items-center justify-between gap-2">
+        <div className="h-20 px-4 border-b border-slate-800 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             {logoUrl ? (
-              <img src={logoUrl} alt={siteName || 'Admin'} className="w-6 h-6 rounded object-contain shrink-0" />
+              <SmartBrandLogo src={logoUrl} alt={siteName || 'Admin'} className="h-10 w-auto max-w-[130px] rounded object-contain shrink-0" />
             ) : (
               <div className="w-7 h-7 rounded-lg bg-amber-500 text-slate-950 flex items-center justify-center font-bold text-xs shrink-0">
                 A
@@ -1386,24 +1495,24 @@ table{width:100%;border-collapse:collapse;margin-top:24px}th,td{padding:10px;bor
                   <button
                     type="button"
                     onClick={() => {
-                      setEditingPlan({
+                      openPlanEditor({
                         id: '',
                         name: '',
-                        badge: '',
-                        monthlyPriceEur: 29,
-                        monthlyPriceXof: 19000,
-                        monthlyPriceUsd: 32,
+                        badge: 'Nouveau',
+                        monthlyPriceEur: 79,
+                        monthlyPriceXof: 51500,
+                        monthlyPriceUsd: 85,
                         annualDiscountPercent: 20,
-                        maxAgents: 50,
-                        monthlyIncludedCredits: 300,
+                        maxAgents: 120,
+                        monthlyIncludedCredits: 1000,
                         maxOrganizations: 3,
                         byomAllowed: true,
                         digitalTwinAllowed: true,
                         isActive: true,
                         isPopular: false,
                         sortOrder: (plans.length + 1) * 10,
+                        highlights: ['Agents IA multi-métiers', 'Coffre documentaire & Exports', 'Support prioritaire'],
                       });
-                      setPlanHighlightsText('Agents IA multi-métiers\nSupport prioritaire');
                     }}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold"
                   >
@@ -1433,46 +1542,63 @@ table{width:100%;border-collapse:collapse;margin-top:24px}th,td{padding:10px;bor
               </div>
 
               {editingPlan && (
-                <form onSubmit={handleSavePlan} className="p-5 rounded-xl bg-white dark:bg-slate-900 border-2 border-sky-500/50 space-y-4">
+                <form onSubmit={handleSavePlan} className="p-5 rounded-xl bg-white dark:bg-slate-900 border-2 border-sky-500/50 space-y-5">
                   <div className="flex items-center justify-between">
-                    <h2 className="text-sm font-bold">{editingPlan.id ? `Éditer forfait « ${editingPlan.name} »` : 'Créer un nouveau forfait'}</h2>
+                    <div>
+                      <h2 className="text-sm font-bold">{editingPlan.id ? `Éditer forfait « ${editingPlan.name} »` : 'Créer un nouveau forfait'}</h2>
+                      <p className="text-[11px] text-slate-500">Toute modification des modules, quotas ou options ci-dessous agit immédiatement sur le site public et les comptes clients.</p>
+                    </div>
                     <button type="button" onClick={() => setEditingPlan(null)} className="text-xs text-slate-500 hover:underline">Annuler</button>
                   </div>
+
+                  {/* Tarifs & Quotas de base */}
                   <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-4 gap-3 text-xs">
-                    <input
-                      type="text"
-                      required
-                      placeholder="Identifiant (ex: agency_pro)"
-                      value={editingPlan.id || ''}
-                      onChange={(e) => setEditingPlan({ ...editingPlan, id: e.target.value })}
-                      className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                    />
-                    <input
-                      type="text"
-                      required
-                      placeholder="Nom affiché (ex: Agence Pro)"
-                      value={editingPlan.name || ''}
-                      onChange={(e) => setEditingPlan({ ...editingPlan, name: e.target.value })}
-                      className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                    />
-                    <input
-                      type="text"
-                      placeholder="Badge (ex: Populaire)"
-                      value={editingPlan.badge || ''}
-                      onChange={(e) => setEditingPlan({ ...editingPlan, badge: e.target.value })}
-                      className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                    />
-                    <input
-                      type="number"
-                      placeholder="Ordre d'affichage"
-                      value={editingPlan.sortOrder ?? 10}
-                      onChange={(e) => setEditingPlan({ ...editingPlan, sortOrder: Number(e.target.value) })}
-                      className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                    />
+                    <div>
+                      <label className="block text-[10px] text-slate-500 mb-0.5">Identifiant technique</label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="ex: free, pro, agency_pro"
+                        value={editingPlan.id || ''}
+                        onChange={(e) => setEditingPlan({ ...editingPlan, id: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-500 mb-0.5">Nom affiché</label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="ex: Découverte, Pro..."
+                        value={editingPlan.name || ''}
+                        onChange={(e) => setEditingPlan({ ...editingPlan, name: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-500 mb-0.5">Badge promotionnel</label>
+                      <input
+                        type="text"
+                        placeholder="ex: Recommandé, Nouveau"
+                        value={editingPlan.badge || ''}
+                        onChange={(e) => setEditingPlan({ ...editingPlan, badge: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-500 mb-0.5">Ordre d&apos;affichage</label>
+                      <input
+                        type="number"
+                        value={editingPlan.sortOrder ?? 10}
+                        onChange={(e) => setEditingPlan({ ...editingPlan, sortOrder: Number(e.target.value) })}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
                     <div>
                       <label className="block text-[10px] text-slate-500 mb-0.5">Prix mensuel EUR</label>
                       <input
                         type="number"
+                        step="0.5"
                         value={editingPlan.monthlyPriceEur ?? 0}
                         onChange={(e) => setEditingPlan({ ...editingPlan, monthlyPriceEur: Number(e.target.value) })}
                         className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
@@ -1505,97 +1631,396 @@ table{width:100%;border-collapse:collapse;margin-top:24px}th,td{padding:10px;bor
                         className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
                       />
                     </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-500 mb-0.5">Max Organisations</label>
+                      <input
+                        type="number"
+                        value={editingPlan.maxOrganizations ?? 1}
+                        onChange={(e) => setEditingPlan({ ...editingPlan, maxOrganizations: Number(e.target.value) })}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-500 mb-0.5">
+                        Appareils compagnons max (-1 = illimité, 0 = désactivé)
+                      </label>
+                      <input
+                        type="number"
+                        value={editingEntitlements.companionDevicesMax}
+                        onChange={(e) =>
+                          setEditingEntitlements({ ...editingEntitlements, companionDevicesMax: Number(e.target.value) })
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-500 mb-0.5">
+                        Stockage Coffre Mo (-1 = illimité) · <span className="font-semibold text-sky-600">{formatStorageQuotaLabel(editingEntitlements.storageQuotaMb)}</span>
+                      </label>
+                      <input
+                        type="number"
+                        value={editingEntitlements.storageQuotaMb}
+                        onChange={(e) =>
+                          setEditingEntitlements({ ...editingEntitlements, storageQuotaMb: Number(e.target.value) })
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-500 mb-0.5">
+                        Plafond requêtes / jour (0 = illimité)
+                      </label>
+                      <input
+                        type="number"
+                        value={editingEntitlements.dailyMissionCap}
+                        onChange={(e) =>
+                          setEditingEntitlements({ ...editingEntitlements, dailyMissionCap: Math.max(0, Number(e.target.value)) })
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
                   </div>
-                  <div className="flex flex-wrap gap-4 text-xs">
-                    <label className="inline-flex items-center gap-1.5">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(editingPlan.byomAllowed)}
-                        onChange={(e) => setEditingPlan({ ...editingPlan, byomAllowed: e.target.checked })}
-                      />
-                      BYOM (Clés IA externes) autorisé
-                    </label>
-                    <label className="inline-flex items-center gap-1.5">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(editingPlan.digitalTwinAllowed)}
-                        onChange={(e) => setEditingPlan({ ...editingPlan, digitalTwinAllowed: e.target.checked })}
-                      />
-                      Jumeau Numérique autorisé
-                    </label>
-                    <label className="inline-flex items-center gap-1.5">
+
+                  {/* Visibilité & Mise en avant */}
+                  <div className="flex flex-wrap gap-4 text-xs border-y border-slate-200 dark:border-slate-800 py-3">
+                    <label className="inline-flex items-center gap-1.5 font-medium">
                       <input
                         type="checkbox"
                         checked={editingPlan.isActive !== false}
                         onChange={(e) => setEditingPlan({ ...editingPlan, isActive: e.target.checked })}
                       />
-                      Forfait actif (visible clients)
+                      Forfait actif (visible clients & site)
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 font-medium">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(editingPlan.isPopular)}
+                        onChange={(e) => setEditingPlan({ ...editingPlan, isPopular: e.target.checked })}
+                      />
+                      Mettre en avant (Carte recommandée)
                     </label>
                   </div>
-                  <textarea
-                    rows={3}
-                    value={planHighlightsText}
-                    onChange={(e) => setPlanHighlightsText(e.target.value)}
-                    placeholder="Un avantage par ligne..."
-                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                  />
-                  <button type="submit" disabled={busy} className="px-4 py-2 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold inline-flex items-center gap-1.5">
-                    <Save className="w-4 h-4" /> Enregistrer le forfait
+
+                  {/* Paliers de modèles IA autorisés */}
+                  <div className="space-y-2">
+                    <div className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                      Paliers de modèles IA autorisés sur ce forfait
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                      {(
+                        [
+                          { id: 'best_value_power', label: 'Économique & Rapide (Coût minimal)', desc: 'Idéal pour absorber le forfait gratuit' },
+                          { id: 'affordable_elite', label: 'Élite Polyvalente', desc: 'Modèles rapides haute qualité' },
+                          { id: 'premium_frontier', label: 'Frontier Haute Puissance', desc: 'Raisonnement complexe & multimédia' },
+                        ] as { id: AiModelPriorityTier; label: string; desc: string }[]
+                      ).map((tier) => {
+                        const checked = editingEntitlements.allowedAiModelTiers.includes(tier.id);
+                        return (
+                          <label
+                            key={tier.id}
+                            className={`p-2.5 rounded-lg border cursor-pointer flex items-start gap-2 ${
+                              checked
+                                ? 'border-sky-500 bg-sky-50/70 dark:bg-sky-950/30'
+                                : 'border-slate-200 dark:border-slate-800'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              className="mt-0.5"
+                              checked={checked}
+                              onChange={(e) => {
+                                const next = e.target.checked
+                                  ? Array.from(new Set([...editingEntitlements.allowedAiModelTiers, tier.id]))
+                                  : editingEntitlements.allowedAiModelTiers.filter((x) => x !== tier.id);
+                                setEditingEntitlements({
+                                  ...editingEntitlements,
+                                  allowedAiModelTiers: next.length > 0 ? next : ['best_value_power'],
+                                });
+                              }}
+                            />
+                            <div>
+                              <div className="font-semibold">{tier.label}</div>
+                              <div className="text-[10px] text-slate-500">{tier.desc}</div>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Modules et capacités réelles du programme */}
+                  <div className="space-y-2">
+                    <div className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                      Capacités & Modules système contrôlés par ce forfait (Effet immédiat)
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
+                      {PLAN_FEATURE_CATALOG.map((feat) => {
+                        const isChecked = Boolean(editingEntitlements[feat.key]);
+                        return (
+                          <label
+                            key={feat.key}
+                            className={`p-2.5 rounded-lg border cursor-pointer flex items-start gap-2 transition-colors ${
+                              isChecked
+                                ? 'border-emerald-500/60 bg-emerald-50/50 dark:bg-emerald-950/20'
+                                : 'border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/40'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              className="mt-0.5"
+                              checked={isChecked}
+                              onChange={(e) => handleEntitlementToggle(feat.key, e.target.checked)}
+                            />
+                            <div>
+                              <div className="font-semibold text-slate-900 dark:text-white">{feat.label}</div>
+                              <div className="text-[10px] text-slate-500">{feat.shortDesc}</div>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Constructeur dynamique d'options affichées & liées */}
+                  <div className="space-y-3 p-4 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-bold text-slate-900 dark:text-white">
+                          Options dynamiques de la carte forfait ({editingCustomOptions.length})
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          Ajoutez, éditez, ordonnez, activez/désactivez ou supprimez librement les options. Une option liée à une capacité pilote automatiquement l&apos;accès dans l&apos;application.
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      {editingCustomOptions.map((opt, idx) => (
+                        <div
+                          key={opt.id}
+                          className="grid grid-cols-1 lg:grid-cols-12 gap-2 items-center p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs"
+                        >
+                          <label className="lg:col-span-1 inline-flex items-center gap-1.5 font-medium">
+                            <input
+                              type="checkbox"
+                              checked={opt.enabled}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setEditingCustomOptions((prev) =>
+                                  prev.map((o, i) => (i === idx ? { ...o, enabled: checked } : o)),
+                                );
+                                if (opt.linkedFeature && opt.linkedFeature !== 'none') {
+                                  handleEntitlementToggle(opt.linkedFeature, checked);
+                                }
+                              }}
+                            />
+                            <span>{opt.enabled ? 'Actif' : 'Off'}</span>
+                          </label>
+                          <input
+                            type="text"
+                            value={opt.label}
+                            onChange={(e) =>
+                              setEditingCustomOptions((prev) =>
+                                prev.map((o, i) => (i === idx ? { ...o, label: e.target.value } : o)),
+                              )
+                            }
+                            placeholder="Libellé de l'option..."
+                            className="lg:col-span-5 px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                          />
+                          <input
+                            type="text"
+                            value={opt.valueBadge || ''}
+                            onChange={(e) =>
+                              setEditingCustomOptions((prev) =>
+                                prev.map((o, i) => (i === idx ? { ...o, valueBadge: e.target.value || undefined } : o)),
+                              )
+                            }
+                            placeholder="Badge valeur (ex: 100 Mo)"
+                            className="lg:col-span-2 px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                          />
+                          <select
+                            value={opt.linkedFeature || 'none'}
+                            onChange={(e) => {
+                              const nextFeat = e.target.value as PlanFeatureKey | 'none';
+                              setEditingCustomOptions((prev) =>
+                                prev.map((o, i) => (i === idx ? { ...o, linkedFeature: nextFeat } : o)),
+                              );
+                            }}
+                            className="lg:col-span-3 px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                          >
+                            <option value="none">Option informative libre</option>
+                            {PLAN_FEATURE_CATALOG.map((f) => (
+                              <option key={f.key} value={f.key}>
+                                Lié à : {f.label.slice(0, 42)}
+                              </option>
+                            ))}
+                          </select>
+                          <div className="lg:col-span-1 flex items-center justify-end gap-1">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() =>
+                                setEditingCustomOptions((prev) => {
+                                  if (idx === 0) return prev;
+                                  const next = [...prev];
+                                  [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                                  return next;
+                                })
+                              }
+                              className="p-1 rounded border border-slate-200 dark:border-slate-700 disabled:opacity-30"
+                              title="Monter"
+                            >
+                              <ArrowUp className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === editingCustomOptions.length - 1}
+                              onClick={() =>
+                                setEditingCustomOptions((prev) => {
+                                  if (idx >= prev.length - 1) return prev;
+                                  const next = [...prev];
+                                  [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
+                                  return next;
+                                })
+                              }
+                              className="p-1 rounded border border-slate-200 dark:border-slate-700 disabled:opacity-30"
+                              title="Descendre"
+                            >
+                              <ArrowDown className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditingCustomOptions((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              className="p-1 rounded border border-red-200 text-red-600 hover:bg-red-50"
+                              title="Supprimer cette option"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-2 pt-2 border-t border-slate-200 dark:border-slate-800 text-xs">
+                      <input
+                        type="text"
+                        value={newOptionLabel}
+                        onChange={(e) => setNewOptionLabel(e.target.value)}
+                        placeholder="Nouvelle option (ex: Accès coffre documentaire chiffré, Exports illimités...)"
+                        className="lg:col-span-5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                      />
+                      <input
+                        type="text"
+                        value={newOptionBadge}
+                        onChange={(e) => setNewOptionBadge(e.target.value)}
+                        placeholder="Badge (optionnel)"
+                        className="lg:col-span-2 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                      />
+                      <select
+                        value={newOptionFeature}
+                        onChange={(e) => setNewOptionFeature(e.target.value as PlanFeatureKey | 'none')}
+                        className="lg:col-span-3 px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                      >
+                        <option value="none">Option libre (non liée)</option>
+                        {PLAN_FEATURE_CATALOG.map((f) => (
+                          <option key={f.key} value={f.key}>
+                            Lier à : {f.label.slice(0, 42)}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={handleAddCustomOption}
+                        className="lg:col-span-2 px-3 py-2 rounded-lg bg-slate-900 dark:bg-sky-700 text-white font-semibold inline-flex items-center justify-center gap-1"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Ajouter option
+                      </button>
+                    </div>
+                  </div>
+
+                  <button type="submit" disabled={busy} className="px-4 py-2.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold inline-flex items-center gap-1.5">
+                    <Save className="w-4 h-4" /> Enregistrer le forfait & appliquer en temps réel
                   </button>
                 </form>
               )}
 
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {plans.map((p) => (
-                  <div key={p.id} className={`p-5 rounded-xl bg-white dark:bg-slate-900 border space-y-3 ${p.isActive ? 'border-slate-200 dark:border-slate-800' : 'border-red-300 opacity-75'}`}>
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="font-display font-bold text-base flex items-center gap-2">
-                          {p.name}
-                          {!p.isActive && <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-100 text-red-700">Inactif</span>}
-                          {p.badge && <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">{p.badge}</span>}
+                {plans.map((p) => {
+                  const ent = resolvePlanEntitlements(p);
+                  const opts = getDisplayOptionsForPlan(p);
+                  return (
+                    <div key={p.id} className={`p-5 rounded-xl bg-white dark:bg-slate-900 border space-y-3 ${p.isActive ? 'border-slate-200 dark:border-slate-800' : 'border-red-300 opacity-75'}`}>
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="font-display font-bold text-base flex items-center gap-2">
+                            {p.name}
+                            {!p.isActive && <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-100 text-red-700">Inactif</span>}
+                            {p.badge && <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">{p.badge}</span>}
+                          </div>
+                          <div className="text-xs text-slate-500 font-mono">{p.id}</div>
                         </div>
-                        <div className="text-xs text-slate-500 font-mono">{p.id}</div>
+                        <div className="text-right font-mono text-xs">
+                          <div className="font-bold text-sm">{p.monthlyPriceEur} € / mois</div>
+                          <div className="text-slate-500">{p.monthlyPriceXof.toLocaleString('fr-FR')} FCFA</div>
+                        </div>
                       </div>
-                      <div className="text-right font-mono text-xs">
-                        <div className="font-bold text-sm">{p.monthlyPriceEur} € / mois</div>
-                        <div className="text-slate-500">{p.monthlyPriceXof.toLocaleString('fr-FR')} FCFA</div>
+                      <div className="text-xs text-slate-600 dark:text-slate-400">
+                        <strong>{p.maxAgents}</strong> agents · <strong>{p.monthlyIncludedCredits}</strong> crédits/mois · {p.maxOrganizations} org(s)
+                      </div>
+                      <div className="flex flex-wrap gap-1.5 text-[10px]">
+                        <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                          {formatStorageQuotaLabel(ent.storageQuotaMb)}
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                          {ent.companionDevicesMax < 0 ? 'Postes illimités' : `${ent.companionDevicesMax} poste(s)`}
+                        </span>
+                        {ent.dailyMissionCap > 0 && (
+                          <span className="px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300">
+                            Max {ent.dailyMissionCap} req./jour
+                          </span>
+                        )}
+                        {ent.vaultEnabled && (
+                          <span className="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300">
+                            Coffre actif
+                          </span>
+                        )}
+                      </div>
+                      <ul className="text-[11px] text-slate-500 space-y-1">
+                        {opts.slice(0, 5).map((o) => (
+                          <li key={o.id} className={o.enabled ? 'text-slate-700 dark:text-slate-300' : 'line-through opacity-50'}>
+                            {o.enabled ? '✓' : '✕'} {o.label}
+                            {o.valueBadge ? ` (${o.valueBadge})` : ''}
+                          </li>
+                        ))}
+                      </ul>
+                      <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => openPlanEditor(p)}
+                          className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1"
+                        >
+                          <Pencil className="w-3 h-3" /> Éditer tout
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDuplicatePlan(p.id)}
+                          className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1"
+                        >
+                          <Copy className="w-3 h-3" /> Dupliquer
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePlan(p.id, p.name)}
+                          className="px-2.5 py-1 rounded border border-red-200 text-red-600 hover:bg-red-50 inline-flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3 h-3" /> Supprimer
+                        </button>
                       </div>
                     </div>
-                    <div className="text-xs text-slate-600 dark:text-slate-400">
-                      <strong>{p.maxAgents}</strong> agents · <strong>{p.monthlyIncludedCredits}</strong> crédits/mois · {p.maxOrganizations} org(s)
-                    </div>
-                    <ul className="text-[11px] text-slate-500 space-y-1 list-disc list-inside">
-                      {p.highlights.slice(0, 3).map((h, i) => <li key={i}>{h}</li>)}
-                    </ul>
-                    <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingPlan(p);
-                          setPlanHighlightsText((p.highlights || []).join('\n'));
-                        }}
-                        className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1"
-                      >
-                        <Pencil className="w-3 h-3" /> Éditer
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDuplicatePlan(p.id)}
-                        className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1"
-                      >
-                        <Copy className="w-3 h-3" /> Dupliquer
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeletePlan(p.id, p.name)}
-                        className="px-2.5 py-1 rounded border border-red-200 text-red-600 hover:bg-red-50 inline-flex items-center gap-1"
-                      >
-                        <Trash2 className="w-3 h-3" /> Supprimer
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
               {editingPack && (
@@ -1634,6 +2059,220 @@ table{width:100%;border-collapse:collapse;margin-top:24px}th,td{padding:10px;bor
                   ))}
                 </div>
               </div>
+
+              {/* Stratégie économique Forfait Gratuit, Bonus au Mérite, Sponsoring & Micro-Pass */}
+              <form onSubmit={handleSaveEconomyConfig} className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-emerald-500/40 space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-bold flex items-center gap-2">
+                      <Gift className="w-4 h-4 text-emerald-600" />
+                      Stratégie Forfait Gratuit, Bonus au Mérite, Sponsoring &amp; Micro-Pass 24h
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Maîtrisez vos coûts d&apos;API sur le palier gratuit, récompensez les vraies actions utilisateurs, activez un encart sponsor et proposez un Pass Journée à petit prix.
+                    </p>
+                  </div>
+                </div>
+
+                {/* 1. Crédits au mérite + Coûts API */}
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                  <label className="md:col-span-2 lg:col-span-4 inline-flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-100">
+                    <input
+                      type="checkbox"
+                      checked={economyConfig.earnedCreditsEnabled}
+                      onChange={(e) => setEconomyConfig({ ...economyConfig, earnedCreditsEnabled: e.target.checked })}
+                    />
+                    Activer les crédits progressifs « au mérite » (évite le gaspillage sur les comptes inactifs)
+                  </label>
+                  <div>
+                    <label className="block text-[10px] text-slate-500 mb-0.5">Crédits base inscription</label>
+                    <input
+                      type="number"
+                      value={economyConfig.signupBaseCredits}
+                      onChange={(e) => setEconomyConfig({ ...economyConfig, signupBaseCredits: Number(e.target.value) })}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-500 mb-0.5">Bonus e-mail / compte vérifié</label>
+                    <input
+                      type="number"
+                      value={economyConfig.emailVerifiedBonus}
+                      onChange={(e) => setEconomyConfig({ ...economyConfig, emailVerifiedBonus: Number(e.target.value) })}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-500 mb-0.5">Bonus installation App PC / Mobile</label>
+                    <input
+                      type="number"
+                      value={economyConfig.appInstallBonus}
+                      onChange={(e) => setEconomyConfig({ ...economyConfig, appInstallBonus: Number(e.target.value) })}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-500 mb-0.5">Bonus parrainage actif</label>
+                    <input
+                      type="number"
+                      value={economyConfig.referralBonus}
+                      onChange={(e) => setEconomyConfig({ ...economyConfig, referralBonus: Number(e.target.value) })}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs border-t border-slate-200 dark:border-slate-800 pt-3">
+                  <label className="inline-flex items-center gap-2 font-medium">
+                    <input
+                      type="checkbox"
+                      checked={economyConfig.preferCacheOnFreePlan}
+                      onChange={(e) => setEconomyConfig({ ...economyConfig, preferCacheOnFreePlan: e.target.checked })}
+                    />
+                    Prioriser le Cache Intelligence &amp; modèles économiques sur le forfait gratuit
+                  </label>
+                  <label className="inline-flex items-center gap-2 font-medium">
+                    <input
+                      type="checkbox"
+                      checked={economyConfig.allowFreeTierUserKeyOrLocal}
+                      onChange={(e) => setEconomyConfig({ ...economyConfig, allowFreeTierUserKeyOrLocal: e.target.checked })}
+                    />
+                    Autoriser les clés API personnelles / IA locale (Ollama) gratuitement sur palier Découverte
+                  </label>
+                  <div className="md:col-span-2">
+                    <label className="block text-[10px] text-slate-500 mb-0.5">Texte du filigrane / signature sur les exports gratuits (lorsque activé sur le forfait)</label>
+                    <input
+                      type="text"
+                      value={economyConfig.freeWatermarkText}
+                      onChange={(e) => setEconomyConfig({ ...economyConfig, freeWatermarkText: e.target.value })}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                  </div>
+                </div>
+
+                {/* 2. Sponsoring */}
+                <div className="space-y-3 border-t border-slate-200 dark:border-slate-800 pt-3 text-xs">
+                  <label className="inline-flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-100">
+                    <input
+                      type="checkbox"
+                      checked={economyConfig.sponsorCardEnabled}
+                      onChange={(e) => setEconomyConfig({ ...economyConfig, sponsorCardEnabled: e.target.checked })}
+                    />
+                    Afficher l&apos;encart Sponsor / Promotion interne sur les forfaits marqués « Encart Sponsor »
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[10px] text-slate-500 mb-0.5">Badge sponsor</label>
+                      <input
+                        type="text"
+                        value={economyConfig.sponsorCardBadge}
+                        onChange={(e) => setEconomyConfig({ ...economyConfig, sponsorCardBadge: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-500 mb-0.5">Titre encart</label>
+                      <input
+                        type="text"
+                        value={economyConfig.sponsorCardTitle}
+                        onChange={(e) => setEconomyConfig({ ...economyConfig, sponsorCardTitle: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-500 mb-0.5">Texte bouton CTA</label>
+                      <input
+                        type="text"
+                        value={economyConfig.sponsorCardCtaLabel}
+                        onChange={(e) => setEconomyConfig({ ...economyConfig, sponsorCardCtaLabel: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[10px] text-slate-500 mb-0.5">Message encart</label>
+                      <input
+                        type="text"
+                        value={economyConfig.sponsorCardText}
+                        onChange={(e) => setEconomyConfig({ ...economyConfig, sponsorCardText: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-500 mb-0.5">URL de destination</label>
+                      <input
+                        type="text"
+                        value={economyConfig.sponsorCardUrl}
+                        onChange={(e) => setEconomyConfig({ ...economyConfig, sponsorCardUrl: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* 3. Micro-Pass Journée */}
+                <div className="space-y-3 border-t border-slate-200 dark:border-slate-800 pt-3 text-xs">
+                  <label className="inline-flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-100">
+                    <input
+                      type="checkbox"
+                      checked={economyConfig.microPassEnabled}
+                      onChange={(e) => setEconomyConfig({ ...economyConfig, microPassEnabled: e.target.checked })}
+                    />
+                    Proposer le Micro-Pass temporaire (débloque tous les modules + crédits sans engagement mensuel)
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                    <div className="sm:col-span-2 lg:col-span-1">
+                      <label className="block text-[10px] text-slate-500 mb-0.5">Nom du Micro-Pass</label>
+                      <input
+                        type="text"
+                        value={economyConfig.microPassLabel}
+                        onChange={(e) => setEconomyConfig({ ...economyConfig, microPassLabel: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-500 mb-0.5">Durée (heures)</label>
+                      <input
+                        type="number"
+                        value={economyConfig.microPassDurationHours}
+                        onChange={(e) => setEconomyConfig({ ...economyConfig, microPassDurationHours: Number(e.target.value) })}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-500 mb-0.5">Prix EUR</label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        value={economyConfig.microPassPriceEur}
+                        onChange={(e) => setEconomyConfig({ ...economyConfig, microPassPriceEur: Number(e.target.value) })}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-500 mb-0.5">Prix FCFA</label>
+                      <input
+                        type="number"
+                        value={economyConfig.microPassPriceXof}
+                        onChange={(e) => setEconomyConfig({ ...economyConfig, microPassPriceXof: Number(e.target.value) })}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-500 mb-0.5">Crédits offerts avec le Pass</label>
+                      <input
+                        type="number"
+                        value={economyConfig.microPassCreditsGranted}
+                        onChange={(e) => setEconomyConfig({ ...economyConfig, microPassCreditsGranted: Number(e.target.value) })}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <button type="submit" disabled={busy} className="px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5">
+                  <Save className="w-4 h-4" /> Enregistrer la stratégie Forfait Gratuit &amp; Micro-Pass
+                </button>
+              </form>
             </div>
           )}
 
@@ -2201,6 +2840,9 @@ table{width:100%;border-collapse:collapse;margin-top:24px}th,td{padding:10px;bor
                       <option value="messaging">Messagerie</option>
                       <option value="website_app">Sites, Apps & E-commerce</option>
                       <option value="productivity">Bureautique & ERP</option>
+                      <option value="data_bi">Analyse DATA & BI</option>
+                      <option value="cybersecurity">Cybersécurité & SOC</option>
+                      <option value="gps_tracking">Tracking & GPS Flotte</option>
                     </select>
                   </div>
                   <input type="text" placeholder="Description courte" value={editingExt.shortDesc || ''} onChange={(e) => setEditingExt({ ...editingExt, shortDesc: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950" />

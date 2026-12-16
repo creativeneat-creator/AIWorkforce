@@ -3464,34 +3464,38 @@ export async function postSiteAutopilotWelcomeToDesk(input: {
   taskTitle: string;
   taskDescription: string;
   taskJustification: string;
+  createTask?: boolean;
 }): Promise<DeskChatThread> {
   const thread = await ensureDirectThreadForAgent(input.organizationId, input.agent);
   const now = new Date().toISOString();
+  const shouldCreateTask = input.createTask !== false;
   const taskId = `task-${crypto.randomUUID().slice(0, 8)}`;
   const msgId = `msg-${crypto.randomUUID().slice(0, 8)}`;
 
-  const taskObj: DeskTaskStep = {
-    id: taskId,
-    threadId: thread.id,
-    messageId: msgId,
-    agentId: input.agent.id,
-    agentName: input.agent.name,
-    agentRole: input.agent.roleTitle,
-    order: thread.tasks.length + 1,
-    title: input.taskTitle,
-    description: input.taskDescription,
-    status: 'completed',
-    justification: input.taskJustification,
-    deliverable: input.messageContent,
-    requiresApproval: false,
-    approvalQuestion: null,
-    horizon: 'day',
-    verifiedByBoss: false,
-    verifiedAt: null,
-    bossFeedback: null,
-    createdAt: now,
-    updatedAt: now,
-  };
+  const taskObj: DeskTaskStep | null = shouldCreateTask
+    ? {
+        id: taskId,
+        threadId: thread.id,
+        messageId: msgId,
+        agentId: input.agent.id,
+        agentName: input.agent.name,
+        agentRole: input.agent.roleTitle,
+        order: thread.tasks.length + 1,
+        title: input.taskTitle,
+        description: input.taskDescription,
+        status: 'completed',
+        justification: input.taskJustification,
+        deliverable: input.messageContent,
+        requiresApproval: false,
+        approvalQuestion: null,
+        horizon: 'day',
+        verifiedByBoss: false,
+        verifiedAt: null,
+        bossFeedback: null,
+        createdAt: now,
+        updatedAt: now,
+      }
+    : null;
 
   const agentMsg: DeskChatMessage = {
     id: msgId,
@@ -3503,42 +3507,46 @@ export async function postSiteAutopilotWelcomeToDesk(input: {
     senderAvatarUrl: input.agent.avatarConfig?.imageUrl || null,
     content: input.messageContent,
     attachments: [],
-    taskIds: [taskId],
+    taskIds: shouldCreateTask ? [taskId] : [],
     modelUsed: null,
     createdAt: now,
   };
 
-  thread.tasks.push(taskObj);
+  if (taskObj) {
+    thread.tasks.push(taskObj);
+  }
   thread.messages.push(agentMsg);
   thread.updatedAt = now;
 
   if (canUseSupabaseDesk(input.organizationId)) {
     const admin = getSupabaseAdmin()!;
-    const { error: taskErr } = await admin.from('agent_desk_tasks').insert({
-      id: taskObj.id,
-      organization_id: input.organizationId,
-      thread_id: taskObj.threadId,
-      message_id: taskObj.messageId,
-      agent_id: taskObj.agentId,
-      agent_name: taskObj.agentName,
-      agent_role: taskObj.agentRole || '',
-      task_order: taskObj.order,
-      title: taskObj.title,
-      description: taskObj.description,
-      status: taskObj.status,
-      justification: taskObj.justification,
-      deliverable: taskObj.deliverable,
-      requires_approval: taskObj.requiresApproval,
-      approval_question: null,
-      horizon: taskObj.horizon,
-      verified_by_boss: false,
-      verified_at: null,
-      boss_feedback: null,
-      created_at: taskObj.createdAt,
-      updated_at: taskObj.updatedAt,
-    });
-    if (taskErr && !isMissingSchemaTableError(taskErr)) {
-      throw new Error(taskErr.message);
+    if (taskObj) {
+      const { error: taskErr } = await admin.from('agent_desk_tasks').insert({
+        id: taskObj.id,
+        organization_id: input.organizationId,
+        thread_id: taskObj.threadId,
+        message_id: taskObj.messageId,
+        agent_id: taskObj.agentId,
+        agent_name: taskObj.agentName,
+        agent_role: taskObj.agentRole || '',
+        task_order: taskObj.order,
+        title: taskObj.title,
+        description: taskObj.description,
+        status: taskObj.status,
+        justification: taskObj.justification,
+        deliverable: taskObj.deliverable,
+        requires_approval: taskObj.requiresApproval,
+        approval_question: null,
+        horizon: taskObj.horizon,
+        verified_by_boss: false,
+        verified_at: null,
+        boss_feedback: null,
+        created_at: taskObj.createdAt,
+        updated_at: taskObj.updatedAt,
+      });
+      if (taskErr && !isMissingSchemaTableError(taskErr)) {
+        throw new Error(taskErr.message);
+      }
     }
     await persistThreadMessage(input.organizationId, agentMsg);
     await admin

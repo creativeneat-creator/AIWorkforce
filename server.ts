@@ -63,6 +63,7 @@ import {
   ingestDeliverableAsGoldStandard,
   purgeAgentIntelligenceCache,
 } from './server/services/grandRagAndCacheService.ts';
+import { adminPlatformStore } from './server/services/adminPlatformStore.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -146,7 +147,10 @@ app.get('/api/workspace/bootstrap', verifySupabaseAuth, async (req: Authenticate
     const { userId, email } = getActor(req);
     const orgId = typeof req.query.orgId === 'string' ? req.query.orgId : undefined;
     const data = await repository.getBootstrapData(userId, email, orgId);
-    res.json(data);
+    const planRuntime = data.activeOrganization?.id
+      ? await adminPlatformStore.getOrganizationPlanRuntime(data.activeOrganization.id).catch(() => undefined)
+      : undefined;
+    res.json({ ...data, planRuntime });
   } catch (err) {
     console.error('Bootstrap error:', err);
     res.status(500).json({ error: 'Impossible de charger l’espace de travail.' });
@@ -628,6 +632,16 @@ app.put('/api/schedules/:agentId', verifySupabaseAuth, async (req: Authenticated
       return;
     }
     await requireOrgAccess(req, String(body.organizationId));
+    try {
+      await adminPlatformStore.assertPlanFeature(
+        String(body.organizationId),
+        'schedulerAutopilotEnabled',
+        'La planification automatique des agents n’est pas activée sur votre forfait actuel.',
+      );
+    } catch (entErr: any) {
+      res.status(403).json({ error: entErr?.message || 'Planification automatique désactivée par votre forfait.' });
+      return;
+    }
     const saved = await repository.upsertSchedule(String(body.organizationId), req.params.agentId, {
       timezone: String(body.timezone || 'Europe/Paris'),
       workDays: Array.isArray(body.workDays) ? body.workDays : ['mon', 'tue', 'wed', 'thu', 'fri'],
@@ -1148,6 +1162,27 @@ app.post(
       }
 
       await requireOrgAccess(req, String(organizationId));
+      try {
+        const ent = await adminPlatformStore.assertPlanFeature(
+          String(organizationId),
+          'vaultEnabled',
+          'Le coffre documentaire chiffré n’est pas inclus dans votre forfait actuel.',
+        );
+        if (ent.storageQuotaMb > 0) {
+          const boot = await repository.getBootstrapData(getActor(req).userId, getActor(req).email, String(organizationId));
+          const usedBytes = (boot.assets || []).reduce((acc, a) => acc + Number(a.sizeBytes || 0), 0);
+          const maxBytes = ent.storageQuotaMb * 1024 * 1024;
+          if (usedBytes + file.buffer.byteLength > maxBytes) {
+            res.status(403).json({
+              error: `Quota de stockage du coffre atteint (${ent.storageQuotaMb} Mo max sur ce forfait). Supprimez des fichiers ou passez au forfait supérieur.`,
+            });
+            return;
+          }
+        }
+      } catch (entErr: any) {
+        res.status(403).json({ error: entErr?.message || 'Coffre documentaire désactivé sur ce forfait.' });
+        return;
+      }
 
       const validCategory = (
         ['media', 'pdf', 'avatar', 'document', 'deliverable', 'copy'].includes(category)

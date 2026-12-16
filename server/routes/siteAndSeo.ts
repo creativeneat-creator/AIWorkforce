@@ -1,8 +1,17 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import express, { type Request, type Response } from 'express';
+import multer from 'multer';
 import { verifySupabaseAuth, type AuthenticatedRequest } from '../services/supabase.ts';
 import { repository } from '../services/repository.ts';
 import { getAppBaseUrl } from '../services/authSecurityStore.ts';
-import { generateSitemapXml, parseUserAgentDetails, siteSeoStore } from '../services/siteSeoStore.ts';
+import {
+  generateSitemapXml,
+  parseUserAgentDetails,
+  siteSeoStore,
+  type InstallerStorageMeta,
+} from '../services/siteSeoStore.ts';
 import {
   applyKeywordAction,
   buildWarRoomDecisionsAndChecks,
@@ -13,11 +22,61 @@ import {
   runFullWarRoomAudit,
 } from '../services/genuisSeoLab.ts';
 import { detectBotName, injectSeoIntoHtml } from '../services/htmlSeoInjector.ts';
-import type { SeoPeriodWindow } from '../../src/shared/types.ts';
+import type {
+  AnalyticsPeriodWindow,
+  AppInstallerEntry,
+  AppInstallerPlatform,
+  SeoPeriodWindow,
+} from '../../src/shared/types.ts';
 import { adminPlatformStore } from '../services/adminPlatformStore.ts';
+import { createSignedReadUrlR2, isR2Configured, sanitizeObjectFilename, uploadBufferToR2 } from '../services/r2.ts';
+import { buildDesktopInstallerPayload } from './deviceAutopilot.ts';
 
 export const sitePublicRouter = express.Router();
 export const siteAndSeoApiRouter = express.Router();
+
+const INSTALLERS_DISK_DIR = path.resolve(process.cwd(), 'server/.data/installers');
+const ALLOWED_INSTALLER_PLATFORMS = new Set<AppInstallerPlatform>([
+  'windows',
+  'macos',
+  'android',
+  'ios',
+  'linux',
+]);
+const ALLOWED_INSTALLER_EXTS = [
+  '.exe',
+  '.msi',
+  '.dmg',
+  '.pkg',
+  '.apk',
+  '.aab',
+  '.ipa',
+  '.deb',
+  '.rpm',
+  '.appimage',
+  '.zip',
+  '.tar.gz',
+  '.cmd',
+  '.command',
+  '.sh',
+];
+
+const installerUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 150 * 1024 * 1024 },
+});
+
+function isSafeHttpUrl(raw: unknown): boolean {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  try {
+    const u = new URL(trimmed);
+    return u.protocol === 'https:' || u.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
 
 function getActorId(req: AuthenticatedRequest): string {
   return req.authUser?.id || 'preview-user';
@@ -147,15 +206,74 @@ sitePublicRouter.get('/sitemap.xml', async (req: Request, res: Response) => {
 
 siteAndSeoApiRouter.get('/site/public-config', async (_req: Request, res: Response) => {
   try {
-    const [settings, faqs, localPages, plans] = await Promise.all([
+    const [settings, faqs, localPages, plans, economyConfig] = await Promise.all([
       siteSeoStore.getPublicSettings(),
       siteSeoStore.listFaqs(true),
       siteSeoStore.listLocalPages(true),
       adminPlatformStore.listPlans(false).catch(() => []),
+      adminPlatformStore.getEconomyConfig().catch(() => null),
     ]);
-    res.json({ settings, faqs, localPages, plans });
+    res.json({ settings, faqs, localPages, plans, economyConfig });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur chargement configuration publique.' });
+  }
+});
+
+siteAndSeoApiRouter.get('/site/installers/:platform/download', async (req: Request, res: Response) => {
+  try {
+    const rawPlatform = String(req.params.platform || '').toLowerCase() as AppInstallerPlatform;
+    if (!ALLOWED_INSTALLER_PLATFORMS.has(rawPlatform)) {
+      res.status(400).json({ error: 'Plateforme d’installation invalide.' });
+      return;
+    }
+
+    const settings = await siteSeoStore.getPublicSettings();
+    const entry = settings.appInstallers?.[rawPlatform];
+
+    if (entry?.mode === 'external_url' && entry.externalUrl && isSafeHttpUrl(entry.externalUrl)) {
+      res.redirect(302, entry.externalUrl.trim());
+      return;
+    }
+
+    if (entry?.mode === 'uploaded_file') {
+      const meta = await siteSeoStore.getInstallerStorageMeta(rawPlatform);
+      if (meta?.localFilename) {
+        const fullPath = path.join(INSTALLERS_DISK_DIR, path.basename(meta.localFilename));
+        const exists = await fs
+          .access(fullPath)
+          .then(() => true)
+          .catch(() => false);
+        if (exists) {
+          const dlName = sanitizeObjectFilename(meta.originalFileName || entry.fileName || `${rawPlatform}-installer`);
+          res.setHeader('Content-Type', 'application/octet-stream');
+          res.setHeader('Content-Disposition', `attachment; filename="${dlName}"`);
+          res.setHeader('X-Content-Type-Options', 'nosniff');
+          res.sendFile(fullPath);
+          return;
+        }
+      }
+      if (meta?.r2ObjectKey && isR2Configured()) {
+        const signed = await createSignedReadUrlR2(
+          meta.r2ObjectKey,
+          600,
+          meta.originalFileName || entry.fileName,
+        );
+        res.redirect(302, signed);
+        return;
+      }
+    }
+
+    // Fallback to built-in launcher/config generator when no custom binary or link is active
+    const fallbackOs =
+      rawPlatform === 'android' || rawPlatform === 'ios' ? 'capacitor-config' : rawPlatform;
+    const orgId = typeof req.query.organizationId === 'string' ? req.query.organizationId : undefined;
+    const payload = buildDesktopInstallerPayload(fallbackOs, getBaseUrlFromReq(req), orgId);
+    res.setHeader('Content-Type', payload.contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${payload.filename}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(payload.body);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur lors du téléchargement de l’installateur.' });
   }
 });
 
@@ -314,6 +432,27 @@ siteAndSeoApiRouter.put('/admin/site-settings', verifySupabaseAuth, async (req: 
     const orgId = String(body.organizationId || 'preview-org-default');
     await requireAdmin(req, orgId);
     const { organizationId: _o, ...patch } = body;
+    if (patch.appInstallers && typeof patch.appInstallers === 'object') {
+      const sanitized: Partial<Record<AppInstallerPlatform, AppInstallerEntry>> = {};
+      for (const [k, v] of Object.entries(patch.appInstallers)) {
+        const plat = k as AppInstallerPlatform;
+        if (!ALLOWED_INSTALLER_PLATFORMS.has(plat) || !v || typeof v !== 'object') continue;
+        const rawEntry = v as AppInstallerEntry;
+        if (rawEntry.mode === 'external_url' && rawEntry.externalUrl && !isSafeHttpUrl(rawEntry.externalUrl)) {
+          res.status(400).json({ error: `URL externe invalide pour ${plat} (http:// ou https:// requis).` });
+          return;
+        }
+        sanitized[plat] = {
+          ...rawEntry,
+          platform: plat,
+          externalUrl: rawEntry.externalUrl ? String(rawEntry.externalUrl).trim() : undefined,
+          version: rawEntry.version ? String(rawEntry.version).trim().slice(0, 40) : undefined,
+          releaseNotes: rawEntry.releaseNotes ? String(rawEntry.releaseNotes).trim().slice(0, 400) : undefined,
+          updatedAt: rawEntry.updatedAt || new Date().toISOString(),
+        };
+      }
+      patch.appInstallers = sanitized;
+    }
     const saved = await siteSeoStore.saveAdminSettings(patch);
     const localPages = await siteSeoStore.listLocalPages(false);
     const sitemapPreviewXml = generateSitemapXml(getBaseUrlFromReq(req), saved, localPages);
@@ -322,6 +461,94 @@ siteAndSeoApiRouter.put('/admin/site-settings', verifySupabaseAuth, async (req: 
     res.status(400).json({ error: err?.message || 'Erreur sauvegarde réglages site.' });
   }
 });
+
+siteAndSeoApiRouter.post(
+  '/admin/site-settings/installer-upload',
+  verifySupabaseAuth,
+  installerUpload.single('file'),
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const orgId = String(req.body?.organizationId || 'preview-org-default');
+      await requireAdmin(req, orgId);
+
+      const rawPlatform = String(req.body?.platform || '').toLowerCase() as AppInstallerPlatform;
+      if (!ALLOWED_INSTALLER_PLATFORMS.has(rawPlatform)) {
+        res.status(400).json({ error: 'Plateforme invalide (windows, macos, android, ios, linux).' });
+        return;
+      }
+
+      const file = req.file;
+      if (!file || !file.buffer || file.buffer.byteLength === 0) {
+        res.status(400).json({ error: 'Aucun fichier installateur reçu.' });
+        return;
+      }
+
+      const lowerName = file.originalname.toLowerCase();
+      const validExt = ALLOWED_INSTALLER_EXTS.some((ext) => lowerName.endsWith(ext));
+      if (!validExt) {
+        res.status(400).json({
+          error: `Extension non autorisée. Formats acceptés : ${ALLOWED_INSTALLER_EXTS.join(', ')}`,
+        });
+        return;
+      }
+
+      const sha256 = crypto.createHash('sha256').update(file.buffer).digest('hex');
+      const safeOriginal = sanitizeObjectFilename(file.originalname);
+      const diskFilename = `${rawPlatform}-${sha256.slice(0, 12)}-${safeOriginal}`;
+
+      await fs.mkdir(INSTALLERS_DISK_DIR, { recursive: true });
+      await fs.writeFile(path.join(INSTALLERS_DISK_DIR, diskFilename), file.buffer);
+
+      let r2ObjectKey: string | undefined;
+      if (isR2Configured() && file.buffer.byteLength <= 48 * 1024 * 1024) {
+        try {
+          const uploaded = await uploadBufferToR2({
+            organizationId: 'platform-installers',
+            category: 'deliverable',
+            filename: diskFilename,
+            mimeType: 'application/octet-stream',
+            buffer: file.buffer,
+          });
+          r2ObjectKey = uploaded.r2ObjectKey;
+        } catch {
+          // Local disk copy remains primary and operational
+        }
+      }
+
+      const now = new Date().toISOString();
+      const version = typeof req.body?.version === 'string' ? req.body.version.trim().slice(0, 40) : undefined;
+      const releaseNotes =
+        typeof req.body?.releaseNotes === 'string' ? req.body.releaseNotes.trim().slice(0, 400) : undefined;
+
+      const meta: InstallerStorageMeta = {
+        storageType: 'local',
+        localFilename: diskFilename,
+        r2ObjectKey,
+        originalFileName: safeOriginal,
+        mimeType: file.mimetype || 'application/octet-stream',
+        sizeBytes: file.buffer.byteLength,
+        sha256,
+      };
+
+      const entry: AppInstallerEntry = {
+        platform: rawPlatform,
+        mode: 'uploaded_file',
+        fileName: safeOriginal,
+        fileSizeBytes: file.buffer.byteLength,
+        fileUrl: `/api/site/installers/${rawPlatform}/download`,
+        version: version || '1.0.0',
+        sha256,
+        releaseNotes: releaseNotes || undefined,
+        updatedAt: now,
+      };
+
+      const settings = await siteSeoStore.saveInstallerBinaryMeta(rawPlatform, meta, entry);
+      res.status(201).json({ entry, settings });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Erreur téléversement installateur.' });
+    }
+  },
+);
 
 siteAndSeoApiRouter.patch('/admin/contact-messages/:id', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
@@ -375,15 +602,30 @@ siteAndSeoApiRouter.delete('/admin/faqs/:id', verifySupabaseAuth, async (req: Au
 
 // ==================== GENUIS SEO WAR ROOM & EXPERT LAB ROUTES ====================
 
+const ALLOWED_ANALYTICS_PERIODS = new Set<AnalyticsPeriodWindow>([
+  '1h',
+  '01d',
+  '24h',
+  '7d',
+  '30d',
+  '90d',
+  '1y',
+  'all',
+  'custom',
+]);
+
+function parseAnalyticsPeriod(raw: unknown): AnalyticsPeriodWindow {
+  const s = String(raw || '7d') as AnalyticsPeriodWindow;
+  return ALLOWED_ANALYTICS_PERIODS.has(s) ? s : '7d';
+}
+
 siteAndSeoApiRouter.get('/admin/genuis-seo/overview', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const orgId = String(req.query.organizationId || 'preview-org-default');
     await requireAdmin(req, orgId);
-    const rawPeriod = String(req.query.period || '7d');
-    const periodWindow: '24h' | '7d' | '30d' | 'all' =
-      rawPeriod === '24h' || rawPeriod === '7d' || rawPeriod === '30d' || rawPeriod === 'all'
-        ? rawPeriod
-        : '7d';
+    const periodWindow = parseAnalyticsPeriod(req.query.period);
+    const startDate = typeof req.query.startDate === 'string' ? req.query.startDate.slice(0, 10) : undefined;
+    const endDate = typeof req.query.endDate === 'string' ? req.query.endDate.slice(0, 10) : undefined;
     const countryFilter = String(req.query.country || 'ALL').toUpperCase();
 
     const [
@@ -406,7 +648,7 @@ siteAndSeoApiRouter.get('/admin/genuis-seo/overview', verifySupabaseAuth, async 
       siteSeoStore.listCompetitors(),
       siteSeoStore.listGa4Snapshots(),
       siteSeoStore.getBehaviorSummary(),
-      siteSeoStore.getGenuisAnalyticsReport(periodWindow, countryFilter),
+      siteSeoStore.getGenuisAnalyticsReport(periodWindow, countryFilter, startDate, endDate),
       siteSeoStore.getGenuisSearchConsoleReport(),
       siteSeoStore.getLatestAuditSnapshot(),
       siteSeoStore.checkMigrationReady(),
@@ -444,14 +686,12 @@ siteAndSeoApiRouter.get('/admin/genuis-seo/analytics', verifySupabaseAuth, async
   try {
     const orgId = String(req.query.organizationId || 'preview-org-default');
     await requireAdmin(req, orgId);
-    const rawPeriod = String(req.query.period || '7d');
-    const periodWindow: '24h' | '7d' | '30d' | 'all' =
-      rawPeriod === '24h' || rawPeriod === '7d' || rawPeriod === '30d' || rawPeriod === 'all'
-        ? rawPeriod
-        : '7d';
+    const periodWindow = parseAnalyticsPeriod(req.query.period);
+    const startDate = typeof req.query.startDate === 'string' ? req.query.startDate.slice(0, 10) : undefined;
+    const endDate = typeof req.query.endDate === 'string' ? req.query.endDate.slice(0, 10) : undefined;
     const countryFilter = String(req.query.country || 'ALL').toUpperCase();
     const [analyticsReport, searchConsoleReport] = await Promise.all([
-      siteSeoStore.getGenuisAnalyticsReport(periodWindow, countryFilter),
+      siteSeoStore.getGenuisAnalyticsReport(periodWindow, countryFilter, startDate, endDate),
       siteSeoStore.getGenuisSearchConsoleReport(),
     ]);
     res.json({ analyticsReport, searchConsoleReport });

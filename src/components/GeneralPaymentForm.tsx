@@ -36,7 +36,7 @@ import type {
 import { apiFetch, downloadAuthenticatedBinary, isActionCancelled } from '../lib/supabaseClient';
 import { emitGlobalToast } from '../lib/actionConfirmBus';
 
-export type PaymentItemType = 'pack' | 'plan' | 'invoice' | 'custom';
+export type PaymentItemType = 'pack' | 'plan' | 'invoice' | 'micro_pass' | 'custom';
 export type PaymentMethodId = 'mobile_money' | 'card' | 'bank_transfer' | 'crypto';
 
 interface GeneralPaymentFormProps {
@@ -50,6 +50,8 @@ interface GeneralPaymentFormProps {
   selectedInvoice?: InvoiceRecord;
   customAmount?: number;
   customLabel?: string;
+  customCredits?: number;
+  customDescription?: string;
   packs?: CreditPackSpec[];
   plans?: PlanTierSpec[];
   feexpayInfo?: FeexPayGatewayInfo | null;
@@ -102,6 +104,8 @@ export const GeneralPaymentForm: React.FC<GeneralPaymentFormProps> = ({
   selectedInvoice,
   customAmount,
   customLabel,
+  customCredits,
+  customDescription,
   packs = [],
   plans = [],
   feexpayInfo,
@@ -198,11 +202,21 @@ export const GeneralPaymentForm: React.FC<GeneralPaymentFormProps> = ({
       };
     }
 
+    if (currentItemType === 'micro_pass') {
+      return {
+        title: customLabel || 'Pass Journée Illimité 24h',
+        description: customDescription || 'Déblocage complet temporaire des modules & crédits bonus',
+        credits: customCredits || 0,
+        amount: customAmount ?? (currency === 'XOF' ? 950 : 1.5),
+        currency,
+      };
+    }
+
     if (currentItemType === 'custom' && customAmount) {
       return {
         title: customLabel || 'Paiement Personnalisé',
-        description: 'Prestation ou recharge sur mesure',
-        credits: 0,
+        description: customDescription || 'Prestation ou recharge sur mesure',
+        credits: customCredits || 0,
         amount: customAmount,
         currency,
       };
@@ -378,7 +392,7 @@ export const GeneralPaymentForm: React.FC<GeneralPaymentFormProps> = ({
         payload.planTier = planId;
       } else if (currentItemType === 'invoice' && selectedInvoice) {
         payload.invoiceId = selectedInvoice.id;
-      } else {
+      } else if (currentItemType === 'pack') {
         payload.packId = packId;
       }
 

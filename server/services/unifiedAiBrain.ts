@@ -18,6 +18,7 @@ import {
   recordAgentIntelligenceCache,
   resolveGrandRagSignature,
 } from './grandRagAndCacheService.ts';
+import { adminPlatformStore } from './adminPlatformStore.ts';
 
 export interface UnifiedAiRequest {
   organizationId?: string;
@@ -312,7 +313,7 @@ export async function generateUnifiedAiTextOrJson(
     }
   }
 
-  // 1b) Enforce pre-flight credit balance when caller provides availableCredits (unless user BYOM succeeded above)
+  // 1b) Enforce pre-flight credit balance & dynamic daily mission cap (unless user BYOM succeeded above)
   if (
     typeof req.availableCredits === 'number' &&
     req.availableCredits <= 0 &&
@@ -323,9 +324,33 @@ export async function generateUnifiedAiTextOrJson(
     );
   }
 
+  let allowedTiers: Array<'best_value_power' | 'affordable_elite' | 'premium_frontier'> = [
+    'best_value_power',
+    'affordable_elite',
+    'premium_frontier',
+  ];
+  if (req.organizationId) {
+    try {
+      await adminPlatformStore.consumeDailyMissionSlot(req.organizationId);
+      const runtime = await adminPlatformStore.getOrganizationPlanRuntime(req.organizationId);
+      if (
+        Array.isArray(runtime.entitlements.allowedAiModelTiers) &&
+        runtime.entitlements.allowedAiModelTiers.length > 0
+      ) {
+        allowedTiers = runtime.entitlements.allowedAiModelTiers;
+      }
+    } catch (capErr: any) {
+      if (capErr?.message?.includes('Plafond journalier')) {
+        throw capErr;
+      }
+    }
+  }
+
   // 2) Admin Catalog configured models (sorted by requested -> default -> priorityRank)
   try {
-    const catalog = await listPublicActiveAiModels();
+    const fullCatalog = await listPublicActiveAiModels();
+    const tierFilteredCatalog = fullCatalog.filter((m) => allowedTiers.includes(m.priorityTier));
+    const catalog = tierFilteredCatalog.length > 0 ? tierFilteredCatalog : fullCatalog;
     const sorted = [...catalog].sort((a, b) => {
       const aRequested =
         req.preference?.mode === 'admin_catalog' && req.preference.catalogModelId === a.id ? -1000 : 0;

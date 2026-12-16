@@ -140,9 +140,77 @@ export interface OrganizationQuotaStatus {
   } | null;
 }
 
+export type PlanFeatureKey =
+  | 'vaultEnabled'
+  | 'exportsEnabled'
+  | 'tutorEducationEnabled'
+  | 'enterpriseWorkforceEnabled'
+  | 'studioCreationEnabled'
+  | 'seoAuditEnabled'
+  | 'sharedNetworkEnabled'
+  | 'schedulerAutopilotEnabled'
+  | 'byomAllowed'
+  | 'digitalTwinAllowed'
+  | 'prioritySupport'
+  | 'exportWatermarkEnabled'
+  | 'sponsorBannerEnabled';
+
+export interface PlanModuleEntitlements {
+  vaultEnabled: boolean;
+  exportsEnabled: boolean;
+  tutorEducationEnabled: boolean;
+  enterpriseWorkforceEnabled: boolean;
+  studioCreationEnabled: boolean;
+  seoAuditEnabled: boolean;
+  sharedNetworkEnabled: boolean;
+  schedulerAutopilotEnabled: boolean;
+  byomAllowed: boolean;
+  digitalTwinAllowed: boolean;
+  prioritySupport: boolean;
+  exportWatermarkEnabled: boolean;
+  sponsorBannerEnabled: boolean;
+  companionDevicesMax: number; // -1 = illimité, 0 = désactivé
+  storageQuotaMb: number; // -1 = illimité
+  dailyMissionCap: number; // 0 = illimité
+  allowedAiModelTiers: Array<'best_value_power' | 'affordable_elite' | 'premium_frontier'>;
+}
+
+export interface PlanCustomOption {
+  id: string;
+  label: string;
+  enabled: boolean;
+  linkedFeature?: PlanFeatureKey | 'none';
+  valueBadge?: string;
+}
+
+export interface FreeTierEconomyConfig {
+  earnedCreditsEnabled: boolean;
+  signupBaseCredits: number;
+  emailVerifiedBonus: number;
+  appInstallBonus: number;
+  referralBonus: number;
+  preferCacheOnFreePlan: boolean;
+  allowFreeTierUserKeyOrLocal: boolean;
+  freeWatermarkText: string;
+  sponsorCardEnabled: boolean;
+  sponsorCardBadge: string;
+  sponsorCardTitle: string;
+  sponsorCardText: string;
+  sponsorCardCtaLabel: string;
+  sponsorCardUrl: string;
+  microPassEnabled: boolean;
+  microPassLabel: string;
+  microPassDurationHours: number;
+  microPassPriceEur: number;
+  microPassPriceXof: number;
+  microPassCreditsGranted: number;
+}
+
 export interface PlanTierSpec {
   id: PlanTier;
   name: string;
+  badge?: string;
+  isPopular?: boolean;
   monthlyPriceEur: number;
   monthlyPriceXof: number;
   monthlyPriceUsd?: number;
@@ -152,6 +220,20 @@ export interface PlanTierSpec {
   byomAllowed: boolean;
   digitalTwinAllowed: boolean;
   highlights: string[];
+  entitlements?: PlanModuleEntitlements;
+  customOptions?: PlanCustomOption[];
+}
+
+export interface OrganizationPlanRuntime {
+  planTier: string;
+  planSpec: PlanTierSpec;
+  entitlements: PlanModuleEntitlements;
+  economyConfig: FreeTierEconomyConfig;
+  microPassActive: boolean;
+  microPassExpiresAt: string | null;
+  microPassLabel: string | null;
+  dailyUsed: number;
+  claimedBonuses: string[];
 }
 
 export interface ProfessionDefinition {
@@ -1395,6 +1477,8 @@ export interface SitePublicSettings {
   siteName: string;
   slogan: string;
   logoUrl: string;
+  logoUrlLight?: string;
+  logoUrlDark?: string;
   faviconUrl: string;
   companyLegalName: string;
   developerCreditName: string;
@@ -1739,6 +1823,14 @@ export interface GenuisAnalyticsReport {
   funnel: SiteFunnelStep[];
   timeseries: SiteTimeBucket[];
   recentVisits: SiteTelemetryEventRecord[];
+  previousTotals?: {
+    impressions: number;
+    visits: number;
+    uniqueVisitors: number;
+    pageviews: number;
+    actions: number;
+    conversions: number;
+  };
 }
 
 export interface GenuisSearchConsoleReport {
@@ -2164,6 +2256,19 @@ export interface AgentWorkGoal {
   updatedAt: string;
 }
 
+export interface DeskSmartDelegationInfo {
+  kind: 'image_generation' | 'code_execution' | 'creative_design' | 'svg_pedagogical';
+  status: 'completed' | 'proposal' | 'free_svg_provided';
+  isFreePlan: boolean;
+  title: string;
+  creditCost?: number;
+  delegatedAgentName?: string;
+  svgMarkup?: string;
+  hdRequested?: boolean;
+  hdAvailable?: boolean;
+  confirmationQuestion?: string;
+}
+
 export interface DeskChatMessage {
   id: string;
   threadId: string;
@@ -2176,6 +2281,7 @@ export interface DeskChatMessage {
   attachments: DeskChatAttachment[];
   deliverableFiles?: DeskDeliverableFile[];
   linkPrompt?: DeskLinkPrompt | null;
+  smartDelegation?: DeskSmartDelegationInfo | null;
   taskIds: string[];
   modelUsed?: string | null;
   createdAt: string;
@@ -2233,6 +2339,8 @@ export interface AdminPlanSpec {
   byomAllowed: boolean;
   digitalTwinAllowed: boolean;
   highlights: string[];
+  entitlements?: PlanModuleEntitlements;
+  customOptions?: PlanCustomOption[];
   isActive: boolean;
   isPopular?: boolean;
   sortOrder: number;
@@ -2329,7 +2437,7 @@ export interface InvoiceRecord {
 export interface ManagedExtensionSpec {
   id: string;
   provider: string;
-  category: 'social' | 'messaging' | 'website_app' | 'productivity';
+  category: 'social' | 'messaging' | 'website_app' | 'productivity' | 'data_bi' | 'cybersecurity' | 'gps_tracking';
   label: string;
   shortDesc: string;
   defaultUrlPlaceholder: string;

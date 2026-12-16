@@ -1,5 +1,8 @@
 import crypto from 'node:crypto';
 import type {
+  AnalyticsPeriodWindow,
+  AppInstallerEntry,
+  AppInstallerPlatform,
   BotCrawlLogItem,
   GenuisAnalyticsReport,
   GenuisSearchConsoleReport,
@@ -162,6 +165,8 @@ function createDefaultSiteAdminSettings(): SiteAdminSettings {
     siteName: 'Geniis',
     slogan: 'Équipes et assistants IA spécialisés dans tous les métiers du monde',
     logoUrl: '',
+    logoUrlLight: '',
+    logoUrlDark: '',
     faviconUrl: '',
     companyLegalName: 'Geniis · Groupe Genuis Box',
     developerCreditName: 'Genuis Box',
@@ -190,6 +195,7 @@ function createDefaultSiteAdminSettings(): SiteAdminSettings {
     aboutGallery: [...DEFAULT_ABOUT_GALLERY],
     legalTexts: { ...DEFAULT_LEGAL_TEXTS },
     seoConfig: { ...DEFAULT_SEO_CONFIG },
+    appInstallers: {},
     updatedAt: new Date().toISOString(),
     serpapiKeyMasked: '',
     hasSerpapiKey: false,
@@ -604,6 +610,22 @@ if (!Array.isArray(mem.gscSnapshots)) {
   mem.gscSnapshots = [];
 }
 
+export interface InstallerStorageMeta {
+  storageType: 'local' | 'r2';
+  localFilename?: string;
+  r2ObjectKey?: string;
+  originalFileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256: string;
+}
+
+const gStorage = g as unknown as { __uawInstallerStorageMap?: Map<string, InstallerStorageMeta> };
+if (!gStorage.__uawInstallerStorageMap) {
+  gStorage.__uawInstallerStorageMap = new Map<string, InstallerStorageMeta>();
+}
+const installerStorageMap = gStorage.__uawInstallerStorageMap;
+
 const PUBLIC_CACHE_TTL_MS = 30_000;
 let settingsCache: { value: SiteAdminSettings; expiresAt: number } | null = null;
 let faqsCache: { all?: SiteFaqItem[]; published?: SiteFaqItem[]; expiresAt: number } | null = null;
@@ -634,7 +656,23 @@ function rowToSettings(row: any): SiteAdminSettings {
     ...DEFAULT_LEGAL_TEXTS,
     ...(row.legal_texts || {}),
   };
-  const rawSeoConfig = row.seo_config || {};
+  const rawSeoConfig = { ...(row.seo_config || {}) };
+  const rawInstallers =
+    rawSeoConfig.appInstallers && typeof rawSeoConfig.appInstallers === 'object'
+      ? (rawSeoConfig.appInstallers as Partial<Record<AppInstallerPlatform, AppInstallerEntry>>)
+      : {};
+  const rawInstallerStorageMeta =
+    rawSeoConfig._installerStorageMeta && typeof rawSeoConfig._installerStorageMeta === 'object'
+      ? (rawSeoConfig._installerStorageMeta as Record<string, InstallerStorageMeta>)
+      : {};
+  for (const [plat, meta] of Object.entries(rawInstallerStorageMeta)) {
+    if (meta && typeof meta === 'object') {
+      installerStorageMap.set(plat, meta);
+    }
+  }
+  delete rawSeoConfig.appInstallers;
+  delete rawSeoConfig._installerStorageMeta;
+
   const seoConfig: SiteSeoConfig = {
     ...DEFAULT_SEO_CONFIG,
     ...rawSeoConfig,
@@ -659,7 +697,9 @@ function rowToSettings(row: any): SiteAdminSettings {
       'Universal AI Workforce Platform',
     ]),
     slogan: row.slogan || defaults.slogan,
-    logoUrl: row.logo_url || '',
+    logoUrl: row.logo_url || (rawSeoConfig.logoUrlLight as string) || (rawSeoConfig.logoUrl as string) || '',
+    logoUrlLight: (rawSeoConfig.logoUrlLight as string) || row.logo_url || '',
+    logoUrlDark: (rawSeoConfig.logoUrlDark as string) || '',
     faviconUrl: row.favicon_url || '',
     companyLegalName: normalizeLegacyBrand(row.company_legal_name, defaults.companyLegalName, [
       'Universal AI Workforce · Groupe Genuis Box',
@@ -699,6 +739,7 @@ function rowToSettings(row: any): SiteAdminSettings {
         : defaults.aboutGallery,
     legalTexts,
     seoConfig,
+    appInstallers: rawInstallers,
     updatedAt: row.updated_at || defaults.updatedAt,
     serpapiKeyMasked: row.serpapi_key_masked || '',
     hasSerpapiKey: Boolean(row.serpapi_key_enc || row.serpapi_key_masked),
@@ -903,16 +944,48 @@ export const siteSeoStore = {
     return { serpapiKey: mem.serpapiPlain, gscToken: mem.gscTokenPlain };
   },
 
+  async getInstallerStorageMeta(platform: AppInstallerPlatform): Promise<InstallerStorageMeta | null> {
+    await this.getAdminSettings();
+    return installerStorageMap.get(platform) || null;
+  },
+
+  async saveInstallerBinaryMeta(
+    platform: AppInstallerPlatform,
+    meta: InstallerStorageMeta,
+    entry: AppInstallerEntry,
+  ): Promise<SiteAdminSettings> {
+    installerStorageMap.set(platform, meta);
+    const current = await this.getAdminSettings();
+    return this.saveAdminSettings({
+      appInstallers: {
+        ...(current.appInstallers || {}),
+        [platform]: entry,
+      },
+    });
+  },
+
   async saveAdminSettings(
     patch: Partial<SiteAdminSettings> & { serpapiKeyInput?: string; gscTokenInput?: string },
   ): Promise<SiteAdminSettings> {
     const current = await this.getAdminSettings();
+    const nextAppInstallers =
+      patch.appInstallers !== undefined
+        ? { ...(current.appInstallers || {}), ...patch.appInstallers }
+        : current.appInstallers || {};
+
+    for (const [plat, entry] of Object.entries(nextAppInstallers)) {
+      if (!entry || entry.mode !== 'uploaded_file') {
+        installerStorageMap.delete(plat);
+      }
+    }
+
     const next: SiteAdminSettings = {
       ...current,
       ...patch,
       socialLinks: { ...current.socialLinks, ...(patch.socialLinks || {}) },
       legalTexts: { ...current.legalTexts, ...(patch.legalTexts || {}) },
       seoConfig: { ...current.seoConfig, ...(patch.seoConfig || {}) },
+      appInstallers: nextAppInstallers,
       updatedAt: new Date().toISOString(),
     };
     next.renderedCopyright = renderCopyright(next);
@@ -935,13 +1008,18 @@ export const siteSeoStore = {
 
     mem.settings = next;
 
+    const installerMetaObj: Record<string, InstallerStorageMeta> = {};
+    for (const [k, v] of installerStorageMap.entries()) {
+      installerMetaObj[k] = v;
+    }
+
     const admin = getSupabaseAdmin();
     if (admin) {
       const dbPayload: Record<string, unknown> = {
         id: 'default',
         site_name: next.siteName,
         slogan: next.slogan,
-        logo_url: next.logoUrl,
+        logo_url: next.logoUrlLight || next.logoUrl || '',
         favicon_url: next.faviconUrl,
         company_legal_name: next.companyLegalName,
         developer_credit_name: next.developerCreditName,
@@ -968,7 +1046,13 @@ export const siteSeoStore = {
         about_hero_url: next.aboutHeroUrl,
         about_gallery: next.aboutGallery,
         legal_texts: next.legalTexts,
-        seo_config: next.seoConfig,
+        seo_config: {
+          ...next.seoConfig,
+          logoUrlLight: next.logoUrlLight || next.logoUrl || '',
+          logoUrlDark: next.logoUrlDark || '',
+          appInstallers: next.appInstallers,
+          _installerStorageMeta: installerMetaObj,
+        },
         updated_at: next.updatedAt,
       };
       if (serpSealed) {
@@ -1721,27 +1805,96 @@ export const siteSeoStore = {
   },
 
   async getGenuisAnalyticsReport(
-    periodWindow: '24h' | '7d' | '30d' | 'all' = '7d',
+    periodWindow: AnalyticsPeriodWindow = '7d',
     countryFilter = 'ALL',
+    startDate?: string,
+    endDate?: string,
   ): Promise<GenuisAnalyticsReport> {
     const allEvents = await this._loadAllTelemetryEvents();
     const nowMs = Date.now();
-    const cutoffMs =
-      periodWindow === '24h'
-        ? nowMs - 24 * 3600_000
-        : periodWindow === '7d'
-          ? nowMs - 7 * 24 * 3600_000
-          : periodWindow === '30d'
-            ? nowMs - 30 * 24 * 3600_000
-            : 0;
+    const nowDate = new Date(nowMs);
+    const startOfTodayMs = new Date(
+      nowDate.getFullYear(),
+      nowDate.getMonth(),
+      nowDate.getDate(),
+      0,
+      0,
+      0,
+      0,
+    ).getTime();
+
+    let cutoffMs = 0;
+    let endCutoffMs = nowMs;
+    if (periodWindow === '1h') {
+      cutoffMs = nowMs - 3600_000;
+    } else if (periodWindow === '01d') {
+      cutoffMs = startOfTodayMs;
+    } else if (periodWindow === '24h') {
+      cutoffMs = nowMs - 24 * 3600_000;
+    } else if (periodWindow === '7d') {
+      cutoffMs = nowMs - 7 * 24 * 3600_000;
+    } else if (periodWindow === '30d') {
+      cutoffMs = nowMs - 30 * 24 * 3600_000;
+    } else if (periodWindow === '90d') {
+      cutoffMs = nowMs - 90 * 24 * 3600_000;
+    } else if (periodWindow === '1y') {
+      cutoffMs = nowMs - 365 * 24 * 3600_000;
+    } else if (periodWindow === 'custom') {
+      const parsedStart = startDate ? Date.parse(`${startDate}T00:00:00`) : NaN;
+      const parsedEnd = endDate ? Date.parse(`${endDate}T23:59:59.999`) : NaN;
+      cutoffMs = Number.isFinite(parsedStart) ? parsedStart : nowMs - 7 * 24 * 3600_000;
+      endCutoffMs = Number.isFinite(parsedEnd) ? parsedEnd : nowMs;
+      if (endCutoffMs < cutoffMs) {
+        const tmp = cutoffMs;
+        cutoffMs = endCutoffMs;
+        endCutoffMs = tmp;
+      }
+    }
+
     const cleanCountryFilter = (countryFilter || 'ALL').toUpperCase();
 
     const humanEvents = allEvents.filter((e) => {
       if (e.isBot) return false;
-      if (cutoffMs > 0 && new Date(e.createdAt).getTime() < cutoffMs) return false;
+      const ts = new Date(e.createdAt).getTime();
+      if (cutoffMs > 0 && ts < cutoffMs) return false;
+      if (periodWindow === 'custom' && ts > endCutoffMs) return false;
       if (cleanCountryFilter !== 'ALL' && e.countryCode !== cleanCountryFilter) return false;
       return true;
     });
+
+    let previousTotals: GenuisAnalyticsReport['previousTotals'] = undefined;
+    if (periodWindow !== 'all' && cutoffMs > 0) {
+      const spanMs = Math.max(3600_000, endCutoffMs - cutoffMs);
+      const prevStartMs = cutoffMs - spanMs;
+      const prevEndMs = cutoffMs;
+      const prevEvents = allEvents.filter((e) => {
+        if (e.isBot) return false;
+        const ts = new Date(e.createdAt).getTime();
+        if (ts < prevStartMs || ts >= prevEndMs) return false;
+        if (cleanCountryFilter !== 'ALL' && e.countryCode !== cleanCountryFilter) return false;
+        return true;
+      });
+      const prevImps = prevEvents.filter((e) => e.eventType === 'impression').length;
+      const prevSessions = new Set(prevEvents.map((e) => e.sessionId)).size;
+      const prevVisitors = new Set(prevEvents.map((e) => e.visitorId || e.sessionId)).size;
+      const prevPvs = prevEvents.filter((e) => e.eventType === 'pageview').length;
+      const prevActs = prevEvents.filter((e) => e.eventType !== 'pageview' && e.eventType !== 'impression').length;
+      const prevConvs = prevEvents.filter(
+        (e) =>
+          Boolean(e.goalName) ||
+          ['signup_completed', 'checkout_initiated', 'contact_submitted', 'plan_selected'].includes(
+            e.eventType,
+          ),
+      ).length;
+      previousTotals = {
+        impressions: prevImps,
+        visits: prevSessions,
+        uniqueVisitors: prevVisitors,
+        pageviews: prevPvs,
+        actions: prevActs,
+        conversions: prevConvs,
+      };
+    }
 
     const pageviewEvents = humanEvents.filter((e) => e.eventType === 'pageview');
     const actionEvents = humanEvents.filter((e) => e.eventType !== 'pageview');
@@ -2090,19 +2243,28 @@ export const siteSeoStore = {
       },
     ];
 
-    // Time series buckets (hourly for 24h, daily otherwise)
+    // Time series buckets (5-min for 1h, hourly for 01d/24h, monthly for 90d/1y/all, daily otherwise)
     const bucketMap = new Map<string, SiteTimeBucket>();
+    const useMonthlyBuckets =
+      periodWindow === '90d' ||
+      periodWindow === '1y' ||
+      periodWindow === 'all' ||
+      (periodWindow === 'custom' && endCutoffMs - cutoffMs > 45 * 24 * 3600_000);
     for (const ev of humanEvents) {
       const dt = new Date(ev.createdAt);
       const label =
-        periodWindow === '24h'
-          ? `${String(dt.getHours()).padStart(2, '0')}h`
-          : dt.toISOString().slice(5, 10);
+        periodWindow === '1h'
+          ? `${String(dt.getHours()).padStart(2, '0')}:${String(Math.floor(dt.getMinutes() / 5) * 5).padStart(2, '0')}`
+          : periodWindow === '24h' || periodWindow === '01d'
+            ? `${String(dt.getHours()).padStart(2, '0')}h`
+            : useMonthlyBuckets
+              ? dt.toISOString().slice(0, 7)
+              : dt.toISOString().slice(5, 10);
       const b = bucketMap.get(label) || { label, visits: 0, pageviews: 0, actions: 0, conversions: 0 };
       if (ev.eventType === 'pageview') {
         b.visits += 1;
         b.pageviews += 1;
-      } else {
+      } else if (ev.eventType !== 'impression') {
         b.actions += 1;
       }
       if (ev.goalName) b.conversions += 1;
@@ -2110,14 +2272,116 @@ export const siteSeoStore = {
     }
     const timeseries = [...bucketMap.values()].sort((a, b) => a.label.localeCompare(b.label));
 
+    const impressionEvents = humanEvents.filter((e) => e.eventType === 'impression');
+    const visitorSessionsMap = new Map<string, Set<string>>();
+    for (const ev of humanEvents) {
+      const vid = ev.visitorId || ev.sessionId;
+      let s = visitorSessionsMap.get(vid);
+      if (!s) {
+        s = new Set<string>();
+        visitorSessionsMap.set(vid, s);
+      }
+      s.add(ev.sessionId);
+    }
+    const returningVisitors = [...visitorSessionsMap.values()].filter((s) => s.size > 1).length;
+    const newVisitors = Math.max(0, uniqueVisitorSet.size - returningVisitors);
+    const engagedSessions = [...sessionPageCount.values()].filter(
+      (s) => s.pvs >= 2 || s.maxDur >= 10 || s.converted,
+    ).length;
+
+    const impAgg = new Map<string, { targetKey: string; label: string; impressions: number; clicks: number }>();
+    for (const ev of impressionEvents) {
+      const targetKey = ev.serviceName || ev.path || 'unknown';
+      const cur = impAgg.get(targetKey) || {
+        targetKey,
+        label: ev.actionLabel || targetKey,
+        impressions: 0,
+        clicks: 0,
+      };
+      cur.impressions += 1;
+      impAgg.set(targetKey, cur);
+    }
+    for (const ev of actionEvents) {
+      if (ev.eventType === 'impression') continue;
+      const targetKey = ev.serviceName || ev.path || 'unknown';
+      const cur = impAgg.get(targetKey);
+      if (cur) cur.clicks += 1;
+    }
+    const impressionsBreakdown = [...impAgg.values()]
+      .map((item) => ({
+        ...item,
+        ctrPct: item.impressions > 0 ? Math.round((item.clicks / item.impressions) * 100) : 0,
+      }))
+      .sort((a, b) => b.impressions - a.impressions)
+      .slice(0, 20);
+
+    const goalAgg = new Map<string, { goalName: string; label: string; completions: number; visitors: Set<string> }>();
+    for (const ev of conversionEvents) {
+      const gName = ev.goalName || ev.eventType;
+      const cur = goalAgg.get(gName) || {
+        goalName: gName,
+        label: ev.actionLabel || gName,
+        completions: 0,
+        visitors: new Set<string>(),
+      };
+      cur.completions += 1;
+      cur.visitors.add(ev.visitorId || ev.sessionId);
+      goalAgg.set(gName, cur);
+    }
+    const goalsBreakdown = [...goalAgg.values()]
+      .map((g) => ({
+        goalName: g.goalName,
+        label: g.label,
+        completions: g.completions,
+        uniqueVisitors: g.visitors.size,
+        conversionRatePct: uniqueVisitorSet.size > 0 ? Math.round((g.visitors.size / uniqueVisitorSet.size) * 100) : 0,
+      }))
+      .sort((a, b) => b.completions - a.completions);
+
+    const flowMap = new Map<string, number>();
+    for (const ev of pageviewEvents) {
+      if (ev.prevPath && ev.prevPath !== ev.path) {
+        const flow = `${ev.prevPath} → ${ev.path}`;
+        flowMap.set(flow, (flowMap.get(flow) || 0) + 1);
+      }
+    }
+    const navigationFlows = [...flowMap.entries()]
+      .map(([flow, count]) => ({ flow, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 15);
+
+    const totalVisitorsCount = uniqueVisitorSet.size;
+    const visitorLoyalty = [
+      {
+        label: 'Nouveaux visiteurs',
+        count: newVisitors,
+        sharePercent: totalVisitorsCount > 0 ? Math.round((newVisitors / totalVisitorsCount) * 100) : 0,
+      },
+      {
+        label: 'Visiteurs récurrents',
+        count: returningVisitors,
+        sharePercent: totalVisitorsCount > 0 ? Math.round((returningVisitors / totalVisitorsCount) * 100) : 0,
+      },
+    ];
+
     return {
       periodWindow,
+      ...(periodWindow === 'custom' && startDate ? { startDate } : {}),
+      ...(periodWindow === 'custom' && endDate ? { endDate } : {}),
       countryFilter: cleanCountryFilter,
       totals: {
-        uniqueVisitors: uniqueVisitorSet.size,
+        impressions: impressionEvents.length,
+        visits: uniqueSessionSet.size,
+        totalVisitors: totalVisitorsCount,
+        uniqueVisitors: totalVisitorsCount,
+        newVisitors,
+        returningVisitors,
+        returningRatePct: totalVisitorsCount > 0 ? Math.round((returningVisitors / totalVisitorsCount) * 100) : 0,
         sessions: uniqueSessionSet.size,
+        engagedSessions,
+        engagementRatePct: uniqueSessionSet.size > 0 ? Math.round((engagedSessions / uniqueSessionSet.size) * 100) : 0,
         pageviews: pageviewEvents.length,
-        actions: actionEvents.length,
+        actions: actionEvents.filter((e) => e.eventType !== 'impression').length,
         conversions: conversionEvents.length,
         conversionRatePct: uniqueSessionSet.size
           ? Math.round((new Set(conversionEvents.map((e) => e.sessionId)).size / uniqueSessionSet.size) * 100)
@@ -2126,10 +2390,15 @@ export const siteSeoStore = {
         avgScrollDepth,
         bounceRatePct: uniqueSessionSet.size ? Math.round((bouncedSessions / uniqueSessionSet.size) * 100) : 0,
       },
+      previousTotals,
       countriesMap,
       geoHierarchy,
       pagesBreakdown,
+      impressionsBreakdown,
       actionsBreakdown,
+      goalsBreakdown,
+      navigationFlows,
+      visitorLoyalty,
       browsers: countDistribution((e) => e.browser || 'Inconnu'),
       operatingSystems: countDistribution((e) => e.os || 'Inconnu'),
       devices: countDistribution((e) => e.deviceType || 'desktop'),

@@ -15,6 +15,7 @@ import {
 } from '../services/deviceAutopilotEngine.ts';
 import { planSoftwareControlWithUAIE } from '../services/geminiPhase46.ts';
 import { generateSpeechWavWithGemini } from '../services/byomRouter.ts';
+import { adminPlatformStore } from '../services/adminPlatformStore.ts';
 import {
   SUPPORTED_LANGUAGES,
   type AgentDevicePermissionItem,
@@ -82,6 +83,23 @@ deviceAutopilotRouter.post(
         return res.status(400).json({ error: 'Identifiant d’organisation requis.' });
       }
       await ensureOrgAccess(req, organizationId);
+
+      const rt = await adminPlatformStore.getOrganizationPlanRuntime(organizationId);
+      const maxDevices = Number(rt.entitlements.companionDevicesMax ?? 0);
+      if (maxDevices === 0) {
+        return res.status(403).json({
+          error: `L’appairage d’appareils compagnons est désactivé sur votre forfait « ${rt.planSpec.name} ». Passez à une formule supérieure pour piloter vos postes.`,
+        });
+      }
+      if (maxDevices > 0) {
+        const p46State = await phase46Repo.getState(organizationId).catch(() => ({ devices: [] as any[] }));
+        const currentCount = Array.isArray(p46State.devices) ? p46State.devices.length : 0;
+        if (currentCount >= maxDevices) {
+          return res.status(403).json({
+            error: `Quota d’appareils compagnons atteint (${currentCount}/${maxDevices}) sur votre forfait « ${rt.planSpec.name} ». Passez au forfait supérieur pour ajouter d’autres postes.`,
+          });
+        }
+      }
 
       const rawPlatform = String(req.body?.platform || 'windows') as RuntimePlatform;
       const platform: RuntimePlatform = VALID_PLATFORMS.includes(rawPlatform)

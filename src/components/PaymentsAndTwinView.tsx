@@ -3,23 +3,32 @@ import {
   Activity,
   ArrowRight,
   CheckCircle2,
+  Clock,
   Coins,
   CreditCard,
+  Crown,
   Download,
+  ExternalLink,
   FileText,
+  Gift,
   Landmark,
   Loader2,
+  Lock,
   Mail,
+  Rocket,
   ShieldAlert,
   Sparkles,
   Users,
+  X,
   Zap,
 } from 'lucide-react';
 import type {
   CreditPackSpec,
   CreditWallet,
   DigitalTwinScenario,
+  FreeTierEconomyConfig,
   InvoiceRecord,
+  OrganizationPlanRuntime,
   PaymentGatewayReadiness,
   PaymentOrder,
   PaymentRail,
@@ -28,6 +37,11 @@ import type {
   SupportedLanguage,
   UiMode,
 } from '../shared/types';
+import {
+  formatStorageQuotaLabel,
+  getDisplayOptionsForPlan,
+  resolvePlanEntitlements,
+} from '../shared/planCapabilities';
 import {
   apiFetch,
   downloadAuthenticatedBinary,
@@ -45,6 +59,7 @@ interface PaymentsAndTwinProps {
   currency?: SupportedCurrency;
   organizationId: string;
   currentPlanTier?: string;
+  planRuntime?: OrganizationPlanRuntime | null;
   wallet: CreditWallet;
   isPlatformAdmin?: boolean;
   preselectedPlanId?: string | null;
@@ -74,6 +89,7 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
   currency: globalCurrency = 'EUR',
   organizationId,
   currentPlanTier,
+  planRuntime = null,
   wallet,
   isPlatformAdmin = false,
   preselectedPlanId = null,
@@ -83,6 +99,7 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
   const [tab, setTab] = useState<'plans' | 'payments' | 'twin'>('plans');
   const [highlightedPlanId, setHighlightedPlanId] = useState<string | null>(preselectedPlanId || null);
   const [plans, setPlans] = useState<PlanTierSpec[]>([]);
+  const [fetchedEconomyConfig, setFetchedEconomyConfig] = useState<FreeTierEconomyConfig | null>(null);
   const [invoices, setInvoices] = useState<InvoiceRecord[]>([]);
   const [data, setData] = useState<Phase711PayTwinPayload>({
     paymentOrders: [],
@@ -122,6 +139,10 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
     packId?: string;
     planId?: string;
     invoice?: InvoiceRecord;
+    customAmount?: number;
+    customLabel?: string;
+    customCredits?: number;
+    customDescription?: string;
   }>({ itemType: 'plan' });
 
   const [busy, setBusy] = useState(false);
@@ -129,19 +150,22 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
   const [error, setError] = useState<string | null>(null);
   const paymentFormRef = useRef<HTMLDivElement | null>(null);
 
+  const economyConfig = planRuntime?.economyConfig || fetchedEconomyConfig;
+
   async function loadData() {
     try {
       const [res, planRes, invRes] = await Promise.all([
         apiFetch<Phase711PayTwinPayload>(
           `/api/phase711/state?organizationId=${encodeURIComponent(organizationId)}`,
         ),
-        apiFetch<{ plans: PlanTierSpec[] }>('/api/phase711/plans'),
+        apiFetch<{ plans: PlanTierSpec[]; economyConfig?: FreeTierEconomyConfig }>('/api/phase711/plans'),
         apiFetch<{ invoices: InvoiceRecord[] }>(
           `/api/phase711/invoices?organizationId=${encodeURIComponent(organizationId)}`,
         ),
       ]);
       setData(res);
       setPlans(planRes.plans || []);
+      if (planRes.economyConfig) setFetchedEconomyConfig(planRes.economyConfig);
       setInvoices(invRes.invoices || []);
       if (res.packs?.length > 0 && !res.packs.some((p) => p.id === packId)) {
         setPackId(res.packs[0].id);
@@ -210,6 +234,73 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
     } finally {
       setBusy(false);
     }
+  }
+
+  async function handleClaimEarnedBonus(bonusType: 'email_verified' | 'app_install' | 'referral') {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiFetch<{ granted: number; bonusType: string }>(
+        '/api/phase711/earned-credits/claim',
+        {
+          method: 'POST',
+          body: JSON.stringify({ organizationId, bonusType }),
+          skipConfirm: true,
+        },
+      );
+      setNotice(`+${res.granted} crédits au mérite ajoutés immédiatement à votre portefeuille.`);
+      await Promise.all([loadData(), onRefreshWorkspace()]);
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Bonus non disponible.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleActivateMicroPass() {
+    if (!economyConfig || !economyConfig.microPassEnabled) return;
+    setError(null);
+    setNotice(null);
+
+    if (Number(economyConfig.microPassPriceEur || 0) === 0 && Number(economyConfig.microPassPriceXof || 0) === 0) {
+      setBusy(true);
+      try {
+        await apiFetch('/api/phase711/micro-pass/activate-free', {
+          method: 'POST',
+          body: JSON.stringify({ organizationId }),
+          confirmTitle: `Activer ${economyConfig.microPassLabel}`,
+          confirmDescription: `Débloquez tous les modules pendant ${economyConfig.microPassDurationHours}h (+${economyConfig.microPassCreditsGranted} crédits).`,
+          successMessage: `${economyConfig.microPassLabel} activé !`,
+        });
+        await Promise.all([loadData(), onRefreshWorkspace()]);
+        setNotice(`${economyConfig.microPassLabel} activé pour ${economyConfig.microPassDurationHours}h.`);
+      } catch (err: any) {
+        if (!isActionCancelled(err)) {
+          setError(err?.message || 'Impossible d’activer le Micro-Pass.');
+        }
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    const amount =
+      globalCurrency === 'XOF'
+        ? Number(economyConfig.microPassPriceXof || 950)
+        : globalCurrency === 'USD'
+          ? Number(((economyConfig.microPassPriceEur || 1.5) * 1.1).toFixed(2))
+          : Number(economyConfig.microPassPriceEur || 1.5);
+
+    setCheckoutTarget({
+      itemType: 'micro_pass',
+      customAmount: amount,
+      customLabel: economyConfig.microPassLabel,
+      customCredits: Number(economyConfig.microPassCreditsGranted || 0),
+      customDescription: `Déblocage complet des modules pendant ${economyConfig.microPassDurationHours}h + ${economyConfig.microPassCreditsGranted} crédits`,
+    });
+    setCheckoutModalOpen(true);
   }
 
   async function handleUploadProof(orderId: string, file: File) {
@@ -750,132 +841,466 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
         </div>
       )}
 
-      {tab === 'plans' && (
-        <div className="space-y-4">
-          {highlightedPlanId && (
-            <div className="p-3.5 rounded-xl border border-sky-300 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 flex items-center justify-between gap-3 text-xs">
-              <div className="flex items-center gap-2 text-sky-900 dark:text-sky-200 font-medium">
-                <Sparkles className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
-                <span>
-                  Forfait présélectionné depuis l’accueil :{' '}
-                  <strong>{plans.find((p) => p.id === highlightedPlanId)?.name || highlightedPlanId}</strong>
+      {tab === 'plans' && (() => {
+        const planThemes: Record<
+          string,
+          {
+            grad: string;
+            glow: string;
+            iconBg: string;
+            orb: string;
+            accentBorder: string;
+            btnGrad: string;
+          }
+        > = {
+          free: {
+            grad: 'from-slate-500 via-sky-500 to-cyan-500',
+            glow: 'hover:shadow-[0_14px_34px_-12px_rgba(14,165,233,0.3)]',
+            iconBg: 'bg-sky-500/10 text-sky-600 dark:text-sky-400',
+            orb: 'bg-sky-400/20',
+            accentBorder: 'hover:border-sky-400/70',
+            btnGrad: 'from-slate-800 via-slate-700 to-slate-900',
+          },
+          starter: {
+            grad: 'from-cyan-500 via-sky-500 to-blue-600',
+            glow: 'hover:shadow-[0_14px_34px_-12px_rgba(6,182,212,0.35)]',
+            iconBg: 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400',
+            orb: 'bg-cyan-400/20',
+            accentBorder: 'hover:border-cyan-400/70',
+            btnGrad: 'from-cyan-600 via-sky-600 to-blue-600',
+          },
+          pro: {
+            grad: 'from-sky-500 via-indigo-500 to-violet-600',
+            glow: 'shadow-[0_18px_45px_-12px_rgba(79,70,229,0.4)] hover:shadow-[0_22px_55px_-10px_rgba(14,165,233,0.52)]',
+            iconBg: 'bg-gradient-to-br from-sky-500 to-indigo-600 text-white shadow-sm',
+            orb: 'bg-indigo-500/25',
+            accentBorder: 'border-sky-500/80 dark:border-sky-400/80',
+            btnGrad: 'from-sky-600 via-indigo-600 to-violet-600',
+          },
+          business: {
+            grad: 'from-indigo-500 via-purple-500 to-fuchsia-500',
+            glow: 'hover:shadow-[0_14px_34px_-12px_rgba(139,92,246,0.38)]',
+            iconBg: 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400',
+            orb: 'bg-purple-500/20',
+            accentBorder: 'hover:border-indigo-400/70',
+            btnGrad: 'from-indigo-600 via-purple-600 to-fuchsia-600',
+          },
+          business_plus: {
+            grad: 'from-emerald-500 via-teal-500 to-cyan-500',
+            glow: 'hover:shadow-[0_14px_34px_-12px_rgba(16,185,129,0.38)]',
+            iconBg: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+            orb: 'bg-emerald-500/20',
+            accentBorder: 'hover:border-emerald-400/70',
+            btnGrad: 'from-emerald-600 via-teal-600 to-cyan-600',
+          },
+          enterprise: {
+            grad: 'from-amber-500 via-orange-500 to-rose-500',
+            glow: 'hover:shadow-[0_14px_34px_-12px_rgba(245,158,11,0.38)]',
+            iconBg: 'bg-gradient-to-br from-amber-500 to-rose-500 text-white shadow-sm',
+            orb: 'bg-amber-500/20',
+            accentBorder: 'hover:border-amber-400/70',
+            btnGrad: 'from-amber-600 via-orange-600 to-rose-600',
+          },
+        };
+        const fallbackThemes = Object.values(planThemes);
+        const gaugeWidthClasses = ['w-1/4', 'w-2/5', 'w-3/5', 'w-4/5', 'w-11/12', 'w-full'];
+
+        return (
+          <div className="space-y-5 studio-enter">
+            {planRuntime?.microPassActive && (
+              <div className="p-4 rounded-2xl border border-emerald-300 dark:border-emerald-800 bg-gradient-to-r from-emerald-50 via-teal-50/80 to-sky-50 dark:from-emerald-950/50 dark:via-teal-950/40 dark:to-sky-950/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 text-xs text-emerald-900 dark:text-emerald-200">
+                  <Clock className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <div>
+                    <span className="font-bold">{planRuntime.microPassLabel || 'Pass Journée Illimité'} actif</span>
+                    {planRuntime.microPassExpiresAt && (
+                      <span className="ml-2 text-emerald-700 dark:text-emerald-300">
+                        · Accès complet jusqu’au{' '}
+                        {new Date(planRuntime.microPassExpiresAt).toLocaleString('fr-FR')}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <span className="px-2.5 py-1 rounded-full bg-emerald-600 text-white text-[11px] font-bold shrink-0">
+                  Modules débloqués
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() => setHighlightedPlanId(null)}
-                className="text-sky-700 dark:text-sky-300 hover:underline font-medium shrink-0"
-              >
-                Effacer la sélection
-              </button>
-            </div>
-          )}
+            )}
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {plans.map((p) => {
-              const adminMeta = p as PlanTierSpec & { badge?: string; isPopular?: boolean };
-              const isPreselected = highlightedPlanId === p.id;
-              const isCurrentPlan = currentPlanTier === p.id;
-              const isFreePlan = Number(p.monthlyPriceEur) === 0;
+            {planRuntime?.entitlements?.sponsorBannerEnabled && economyConfig?.sponsorCardEnabled && (
+              <div className="p-4 rounded-2xl border border-indigo-200 dark:border-indigo-900 bg-gradient-to-r from-indigo-50/90 via-white to-sky-50/90 dark:from-indigo-950/40 dark:via-slate-900 dark:to-sky-950/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                    <Sparkles className="w-3 h-3" /> {economyConfig.sponsorCardBadge}
+                  </span>
+                  <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    {economyConfig.sponsorCardTitle}
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-400">
+                    {economyConfig.sponsorCardText}
+                  </p>
+                </div>
+                {economyConfig.sponsorCardUrl && (
+                  <a
+                    href={economyConfig.sponsorCardUrl}
+                    onClick={(e) => {
+                      if (economyConfig.sponsorCardUrl === '#tarifs') {
+                        e.preventDefault();
+                        setTab('payments');
+                      }
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+                  >
+                    <span>{economyConfig.sponsorCardCtaLabel || 'Découvrir'}</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
+              </div>
+            )}
 
-              return (
-                <div
-                  key={p.id}
-                  className={`p-5 rounded-xl border bg-white dark:bg-slate-900 flex flex-col justify-between space-y-4 transition ${
-                    isPreselected
-                      ? 'border-emerald-500 dark:border-emerald-400 ring-2 ring-emerald-500/30 shadow-md'
-                      : adminMeta.isPopular
-                        ? 'border-sky-400 dark:border-sky-600 ring-1 ring-sky-200 dark:ring-sky-800'
-                        : 'border-slate-200 dark:border-slate-800'
-                  }`}
+            {economyConfig && (economyConfig.microPassEnabled || economyConfig.earnedCreditsEnabled) && (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {economyConfig.microPassEnabled && (
+                  <div className="p-5 rounded-2xl border border-sky-200 dark:border-sky-900/70 bg-gradient-to-br from-sky-50/70 via-white to-indigo-50/60 dark:from-slate-900 dark:via-slate-900 dark:to-sky-950/30 flex flex-col justify-between gap-3">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-sky-700 dark:text-sky-400">
+                          <Zap className="w-4 h-4" />
+                          {economyConfig.microPassLabel} ({economyConfig.microPassDurationHours}h)
+                        </span>
+                        <span className="font-mono-tabular text-sm font-extrabold text-slate-900 dark:text-slate-100">
+                          {formatCurrencyAmount(
+                            economyConfig.microPassPriceEur,
+                            globalCurrency,
+                            language,
+                            economyConfig.microPassPriceXof,
+                          )}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600 dark:text-slate-400">
+                        Débloquez immédiatement Coffre chiffré, Exports sans mention, SEO & Jumeau Numérique +{' '}
+                        <strong className="text-emerald-700 dark:text-emerald-400">
+                          +{economyConfig.microPassCreditsGranted} crédits
+                        </strong>{' '}
+                        sans abonnement mensuel.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy || Boolean(planRuntime?.microPassActive)}
+                      onClick={handleActivateMicroPass}
+                      className="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-700 hover:to-indigo-700 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                    >
+                      <Clock className="w-3.5 h-3.5" />
+                      <span>
+                        {planRuntime?.microPassActive
+                          ? 'Micro-Pass déjà actif sur votre espace'
+                          : `Activer pour ${economyConfig.microPassDurationHours}h`}
+                      </span>
+                    </button>
+                  </div>
+                )}
+
+                {economyConfig.earnedCreditsEnabled && (
+                  <div className="p-5 rounded-2xl border border-emerald-200 dark:border-emerald-900/70 bg-gradient-to-br from-emerald-50/70 via-white to-teal-50/60 dark:from-slate-900 dark:via-slate-900 dark:to-emerald-950/30 flex flex-col justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                        <Gift className="w-4 h-4" />
+                        <span>Crédits Gratuits au Mérite</span>
+                      </div>
+                      <p className="text-xs text-slate-600 dark:text-slate-400">
+                        Débloquez des crédits bonus configurés par l’administrateur sans carte bancaire :
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {(
+                        [
+                          {
+                            id: 'email_verified' as const,
+                            label: 'E-mail vérifié',
+                            amount: economyConfig.emailVerifiedBonus,
+                          },
+                          {
+                            id: 'app_install' as const,
+                            label: 'App PC / Mobile',
+                            amount: economyConfig.appInstallBonus,
+                          },
+                        ] as const
+                      )
+                        .filter((b) => Number(b.amount || 0) > 0)
+                        .map((bonus) => {
+                          const claimed = Boolean(planRuntime?.claimedBonuses?.includes(bonus.id));
+                          return (
+                            <button
+                              key={bonus.id}
+                              type="button"
+                              disabled={busy || claimed}
+                              onClick={() => handleClaimEarnedBonus(bonus.id)}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors ${
+                                claimed
+                                  ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-100/70 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 cursor-default'
+                                  : 'border-emerald-500 bg-white dark:bg-slate-950 hover:bg-emerald-600 hover:text-white text-emerald-700 dark:text-emerald-300'
+                              }`}
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>
+                                {bonus.label} (+{bonus.amount} cr.)
+                              </span>
+                            </button>
+                          );
+                        })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {highlightedPlanId && (
+              <div className="relative overflow-hidden p-3.5 rounded-2xl border border-emerald-400/60 dark:border-emerald-700 bg-gradient-to-r from-emerald-50/90 via-sky-50/80 to-emerald-50/90 dark:from-emerald-950/40 dark:via-sky-950/30 dark:to-emerald-950/40 flex items-center justify-between gap-3 text-xs shadow-sm">
+                <div className="flex items-center gap-2 text-emerald-900 dark:text-emerald-200 font-medium">
+                  <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400 animate-pulse shrink-0" />
+                  <span>
+                    Forfait présélectionné depuis l’accueil :{' '}
+                    <strong>{plans.find((p) => p.id === highlightedPlanId)?.name || highlightedPlanId}</strong>
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setHighlightedPlanId(null)}
+                  className="text-sky-700 dark:text-sky-300 hover:underline font-medium shrink-0"
                 >
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100 truncate">
-                          {p.name}
-                        </h3>
+                  Effacer la sélection
+                </button>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+              {plans.map((p, idx) => {
+                const adminMeta = p as PlanTierSpec & { badge?: string; isPopular?: boolean };
+                const isPreselected = highlightedPlanId === p.id;
+                const isCurrentPlan = currentPlanTier === p.id;
+                const isFreePlan = Number(p.monthlyPriceEur) === 0;
+                const isPopular = Boolean(adminMeta.isPopular) || p.id === 'pro';
+                const themeCfg = planThemes[p.id] || fallbackThemes[idx % fallbackThemes.length];
+                const gaugeClass = gaugeWidthClasses[Math.min(gaugeWidthClasses.length - 1, idx)];
+                const PlanIcon =
+                  p.id === 'enterprise' ? Crown : p.id === 'business_plus' || p.id === 'business' ? Rocket : Zap;
+                const ent = resolvePlanEntitlements(p);
+                const displayOpts = getDisplayOptionsForPlan(p);
+                const deviceLabel =
+                  ent.companionDevicesMax < 0
+                    ? 'Appareils illimités'
+                    : ent.companionDevicesMax === 0
+                      ? 'Sans compagnon'
+                      : `${ent.companionDevicesMax} app.`;
+
+                return (
+                  <div
+                    key={p.id}
+                    className={`group relative overflow-hidden p-5 rounded-2xl border bg-white dark:bg-slate-900 flex flex-col justify-between space-y-4 transition-all duration-300 transform hover:-translate-y-1.5 studio-enter ${
+                      isPreselected
+                        ? `border-emerald-500 dark:border-emerald-400 ring-2 ring-emerald-500/35 animate-glow-pulse ${themeCfg.glow}`
+                        : isPopular
+                          ? `${themeCfg.accentBorder} ring-1 ring-sky-400/40 dark:ring-sky-500/40 animate-glow-pulse ${themeCfg.glow}`
+                          : isCurrentPlan
+                            ? `border-sky-500 dark:border-sky-400 ring-1 ring-sky-400/35 ${themeCfg.glow}`
+                            : `border-slate-200 dark:border-slate-800 ${themeCfg.accentBorder} ${themeCfg.glow}`
+                    }`}
+                  >
+                    {/* Animated gradient top accent bar */}
+                    <div
+                      className={`absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r ${themeCfg.grad} animate-gradient-shift ${
+                        isPreselected || isPopular || isCurrentPlan ? 'opacity-100' : 'opacity-65 group-hover:opacity-100'
+                      }`}
+                    />
+
+                    {/* Ambient living corner glow */}
+                    <div
+                      className={`pointer-events-none absolute -top-12 -right-12 w-32 h-32 rounded-full blur-2xl transition-all duration-500 ${themeCfg.orb} opacity-35 group-hover:opacity-80 group-hover:scale-125`}
+                    />
+
+                    {/* Shimmer sweep overlay on hover */}
+                    <div className="pointer-events-none absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity overflow-hidden">
+                      <div className="w-1/2 h-full bg-gradient-to-r from-transparent via-white/30 dark:via-white/10 to-transparent skew-x-[-20deg] animate-shimmer-sweep" />
+                    </div>
+
+                    <div className="relative z-10 space-y-3">
+                      <div className="flex items-start justify-between gap-2 pt-1">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div
+                            className={`p-2 rounded-xl transition-transform duration-300 group-hover:scale-110 group-hover:rotate-3 shrink-0 ${themeCfg.iconBg}`}
+                          >
+                            <PlanIcon className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <h3 className="font-display text-base font-bold text-slate-900 dark:text-slate-100 truncate">
+                              {p.name}
+                            </h3>
+                            <div className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
+                              {Number(p.monthlyIncludedCredits || 0).toLocaleString('fr-FR')} cr./mois
+                            </div>
+                          </div>
+                        </div>
+
                         {isPreselected ? (
-                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 shrink-0">
+                          <span className="inline-flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-1 rounded-full bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-xs shrink-0">
+                            <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
                             Présélectionné
                           </span>
                         ) : isCurrentPlan ? (
-                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 shrink-0">
+                          <span className="inline-flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-1 rounded-full bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300 border border-sky-200 dark:border-sky-800 shrink-0">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                             Forfait actuel
                           </span>
-                        ) : (adminMeta.badge || adminMeta.isPopular) ? (
-                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300 shrink-0">
-                            {adminMeta.badge || 'Populaire'}
+                        ) : (adminMeta.badge || isPopular) ? (
+                          <span className="inline-flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-1 rounded-full bg-gradient-to-r from-sky-600 to-indigo-600 text-white shadow-xs shrink-0">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-300 animate-ping" />
+                            {adminMeta.badge || 'Recommandé'}
                           </span>
                         ) : null}
                       </div>
-                      <span className="text-xs font-mono-tabular text-slate-500 shrink-0">
-                        {Number(p.monthlyIncludedCredits || 0).toLocaleString('fr-FR')} cr./mois
-                      </span>
-                    </div>
-                    <div className="flex items-baseline justify-between gap-2">
-                      <div className="text-xl font-bold font-mono-tabular text-slate-900 dark:text-slate-100">
-                        {formatCurrencyAmount(p.monthlyPriceEur, globalCurrency, language, p.monthlyPriceXof)}
-                        <span className="text-xs font-normal text-slate-500"> / mois</span>
-                      </div>
-                      <span className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
-                        {p.maxAgents} agents max
-                      </span>
-                    </div>
-                    <ul className="space-y-1 text-xs text-slate-600 dark:text-slate-300 pt-2">
-                      {p.highlights.map((h) => (
-                        <li key={h}>• {h}</li>
-                      ))}
-                    </ul>
-                  </div>
 
-                  {isFreePlan ? (
-                    <button
-                      type="button"
-                      disabled={busy || isCurrentPlan}
-                      onClick={() => handleSelectFreePlan(p)}
-                      className={`w-full py-2.5 px-3 text-xs font-semibold rounded-lg flex items-center justify-center gap-1.5 transition ${
-                        isCurrentPlan
-                          ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 cursor-default'
-                          : 'bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900'
-                      }`}
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>
-                        {isCurrentPlan ? `Forfait ${p.name} actif` : `Activer gratuitement (${p.name})`}
-                      </span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => {
-                        setHighlightedPlanId(p.id);
-                        setCheckoutTarget({ itemType: 'plan', planId: p.id });
-                        setCheckoutModalOpen(true);
-                      }}
-                      className={`w-full py-2.5 px-3 text-xs font-semibold rounded-lg disabled:opacity-50 text-white flex items-center justify-center gap-1.5 transition shadow-xs ${
-                        isPreselected
-                          ? 'bg-emerald-600 hover:bg-emerald-700'
-                          : 'bg-sky-700 hover:bg-sky-800'
-                      }`}
-                    >
-                      <CreditCard className="w-3.5 h-3.5" />
-                      <span>
-                        {isCurrentPlan
-                          ? `Renouveler le forfait ${p.name}`
-                          : `Choisir & Payer le forfait ${p.name}`}
-                      </span>
-                    </button>
-                  )}
-                </div>
-              );
-            })}
+                      <div className="flex items-baseline justify-between gap-2 pt-1">
+                        <div className="text-2xl font-extrabold font-mono-tabular text-slate-900 dark:text-slate-100">
+                          {formatCurrencyAmount(p.monthlyPriceEur, globalCurrency, language, p.monthlyPriceXof)}
+                          <span className="text-xs font-normal text-slate-500"> / mois</span>
+                        </div>
+                        <span className="text-[11px] font-mono-tabular font-semibold text-slate-600 dark:text-slate-300 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80">
+                          {p.maxAgents} agents max
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono-tabular text-slate-500 dark:text-slate-400">
+                        <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
+                          {formatStorageQuotaLabel(ent.storageQuotaMb)}
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
+                          {deviceLabel}
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
+                          {ent.dailyMissionCap > 0 ? `${ent.dailyMissionCap} req./j` : 'Illimité'}
+                        </span>
+                      </div>
+
+                      {/* Animated capacity power gauge */}
+                      <div className="space-y-1">
+                        <div className="h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full bg-gradient-to-r ${themeCfg.grad} animate-gradient-shift transition-all duration-500 group-hover:brightness-110 ${gaugeClass}`}
+                          />
+                        </div>
+                      </div>
+
+                      <ul className="space-y-1.5 text-xs text-slate-600 dark:text-slate-300 pt-1">
+                        {displayOpts.map((opt) => (
+                          <li
+                            key={opt.id}
+                            className={`flex items-start gap-2 transition-transform duration-200 group-hover:translate-x-0.5 ${
+                              opt.enabled ? '' : 'text-slate-400 dark:text-slate-500'
+                            }`}
+                          >
+                            {opt.enabled ? (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400 shrink-0 mt-0.5" />
+                            ) : (
+                              <X className="w-3.5 h-3.5 text-slate-400 dark:text-slate-600 shrink-0 mt-0.5" />
+                            )}
+                            <span className={opt.enabled ? 'flex-1' : 'flex-1 line-through'}>
+                              {opt.label}
+                            </span>
+                            {opt.valueBadge && (
+                              <span className="px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-700 dark:text-sky-300 text-[10px] font-semibold shrink-0">
+                                {opt.valueBadge}
+                              </span>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    {isFreePlan ? (
+                      <button
+                        type="button"
+                        disabled={busy || isCurrentPlan}
+                        onClick={() => handleSelectFreePlan(p)}
+                        className={`relative z-10 w-full py-2.5 px-3 text-xs font-semibold rounded-xl flex items-center justify-center gap-1.5 transition-all duration-200 ${
+                          isCurrentPlan
+                            ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 cursor-default'
+                            : 'bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900 shadow-xs hover:shadow-md'
+                        }`}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>
+                          {isCurrentPlan ? `Forfait ${p.name} actif` : `Activer gratuitement (${p.name})`}
+                        </span>
+                        {!isCurrentPlan && (
+                          <ArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-1" />
+                        )}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setHighlightedPlanId(p.id);
+                          setCheckoutTarget({ itemType: 'plan', planId: p.id });
+                          setCheckoutModalOpen(true);
+                        }}
+                        className={`relative z-10 w-full py-2.5 px-3 text-xs font-semibold rounded-xl disabled:opacity-50 text-white flex items-center justify-center gap-1.5 transition-all duration-200 shadow-sm hover:shadow-md bg-gradient-to-r animate-gradient-shift ${
+                          isPreselected
+                            ? 'from-emerald-600 via-teal-600 to-emerald-600'
+                            : themeCfg.btnGrad
+                        }`}
+                      >
+                        <CreditCard className="w-3.5 h-3.5" />
+                        <span>
+                          {isCurrentPlan
+                            ? `Renouveler le forfait ${p.name}`
+                            : `Choisir & Payer le forfait ${p.name}`}
+                        </span>
+                        <ArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-1" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {tab === 'twin' && (
+        planRuntime && !planRuntime.entitlements?.digitalTwinAllowed ? (
+          <div className="p-8 rounded-2xl border border-amber-200 dark:border-amber-800 bg-white dark:bg-slate-900 max-w-2xl mx-auto text-center space-y-4">
+            <Lock className="w-10 h-10 mx-auto text-amber-500" />
+            <h2 className="font-display text-xl font-bold text-slate-900 dark:text-slate-100">
+              Jumeau Numérique réservé aux formules configurées par l’Admin
+            </h2>
+            <p className="text-sm text-slate-600 dark:text-slate-400">
+              Votre forfait actuel (« {planRuntime.planSpec?.name || currentPlanTier} ») n’inclut pas la simulation du Jumeau Numérique d’Entreprise et le débat Multi-Directeurs.
+            </p>
+            <div className="flex flex-wrap justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => setTab('plans')}
+                className="px-4 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold"
+              >
+                Voir les forfaits compatibles
+              </button>
+              {economyConfig?.microPassEnabled && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTab('plans');
+                    handleActivateMicroPass();
+                  }}
+                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-sky-600 to-indigo-600 text-white text-xs font-semibold"
+                >
+                  Débloquer avec {economyConfig.microPassLabel}
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <form
             onSubmit={handleSimulateTwin}
@@ -1001,9 +1426,10 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
             )}
           </div>
         </div>
+        )
       )}
 
-      {/* General Payment Modal for Plans, Invoices & Custom Checkouts */}
+      {/* General Payment Modal for Plans, Invoices, Micro-Pass & Custom Checkouts */}
       <GeneralPaymentModal
         isOpen={checkoutModalOpen}
         onClose={() => setCheckoutModalOpen(false)}
@@ -1013,6 +1439,10 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
         selectedPackId={checkoutTarget.packId}
         selectedPlanId={checkoutTarget.planId}
         selectedInvoice={checkoutTarget.invoice}
+        customAmount={checkoutTarget.customAmount}
+        customLabel={checkoutTarget.customLabel}
+        customCredits={checkoutTarget.customCredits}
+        customDescription={checkoutTarget.customDescription}
         packs={data.packs}
         plans={plans}
         feexpayInfo={data.feexpayInfo}

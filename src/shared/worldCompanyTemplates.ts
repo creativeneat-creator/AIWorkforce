@@ -3916,15 +3916,12 @@ export const WORLD_COMPANY_CATEGORIES: CompanyCategoryTemplate[] = [
   {
     id: 'analyse-data-bi',
     name: 'Analyse DATA, Business Intelligence & Data Engineering',
-    sector: 'Analyse DATA, BI & Décisionnel',
+    sectorBadge: 'Analyse DATA, BI & Décisionnel',
+    iconName: 'BarChart3',
     description:
       'Cabinet ou direction Data : collecte multi-sources, pipelines ETL, entrepôts SQL/BigQuery, tableaux de bord Power BI/Metabase, modèles prédictifs et gouvernance de la donnée.',
-    iconName: 'BarChart3',
-    recommendedDepartment: 'Analyse DATA, Business Intelligence & Big Data',
-    defaultCompanyTagline: 'Collecte multi-sources, KPI décisionnels, pipelines ETL et modélisation prédictive en temps réel',
-    recommendedConnectors: ['powerbi_api', 'bigquery_sql', 'metabase_bi', 'google_sheets'],
-    defaultHierarchyNotes:
-      'Les Analystes Data produisent les requêtes, modèles et tableaux de bord ; le Chief Data Officer valide les exports stratégiques et les migrations de schémas critiques.',
+    defaultTimezone: 'Europe/Paris',
+    accentColor: '#0284C7',
     positions: [
       pos({
         id: 'data-cdo-architect',
@@ -4051,15 +4048,12 @@ export const WORLD_COMPANY_CATEGORIES: CompanyCategoryTemplate[] = [
   {
     id: 'cybersecurite-soc',
     name: 'Cybersécurité, SOC, Pentest & Conformité ISO 27001',
-    sector: 'Cybersécurité & Cyberdéfense',
+    sectorBadge: 'Cybersécurité & Cyberdéfense',
+    iconName: 'Shield',
     description:
       'Cabinet ou cellule Cybersécurité : supervision SOC 24/7 (SIEM Wazuh), durcissement WAF/Cloudflare, tests d’intrusion OWASP, gestion de vulnérabilités CVE, réponse à incident et conformité ISO 27001 / RGPD.',
-    iconName: 'Shield',
-    recommendedDepartment: 'Sécurité, Cyberdéfense & Audit',
-    defaultCompanyTagline: 'Détection SOC 24/7, tests d’intrusion OWASP, réponse à incident et conformité ISO 27001',
-    recommendedConnectors: ['wazuh_siem', 'cloudflare_sec', 'owasp_scanner'],
-    defaultHierarchyNotes:
-      'Les Analystes SOC et Pentesters qualifient les alertes et préparent les plans de remédiation ; le RSSI valide tout confinement actif, blocage réseau ou scan intrusif.',
+    defaultTimezone: 'Europe/Paris',
+    accentColor: '#DC2626',
     positions: [
       pos({
         id: 'cyber-rssi-ciso',
@@ -4186,15 +4180,12 @@ export const WORLD_COMPANY_CATEGORIES: CompanyCategoryTemplate[] = [
   {
     id: 'tracking-gps-flotte',
     name: 'Tracking GPS, Géolocalisation, Flotte & Télématique IoT',
-    sector: 'Tracking GPS, Flotte & IoT',
+    sectorBadge: 'Tracking GPS, Flotte & IoT',
+    iconName: 'Navigation',
     description:
       'Centre de télésurveillance GPS et gestion de flotte : suivi temps réel des véhicules, motos, conteneurs et marchandises, géofencing, suivi carburant/kilométrage, alertes anti-vol et preuves de livraison.',
-    iconName: 'Navigation',
-    recommendedDepartment: 'Tracking GPS, Géolocalisation & Télématique IoT',
-    defaultCompanyTagline: 'Suivi GPS temps réel, géofencing intelligent, contrôle carburant et sécurité flotte 24/7',
-    recommendedConnectors: ['traccar_gps', 'wialon_fleet', 'mqtt_iot_gps'],
-    defaultHierarchyNotes:
-      'Les Opérateurs surveillent la télémétrie, le géofencing et les tournées ; toute commande sensible à distance (coupure moteur / anti-démarrage ou alerte autorité) exige une validation humaine explicite.',
+    defaultTimezone: 'Europe/Paris',
+    accentColor: '#059669',
     positions: [
       pos({
         id: 'gps-fleet-director',

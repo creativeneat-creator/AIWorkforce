@@ -4,6 +4,8 @@ import {
   BarChart3,
   Building2,
   CheckCircle2,
+  Crop,
+  Download,
   ExternalLink,
   FileText,
   Globe2,
@@ -11,7 +13,10 @@ import {
   ImagePlus,
   Inbox,
   KeyRound,
+  Laptop,
+  Link2,
   MessageSquare,
+  Monitor,
   Phone,
   Plus,
   Radar,
@@ -19,17 +24,24 @@ import {
   RotateCcw,
   Save,
   Share2,
+  Smartphone,
+  Terminal,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import type {
+  AppInstallerEntry,
+  AppInstallerPlatform,
   SeoLocalPage,
   SiteAdminSettings,
   SiteContactMessage,
   SiteFaqItem,
 } from '../shared/types';
 import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
+import { autoTrimLogoFromDataUrl, autoTrimLogoImage } from '../lib/imageCompression';
+import { SmartBrandLogo } from './SmartBrandLogo';
 
-export type SiteSettingsTab = 'identity' | 'seo' | 'warroom_jump' | 'analytics' | 'faq' | 'legal';
+export type SiteSettingsTab = 'identity' | 'seo' | 'warroom_jump' | 'analytics' | 'apps' | 'faq' | 'legal';
 
 interface AdminSiteSettingsViewProps {
   organizationId: string;
@@ -80,6 +92,10 @@ export const AdminSiteSettingsView: React.FC<AdminSiteSettingsViewProps> = ({
   const [newFaqAnswer, setNewFaqAnswer] = useState('');
   const [newFaqCountry, setNewFaqCountry] = useState('ALL');
   const [newFaqCategory, setNewFaqCategory] = useState('Général');
+
+  // Logo auto-trim & Apps installers upload state
+  const [autoTrimLogoEnabled, setAutoTrimLogoEnabled] = useState(true);
+  const [uploadingPlatform, setUploadingPlatform] = useState<AppInstallerPlatform | null>(null);
 
   useEffect(() => {
     if (initialTab && initialTab !== 'warroom_jump') {
@@ -161,6 +177,129 @@ export const AdminSiteSettingsView: React.FC<AdminSiteSettingsViewProps> = ({
       }
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleLogoFileUpload = async (file: File | undefined, mode: 'light' | 'dark' = 'light') => {
+    if (!file || !settings) return;
+    if (file.size > 3 * 1024 * 1024) {
+      setError('Logo trop volumineux (max 3 Mo).');
+      return;
+    }
+    setError(null);
+    const targetKey = mode === 'dark' ? 'logoUrlDark' : 'logoUrlLight';
+    if (autoTrimLogoEnabled) {
+      try {
+        const res = await autoTrimLogoImage(file);
+        const patch: Partial<SiteAdminSettings> = { [targetKey]: res.dataUrl };
+        if (mode === 'light' || !settings.logoUrl) {
+          patch.logoUrl = res.dataUrl;
+        }
+        setSettings({ ...settings, ...patch });
+        setNotice(
+          res.trimmed
+            ? `Logo ${mode === 'dark' ? 'thème sombre' : 'thème clair'} recadré (${res.width}×${res.height} px) sans marges vides.`
+            : `Logo ${mode === 'dark' ? 'thème sombre' : 'thème clair'} importé.`,
+        );
+        return;
+      } catch {
+        // fallback to standard FileReader
+      }
+    }
+    handleFileUploadDataUrl(file, (url) => {
+      const patch: Partial<SiteAdminSettings> = { [targetKey]: url };
+      if (mode === 'light' || !settings.logoUrl) {
+        patch.logoUrl = url;
+      }
+      setSettings({ ...settings, ...patch });
+    });
+  };
+
+  const handleTrimLogo = async (mode: 'light' | 'dark') => {
+    const targetUrl = mode === 'dark' ? settings?.logoUrlDark : settings?.logoUrlLight || settings?.logoUrl;
+    if (!targetUrl) return;
+    setError(null);
+    try {
+      const res = await autoTrimLogoFromDataUrl(targetUrl);
+      const targetKey = mode === 'dark' ? 'logoUrlDark' : 'logoUrlLight';
+      const patch: Partial<SiteAdminSettings> = { [targetKey]: res.dataUrl };
+      if (mode === 'light' || !settings?.logoUrl) {
+        patch.logoUrl = res.dataUrl;
+      }
+      setSettings({ ...settings!, ...patch });
+      setNotice(
+        res.trimmed
+          ? `Logo ${mode === 'dark' ? 'sombre' : 'clair'} recadré (${res.width}×${res.height} px). Enregistrez pour appliquer.`
+          : 'Aucune marge vide superflue à rogner sur ce logo.',
+      );
+    } catch (err: any) {
+      setError(err?.message || 'Impossible de recadrer cette image.');
+    }
+  };
+
+  const updateAppInstallerEntry = (
+    platform: AppInstallerPlatform,
+    patch: Partial<AppInstallerEntry>,
+  ) => {
+    if (!settings) return;
+    const prevAll = settings.appInstallers || {};
+    const prevEntry: AppInstallerEntry = prevAll[platform] || {
+      platform,
+      mode: 'auto_fallback',
+    };
+    setSettings({
+      ...settings,
+      appInstallers: {
+        ...prevAll,
+        [platform]: {
+          ...prevEntry,
+          ...patch,
+          platform,
+          updatedAt: new Date().toISOString(),
+        },
+      },
+    });
+  };
+
+  const handleUploadInstallerBinary = async (
+    platform: AppInstallerPlatform,
+    file: File | undefined,
+  ) => {
+    if (!file || !settings) return;
+    if (file.size > 150 * 1024 * 1024) {
+      setError('Installateur trop volumineux (max 150 Mo). Pour les gros binaires, utilisez un lien direct HTTPS.');
+      return;
+    }
+    setUploadingPlatform(platform);
+    setError(null);
+    setNotice(null);
+    try {
+      const existing = settings.appInstallers?.[platform];
+      const fd = new FormData();
+      fd.append('organizationId', organizationId);
+      fd.append('platform', platform);
+      if (existing?.version) fd.append('version', existing.version);
+      if (existing?.releaseNotes) fd.append('releaseNotes', existing.releaseNotes);
+      fd.append('file', file);
+
+      const res = await apiFetch<{ entry: AppInstallerEntry; settings: SiteAdminSettings }>(
+        '/api/admin/site-settings/installer-upload',
+        {
+          method: 'POST',
+          body: fd,
+          confirmTitle: `Téléverser l’installateur ${platform}`,
+          confirmDescription: `Publier « ${file.name} » comme téléchargement officiel ${platform}.`,
+        },
+      );
+      setSettings(res.settings);
+      setNotice(`Installateur ${platform} (« ${res.entry.fileName} ») téléversé et activé immédiatement sur le site.`);
+      onSiteSettingsSaved?.();
+    } catch (err: any) {
+      if (!isActionCancelled(err)) {
+        setError(err?.message || `Erreur téléversement installateur ${platform}.`);
+      }
+    } finally {
+      setUploadingPlatform(null);
+    }
   };
 
   const handleAddFaq = async (e: React.FormEvent) => {
@@ -310,6 +449,7 @@ export const AdminSiteSettingsView: React.FC<AdminSiteSettingsViewProps> = ({
           { id: 'seo' as const, label: 'SEO Complet, Réseaux, robots & Sitemap', icon: Globe2 },
           { id: 'warroom_jump' as const, label: 'Genuis SEO War Room & Lab', icon: Radar },
           { id: 'analytics' as const, label: 'GA4, Search Console & Clés', icon: BarChart3 },
+          { id: 'apps' as const, label: 'Apps & Installateurs (.exe/.dmg)', icon: Download },
           { id: 'faq' as const, label: `FAQ Dynamique (${faqs.length})`, icon: HelpCircle },
           { id: 'legal' as const, label: 'Pages Légales & À propos', icon: FileText },
         ].map((tab) => {
@@ -342,89 +482,230 @@ export const AdminSiteSettingsView: React.FC<AdminSiteSettingsViewProps> = ({
       {/* ==================== TAB 1: IDENTITY, LOGO, CONTACTS & INBOX ==================== */}
       {activeTab === 'identity' && (
         <div className="space-y-6">
-          {/* Logo Block */}
-          <section className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-5">
+          {/* Logo Block: Dual-Mode Light & Dark */}
+          <section className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-6">
             <div className="flex items-center justify-between gap-4 flex-wrap">
               <div>
-                <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-                  Logo & Emblème du site
+                <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                  <span>Logos & Emblèmes du site (Thème Clair & Thème Sombre)</span>
+                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-sky-100 dark:bg-sky-950 text-sky-800 dark:text-sky-300 border border-sky-300 dark:border-sky-800">
+                    2 Modes Dédiés
+                  </span>
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Utilisé dans l’en-tête public, l’espace de travail, les exports PDF et la balise OpenGraph.
+                  Téléversez un logo optimisé pour fond clair et un logo contrasté pour fond sombre. Le site bascule automatiquement selon le thème du visiteur.
                 </p>
               </div>
-              {settings.logoUrl && (
+              {(settings.logoUrl || settings.logoUrlLight || settings.logoUrlDark) && (
                 <button
                   type="button"
-                  onClick={() => setSettings({ ...settings, logoUrl: '' })}
+                  onClick={() =>
+                    setSettings({
+                      ...settings,
+                      logoUrl: '',
+                      logoUrlLight: '',
+                      logoUrlDark: '',
+                    })
+                  }
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  Réinitialiser l’emblème par défaut
+                  Réinitialiser tous les logos
                 </button>
               )}
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-center">
-              <div className="md:col-span-3 flex items-center justify-center p-4 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 h-28">
-                {settings.logoUrl ? (
-                  <img
-                    src={settings.logoUrl}
-                    alt={settings.siteName}
-                    className="max-h-20 max-w-full object-contain"
-                  />
-                ) : (
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-9 h-9 rounded-lg bg-gradient-to-tr from-sky-600 to-indigo-600 flex items-center justify-center text-white text-sm font-black">
-                      AI
-                    </div>
-                    <span className="font-display font-bold text-sm text-slate-900 dark:text-slate-100">
-                      {settings.siteName}
-                    </span>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* 1. Logo Thème Clair */}
+              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/40 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-200">
+                    <Sun className="w-4 h-4 text-amber-500" />
+                    <span>1. Logo Thème Clair (Fond Blanc / Lumineux)</span>
                   </div>
-                )}
-              </div>
+                  {(settings.logoUrlLight || settings.logoUrl) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSettings({
+                          ...settings,
+                          logoUrlLight: '',
+                          logoUrl: settings.logoUrlDark || '',
+                        })
+                      }
+                      className="text-[11px] text-slate-500 hover:text-red-600 transition-colors"
+                    >
+                      Effacer
+                    </button>
+                  )}
+                </div>
 
-              <div className="md:col-span-9 space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="flex items-center justify-center p-3 rounded-lg border border-slate-200 bg-white h-28 overflow-hidden shadow-xs">
+                  {settings.logoUrlLight || settings.logoUrl ? (
+                    <SmartBrandLogo
+                      src={settings.logoUrlLight || settings.logoUrl}
+                      alt={`${settings.siteName} (clair)`}
+                      className="max-h-20 max-w-full object-contain"
+                    />
+                  ) : (
+                    <div className="flex items-center gap-2 text-slate-400 text-xs">
+                      <div className="w-8 h-8 rounded-md bg-sky-700 text-white flex items-center justify-center font-bold text-xs">
+                        G
+                      </div>
+                      <span>{settings.siteName} (aucun logo clair)</span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-2.5">
                   <label className="block">
-                    <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                      Téléverser un logo (PNG, SVG, JPG, WebP · max 2 Mo)
+                    <span className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                      Téléverser le logo clair (PNG, SVG, JPG, WebP)
                     </span>
                     <input
                       type="file"
                       accept="image/*"
-                      onChange={(e) =>
-                        handleFileUploadDataUrl(e.target.files?.[0], (url) =>
-                          setSettings({ ...settings, logoUrl: url }),
-                        )
-                      }
-                      className="mt-1.5 block w-full text-xs text-slate-600 dark:text-slate-400 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sky-50 file:text-sky-700 dark:file:bg-sky-950 dark:file:text-sky-300"
+                      onChange={(e) => void handleLogoFileUpload(e.target.files?.[0], 'light')}
+                      className="mt-1 block w-full text-xs text-slate-600 dark:text-slate-400 file:mr-2.5 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-sky-50 file:text-sky-700 dark:file:bg-sky-950 dark:file:text-sky-300"
                     />
                   </label>
                   <label className="block">
-                    <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                      Ou URL directe du logo
+                    <span className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                      Ou URL directe du logo clair
                     </span>
                     <input
                       type="url"
-                      value={settings.logoUrl}
-                      onChange={(e) => setSettings({ ...settings, logoUrl: e.target.value })}
-                      placeholder="https://votre-domaine.com/logo.png"
-                      className="mt-1.5 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                      value={settings.logoUrlLight || (settings.logoUrl && !settings.logoUrlDark ? settings.logoUrl : '')}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSettings({
+                          ...settings,
+                          logoUrlLight: val,
+                          logoUrl: val || settings.logoUrl,
+                        });
+                      }}
+                      placeholder="https://.../logo-light.png"
+                      className="mt-1 w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
                     />
                   </label>
+                  {(settings.logoUrlLight || settings.logoUrl) && (
+                    <button
+                      type="button"
+                      onClick={() => void handleTrimLogo('light')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-300 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <Crop className="w-3 h-3" />
+                      Recadrer marges vides (clair)
+                    </button>
+                  )}
                 </div>
-                <label className="block">
-                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Favicon URL (optionnel)
-                  </span>
-                  <input
-                    type="text"
-                    value={settings.faviconUrl}
-                    onChange={(e) => setSettings({ ...settings, faviconUrl: e.target.value })}
-                    placeholder="https://.../favicon.ico (utilise le logo si vide)"
-                    className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+              </div>
+
+              {/* 2. Logo Thème Sombre */}
+              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/40 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-200">
+                    <Moon className="w-4 h-4 text-sky-400" />
+                    <span>2. Logo Thème Sombre (Fond Sombre / Slate-950)</span>
+                  </div>
+                  {settings.logoUrlDark && (
+                    <button
+                      type="button"
+                      onClick={() => setSettings({ ...settings, logoUrlDark: '' })}
+                      className="text-[11px] text-slate-500 hover:text-red-600 transition-colors"
+                    >
+                      Effacer
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-center p-3 rounded-lg border border-slate-800 bg-slate-950 h-28 overflow-hidden shadow-xs">
+                  {settings.logoUrlDark ? (
+                    <SmartBrandLogo
+                      src={settings.logoUrlDark}
+                      alt={`${settings.siteName} (sombre)`}
+                      className="max-h-20 max-w-full object-contain"
+                    />
+                  ) : settings.logoUrlLight || settings.logoUrl ? (
+                    <div className="text-center space-y-1">
+                      <SmartBrandLogo
+                        src={settings.logoUrlLight || settings.logoUrl}
+                        alt={`${settings.siteName} (fallback)`}
+                        className="max-h-16 max-w-full object-contain opacity-75 mx-auto"
+                      />
+                      <div className="text-[10px] text-slate-400">
+                        (Utilise le logo clair par défaut)
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2 text-slate-400 text-xs">
+                      <div className="w-8 h-8 rounded-md bg-sky-600 text-white flex items-center justify-center font-bold text-xs">
+                        G
+                      </div>
+                      <span>{settings.siteName} (aucun logo sombre)</span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-2.5">
+                  <label className="block">
+                    <span className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                      Téléverser le logo sombre (PNG, SVG, JPG, WebP)
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => void handleLogoFileUpload(e.target.files?.[0], 'dark')}
+                      className="mt-1 block w-full text-xs text-slate-600 dark:text-slate-400 file:mr-2.5 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-sky-50 file:text-sky-700 dark:file:bg-sky-950 dark:file:text-sky-300"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                      Ou URL directe du logo sombre
+                    </span>
+                    <input
+                      type="url"
+                      value={settings.logoUrlDark || ''}
+                      onChange={(e) => setSettings({ ...settings, logoUrlDark: e.target.value })}
+                      placeholder="https://.../logo-dark.png"
+                      className="mt-1 w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                    />
+                  </label>
+                  {settings.logoUrlDark && (
+                    <button
+                      type="button"
+                      onClick={() => void handleTrimLogo('dark')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-300 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <Crop className="w-3 h-3" />
+                      Recadrer marges vides (sombre)
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400">
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoTrimLogoEnabled}
+                  onChange={(e) => setAutoTrimLogoEnabled(e.target.checked)}
+                  className="rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                />
+                <span>Recadrage automatique des marges vides/blanches au téléversement</span>
+              </label>
+              <div className="flex items-center gap-2 text-[11px]">
+                <span className="font-semibold text-slate-700 dark:text-slate-300">Favicon :</span>
+                <input
+                  type="text"
+                  value={settings.faviconUrl}
+                  onChange={(e) => setSettings({ ...settings, faviconUrl: e.target.value })}
+                  placeholder="https://.../favicon.ico"
+                  className="px-2.5 py-1 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs w-64"
+                />
+              </div>
+            </div>
                   />
                 </label>
 
@@ -497,9 +778,9 @@ export const AdminSiteSettingsView: React.FC<AdminSiteSettingsViewProps> = ({
                       }
                       className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium"
                     >
-                      <option value="compact">Compact (32 px)</option>
-                      <option value="standard">Standard · Lisible (40 px)</option>
-                      <option value="large">Grand format (48 px)</option>
+                      <option value="compact">Compact (44 px)</option>
+                      <option value="standard">Standard · Lisible (56 px)</option>
+                      <option value="large">Grand format (68 px)</option>
                     </select>
                   </div>
                 </div>
@@ -1444,6 +1725,256 @@ export const AdminSiteSettingsView: React.FC<AdminSiteSettingsViewProps> = ({
                 </div>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* ==================== TAB 5B: APPS & INSTALLERS MANAGEMENT ==================== */}
+      {activeTab === 'apps' && (
+        <div className="space-y-5">
+          <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2">
+            <div className="flex items-center gap-2">
+              <Download className="w-4 h-4 text-sky-700 dark:text-sky-400" />
+              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                Gestion des Applications Téléchargeables (.exe, .dmg, .apk, .AppImage & Liens Stores)
+              </h2>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              Téléversez vos vrais paquets installables (jusqu’à 150 Mo) ou renseignez vos liens directs (GitHub Releases, Google Play, App Store, CDN). Dès qu’un installateur est configuré ici, il remplace automatiquement le lanceur rapide par défaut dans le header du site, la section Applications et la fenêtre de téléchargement.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {(
+              [
+                {
+                  id: 'windows' as const,
+                  title: 'Windows 10 / 11',
+                  accept: '.exe,.msi,.zip,.cmd',
+                  hint: 'Formats recommandés : .exe, .msi ou archive .zip',
+                  icon: Monitor,
+                },
+                {
+                  id: 'macos' as const,
+                  title: 'macOS (Apple Silicon & Intel)',
+                  accept: '.dmg,.pkg,.zip,.command',
+                  hint: 'Formats recommandés : .dmg, .pkg ou .zip',
+                  icon: Laptop,
+                },
+                {
+                  id: 'android' as const,
+                  title: 'Android & Google Play',
+                  accept: '.apk,.aab,.zip',
+                  hint: 'Fichier .apk/.aab ou lien Google Play Store',
+                  icon: Smartphone,
+                },
+                {
+                  id: 'ios' as const,
+                  title: 'iPhone / iPad (iOS)',
+                  accept: '.ipa,.zip',
+                  hint: 'Lien App Store recommandé ou paquet .ipa entreprise',
+                  icon: Smartphone,
+                },
+                {
+                  id: 'linux' as const,
+                  title: 'Linux Desktop',
+                  accept: '.AppImage,.deb,.rpm,.tar.gz,.sh',
+                  hint: 'Formats recommandés : .AppImage, .deb, .rpm ou .tar.gz',
+                  icon: Terminal,
+                },
+              ] as const
+            ).map((plat) => {
+              const Icon = plat.icon;
+              const entry: AppInstallerEntry = settings.appInstallers?.[plat.id] || {
+                platform: plat.id,
+                mode: 'auto_fallback',
+              };
+              const isUploading = uploadingPlatform === plat.id;
+              return (
+                <div
+                  key={plat.id}
+                  className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="p-2 rounded-xl bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300">
+                        <Icon className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h3 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
+                          {plat.title}
+                        </h3>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">{plat.hint}</p>
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                        entry.mode === 'uploaded_file'
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : entry.mode === 'external_url'
+                            ? 'bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300'
+                            : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                      }`}
+                    >
+                      {entry.mode === 'uploaded_file'
+                        ? 'Binaire hébergé'
+                        : entry.mode === 'external_url'
+                          ? 'Lien externe'
+                          : 'Lanceur auto'}
+                    </span>
+                  </div>
+
+                  {/* Mode Selector */}
+                  <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[11px]">
+                    {[
+                      { id: 'auto_fallback' as const, label: 'Lanceur intégré' },
+                      { id: 'uploaded_file' as const, label: 'Fichier binaire' },
+                      { id: 'external_url' as const, label: 'Lien direct URL' },
+                    ].map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => updateAppInstallerEntry(plat.id, { mode: m.id })}
+                        className={`py-1.5 px-2 rounded-lg font-semibold transition-colors ${
+                          entry.mode === m.id
+                            ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {entry.mode === 'uploaded_file' && (
+                    <div className="p-3.5 rounded-xl border border-dashed border-sky-300 dark:border-sky-800 bg-sky-50/40 dark:bg-sky-950/20 space-y-2.5 text-xs">
+                      <label className="block">
+                        <span className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                          <Upload className="w-3.5 h-3.5 text-sky-600" />
+                          {isUploading
+                            ? 'Téléversement en cours...'
+                            : 'Téléverser le programme d’installation (max 150 Mo)'}
+                        </span>
+                        <input
+                          type="file"
+                          accept={plat.accept}
+                          disabled={isUploading}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) void handleUploadInstallerBinary(plat.id, f);
+                          }}
+                          className="mt-1.5 block w-full text-xs text-slate-600 dark:text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sky-600 file:text-white hover:file:bg-sky-700"
+                        />
+                      </label>
+                      {entry.fileName && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-emerald-700 dark:text-emerald-300">
+                          <span className="font-mono truncate max-w-[240px]">
+                            Actif : {entry.fileName}{' '}
+                            {entry.fileSizeBytes
+                              ? `(${(entry.fileSizeBytes / (1024 * 1024)).toFixed(1)} Mo)`
+                              : ''}
+                          </span>
+                          <a
+                            href={`/api/site/installers/${plat.id}/download`}
+                            download={entry.fileName}
+                            className="inline-flex items-center gap-1 font-semibold underline hover:text-emerald-900 dark:hover:text-emerald-200"
+                          >
+                            <Download className="w-3 h-3" />
+                            Tester
+                          </a>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {entry.mode === 'external_url' && (
+                    <div className="space-y-2 text-xs">
+                      <label className="block">
+                        <span className="font-medium text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                          <Link2 className="w-3.5 h-3.5 text-sky-600" />
+                          URL directe du fichier ou page Store (https://...)
+                        </span>
+                        <input
+                          type="url"
+                          value={entry.externalUrl || ''}
+                          onChange={(e) =>
+                            updateAppInstallerEntry(plat.id, { externalUrl: e.target.value })
+                          }
+                          placeholder="https://github.com/votre-org/releases/download/v1.0/Geniis-Setup.exe"
+                          className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="font-medium text-slate-700 dark:text-slate-300">
+                          Nom affiché du paquet (optionnel)
+                        </span>
+                        <input
+                          type="text"
+                          value={entry.fileName || ''}
+                          onChange={(e) =>
+                            updateAppInstallerEntry(plat.id, { fileName: e.target.value })
+                          }
+                          placeholder="Geniis-Setup-1.0.0.exe"
+                          className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                    <label className="block">
+                      <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                        Version
+                      </span>
+                      <input
+                        type="text"
+                        value={entry.version || ''}
+                        onChange={(e) =>
+                          updateAppInstallerEntry(plat.id, { version: e.target.value })
+                        }
+                        placeholder="1.0.0"
+                        className="mt-1 w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                      />
+                    </label>
+                    <label className="block sm:col-span-2">
+                      <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                        Notes de version (affichées aux utilisateurs)
+                      </span>
+                      <input
+                        type="text"
+                        value={entry.releaseNotes || ''}
+                        onChange={(e) =>
+                          updateAppInstallerEntry(plat.id, { releaseNotes: e.target.value })
+                        }
+                        placeholder="Compatible Compagnon natif & mode hors-ligne"
+                        className="mt-1 w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                      />
+                    </label>
+                  </div>
+
+                  {entry.mode !== 'auto_fallback' && (
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateAppInstallerEntry(plat.id, {
+                            mode: 'auto_fallback',
+                            fileName: undefined,
+                            fileSizeBytes: undefined,
+                            fileUrl: undefined,
+                            externalUrl: undefined,
+                            sha256: undefined,
+                          })
+                        }
+                        className="text-[11px] font-medium text-slate-500 hover:text-red-600"
+                      >
+                        Revenir au lanceur automatique intégré
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

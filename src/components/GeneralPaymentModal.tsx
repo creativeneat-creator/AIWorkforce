@@ -23,6 +23,8 @@ export interface GeneralPaymentModalProps {
   selectedInvoice?: InvoiceRecord;
   customAmount?: number;
   customLabel?: string;
+  customCredits?: number;
+  customDescription?: string;
   packs?: CreditPackSpec[];
   plans?: PlanTierSpec[];
   feexpayInfo?: FeexPayGatewayInfo | null;

@@ -1,15 +1,17 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
-import { Home, Loader2, LogOut, Moon, ShieldCheck, Sun, UserCheck } from 'lucide-react';
+import { ExternalLink, Home, Loader2, Lock, LogOut, Moon, ShieldCheck, Sparkles, Sun, UserCheck } from 'lucide-react';
 import type {
   AgentRecord,
   AgentSchedule,
   AuditLogRecord,
   CreditLedgerEntry,
   CreditWallet,
+  FreeTierEconomyConfig,
   IntegrationReadiness,
   MissionRecord,
   Organization,
+  OrganizationPlanRuntime,
   PermissionPolicy,
   ProfessionDefinition,
   SeoLocalPage,
@@ -45,6 +47,7 @@ import type { LegalDocTab } from './components/LegalPagesView';
 import { LocaleCurrencySelector } from './components/LocaleCurrencySelector';
 import type { CatalogRecruitIntent } from './components/AgentAndProfessionViews';
 import { AppsDownloadModal, OfflineIndicator, PWAInstallButton } from './components/PWAInstallControls';
+import { SmartBrandLogo } from './components/SmartBrandLogo';
 
 const AuthGate = lazy(() => import('./components/AuthGate').then((m) => ({ default: m.AuthGate })));
 const LegalPagesView = lazy(() =>
@@ -128,6 +131,7 @@ interface BootstrapPayload {
   auditLogs: AuditLogRecord[];
   wallet: CreditWallet;
   ledger: CreditLedgerEntry[];
+  planRuntime?: OrganizationPlanRuntime;
   isPlatformAdmin?: boolean;
   userOrgRole?: string;
 }
@@ -187,6 +191,7 @@ export default function App() {
   const [publicFaqs, setPublicFaqs] = useState<SiteFaqItem[]>([]);
   const [publicLocalPages, setPublicLocalPages] = useState<SeoLocalPage[]>([]);
   const [publicPlans, setPublicPlans] = useState<any[]>([]);
+  const [publicEconomyConfig, setPublicEconomyConfig] = useState<FreeTierEconomyConfig | null>(null);
 
   const [language, setLanguage] = useState<SupportedLanguage>(() => {
     try {
@@ -434,6 +439,7 @@ export default function App() {
         faqs: SiteFaqItem[];
         localPages: SeoLocalPage[];
         plans?: any[];
+        economyConfig?: FreeTierEconomyConfig;
       };
       if (json.settings) {
         setSiteSettings(json.settings);
@@ -451,6 +457,7 @@ export default function App() {
       if (Array.isArray(json.faqs)) setPublicFaqs(json.faqs);
       if (Array.isArray(json.localPages)) setPublicLocalPages(json.localPages);
       if (Array.isArray(json.plans) && json.plans.length > 0) setPublicPlans(json.plans);
+      if (json.economyConfig) setPublicEconomyConfig(json.economyConfig);
     } catch {
       // keep fallback defaults
     }
@@ -623,6 +630,28 @@ export default function App() {
     return true;
   };
 
+  const getPlanGateReason = (section: NavSectionId): string | null => {
+    const ent = data?.planRuntime?.entitlements;
+    const econ = data?.planRuntime?.economyConfig;
+    if (!ent) return null;
+    if ((section === 'tutor' || section === 'teacher') && !ent.tutorEducationEnabled) {
+      return 'L’espace Éducation (Répétiteur scolaire, Enseignant & Passeport) n’est pas activé sur votre forfait actuel.';
+    }
+    if ((section === 'creative' || section === 'dev_studio') && !ent.studioCreationEnabled) {
+      return 'Les Studios Créatif, Design & Atelier Technique ne sont pas activés sur votre forfait actuel.';
+    }
+    if (section === 'seo_studio' && !ent.seoAuditEnabled) {
+      return 'L’Audit SEO & Connecteurs Web est réservé aux forfaits disposant de cette option.';
+    }
+    if (section === 'network' && !ent.sharedNetworkEnabled) {
+      return 'Le Réseau partagé privé & Packs RAG ne sont pas inclus dans votre forfait actuel.';
+    }
+    if (section === 'byom' && !ent.byomAllowed && !econ?.allowFreeTierUserKeyOrLocal) {
+      return 'Le connecteur de modèles IA externes (BYOM) est réservé aux forfaits supérieurs.';
+    }
+    return null;
+  };
+
   if (appView === 'local_seo' && localRoute) {
     return (
       <Suspense fallback={<LazyViewFallback />}>
@@ -683,6 +712,7 @@ export default function App() {
         faqs={publicFaqs}
         localPages={publicLocalPages}
         plans={publicPlans}
+        economyConfig={publicEconomyConfig}
         onSelectPlan={handleSelectPlanFromLanding}
         onOpenLocalPage={handleOpenLocalPage}
         onSignOut={handleSignOut}
@@ -730,6 +760,8 @@ export default function App() {
           userEmail={platformUser?.email || authUser?.email || null}
           siteName={siteSettings?.siteName}
           logoUrl={siteSettings?.logoUrl}
+          logoUrlLight={siteSettings?.logoUrlLight || siteSettings?.logoUrl}
+          logoUrlDark={siteSettings?.logoUrlDark}
           language={language}
           currency={currency}
           theme={theme}
@@ -762,8 +794,12 @@ export default function App() {
         agents={data?.agents || []}
         activeDepartmentFilter={selectedDepartmentFilter}
         onSelectDepartment={(dept) => setSelectedDepartmentFilter(dept)}
+        planRuntime={data?.planRuntime || null}
         siteName={siteSettings?.siteName}
         logoUrl={siteSettings?.logoUrl}
+        logoUrlLight={siteSettings?.logoUrlLight || siteSettings?.logoUrl}
+        logoUrlDark={siteSettings?.logoUrlDark}
+        theme={theme}
         brandDisplayMode={siteSettings?.seoConfig?.brandDisplayMode}
         brandLogoSize={siteSettings?.seoConfig?.brandLogoSize}
         userEmail={platformUser?.email || authUser?.email || null}
@@ -772,33 +808,38 @@ export default function App() {
 
       <div className="flex-1 min-w-0 flex flex-col pb-20 lg:pb-0">
         {/* Top Bar Contract */}
-        <header className="h-16 px-4 lg:px-8 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-4 shrink-0">
+        <header className="h-20 px-4 lg:px-8 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             {(() => {
               const mode = siteSettings?.seoConfig?.brandDisplayMode || 'logo_only';
               const size = siteSettings?.seoConfig?.brandLogoSize || 'standard';
-              const mobH = size === 'large' ? 'h-9 max-w-[165px]' : size === 'compact' ? 'h-7 max-w-[125px]' : 'h-8 max-w-[145px]';
-              if (siteSettings?.logoUrl && mode === 'logo_only') {
+              const mobH = size === 'large' ? 'h-12 max-w-[210px]' : size === 'compact' ? 'h-9 max-w-[155px]' : 'h-10 max-w-[185px]';
+              const hasLogo = Boolean(siteSettings?.logoUrl || siteSettings?.logoUrlLight || siteSettings?.logoUrlDark);
+              if (hasLogo && mode === 'logo_only') {
                 return (
-                  <img
-                    src={siteSettings.logoUrl}
-                    alt={siteSettings.siteName || texts.appTitle}
-                    referrerPolicy="no-referrer"
+                  <SmartBrandLogo
+                    src={siteSettings?.logoUrl}
+                    logoUrlLight={siteSettings?.logoUrlLight || siteSettings?.logoUrl}
+                    logoUrlDark={siteSettings?.logoUrlDark || siteSettings?.logoUrl}
+                    theme={theme}
+                    alt={siteSettings?.siteName || texts.appTitle}
                     className={`lg:hidden ${mobH} w-auto object-contain`}
                   />
                 );
               }
-              if (siteSettings?.logoUrl && mode === 'logo_and_name') {
+              if (hasLogo && mode === 'logo_and_name') {
                 return (
                   <div className="lg:hidden flex items-center gap-2 min-w-0">
-                    <img
-                      src={siteSettings.logoUrl}
-                      alt={siteSettings.siteName || texts.appTitle}
-                      referrerPolicy="no-referrer"
-                      className="h-7 w-auto max-w-[100px] object-contain shrink-0"
+                    <SmartBrandLogo
+                      src={siteSettings?.logoUrl}
+                      logoUrlLight={siteSettings?.logoUrlLight || siteSettings?.logoUrl}
+                      logoUrlDark={siteSettings?.logoUrlDark || siteSettings?.logoUrl}
+                      theme={theme}
+                      alt={siteSettings?.siteName || texts.appTitle}
+                      className="h-9 w-auto max-w-[115px] object-contain shrink-0"
                     />
                     <span className="font-display font-semibold text-base whitespace-nowrap truncate">
-                      {siteSettings.siteName || texts.appTitle}
+                      {siteSettings?.siteName || texts.appTitle}
                     </span>
                   </div>
                 );
@@ -913,7 +954,11 @@ export default function App() {
             </div>
 
             <div className="hidden md:block">
-              <PWAInstallButton compact onOpenAppsHub={() => setAppsModalOpen(true)} />
+              <PWAInstallButton
+                compact
+                appInstallers={siteSettings?.appInstallers}
+                onOpenAppsHub={() => setAppsModalOpen(true)}
+              />
             </div>
 
             <div className="hidden sm:block">
@@ -961,7 +1006,69 @@ export default function App() {
             </div>
           ) : data ? (
             <>
-              {!isSectionUnlocked(activeSection) ? (
+              {data.planRuntime?.entitlements?.sponsorBannerEnabled &&
+                data.planRuntime?.economyConfig?.sponsorCardEnabled &&
+                activeSection !== 'payments' && (
+                  <div className="mb-6 p-3.5 rounded-2xl border border-indigo-200/80 dark:border-indigo-900/70 bg-gradient-to-r from-indigo-50/90 via-white to-sky-50/90 dark:from-indigo-950/35 dark:via-slate-900 dark:to-sky-950/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+                      <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5 sm:mt-0" />
+                      <div className="min-w-0 text-xs">
+                        <span className="font-bold text-indigo-700 dark:text-indigo-300 mr-2">
+                          {data.planRuntime.economyConfig.sponsorCardBadge}
+                        </span>
+                        <span className="font-semibold text-slate-900 dark:text-slate-100 mr-1.5">
+                          {data.planRuntime.economyConfig.sponsorCardTitle}
+                        </span>
+                        <span className="text-slate-600 dark:text-slate-400">
+                          — {data.planRuntime.economyConfig.sponsorCardText}
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = data.planRuntime?.economyConfig?.sponsorCardUrl;
+                        if (url && url !== '#tarifs' && url.startsWith('http')) {
+                          window.open(url, '_blank', 'noopener,noreferrer');
+                        } else {
+                          setActiveSection('payments');
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 self-start sm:self-auto"
+                    >
+                      <span>{data.planRuntime.economyConfig.sponsorCardCtaLabel || 'Découvrir'}</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </button>
+                  </div>
+                )}
+
+              {getPlanGateReason(activeSection) ? (
+                <div className="p-8 rounded-2xl border border-amber-200 dark:border-amber-800 bg-white dark:bg-slate-900 max-w-2xl mx-auto text-center space-y-4">
+                  <Lock className="w-10 h-10 mx-auto text-amber-500" />
+                  <h2 className="font-display text-xl font-bold text-slate-900 dark:text-slate-100">
+                    Module verrouillé sur le forfait « {data.planRuntime?.planSpec?.name || data.activeOrganization.planTier} »
+                  </h2>
+                  <p className="text-sm text-slate-600 dark:text-slate-400">
+                    {getPlanGateReason(activeSection)}
+                  </p>
+                  <div className="flex flex-wrap justify-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setActiveSection('payments')}
+                      className="px-4 py-2 text-xs font-semibold rounded-lg bg-sky-700 hover:bg-sky-800 text-white"
+                    >
+                      Changer de forfait ou activer un Pass 24h
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveSection('overview')}
+                      className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+                    >
+                      Retour au tableau de bord
+                    </button>
+                  </div>
+                </div>
+              ) : !isSectionUnlocked(activeSection) ? (
                 <div className="p-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 max-w-2xl mx-auto text-center space-y-4">
                   <h2 className="font-display text-xl font-bold text-slate-900 dark:text-slate-100">
                     Espace verrouillé selon vos postes actifs
@@ -1102,6 +1209,8 @@ export default function App() {
                       organizationId={data.activeOrganization.id}
                       readiness={data.readiness}
                       assets={data.assets}
+                      planRuntime={data.planRuntime || null}
+                      onOpenPayments={() => setActiveSection('payments')}
                       onRefresh={() => loadWorkspace(data.activeOrganization.id)}
                     />
                   )}
@@ -1215,6 +1324,7 @@ export default function App() {
                       currency={currency}
                       organizationId={data.activeOrganization.id}
                       currentPlanTier={data.activeOrganization.planTier}
+                      planRuntime={data.planRuntime || null}
                       wallet={data.wallet}
                       isPlatformAdmin={Boolean(data.isPlatformAdmin)}
                       preselectedPlanId={preselectedPlanId}
@@ -1315,6 +1425,7 @@ export default function App() {
         open={appsModalOpen}
         onClose={() => setAppsModalOpen(false)}
         organizationId={data?.activeOrganization?.id}
+        appInstallers={siteSettings?.appInstallers}
       />
       <OfflineIndicator />
     </div>

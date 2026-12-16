@@ -12,8 +12,27 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import type { AppInstallerEntry, AppInstallerPlatform } from '../shared/types';
 import { usePWAInstall, type DetectedClientPlatform } from '../hooks/usePWAInstall';
 import { useBodyScrollLock } from '../lib/scrollLock';
+
+function formatBytes(bytes?: number): string | null {
+  if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return null;
+  if (bytes < 1024) return `${bytes} o`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} Ko`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} Mo`;
+}
+
+function getConfiguredInstaller(
+  appInstallers: Partial<Record<AppInstallerPlatform, AppInstallerEntry>> | undefined,
+  platform: AppInstallerPlatform,
+): AppInstallerEntry | null {
+  const entry = appInstallers?.[platform];
+  if (!entry) return null;
+  if (entry.mode === 'uploaded_file' && (entry.fileUrl || entry.fileName)) return entry;
+  if (entry.mode === 'external_url' && entry.externalUrl?.trim()) return entry;
+  return null;
+}
 
 export const OfflineIndicator: React.FC = () => {
   const { isOnline } = usePWAInstall();
@@ -31,13 +50,16 @@ export const OfflineIndicator: React.FC = () => {
 
 export const PWAInstallButton: React.FC<{
   compact?: boolean;
+  appInstallers?: Partial<Record<AppInstallerPlatform, AppInstallerEntry>>;
   onOpenAppsHub?: () => void;
-}> = ({ compact = false, onOpenAppsHub }) => {
-  const { canInstallNatively, isInstalled, isIOS, promptInstall } = usePWAInstall();
+}> = ({ compact = false, appInstallers, onOpenAppsHub }) => {
+  const { platform, canInstallNatively, isInstalled, isIOS, promptInstall } = usePWAInstall();
   const [showIosGuide, setShowIosGuide] = useState(false);
   const [justInstalled, setJustInstalled] = useState(false);
 
-  if (isInstalled || justInstalled) {
+  const customForDetected = getConfiguredInstaller(appInstallers, platform);
+
+  if ((isInstalled || justInstalled) && !customForDetected) {
     if (compact) return null;
     return (
       <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
@@ -48,6 +70,23 @@ export const PWAInstallButton: React.FC<{
   }
 
   const handleClick = async () => {
+    if (customForDetected) {
+      if (onOpenAppsHub) {
+        onOpenAppsHub();
+        return;
+      }
+      const dlUrl =
+        customForDetected.mode === 'external_url' && customForDetected.externalUrl
+          ? customForDetected.externalUrl
+          : `/api/site/installers/${platform}/download`;
+      const a = document.createElement('a');
+      a.href = dlUrl;
+      a.download = customForDetected.fileName || '';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      return;
+    }
     if (canInstallNatively) {
       const ok = await promptInstall();
       if (ok) setJustInstalled(true);
@@ -59,6 +98,17 @@ export const PWAInstallButton: React.FC<{
     }
     onOpenAppsHub?.();
   };
+
+  const platformBadge =
+    platform === 'windows'
+      ? 'Windows'
+      : platform === 'macos'
+        ? 'macOS'
+        : platform === 'android'
+          ? 'Android'
+          : platform === 'ios'
+            ? 'iOS'
+            : 'Linux';
 
   return (
     <>
@@ -73,11 +123,15 @@ export const PWAInstallButton: React.FC<{
       >
         <Download className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
         <span>
-          {canInstallNatively
-            ? 'Installer l’App'
-            : compact
-              ? 'Apps PC & Mobile'
-              : 'Télécharger PC & Mobile'}
+          {customForDetected
+            ? compact
+              ? `App ${platformBadge}`
+              : `Télécharger pour ${platformBadge}`
+            : canInstallNatively
+              ? 'Installer l’App'
+              : compact
+                ? 'Apps PC & Mobile'
+                : 'Télécharger PC & Mobile'}
         </span>
       </button>
 
@@ -146,18 +200,52 @@ export const AppsDownloadHubContent: React.FC<{
   organizationId?: string;
   canInstallNatively: boolean;
   onPromptPwaInstall: () => Promise<boolean>;
-}> = ({ detectedPlatform, organizationId, canInstallNatively, onPromptPwaInstall }) => {
+  appInstallers?: Partial<Record<AppInstallerPlatform, AppInstallerEntry>>;
+}> = ({ detectedPlatform, organizationId, canInstallNatively, onPromptPwaInstall, appInstallers }) => {
   const [selectedOs, setSelectedOs] = useState<DetectedClientPlatform>(detectedPlatform);
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
 
-  const buildInstallerUrl = (os: 'windows' | 'macos' | 'linux' | 'tauri-config' | 'capacitor-config') => {
+  const buildFallbackInstallerUrl = (os: 'windows' | 'macos' | 'linux' | 'tauri-config' | 'capacitor-config') => {
     const q = new URLSearchParams({ os });
     if (organizationId) q.set('organizationId', organizationId);
     return `/api/devices/autopilot/desktop-installer?${q.toString()}`;
   };
 
-  const triggerDownload = (os: 'windows' | 'macos' | 'linux' | 'tauri-config' | 'capacitor-config', msg: string) => {
-    const url = buildInstallerUrl(os);
+  const triggerPlatformDownload = (platform: AppInstallerPlatform, fallbackMsg: string) => {
+    const custom = getConfiguredInstaller(appInstallers, platform);
+    if (custom) {
+      const targetUrl =
+        custom.mode === 'external_url' && custom.externalUrl
+          ? custom.externalUrl
+          : `/api/site/installers/${platform}/download${organizationId ? `?organizationId=${encodeURIComponent(organizationId)}` : ''}`;
+      const a = document.createElement('a');
+      a.href = targetUrl;
+      if (custom.mode === 'uploaded_file') {
+        a.download = custom.fileName || '';
+      }
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      const label = custom.fileName || `Installateur ${platform}`;
+      setDownloadNotice(
+        `Téléchargement lancé : « ${label} »${custom.version ? ` (v${custom.version})` : ''}.`,
+      );
+      return;
+    }
+
+    const fallbackOs = platform === 'android' || platform === 'ios' ? 'capacitor-config' : platform;
+    const url = buildFallbackInstallerUrl(fallbackOs);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = '';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setDownloadNotice(fallbackMsg);
+  };
+
+  const triggerConfigDownload = (os: 'tauri-config' | 'capacitor-config', msg: string) => {
+    const url = buildFallbackInstallerUrl(os);
     const a = document.createElement('a');
     a.href = url;
     a.download = '';
@@ -166,6 +254,12 @@ export const AppsDownloadHubContent: React.FC<{
     a.remove();
     setDownloadNotice(msg);
   };
+
+  const winCustom = getConfiguredInstaller(appInstallers, 'windows');
+  const macCustom = getConfiguredInstaller(appInstallers, 'macos');
+  const androidCustom = getConfiguredInstaller(appInstallers, 'android');
+  const iosCustom = getConfiguredInstaller(appInstallers, 'ios');
+  const linuxCustom = getConfiguredInstaller(appInstallers, 'linux');
 
   const osTabs: {
     id: DetectedClientPlatform;
@@ -176,60 +270,115 @@ export const AppsDownloadHubContent: React.FC<{
     activeRing: string;
     badgeBg: string;
     glowShadow: string;
+    hasCustomBinary: boolean;
   }[] = [
     {
       id: 'windows',
       label: 'Windows 10 / 11',
-      sub: 'Installateur Bureau .cmd + Compagnon',
+      sub: winCustom
+        ? `${winCustom.fileName || 'Installateur .exe / .msi'}${winCustom.version ? ` · v${winCustom.version}` : ''}`
+        : 'Lanceur Bureau (.cmd) + Mode App',
       icon: Monitor,
       gradient: 'from-sky-500 via-blue-500 to-cyan-500',
-      activeRing: 'border-sky-500 bg-gradient-to-br from-sky-50 via-white to-cyan-50/70 dark:from-sky-950/70 dark:via-slate-900 dark:to-cyan-950/40',
+      activeRing:
+        'border-sky-500 bg-gradient-to-br from-sky-50 via-white to-cyan-50/70 dark:from-sky-950/70 dark:via-slate-900 dark:to-cyan-950/40',
       badgeBg: 'bg-sky-500/15 text-sky-600 dark:text-sky-300',
       glowShadow: 'shadow-[0_8px_28px_-6px_rgba(14,165,233,0.4)]',
+      hasCustomBinary: Boolean(winCustom),
     },
     {
       id: 'macos',
       label: 'macOS Apple Silicon & Intel',
-      sub: 'Bundle .app + Compagnon .command',
+      sub: macCustom
+        ? `${macCustom.fileName || 'Package .dmg / .pkg'}${macCustom.version ? ` · v${macCustom.version}` : ''}`
+        : 'Bundle .app + Lanceur .command',
       icon: Laptop,
       gradient: 'from-indigo-500 via-violet-500 to-purple-500',
-      activeRing: 'border-indigo-500 bg-gradient-to-br from-indigo-50 via-white to-violet-50/70 dark:from-indigo-950/70 dark:via-slate-900 dark:to-violet-950/40',
+      activeRing:
+        'border-indigo-500 bg-gradient-to-br from-indigo-50 via-white to-violet-50/70 dark:from-indigo-950/70 dark:via-slate-900 dark:to-violet-950/40',
       badgeBg: 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300',
       glowShadow: 'shadow-[0_8px_28px_-6px_rgba(99,102,241,0.4)]',
+      hasCustomBinary: Boolean(macCustom),
     },
     {
       id: 'android',
       label: 'Android & Play Store',
-      sub: 'PWA native + Manifest Capacitor',
+      sub: androidCustom
+        ? `${androidCustom.fileName || 'Package .apk / Play Store'}${androidCustom.version ? ` · v${androidCustom.version}` : ''}`
+        : 'PWA native + Manifest Capacitor',
       icon: Smartphone,
       gradient: 'from-emerald-500 via-teal-500 to-lime-500',
-      activeRing: 'border-emerald-500 bg-gradient-to-br from-emerald-50 via-white to-teal-50/70 dark:from-emerald-950/70 dark:via-slate-900 dark:to-teal-950/40',
+      activeRing:
+        'border-emerald-500 bg-gradient-to-br from-emerald-50 via-white to-teal-50/70 dark:from-emerald-950/70 dark:via-slate-900 dark:to-teal-950/40',
       badgeBg: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300',
       glowShadow: 'shadow-[0_8px_28px_-6px_rgba(16,185,129,0.4)]',
+      hasCustomBinary: Boolean(androidCustom),
     },
     {
       id: 'ios',
       label: 'iPhone & App Store',
-      sub: 'App écran d’accueil + Manifest iOS',
+      sub: iosCustom
+        ? `${iosCustom.fileName || 'Lien App Store / .ipa'}${iosCustom.version ? ` · v${iosCustom.version}` : ''}`
+        : 'App écran d’accueil + Manifest iOS',
       icon: Smartphone,
       gradient: 'from-rose-500 via-fuchsia-500 to-indigo-500',
-      activeRing: 'border-fuchsia-500 bg-gradient-to-br from-rose-50 via-white to-fuchsia-50/70 dark:from-rose-950/60 dark:via-slate-900 dark:to-fuchsia-950/40',
+      activeRing:
+        'border-fuchsia-500 bg-gradient-to-br from-rose-50 via-white to-fuchsia-50/70 dark:from-rose-950/60 dark:via-slate-900 dark:to-fuchsia-950/40',
       badgeBg: 'bg-fuchsia-500/15 text-fuchsia-600 dark:text-fuchsia-300',
       glowShadow: 'shadow-[0_8px_28px_-6px_rgba(217,70,239,0.4)]',
+      hasCustomBinary: Boolean(iosCustom),
     },
     {
       id: 'linux',
       label: 'Linux Desktop',
-      sub: 'Lanceur .desktop + Compagnon',
+      sub: linuxCustom
+        ? `${linuxCustom.fileName || 'Package .AppImage / .deb'}${linuxCustom.version ? ` · v${linuxCustom.version}` : ''}`
+        : 'Lanceur .desktop + Compagnon .sh',
       icon: Terminal,
       gradient: 'from-amber-500 via-orange-500 to-rose-500',
-      activeRing: 'border-amber-500 bg-gradient-to-br from-amber-50 via-white to-orange-50/70 dark:from-amber-950/60 dark:via-slate-900 dark:to-orange-950/40',
+      activeRing:
+        'border-amber-500 bg-gradient-to-br from-amber-50 via-white to-orange-50/70 dark:from-amber-950/60 dark:via-slate-900 dark:to-orange-950/40',
       badgeBg: 'bg-amber-500/15 text-amber-600 dark:text-amber-300',
       glowShadow: 'shadow-[0_8px_28px_-6px_rgba(245,158,11,0.4)]',
+      hasCustomBinary: Boolean(linuxCustom),
     },
   ];
 
   const activeOsMeta = osTabs.find((t) => t.id === selectedOs) || osTabs[0];
+
+  const renderCustomInstallerDetails = (entry: AppInstallerEntry | null) => {
+    if (!entry) return null;
+    const sizeLabel = formatBytes(entry.fileSizeBytes);
+    return (
+      <div className="p-3 rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/60 dark:bg-emerald-950/30 text-xs space-y-1">
+        <div className="flex flex-wrap items-center gap-2 font-semibold text-emerald-800 dark:text-emerald-200">
+          <span>
+            {entry.mode === 'uploaded_file'
+              ? 'Paquet d’installation officiel hébergé sur la plateforme'
+              : 'Lien officiel configuré par l’administrateur'}
+          </span>
+          {entry.version && (
+            <span className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold">
+              v{entry.version}
+            </span>
+          )}
+          {sizeLabel && (
+            <span className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 text-[10px] font-mono-tabular">
+              {sizeLabel}
+            </span>
+          )}
+        </div>
+        {entry.fileName && (
+          <div className="font-mono text-[11px] text-slate-700 dark:text-slate-300 truncate">
+            Fichier : {entry.fileName}
+          </div>
+        )}
+        {entry.releaseNotes && (
+          <div className="text-[11px] text-slate-600 dark:text-slate-400">{entry.releaseNotes}</div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-6">
@@ -248,13 +397,11 @@ export const AppsDownloadHubContent: React.FC<{
                   : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700 hover:shadow-md'
               }`}
             >
-              {/* Animated vibrant top ribbon */}
               <div
                 className={`absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${tab.gradient} animate-gradient-shift transition-opacity ${
                   active ? 'opacity-100' : 'opacity-45 group-hover:opacity-100'
                 }`}
               />
-              {/* Hover shimmer sweep */}
               <div className="pointer-events-none absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity overflow-hidden">
                 <div className="w-1/2 h-full bg-gradient-to-r from-transparent via-white/30 dark:via-white/10 to-transparent skew-x-[-20deg] animate-shimmer-sweep" />
               </div>
@@ -262,9 +409,7 @@ export const AppsDownloadHubContent: React.FC<{
               <div className="relative z-10 flex items-start gap-2.5 pt-0.5">
                 <div
                   className={`p-2 rounded-xl shrink-0 transition-transform duration-300 group-hover:scale-110 group-hover:rotate-3 ${
-                    active
-                      ? `bg-gradient-to-br ${tab.gradient} text-white shadow-sm`
-                      : tab.badgeBg
+                    active ? `bg-gradient-to-br ${tab.gradient} text-white shadow-sm` : tab.badgeBg
                   }`}
                 >
                   <Icon className="w-4 h-4" />
@@ -276,6 +421,11 @@ export const AppsDownloadHubContent: React.FC<{
                       <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
                         Détecté
+                      </span>
+                    )}
+                    {tab.hasCustomBinary && (
+                      <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[9px] font-bold bg-sky-500/15 text-sky-700 dark:text-sky-300">
+                        Officiel
                       </span>
                     )}
                   </div>
@@ -305,13 +455,16 @@ export const AppsDownloadHubContent: React.FC<{
                 <Monitor className="w-5 h-5" />
               </div>
               <h3 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
-                Application Bureau Windows (.cmd + Mode App)
+                {winCustom
+                  ? `Application Windows (${winCustom.fileName || '.exe / .msi'})`
+                  : 'Application Bureau Windows (Lanceur .cmd + Mode App)'}
               </h3>
             </div>
+            {renderCustomInstallerDetails(winCustom)}
             <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              Crée automatiquement le raccourci sur votre Bureau et Menu Démarrer Windows pour ouvrir
-              Geniis en fenêtre applicative dédiée sans barre de navigateur, et relie votre
-              poste au Compagnon local en 1 clic.
+              {winCustom
+                ? 'Téléchargez directement le programme d’installation Windows officiel pour déployer Geniis sur votre poste avec icône Bureau et connexion locale.'
+                : 'En l’absence d’un binaire .exe/.msi personnalisé, ce lanceur crée automatiquement le raccourci applicatif sur votre Bureau Windows pour ouvrir Geniis en fenêtre dédiée.'}
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-slate-600 dark:text-slate-400">
               <div className="p-3 rounded-xl border border-sky-200/70 dark:border-sky-900/60 bg-sky-50/40 dark:bg-slate-950">
@@ -331,16 +484,20 @@ export const AppsDownloadHubContent: React.FC<{
               <button
                 type="button"
                 onClick={() =>
-                  triggerDownload(
+                  triggerPlatformDownload(
                     'windows',
-                    'Installateur Windows téléchargé : double-cliquez sur « Geniis-Windows-Installer.cmd » pour créer votre application Bureau.',
+                    'Lanceur Windows téléchargé : double-cliquez sur « Geniis-Windows-Installer.cmd » pour créer votre application Bureau.',
                   )
                 }
                 className={`relative group overflow-hidden inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r ${activeOsMeta.gradient} text-white text-xs font-bold shadow-md hover:shadow-lg hover:-translate-y-0.5 transition-all`}
               >
                 <span className="absolute inset-0 w-1/2 h-full bg-white/25 skew-x-[-20deg] -translate-x-full group-hover:animate-shimmer-sweep" />
                 <Download className="w-4 h-4 relative z-10" />
-                <span className="relative z-10">Télécharger l’installateur Windows (.cmd)</span>
+                <span className="relative z-10">
+                  {winCustom
+                    ? `Télécharger pour Windows (${winCustom.fileName || '.exe'})`
+                    : 'Télécharger le lanceur Windows (.cmd)'}
+                </span>
               </button>
               {canInstallNatively && (
                 <button
@@ -355,7 +512,7 @@ export const AppsDownloadHubContent: React.FC<{
               <button
                 type="button"
                 onClick={() =>
-                  triggerDownload(
+                  triggerConfigDownload(
                     'tauri-config',
                     'Configuration Tauri desktop téléchargée pour compiler votre binaire signé .exe / .msi.',
                   )
@@ -372,8 +529,11 @@ export const AppsDownloadHubContent: React.FC<{
               Procédure d’installation Windows (30 secondes)
             </div>
             <ol className="space-y-2 text-slate-600 dark:text-slate-400">
-              <li>1. Téléchargez le fichier <strong>Geniis-Windows-Installer.cmd</strong>.</li>
-              <li>2. Double-cliquez pour créer le raccourci fenêtre native Edge/Chrome sur votre Bureau.</li>
+              <li>
+                1. Téléchargez{' '}
+                <strong>{winCustom?.fileName || 'Geniis-Windows-Installer.cmd'}</strong>.
+              </li>
+              <li>2. Double-cliquez pour installer et lancer l’application sur votre Bureau.</li>
               <li>3. Épinglez l’icône à la barre des tâches pour un accès instantané au quotidien.</li>
             </ol>
           </div>
@@ -389,19 +549,22 @@ export const AppsDownloadHubContent: React.FC<{
                 <Laptop className="w-5 h-5" />
               </div>
               <h3 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
-                Application macOS (.app / .command)
+                {macCustom
+                  ? `Application macOS (${macCustom.fileName || '.dmg / .pkg'})`
+                  : 'Application macOS (.app / Lanceur .command)'}
               </h3>
             </div>
+            {renderCustomInstallerDetails(macCustom)}
             <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              Installe l’application <strong>Geniis.app</strong> directement dans votre dossier
-              Applications macOS (compatible puces Apple M1/M2/M3/M4 et Intel) avec lancement rapide dans
-              le Dock.
+              {macCustom
+                ? 'Téléchargez l’installateur macOS officiel (compatible Apple Silicon M1–M4 et Intel) et glissez Geniis dans votre dossier Applications.'
+                : 'Installe le raccourci Geniis.app directement dans votre dossier Applications macOS (compatible puces Apple M1/M2/M3/M4 et Intel) avec lancement rapide dans le Dock.'}
             </p>
             <div className="flex flex-wrap gap-3 pt-1">
               <button
                 type="button"
                 onClick={() =>
-                  triggerDownload(
+                  triggerPlatformDownload(
                     'macos',
                     'Installateur macOS téléchargé : lancez « Geniis-macOS-Installer.command » pour installer dans ~/Applications.',
                   )
@@ -410,12 +573,16 @@ export const AppsDownloadHubContent: React.FC<{
               >
                 <span className="absolute inset-0 w-1/2 h-full bg-white/25 skew-x-[-20deg] -translate-x-full group-hover:animate-shimmer-sweep" />
                 <Download className="w-4 h-4 relative z-10" />
-                <span className="relative z-10">Télécharger l’installateur macOS (.command)</span>
+                <span className="relative z-10">
+                  {macCustom
+                    ? `Télécharger pour macOS (${macCustom.fileName || '.dmg'})`
+                    : 'Télécharger le lanceur macOS (.command)'}
+                </span>
               </button>
               <button
                 type="button"
                 onClick={() =>
-                  triggerDownload(
+                  triggerConfigDownload(
                     'tauri-config',
                     'Manifest Tauri téléchargé pour générer le bundle macOS .dmg signé.',
                   )
@@ -432,7 +599,9 @@ export const AppsDownloadHubContent: React.FC<{
               Procédure macOS (Dock & Spotlight)
             </div>
             <ol className="space-y-2 text-slate-600 dark:text-slate-400">
-              <li>1. Ouvrez <strong>Geniis-macOS-Installer.command</strong> (clic droit → Ouvrir).</li>
+              <li>
+                1. Ouvrez <strong>{macCustom?.fileName || 'Geniis-macOS-Installer.command'}</strong>.
+              </li>
               <li>2. L’application apparaît dans votre dossier <strong>Applications</strong>.</li>
               <li>3. Glissez-la dans votre Dock pour ouvrir vos agents en 1 clic.</li>
             </ol>
@@ -456,40 +625,75 @@ export const AppsDownloadHubContent: React.FC<{
               </div>
               <h3 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
                 {selectedOs === 'android'
-                  ? 'Android & Google Play (App Mobile PWA / Capacitor)'
-                  : 'iPhone, iPad & App Store (PWA Safari / Capacitor iOS)'}
+                  ? androidCustom
+                    ? `Application Android (${androidCustom.fileName || '.apk / Google Play'})`
+                    : 'Android & Google Play (App Mobile PWA / Capacitor)'
+                  : iosCustom
+                    ? `Application iOS (${iosCustom.fileName || 'App Store / .ipa'})`
+                    : 'iPhone, iPad & App Store (PWA Safari / Capacitor iOS)'}
               </h3>
             </div>
+            {renderCustomInstallerDetails(selectedOs === 'android' ? androidCustom : iosCustom)}
             <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
               {selectedOs === 'android'
-                ? 'Installez instantanément la version mobile Android avec icône dédiée, cache hors-ligne et notifications de validation, ou téléchargez le manifest Capacitor prêt pour Google Play.'
-                : 'Ajoutez l’application plein écran sur votre iPhone / iPad depuis Safari sans attendre, ou récupérez la configuration Capacitor prête pour Xcode et l’App Store.'}
+                ? androidCustom
+                  ? 'Téléchargez directement le paquet Android officiel ou ouvrez la fiche Google Play configurée.'
+                  : 'Installez instantanément la version mobile Android avec icône dédiée, cache hors-ligne et notifications de validation, ou téléchargez le manifest Capacitor prêt pour Google Play.'
+                : iosCustom
+                  ? 'Accédez à l’application iPhone / iPad officielle ou ajoutez la version web plein écran depuis Safari.'
+                  : 'Ajoutez l’application plein écran sur votre iPhone / iPad depuis Safari sans attendre, ou récupérez la configuration Capacitor prête pour Xcode et l’App Store.'}
             </p>
             <div className="flex flex-wrap gap-3 pt-1">
-              {selectedOs === 'android' && canInstallNatively && (
+              {selectedOs === 'android' && androidCustom && (
                 <button
                   type="button"
-                  onClick={() => void onPromptPwaInstall()}
+                  onClick={() =>
+                    triggerPlatformDownload('android', 'Téléchargement Android lancé.')
+                  }
                   className={`relative group overflow-hidden inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r ${activeOsMeta.gradient} text-white text-xs font-bold shadow-md hover:shadow-lg hover:-translate-y-0.5 transition-all`}
                 >
                   <span className="absolute inset-0 w-1/2 h-full bg-white/25 skew-x-[-20deg] -translate-x-full group-hover:animate-shimmer-sweep" />
                   <Download className="w-4 h-4 relative z-10" />
-                  <span className="relative z-10">Installer l’application Android maintenant</span>
+                  <span className="relative z-10">
+                    Télécharger pour Android ({androidCustom.fileName || '.apk'})
+                  </span>
+                </button>
+              )}
+              {selectedOs === 'ios' && iosCustom && (
+                <button
+                  type="button"
+                  onClick={() => triggerPlatformDownload('ios', 'Téléchargement iOS lancé.')}
+                  className={`relative group overflow-hidden inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r ${activeOsMeta.gradient} text-white text-xs font-bold shadow-md hover:shadow-lg hover:-translate-y-0.5 transition-all`}
+                >
+                  <span className="absolute inset-0 w-1/2 h-full bg-white/25 skew-x-[-20deg] -translate-x-full group-hover:animate-shimmer-sweep" />
+                  <Download className="w-4 h-4 relative z-10" />
+                  <span className="relative z-10">
+                    Télécharger pour iPhone / iPad ({iosCustom.fileName || 'App Store'})
+                  </span>
+                </button>
+              )}
+              {selectedOs === 'android' && canInstallNatively && (
+                <button
+                  type="button"
+                  onClick={() => void onPromptPwaInstall()}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-emerald-300 dark:border-emerald-700 text-xs font-semibold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 transition-colors"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Installer la PWA Android maintenant</span>
                 </button>
               )}
               <button
                 type="button"
                 onClick={() =>
-                  triggerDownload(
+                  triggerConfigDownload(
                     'capacitor-config',
                     'Configuration Capacitor Play Store / App Store téléchargée (capacitor.config.json).',
                   )
                 }
-                className={`relative group overflow-hidden inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r ${activeOsMeta.gradient} text-white text-xs font-bold shadow-md hover:shadow-lg hover:-translate-y-0.5 transition-all`}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
-                <span className="absolute inset-0 w-1/2 h-full bg-white/25 skew-x-[-20deg] -translate-x-full group-hover:animate-shimmer-sweep" />
-                <Download className="w-4 h-4 relative z-10" />
-                <span className="relative z-10">Télécharger Manifest Play Store & App Store (.json)</span>
+                <Download className="w-3.5 h-3.5" />
+                <span>Manifest Capacitor (.json)</span>
               </button>
             </div>
           </div>
@@ -499,7 +703,7 @@ export const AppsDownloadHubContent: React.FC<{
             </div>
             {selectedOs === 'android' ? (
               <ol className="space-y-2 text-slate-600 dark:text-slate-400">
-                <li>1. Ouvrez ce site dans Chrome sur votre téléphone Android.</li>
+                <li>1. Ouvrez ce site dans Chrome sur votre téléphone Android ou téléchargez l’.apk.</li>
                 <li>2. Appuyez sur « Installer l’application » dans le menu du navigateur.</li>
                 <li>3. L’icône apparaît comme une app native avec fonctionnement hors-ligne.</li>
               </ol>
@@ -522,16 +726,21 @@ export const AppsDownloadHubContent: React.FC<{
               <Terminal className="w-5 h-5" />
             </div>
             <h3 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
-              Lanceur Desktop Linux (.sh + .desktop)
+              {linuxCustom
+                ? `Application Linux (${linuxCustom.fileName || '.AppImage / .deb'})`
+                : 'Lanceur Desktop Linux (.sh + .desktop)'}
             </h3>
           </div>
+          {renderCustomInstallerDetails(linuxCustom)}
           <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-            Installe le raccourci applicatif Linux (~/.local/share/applications) et prépare la liaison Compagnon.
+            {linuxCustom
+              ? 'Téléchargez le paquet Linux officiel (.AppImage / .deb / .rpm) configuré par votre administrateur.'
+              : 'Installe le raccourci applicatif Linux (~/.local/share/applications) et prépare la liaison Compagnon.'}
           </p>
           <button
             type="button"
             onClick={() =>
-              triggerDownload(
+              triggerPlatformDownload(
                 'linux',
                 'Script Linux téléchargé : exécutez « chmod +x geniis-linux-installer.sh && ./geniis-linux-installer.sh ».',
               )
@@ -540,7 +749,11 @@ export const AppsDownloadHubContent: React.FC<{
           >
             <span className="absolute inset-0 w-1/2 h-full bg-white/25 skew-x-[-20deg] -translate-x-full group-hover:animate-shimmer-sweep" />
             <Download className="w-4 h-4 relative z-10" />
-            <span className="relative z-10">Télécharger l’installateur Linux (.sh)</span>
+            <span className="relative z-10">
+              {linuxCustom
+                ? `Télécharger pour Linux (${linuxCustom.fileName || '.AppImage'})`
+                : 'Télécharger l’installateur Linux (.sh)'}
+            </span>
           </button>
         </div>
       )}
@@ -552,7 +765,8 @@ export const AppsDownloadModal: React.FC<{
   open: boolean;
   onClose: () => void;
   organizationId?: string;
-}> = ({ open, onClose, organizationId }) => {
+  appInstallers?: Partial<Record<AppInstallerPlatform, AppInstallerEntry>>;
+}> = ({ open, onClose, organizationId, appInstallers }) => {
   const { platform, canInstallNatively, promptInstall } = usePWAInstall();
   useBodyScrollLock(open);
 
@@ -594,6 +808,7 @@ export const AppsDownloadModal: React.FC<{
           organizationId={organizationId}
           canInstallNatively={canInstallNatively}
           onPromptPwaInstall={promptInstall}
+          appInstallers={appInstallers}
         />
       </div>
     </div>,

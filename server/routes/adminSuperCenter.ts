@@ -179,6 +179,27 @@ router.delete('/admin/super/packs/:id', verifySupabaseAuth, async (req: Authenti
   }
 });
 
+router.get('/admin/super/economy-config', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    await requireSuperAdmin(req, typeof req.query.organizationId === 'string' ? req.query.organizationId : undefined);
+    const economyConfig = await adminPlatformStore.getEconomyConfig();
+    res.json({ economyConfig });
+  } catch (err: any) {
+    res.status(403).json({ error: err?.message || 'Accès refusé.' });
+  }
+});
+
+router.put('/admin/super/economy-config', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId, ...patch } = req.body || {};
+    await requireSuperAdmin(req, organizationId);
+    const economyConfig = await adminPlatformStore.saveEconomyConfig(patch);
+    res.json({ economyConfig });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur sauvegarde configuration économique.' });
+  }
+});
+
 // ==================== USERS & TEAMS / ORGANIZATIONS ====================
 
 router.get('/admin/super/users', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {

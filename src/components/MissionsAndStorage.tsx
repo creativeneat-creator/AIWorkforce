@@ -14,6 +14,7 @@ import {
   LayoutGrid,
   ListChecks,
   Loader2,
+  Lock,
   Pause,
   Pencil,
   Play,
@@ -35,12 +36,14 @@ import type {
   MissionRecord,
   MissionStatus,
   MissionStep,
+  OrganizationPlanRuntime,
   RiskClass,
   StorageAsset,
   SupportedLanguage,
   TriggerType,
   UiMode,
 } from '../shared/types';
+import { formatStorageQuotaLabel } from '../shared/planCapabilities';
 import { RISK_LABELS } from '../lib/i18n';
 import { extractAgentRoleProfile, findCountrySpec } from '../shared/roleIntelligence';
 import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
@@ -1227,6 +1230,8 @@ interface StorageViewProps {
   organizationId: string;
   readiness: IntegrationReadiness;
   assets: StorageAsset[];
+  planRuntime?: OrganizationPlanRuntime | null;
+  onOpenPayments?: () => void;
   onRefresh: () => Promise<void>;
 }
 
@@ -1235,6 +1240,8 @@ export const StorageView: React.FC<StorageViewProps> = ({
   organizationId,
   readiness,
   assets,
+  planRuntime = null,
+  onOpenPayments,
   onRefresh,
 }) => {
   const [category, setCategory] = useState<AssetCategory>('pdf');
@@ -1357,18 +1364,74 @@ export const StorageView: React.FC<StorageViewProps> = ({
     }
   }
 
+  const vaultAllowed = planRuntime ? Boolean(planRuntime.entitlements?.vaultEnabled) : true;
+  const quotaMb = planRuntime?.entitlements?.storageQuotaMb ?? -1;
+  const usedMb = assets.reduce((sum, a) => sum + Number(a.sizeBytes || 0), 0) / (1024 * 1024);
+  const quotaPct = quotaMb > 0 ? Math.min(100, Math.round((usedMb / quotaMb) * 100)) : 0;
+  const quotaBarClass =
+    quotaPct >= 90
+      ? 'w-full bg-rose-600'
+      : quotaPct >= 75
+        ? 'w-4/5 bg-amber-500'
+        : quotaPct >= 50
+          ? 'w-3/5 bg-sky-600'
+          : quotaPct >= 25
+            ? 'w-1/3 bg-sky-600'
+            : quotaPct > 0
+              ? 'w-1/12 bg-sky-600'
+              : 'w-0 bg-sky-600';
+
   return (
     <div className="space-y-8 studio-enter">
-      <div className="border-b border-slate-200 dark:border-slate-800 pb-5">
-        <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
-          {uiMode === 'simple'
-            ? 'Coffre fichiers, médias et documents PDF'
-            : 'Coffre-fort Documentaire Chiffré · Médias, PDF & Livrables'}
-        </h1>
-        <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          Stockage isolé par organisation avec empreinte d’intégrité vérifiée et accès par lien temporaire sécurisé.
-        </p>
+      <div className="border-b border-slate-200 dark:border-slate-800 pb-5 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
+            {uiMode === 'simple'
+              ? 'Coffre fichiers, médias et documents PDF'
+              : 'Coffre-fort Documentaire Chiffré · Médias, PDF & Livrables'}
+          </h1>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+            Stockage isolé par organisation avec empreinte d’intégrité vérifiée et accès par lien temporaire sécurisé.
+          </p>
+        </div>
+
+        <div className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 min-w-[230px] space-y-1.5">
+          <div className="flex items-center justify-between text-xs font-mono-tabular">
+            <span className="text-slate-500 dark:text-slate-400">Quota stockage</span>
+            <span className="font-semibold text-slate-900 dark:text-slate-100">
+              {usedMb.toFixed(1)} Mo / {formatStorageQuotaLabel(quotaMb)}
+            </span>
+          </div>
+          {quotaMb > 0 && (
+            <div className="h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+              <div className={`h-full rounded-full transition-all ${quotaBarClass}`} />
+            </div>
+          )}
+        </div>
       </div>
+
+      {!vaultAllowed && (
+        <div className="p-4 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <Lock className="w-5 h-5 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+            <div className="text-sm text-slate-800 dark:text-slate-200">
+              <p className="font-semibold">Coffre documentaire non inclus dans le forfait « {planRuntime?.planSpec?.name} »</p>
+              <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
+                Le téléversement de nouveaux fichiers est réservé aux formules configurées avec le coffre chiffré (ou au Pass 24h).
+              </p>
+            </div>
+          </div>
+          {onOpenPayments && (
+            <button
+              type="button"
+              onClick={onOpenPayments}
+              className="px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold shrink-0"
+            >
+              Débloquer ou Pass 24h
+            </button>
+          )}
+        </div>
+      )}
 
       {!readiness.r2StorageReady && (
         <div className="p-4 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 flex items-start gap-3">
@@ -1390,7 +1453,8 @@ export const StorageView: React.FC<StorageViewProps> = ({
           <select
             value={category}
             onChange={(e) => setCategory(e.target.value as AssetCategory)}
-            className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+            disabled={!vaultAllowed}
+            className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-50"
           >
             <option value="pdf">Document PDF</option>
             <option value="media">Média (image, vidéo, audio)</option>
@@ -1401,13 +1465,19 @@ export const StorageView: React.FC<StorageViewProps> = ({
           </select>
         </div>
 
-        <label className="px-4 py-2 text-sm font-medium rounded-lg bg-sky-700 hover:bg-sky-800 text-white inline-flex items-center gap-2 cursor-pointer whitespace-nowrap">
-          {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-          <span>{uploading ? 'Envoi sécurisé en cours...' : 'Déposer dans le coffre'}</span>
+        <label
+          className={`px-4 py-2 text-sm font-medium rounded-lg inline-flex items-center gap-2 whitespace-nowrap ${
+            vaultAllowed
+              ? 'bg-sky-700 hover:bg-sky-800 text-white cursor-pointer'
+              : 'bg-slate-200 dark:bg-slate-800 text-slate-500 cursor-not-allowed'
+          }`}
+        >
+          {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : vaultAllowed ? <Upload className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
+          <span>{!vaultAllowed ? 'Coffre verrouillé par forfait' : uploading ? 'Envoi sécurisé en cours...' : 'Déposer dans le coffre'}</span>
           <input
             type="file"
             onChange={handleFileSelect}
-            disabled={uploading}
+            disabled={uploading || !vaultAllowed}
             className="sr-only"
           />
         </label>

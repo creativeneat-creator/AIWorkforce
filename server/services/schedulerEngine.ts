@@ -5,8 +5,10 @@ import { repository } from './repository.ts';
 import {
   activateDueScheduledMeetings,
   autoResumeDueDeskTasks,
+  ensureDirectThreadForAgent,
   postSiteAutopilotWelcomeToDesk,
 } from './agentDeskEngine.ts';
+import { adminPlatformStore } from './adminPlatformStore.ts';
 
 export interface SchedulerStatus {
   active: boolean;
@@ -171,6 +173,10 @@ export async function runSchedulerTick(): Promise<{
 
     for (const org of activeOrgs) {
       const orgId = org.id;
+      const planRuntime = await adminPlatformStore.getOrganizationPlanRuntime(orgId).catch(() => null);
+      if (planRuntime && !planRuntime.entitlements.schedulerAutopilotEnabled) {
+        continue;
+      }
       const snapshot = await repository.getOrganizationSchedulerSnapshot(orgId).catch(() => null);
       if (!snapshot || !Array.isArray(snapshot.agents)) continue;
 
@@ -231,6 +237,17 @@ export async function runSchedulerTick(): Promise<{
 
         if (isScheduledToday) {
           dailyBriefingKeys.add(briefingKey);
+          const existingThread = await ensureDirectThreadForAgent(orgId, agent).catch(() => null);
+          const alreadyPostedToday = Boolean(
+            existingThread?.messages?.some(
+              (m) =>
+                m.senderType === 'agent' &&
+                m.createdAt?.slice(0, 10) === todayStr &&
+                m.content?.startsWith('Point du jour'),
+            ),
+          );
+          if (alreadyPostedToday) continue;
+
           await postSiteAutopilotWelcomeToDesk({
             organizationId: orgId,
             agent,
@@ -238,6 +255,7 @@ export async function runSchedulerTick(): Promise<{
             taskTitle: `Prise de poste : ${agent.roleTitle}`,
             taskDescription: `Prise de poste selon les horaires configurés.`,
             taskJustification: `Ordonnancement automatique du Bureau IA selon les horaires de travail configurés.`,
+            createTask: false,
           }).catch(() => undefined);
 
           briefingsDispatched++;

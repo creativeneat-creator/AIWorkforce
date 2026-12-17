@@ -98,6 +98,20 @@ export interface UiTextBundle {
   legalNotice: string;
   privacyPolicy: string;
   termsOfUse: string;
+  adminWorkspaceBtn: string;
+  navGroups: {
+    cockpit: string;
+    workforce: string;
+    activeStudios: string;
+    ecosystem: string;
+  };
+  mobileQuickNav: {
+    overview: string;
+    agentDesk: string;
+    workforce: string;
+    missions: string;
+    settings: string;
+  };
   nav: Record<NavSectionId, { simple: string; expert: string }>;
 }
 
@@ -129,6 +143,20 @@ const FR_TEXTS: UiTextBundle = {
   legalNotice: 'Mentions légales',
   privacyPolicy: 'Politique de confidentialité',
   termsOfUse: 'Conditions d’utilisation',
+  adminWorkspaceBtn: 'Vue Admin Complet',
+  navGroups: {
+    cockpit: 'Pilotage & Clarté',
+    workforce: 'Capital Humain IA',
+    activeStudios: 'Mes Métiers & Studios Actifs',
+    ecosystem: 'Écosystème & Gouvernance',
+  },
+  mobileQuickNav: {
+    overview: 'Accueil',
+    agentDesk: 'Bureau IA',
+    workforce: 'Équipes IA',
+    missions: 'Missions',
+    settings: 'Réglages',
+  },
   nav: {
     overview: { simple: 'Tableau de bord', expert: 'Console de pilotage' },
     agent_desk: { simple: 'Bureau & Chat IA', expert: 'Bureau Agents, Réunions & Suivi' },
@@ -149,7 +177,7 @@ const FR_TEXTS: UiTextBundle = {
     storage: { simple: 'Coffre fichiers & PDF', expert: 'Coffre Documentaire Chiffré' },
     admin_backoffice: { simple: 'Administration', expert: 'Gouvernance & Modération' },
     site_settings: { simple: 'Réglages Site & SEO', expert: 'Identité, Contacts, GA4, Robots & Sitemap' },
-    genuis_seo: { simple: 'Genuis SEO War Room', expert: 'Genuis SEO War Room & Lab Expert' },
+    genuis_seo: { simple: 'Geniis SEO War Room', expert: 'Geniis SEO War Room & Lab Expert' },
     admin_database: { simple: 'Base de données', expert: 'Base de données & Synchro' },
     help: { simple: 'Aide & support', expert: 'Centre d’aide & Tickets' },
     settings: { simple: 'Organisation & sécurité', expert: 'Organisations, Compte & Double Sécurité' },
@@ -184,12 +212,26 @@ const EN_TEXTS: UiTextBundle = {
   legalNotice: 'Legal Notice',
   privacyPolicy: 'Privacy Policy',
   termsOfUse: 'Terms of Use',
+  adminWorkspaceBtn: 'Full Admin Console',
+  navGroups: {
+    cockpit: 'Control & Clarity',
+    workforce: 'AI Workforce',
+    activeStudios: 'Active Roles & Studios',
+    ecosystem: 'Ecosystem & Governance',
+  },
+  mobileQuickNav: {
+    overview: 'Home',
+    agentDesk: 'AI Desk',
+    workforce: 'AI Teams',
+    missions: 'Missions',
+    settings: 'Settings',
+  },
   nav: {
     overview: { simple: 'Dashboard', expert: 'Command Console' },
     agent_desk: { simple: 'Agent Desk & Chat', expert: 'Live Agent Chat, Meetings & Tasks' },
     agent_training: { simple: 'Train Your Agent', expert: 'Grand RAG & Agent Training Studio' },
     workforce: { simple: 'Companies, Positions & Agents', expert: 'Companies, Positions & Rules' },
-    team: { simple: 'Team Studio', expert: 'Team Studio & Geniis' },
+    team: { simple: 'Team Studio', expert: 'Team Studio & Collaborators' },
     missions: { simple: 'Missions & Approvals', expert: 'Missions & Approval Queue' },
     control: { simple: 'Activity & Credits', expert: 'Audit Trail & Ledger' },
     tutor: { simple: 'Tutor & Lessons', expert: 'Role · Pedagogical Course Tutor' },
@@ -204,7 +246,7 @@ const EN_TEXTS: UiTextBundle = {
     storage: { simple: 'File & PDF Vault', expert: 'Encrypted Document Vault' },
     admin_backoffice: { simple: 'Administration', expert: 'Governance & Moderation' },
     site_settings: { simple: 'Site & SEO Settings', expert: 'Identity, Contacts, GA4, Robots & Sitemap' },
-    genuis_seo: { simple: 'Genuis SEO War Room', expert: 'Genuis SEO War Room & Expert Lab' },
+    genuis_seo: { simple: 'Geniis SEO War Room', expert: 'Geniis SEO War Room & Expert Lab' },
     admin_database: { simple: 'Database & Sync', expert: 'Database & Supabase Sync' },
     help: { simple: 'Help & Support', expert: 'Help Center & Tickets' },
     settings: { simple: 'Organization & Security', expert: 'Organizations, Account & 2FA' },
@@ -237,6 +279,20 @@ const TEXTS: Partial<Record<SupportedLanguage, UiTextBundle>> = {
     legalNotice: 'Aviso legal',
     privacyPolicy: 'Política de privacidad',
     termsOfUse: 'Condiciones de uso',
+    adminWorkspaceBtn: 'Vista Admin Completa',
+    navGroups: {
+      cockpit: 'Control y Claridad',
+      workforce: 'Capital Humano IA',
+      activeStudios: 'Oficios y Estudios Activos',
+      ecosystem: 'Ecosistema y Gobernanza',
+    },
+    mobileQuickNav: {
+      overview: 'Inicio',
+      agentDesk: 'Oficina IA',
+      workforce: 'Equipos IA',
+      missions: 'Misiones',
+      settings: 'Ajustes',
+    },
     nav: {
       overview: { simple: 'Panel principal', expert: 'Consola de control' },
       agent_desk: { simple: 'Oficina y Chat IA', expert: 'Chat Directo, Reuniones y Tareas' },
@@ -257,7 +313,7 @@ const TEXTS: Partial<Record<SupportedLanguage, UiTextBundle>> = {
       storage: { simple: 'Bóveda de archivos y PDF', expert: 'Almacenamiento Cifrado' },
       admin_backoffice: { simple: 'Administración', expert: 'Gobernanza y Moderación' },
       site_settings: { simple: 'Ajustes Sitio y SEO', expert: 'Identidad, GA4, Robots y Sitemap' },
-      genuis_seo: { simple: 'Genuis SEO War Room', expert: 'Genuis SEO War Room y Laboratorio' },
+      genuis_seo: { simple: 'Geniis SEO War Room', expert: 'Geniis SEO War Room y Laboratorio' },
       admin_database: { simple: 'Base de datos', expert: 'Base de datos y Sincronización' },
       help: { simple: 'Ayuda y soporte', expert: 'Centro de Ayuda y Tickets' },
       settings: { simple: 'Organización y seguridad', expert: 'Organizaciones y Doble Seguridad' },
@@ -284,12 +340,33 @@ const TEXTS: Partial<Record<SupportedLanguage, UiTextBundle>> = {
     legalNotice: 'Aviso legal',
     privacyPolicy: 'Política de privacidade',
     termsOfUse: 'Termos de utilização',
+    adminWorkspaceBtn: 'Painel Admin Completo',
+    navGroups: {
+      cockpit: 'Controlo e Clareza',
+      workforce: 'Capital Humano IA',
+      activeStudios: 'Profissões e Estúdios Ativos',
+      ecosystem: 'Ecossistema e Governação',
+    },
+    mobileQuickNav: {
+      overview: 'Início',
+      agentDesk: 'Mesa IA',
+      workforce: 'Equipas IA',
+      missions: 'Missões',
+      settings: 'Definições',
+    },
     nav: {
       ...EN_TEXTS.nav,
       overview: { simple: 'Painel', expert: 'Console de Comando' },
+      agent_desk: { simple: 'Mesa & Chat IA', expert: 'Chat em Direto, Reuniões e Tarefas' },
+      agent_training: { simple: 'Treinar Agente', expert: 'Grand RAG & Treino' },
       workforce: { simple: 'Estúdio de Agentes e Equipas', expert: 'Agentes, Profissões e Regras' },
+      team: { simple: 'Estúdio de Equipa', expert: 'Equipa e Colaboradores IA' },
       missions: { simple: 'Missões e aprovações', expert: 'Missões e Fila' },
+      control: { simple: 'Atividade e créditos', expert: 'Registo e Auditoria' },
+      payments: { simple: 'Planos e faturação', expert: 'Subscrições e Pagamentos' },
+      byom: { simple: 'Motores e Modelos IA', expert: 'Motores, Modelos IA e Fornecedores' },
       storage: { simple: 'Cofre de ficheiros e PDF', expert: 'Armazenamento Cifrado' },
+      help: { simple: 'Ajuda e suporte', expert: 'Centro de Ajuda' },
       settings: { simple: 'Organização e segurança', expert: 'Organizações e Dupla Segurança' },
     },
   },
@@ -314,11 +391,33 @@ const TEXTS: Partial<Record<SupportedLanguage, UiTextBundle>> = {
     legalNotice: 'Impressum',
     privacyPolicy: 'Datenschutzerklärung',
     termsOfUse: 'Nutzungsbedingungen',
+    adminWorkspaceBtn: 'Vollständige Admin-Ansicht',
+    navGroups: {
+      cockpit: 'Steuerung & Übersicht',
+      workforce: 'KI-Personal',
+      activeStudios: 'Aktive Berufe & Studios',
+      ecosystem: 'Ökosystem & Governance',
+    },
+    mobileQuickNav: {
+      overview: 'Start',
+      agentDesk: 'KI-Büro',
+      workforce: 'KI-Teams',
+      missions: 'Aufgaben',
+      settings: 'Einstellungen',
+    },
     nav: {
       ...EN_TEXTS.nav,
       overview: { simple: 'Dashboard', expert: 'Steuerungskonsole' },
+      agent_desk: { simple: 'KI-Büro & Chat', expert: 'Live-Chat, Meetings & Aufgaben' },
+      agent_training: { simple: 'Agenten trainieren', expert: 'Grand RAG & Training' },
       workforce: { simple: 'Agenten- & Team-Studio', expert: 'Agenten, Berufe & Regeln' },
+      team: { simple: 'Team-Studio', expert: 'Team & KI-Mitarbeiter' },
+      missions: { simple: 'Aufgaben & Freigaben', expert: 'Aufgaben & Genehmigungen' },
+      control: { simple: 'Protokoll & Guthaben', expert: 'Audit & Kontobuch' },
+      payments: { simple: 'Tarife & Zahlungen', expert: 'Abonnements & Abrechnung' },
+      byom: { simple: 'KI-Modelle & Anbieter', expert: 'KI-Engines & Anbieter' },
       storage: { simple: 'Datei- & PDF-Tresor', expert: 'Verschlüsselter Datentresor' },
+      help: { simple: 'Hilfe & Support', expert: 'Hilfecenter & Tickets' },
       settings: { simple: 'Organisation & Sicherheit', expert: 'Organisationen & 2FA-Schutz' },
     },
   },
@@ -340,6 +439,32 @@ const TEXTS: Partial<Record<SupportedLanguage, UiTextBundle>> = {
     legalNotice: 'Note legali',
     privacyPolicy: 'Informativa sulla privacy',
     termsOfUse: 'Termini di utilizzo',
+    adminWorkspaceBtn: 'Vista Admin Completa',
+    navGroups: {
+      cockpit: 'Controllo e Chiarezza',
+      workforce: 'Capitale Umano IA',
+      activeStudios: 'Ruoli e Studi Attivi',
+      ecosystem: 'Ecosistema e Governance',
+    },
+    mobileQuickNav: {
+      overview: 'Home',
+      agentDesk: 'Ufficio IA',
+      workforce: 'Team IA',
+      missions: 'Missioni',
+      settings: 'Impostazioni',
+    },
+    nav: {
+      ...EN_TEXTS.nav,
+      overview: { simple: 'Cruscotto', expert: 'Console di Comando' },
+      agent_desk: { simple: 'Ufficio & Chat IA', expert: 'Chat Agenti, Riunioni e Attività' },
+      agent_training: { simple: 'Addestra Agente', expert: 'Grand RAG e Addestramento' },
+      workforce: { simple: 'Aziende, Ruoli e Agenti', expert: 'Aziende, Ruoli e Regole' },
+      missions: { simple: 'Missioni e approvazioni', expert: 'Missioni e Coda Approvazioni' },
+      payments: { simple: 'Piani e pagamenti', expert: 'Abbonamenti e Fatturazione' },
+      storage: { simple: 'Archivio file e PDF', expert: 'Cassaforte Documentale Cifrata' },
+      help: { simple: 'Aiuto e supporto', expert: 'Centro Assistenza' },
+      settings: { simple: 'Organizzazione e sicurezza', expert: 'Organizzazioni e 2FA' },
+    },
   },
   ar: {
     ...EN_TEXTS,
@@ -364,6 +489,20 @@ const TEXTS: Partial<Record<SupportedLanguage, UiTextBundle>> = {
     legalNotice: 'الإشعار القانوني',
     privacyPolicy: 'سياسة الخصوصية',
     termsOfUse: 'شروط الاستخدام',
+    adminWorkspaceBtn: 'لوحة المشرف الكاملة',
+    navGroups: {
+      cockpit: 'القيادة والوضوح',
+      workforce: 'فريق الذكاء الاصطناعي',
+      activeStudios: 'المهن والاستوديوهات النشطة',
+      ecosystem: 'المنظومة والحوكمة',
+    },
+    mobileQuickNav: {
+      overview: 'الرئيسية',
+      agentDesk: 'مكتب الذكاء',
+      workforce: 'الفرق الذكية',
+      missions: 'المهام',
+      settings: 'الإعدادات',
+    },
     nav: {
       overview: { simple: 'لوحة التحكم', expert: 'وحدة القيادة' },
       agent_desk: { simple: 'مكتب المحادثة والمهام', expert: 'محادثة الوكلاء والاجتماعات والأهداف' },
@@ -384,7 +523,7 @@ const TEXTS: Partial<Record<SupportedLanguage, UiTextBundle>> = {
       storage: { simple: 'خزنة الملفات والوثائق', expert: 'الخزنة الرقمية المشفرة' },
       admin_backoffice: { simple: 'الإدارة', expert: 'الحوكمة والإشراف' },
       site_settings: { simple: 'إعدادات الموقع وSEO', expert: 'الهوية والتحليلات وخريطة الموقع' },
-      genuis_seo: { simple: 'مختبر Genuis SEO', expert: 'غرفة عمليات Genuis SEO والمختبر' },
+      genuis_seo: { simple: 'مختبر Geniis SEO', expert: 'غرفة عمليات Geniis SEO والمختبر' },
       admin_database: { simple: 'قاعدة البيانات والمزامنة', expert: 'قاعدة البيانات ومزامنة سوبابيز' },
       help: { simple: 'المساعدة والدعم', expert: 'مركز المساعدة والتذاكر' },
       settings: { simple: 'المؤسسة والأمان', expert: 'المؤسسات والحماية الثنائية' },
@@ -406,6 +545,31 @@ const TEXTS: Partial<Record<SupportedLanguage, UiTextBundle>> = {
     legalNotice: 'Notisi ya Kisheria',
     privacyPolicy: 'Sera ya Faragha',
     termsOfUse: 'Masharti ya Matumizi',
+    adminWorkspaceBtn: 'Mwonekano Kamili wa Admin',
+    navGroups: {
+      cockpit: 'Uongozi na Uwazi',
+      workforce: 'Wafanyakazi wa AI',
+      activeStudios: 'Taaluma na Studio Hai',
+      ecosystem: 'Mfumo na Utawala',
+    },
+    mobileQuickNav: {
+      overview: 'Mwanzo',
+      agentDesk: 'Ofisi AI',
+      workforce: 'Timu AI',
+      missions: 'Kazi',
+      settings: 'Mipangilio',
+    },
+    nav: {
+      ...EN_TEXTS.nav,
+      overview: { simple: 'Dashibodi', expert: 'Kituo cha Uongozi' },
+      agent_desk: { simple: 'Ofisi & Soga ya AI', expert: 'Soga, Mikutano na Kazi' },
+      workforce: { simple: 'Makampuni & Wataalamu', expert: 'Makampuni, Nafasi na Kanuni' },
+      missions: { simple: 'Kazi na Idhini', expert: 'Kazi na Foleni ya Idhini' },
+      payments: { simple: 'Mipango na Malipo', expert: 'Usajili na Malipo' },
+      storage: { simple: 'Hifadhi ya Faili & PDF', expert: 'Hifadhi Iliyosimbwa' },
+      help: { simple: 'Msaada', expert: 'Kituo cha Msaada' },
+      settings: { simple: 'Shirika na Usalama', expert: 'Mashirika, Akaunti na 2FA' },
+    },
   },
   yo: {
     ...EN_TEXTS,
@@ -421,6 +585,19 @@ const TEXTS: Partial<Record<SupportedLanguage, UiTextBundle>> = {
     legalNotice: 'Àkíyèsí Òfin',
     privacyPolicy: 'Ìlànà Àṣírí',
     termsOfUse: 'Àwọn Òfin Lílò',
+    navGroups: {
+      cockpit: 'Ìdarí àti Ìṣàkóso',
+      workforce: 'Ẹgbẹ́ Iṣẹ́ AI',
+      activeStudios: 'Àwọn Iṣẹ́ & Stúdíò',
+      ecosystem: 'Ètò & Ààbò',
+    },
+    mobileQuickNav: {
+      overview: 'Ilé',
+      agentDesk: 'Ọ́fíìsì AI',
+      workforce: 'Ẹgbẹ́ AI',
+      missions: 'Àwọn Iṣẹ́',
+      settings: 'Ètò',
+    },
   },
   wo: {
     ...FR_TEXTS,
@@ -436,6 +613,19 @@ const TEXTS: Partial<Record<SupportedLanguage, UiTextBundle>> = {
     legalNotice: 'Yëgle ci yoon',
     privacyPolicy: 'Sutural sa dundin',
     termsOfUse: 'Sàrt yu jëfandikoo',
+    navGroups: {
+      cockpit: 'Saytu ak Leer',
+      workforce: 'Liggéeykat yu IA',
+      activeStudios: 'Sama Liggéey & Studio yi',
+      ecosystem: 'Jëflante ak Kaarange',
+    },
+    mobileQuickNav: {
+      overview: 'Dal',
+      agentDesk: 'Biro IA',
+      workforce: 'Ekip IA',
+      missions: 'Liggéey',
+      settings: 'Tànneef',
+    },
   },
   zh: {
     ...EN_TEXTS,
@@ -458,6 +648,35 @@ const TEXTS: Partial<Record<SupportedLanguage, UiTextBundle>> = {
     legalNotice: '法律声明',
     privacyPolicy: '隐私政策',
     termsOfUse: '使用条款',
+    adminWorkspaceBtn: '完整管理后台',
+    navGroups: {
+      cockpit: '指挥与概览',
+      workforce: 'AI 数字团队',
+      activeStudios: '已启用职业与工作室',
+      ecosystem: '生态与安全治理',
+    },
+    mobileQuickNav: {
+      overview: '首页',
+      agentDesk: 'AI 办公桌',
+      workforce: 'AI 团队',
+      missions: '任务',
+      settings: '设置',
+    },
+    nav: {
+      ...EN_TEXTS.nav,
+      overview: { simple: '控制台', expert: '指挥中心' },
+      agent_desk: { simple: '办公桌与对话', expert: '智能体对话、会议与任务' },
+      agent_training: { simple: '训练智能体', expert: '知识库与智能体训练' },
+      workforce: { simple: '企业、岗位与团队', expert: '企业、岗位与权限配置' },
+      team: { simple: '团队工作室', expert: '团队成员与协作者' },
+      missions: { simple: '任务与审批', expert: '任务队列与人工审批' },
+      control: { simple: '日志与额度', expert: '审计日志与积分账本' },
+      payments: { simple: '套餐与支付', expert: '订阅方案与财务结算' },
+      byom: { simple: 'AI 引擎与模型', expert: 'AI 引擎、模型与供应商' },
+      storage: { simple: '文件与 PDF 保险箱', expert: '加密文档库' },
+      help: { simple: '帮助与支持', expert: '帮助中心与工单' },
+      settings: { simple: '组织与安全', expert: '组织管理与双因素认证' },
+    },
   },
   ja: {
     ...EN_TEXTS,
@@ -478,6 +697,32 @@ const TEXTS: Partial<Record<SupportedLanguage, UiTextBundle>> = {
     legalNotice: '法的表記',
     privacyPolicy: 'プライバシーポリシー',
     termsOfUse: '利用規約',
+    adminWorkspaceBtn: '管理コンソール全体',
+    navGroups: {
+      cockpit: '統括・モニタリング',
+      workforce: 'AI チーム管理',
+      activeStudios: '有効な職種・スタジオ',
+      ecosystem: 'エコシステム・ガバナンス',
+    },
+    mobileQuickNav: {
+      overview: 'ホーム',
+      agentDesk: 'AI デスク',
+      workforce: 'AI チーム',
+      missions: 'ミッション',
+      settings: '設定',
+    },
+    nav: {
+      ...EN_TEXTS.nav,
+      overview: { simple: 'ダッシュボード', expert: 'コマンドコンソール' },
+      agent_desk: { simple: 'AI デスク・チャット', expert: 'ライブチャット・会議・タスク' },
+      workforce: { simple: '企業・職種・AI 採用', expert: '企業・ポジション・権限設定' },
+      missions: { simple: 'ミッション・承認', expert: 'ミッション・承認キュー' },
+      payments: { simple: 'プラン・お支払い', expert: 'サブスクリプション管理' },
+      byom: { simple: 'AI エンジン・モデル', expert: 'AI エンジン・プロバイダー' },
+      storage: { simple: 'ファイル・PDF 保管庫', expert: '暗号化ドキュメント保管庫' },
+      help: { simple: 'ヘルプ・サポート', expert: 'ヘルプセンター' },
+      settings: { simple: '組織・セキュリティ', expert: '組織・アカウント・2FA' },
+    },
   },
   hi: {
     ...EN_TEXTS,
@@ -495,6 +740,20 @@ const TEXTS: Partial<Record<SupportedLanguage, UiTextBundle>> = {
     legalNotice: 'कानूनी सूचना',
     privacyPolicy: 'गोपनीयता नीति',
     termsOfUse: 'उपयोग की शर्तें',
+    adminWorkspaceBtn: 'पूर्ण एडमिन कंसोल',
+    navGroups: {
+      cockpit: 'नियंत्रण और स्पष्टता',
+      workforce: 'AI कार्यबल',
+      activeStudios: 'सक्रिय भूमिकाएं और स्टूडियो',
+      ecosystem: 'पारिस्थितिकी और सुरक्षा',
+    },
+    mobileQuickNav: {
+      overview: 'होम',
+      agentDesk: 'AI डेस्क',
+      workforce: 'AI टीम',
+      missions: 'मिशन',
+      settings: 'सेटिंग्स',
+    },
   },
   id: {
     ...EN_TEXTS,
@@ -512,6 +771,20 @@ const TEXTS: Partial<Record<SupportedLanguage, UiTextBundle>> = {
     legalNotice: 'Pemberitahuan Hukum',
     privacyPolicy: 'Kebijakan Privasi',
     termsOfUse: 'Ketentuan Penggunaan',
+    adminWorkspaceBtn: 'Konsol Admin Lengkap',
+    navGroups: {
+      cockpit: 'Kendali & Kejelasan',
+      workforce: 'Tim AI & Peran',
+      activeStudios: 'Profesi & Studio Aktif',
+      ecosystem: 'Ekosistem & Tata Kelola',
+    },
+    mobileQuickNav: {
+      overview: 'Beranda',
+      agentDesk: 'Meja AI',
+      workforce: 'Tim AI',
+      missions: 'Misi',
+      settings: 'Pengaturan',
+    },
   },
 };
 

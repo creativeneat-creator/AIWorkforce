@@ -61,9 +61,11 @@ interface NavItemSpec {
   icon: React.ComponentType<{ className?: string }>;
 }
 
-const CORE_GROUPS: { groupTitle: string; items: NavItemSpec[] }[] = [
+type NavGroupKey = 'cockpit' | 'workforce';
+
+const CORE_GROUPS: { groupKey: NavGroupKey; items: NavItemSpec[] }[] = [
   {
-    groupTitle: 'Pilotage & Clarté',
+    groupKey: 'cockpit',
     items: [
       { id: 'overview', icon: LayoutDashboard },
       { id: 'agent_desk', icon: MessagesSquare },
@@ -73,7 +75,7 @@ const CORE_GROUPS: { groupTitle: string; items: NavItemSpec[] }[] = [
     ],
   },
   {
-    groupTitle: 'Capital Humain IA',
+    groupKey: 'workforce',
     items: [
       { id: 'workforce', icon: BriefcaseBusiness },
       { id: 'team', icon: Users },
@@ -245,10 +247,10 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
 
       <nav className="flex-1 overflow-y-auto py-4 px-3 space-y-5" aria-label="Navigation principale">
         {CORE_GROUPS.map((group) => (
-          <div key={group.groupTitle}>
+          <div key={group.groupKey}>
             {!collapsed && (
               <div className="px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                {group.groupTitle}
+                {texts.navGroups[group.groupKey]}
               </div>
             )}
             <div className="space-y-0.5">{group.items.map(renderNavButton)}</div>
@@ -259,7 +261,7 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
           <div>
             {!collapsed && (
               <div className="px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                Mes Métiers & Studios Actifs
+                {texts.navGroups.activeStudios}
               </div>
             )}
             <div className="space-y-0.5">
@@ -309,7 +311,7 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
         <div>
           {!collapsed && (
             <div className="px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-              Écosystème & Gouvernance
+              {texts.navGroups.ecosystem}
             </div>
           )}
           <div className="space-y-0.5">{visibleEcosystemItems.map(renderNavButton)}</div>
@@ -321,14 +323,14 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
           <button
             type="button"
             onClick={onSwitchToAdminView}
-            title="Basculer en Vue Admin Complet (1 clic)"
-            aria-label="Basculer en Vue Admin Complet"
+            title={texts.adminWorkspaceBtn}
+            aria-label={texts.adminWorkspaceBtn}
             className={`w-full flex items-center ${
               collapsed ? 'justify-center px-2' : 'gap-2.5 px-3'
             } py-2.5 rounded-xl text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 dark:bg-amber-600 dark:hover:bg-amber-500 shadow-xs transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-amber-500`}
           >
             <ShieldCheck className="w-4 h-4 shrink-0 text-amber-400 dark:text-white" />
-            {!collapsed && <span className="truncate flex-1 text-left">Vue Admin Complet</span>}
+            {!collapsed && <span className="truncate flex-1 text-left">{texts.adminWorkspaceBtn}</span>}
           </button>
         )}
         {!collapsed && (
@@ -340,7 +342,7 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
             )}
             <div className="flex items-center justify-between gap-1.5 text-[10px] font-medium text-slate-500 dark:text-slate-400">
               <span className="truncate">
-                {planRuntime?.planSpec?.name ? `Forfait ${planRuntime.planSpec.name}` : 'Groupe Genuis Box'}
+                {planRuntime?.planSpec?.name ? `Forfait ${planRuntime.planSpec.name}` : (siteName || texts.appTitle)}
               </span>
               {planRuntime?.microPassActive && (
                 <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 font-bold shrink-0">
@@ -372,13 +374,15 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
 export const MobileBottomNav: React.FC<{
   activeSection: NavSectionId;
   onSelect: (section: NavSectionId) => void;
-}> = ({ activeSection, onSelect }) => {
+  language?: SupportedLanguage;
+}> = ({ activeSection, onSelect, language = 'fr' }) => {
+  const texts = getUiTexts(language, 'simple');
   const quickItems: { id: NavSectionId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-    { id: 'overview', label: 'Accueil', icon: LayoutDashboard },
-    { id: 'agent_desk', label: 'Bureau IA', icon: MessagesSquare },
-    { id: 'workforce', label: 'Équipes IA', icon: BriefcaseBusiness },
-    { id: 'missions', label: 'Missions', icon: Play },
-    { id: 'settings', label: 'Réglages', icon: Settings },
+    { id: 'overview', label: texts.mobileQuickNav.overview, icon: LayoutDashboard },
+    { id: 'agent_desk', label: texts.mobileQuickNav.agentDesk, icon: MessagesSquare },
+    { id: 'workforce', label: texts.mobileQuickNav.workforce, icon: BriefcaseBusiness },
+    { id: 'missions', label: texts.mobileQuickNav.missions, icon: Play },
+    { id: 'settings', label: texts.mobileQuickNav.settings, icon: Settings },
   ];
 
   return (

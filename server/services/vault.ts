@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { getSupabaseAdmin } from './supabase.ts';
+import { getSupabaseAdmin, isMissingSchemaTableError } from './supabase.ts';
 
 export type VaultSecretKind = 'cms_token' | 'byom_api_key' | 'gateway_secret' | 'platform_secret';
 
@@ -12,13 +12,27 @@ interface EncryptedPayload {
 
 const EPHEMERAL_FALLBACK_KEY = crypto.randomBytes(32);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+let vaultFallbackWarned = false;
 
 function getVaultMasterKey(): Buffer {
-  const configured = (process.env.VAULT_ENCRYPTION_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
-  if (!configured) {
-    return EPHEMERAL_FALLBACK_KEY;
+  const dedicated = (process.env.VAULT_ENCRYPTION_KEY || '').trim();
+  if (dedicated) {
+    return crypto.scryptSync(dedicated, 'universal-ai-workforce-vault-v1', 32);
   }
-  return crypto.scryptSync(configured, 'universal-ai-workforce-vault-v1', 32);
+  const legacyServiceRole = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  if (legacyServiceRole) {
+    if (!vaultFallbackWarned) {
+      vaultFallbackWarned = true;
+      console.warn(
+        '[Vault] VAULT_ENCRYPTION_KEY non configuré : repli temporaire actif. Définissez VAULT_ENCRYPTION_KEY en production pour garantir l’indépendance des clés chiffrées.',
+      );
+    }
+    return crypto.scryptSync(legacyServiceRole, 'universal-ai-workforce-vault-v1', 32);
+  }
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('VAULT_ENCRYPTION_KEY requis en production pour chiffrer les secrets.');
+  }
+  return EPHEMERAL_FALLBACK_KEY;
 }
 
 export function maskSecret(raw: string): string {
@@ -98,7 +112,12 @@ export async function storeVaultSecret(input: {
       { onConflict: 'scope_id,secret_kind,target_id' },
     );
     if (error) {
-      previewVault.set(vaultMapKey(input.organizationId, input.kind, input.targetId), sealed);
+      if (isMissingSchemaTableError(error)) {
+        previewVault.set(vaultMapKey(input.organizationId, input.kind, input.targetId), sealed);
+      } else {
+        console.error('[Vault] Erreur sauvegarde platform_secrets_vault:', error.message);
+        throw new Error(`Impossible de sauvegarder le secret dans le coffre : ${error.message}`);
+      }
     }
     return sealed.keyMasked;
   }
@@ -118,7 +137,12 @@ export async function storeVaultSecret(input: {
   );
 
   if (error) {
-    previewVault.set(vaultMapKey(input.organizationId, input.kind, input.targetId), sealed);
+    if (isMissingSchemaTableError(error)) {
+      previewVault.set(vaultMapKey(input.organizationId, input.kind, input.targetId), sealed);
+    } else {
+      console.error('[Vault] Erreur sauvegarde organization_secrets_vault:', error.message);
+      throw new Error(`Impossible de sauvegarder le secret d’organisation : ${error.message}`);
+    }
   }
   return sealed.keyMasked;
 }

@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Clock,
   Coins,
+  Cpu,
   CreditCard,
   Crown,
   Download,
@@ -15,7 +16,9 @@ import {
   Loader2,
   Lock,
   Mail,
+  Phone,
   Rocket,
+  Server,
   ShieldAlert,
   Sparkles,
   Users,
@@ -36,7 +39,9 @@ import type {
   PlanTierSpec,
   SupportedLanguage,
   UiMode,
+  UserFreeAvailabilityStatus,
 } from '../shared/types';
+import type { TargetedModelCreditPackOption } from '../shared/freeAiPoolCatalog';
 import {
   formatStorageQuotaLabel,
   getDisplayOptionsForPlan,
@@ -50,6 +55,7 @@ import {
 import { formatCurrencyAmount, type SupportedCurrency } from '../lib/localeCurrency';
 import { GeneralPaymentForm, type PaymentItemType } from './GeneralPaymentForm';
 import { GeneralPaymentModal } from './GeneralPaymentModal';
+import { PhoneStepUpModal } from './PhoneStepUpModal';
 import type { FeexPayGatewayInfo } from '../shared/types';
 import { trackSiteAction } from '../lib/siteTracker';
 
@@ -65,6 +71,19 @@ interface PaymentsAndTwinProps {
   preselectedPlanId?: string | null;
   onClearPreselectedPlan?: () => void;
   onRefreshWorkspace: () => Promise<void>;
+}
+
+interface EligibleTargetedModel {
+  id: string;
+  modelId: string;
+  displayName: string;
+  provider: string;
+  providerLabel: string;
+  priorityTier: string;
+  strengthsSummary: string;
+  eurPerCredit: number;
+  creditsPerMission: number;
+  clientPricePerMissionEur: number;
 }
 
 interface Phase711PayTwinPayload {
@@ -139,22 +158,34 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
     packId?: string;
     planId?: string;
     invoice?: InvoiceRecord;
+    selectedModelCatalogId?: string;
+    selectedModelName?: string;
+    targetedCredits?: number;
     customAmount?: number;
     customLabel?: string;
     customCredits?: number;
     customDescription?: string;
   }>({ itemType: 'plan' });
 
+  // Free availability & targeted model credits state
+  const [freeAvailability, setFreeAvailability] = useState<UserFreeAvailabilityStatus | null>(null);
+  const [targetedPacks, setTargetedPacks] = useState<TargetedModelCreditPackOption[]>([]);
+  const [eligibleModels, setEligibleModels] = useState<EligibleTargetedModel[]>([]);
+  const [selectedTargetedModelId, setSelectedTargetedModelId] = useState<string>('');
+  const [selectedTargetedCredits, setSelectedTargetedCredits] = useState<number>(40);
+  const [phoneStepUpOpen, setPhoneStepUpOpen] = useState(false);
+
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const paymentFormRef = useRef<HTMLDivElement | null>(null);
+  const targetedSectionRef = useRef<HTMLDivElement | null>(null);
 
   const economyConfig = planRuntime?.economyConfig || fetchedEconomyConfig;
 
   async function loadData() {
     try {
-      const [res, planRes, invRes] = await Promise.all([
+      const [res, planRes, invRes, availRes] = await Promise.all([
         apiFetch<Phase711PayTwinPayload>(
           `/api/phase711/state?organizationId=${encodeURIComponent(organizationId)}`,
         ),
@@ -162,6 +193,13 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
         apiFetch<{ invoices: InvoiceRecord[] }>(
           `/api/phase711/invoices?organizationId=${encodeURIComponent(organizationId)}`,
         ),
+        apiFetch<{
+          status: UserFreeAvailabilityStatus;
+          targetedPacks: TargetedModelCreditPackOption[];
+          eligibleModels: EligibleTargetedModel[];
+        }>(`/api/phase711/free-availability?organizationId=${encodeURIComponent(organizationId)}`, {
+          skipConfirm: true,
+        }).catch(() => null),
       ]);
       setData(res);
       setPlans(planRes.plans || []);
@@ -169,6 +207,15 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
       setInvoices(invRes.invoices || []);
       if (res.packs?.length > 0 && !res.packs.some((p) => p.id === packId)) {
         setPackId(res.packs[0].id);
+      }
+      if (availRes) {
+        setFreeAvailability(availRes.status || null);
+        setTargetedPacks(availRes.targetedPacks || []);
+        const modelsList = availRes.eligibleModels || [];
+        setEligibleModels(modelsList);
+        if (modelsList.length > 0 && !modelsList.some((m) => m.id === selectedTargetedModelId)) {
+          setSelectedTargetedModelId(modelsList[0].id);
+        }
       }
     } catch {
       // handled cleanly
@@ -217,7 +264,7 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
         method: 'POST',
         body: JSON.stringify({ organizationId, planTier: plan.id }),
         confirmTitle: `Activer le forfait ${plan.name}`,
-        confirmDescription: `Confirmez le passage sur le forfait gratuit ${plan.name} (${plan.maxAgents} agents, ${plan.monthlyIncludedCredits} crédits/mois).`,
+        confirmDescription: `Confirmez le passage sur le forfait gratuit ${plan.name} (${plan.maxAgents} agents, accès selon capacité serveur partagée).`,
         successMessage: `Forfait ${plan.name} activé.`,
       });
       await Promise.all([loadData(), onRefreshWorkspace()]);
@@ -708,6 +755,156 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
             );
           })()}
 
+          {/* Targeted Credits for a Specific AI Model (No Subscription Required) */}
+          {eligibleModels.length > 0 && (
+            <div
+              ref={targetedSectionRef}
+              className="p-5 sm:p-6 rounded-2xl border border-indigo-200 dark:border-indigo-900/70 bg-gradient-to-br from-indigo-50/60 via-white to-sky-50/60 dark:from-slate-900 dark:via-slate-900 dark:to-indigo-950/25 space-y-4"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <div className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-700 dark:text-indigo-400">
+                    <Cpu className="w-4 h-4" />
+                    <span>Crédits Ciblés pour un Modèle IA Précis (Sans Abonnement)</span>
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                    Restez sur le forfait Découverte gratuit et achetez des crédits dédiés uniquement au modèle professionnel de votre choix.
+                  </p>
+                </div>
+                {freeAvailability && freeAvailability.modelCreditBalances.length > 0 && (
+                  <div className="text-[11px] font-mono-tabular text-emerald-700 dark:text-emerald-400 font-semibold">
+                    Solde ciblé actif : +{freeAvailability.modelCreditsTotal} cr.
+                  </div>
+                )}
+              </div>
+
+              {freeAvailability && freeAvailability.modelCreditBalances.length > 0 && (
+                <div className="flex flex-wrap gap-2 text-[11px]">
+                  {freeAvailability.modelCreditBalances.map((bal) => (
+                    <div
+                      key={bal.modelCatalogId}
+                      className="px-3 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200 font-mono-tabular"
+                    >
+                      <strong>{bal.displayName}</strong> · {bal.creditsRemaining.toFixed(1)} cr. restants
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {(() => {
+                const chosenModel =
+                  eligibleModels.find((m) => m.id === selectedTargetedModelId) || eligibleModels[0];
+                const chosenPack =
+                  targetedPacks.find((p) => p.credits === selectedTargetedCredits) ||
+                  targetedPacks[0] || { credits: 40, label: '40 crédits', discountPercent: 10 };
+                const baseEur = chosenModel
+                  ? Math.max(
+                      0.5,
+                      Number(
+                        (
+                          chosenPack.credits *
+                          Math.max(0.01, chosenModel.eurPerCredit) *
+                          (1 - chosenPack.discountPercent / 100)
+                        ).toFixed(2),
+                      ),
+                    )
+                  : 1.5;
+                const priceXof = Math.max(500, Math.round(baseEur * 655.957));
+                const displayAmount =
+                  globalCurrency === 'EUR'
+                    ? baseEur
+                    : globalCurrency === 'USD'
+                    ? Number((baseEur * 1.09).toFixed(2))
+                    : priceXof;
+
+                return (
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
+                    <div className="lg:col-span-5 space-y-1">
+                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                        Modèle IA souhaité
+                      </label>
+                      <select
+                        value={chosenModel?.id || ''}
+                        onChange={(e) => setSelectedTargetedModelId(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium"
+                      >
+                        {eligibleModels.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.displayName} (~{m.creditsPerMission} cr./mission)
+                          </option>
+                        ))}
+                      </select>
+                      {chosenModel?.strengthsSummary && (
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {chosenModel.strengthsSummary}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="lg:col-span-4 space-y-1">
+                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                        Volume de crédits dédiés
+                      </label>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                        {targetedPacks.map((tp) => {
+                          const active = selectedTargetedCredits === tp.credits;
+                          return (
+                            <button
+                              key={tp.credits}
+                              type="button"
+                              onClick={() => setSelectedTargetedCredits(tp.credits)}
+                              className={`px-2 py-2 rounded-lg border text-center text-xs font-mono-tabular transition ${
+                                active
+                                  ? 'border-indigo-600 bg-indigo-600 text-white font-bold'
+                                  : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300'
+                              }`}
+                            >
+                              {tp.credits} cr.
+                              {tp.discountPercent > 0 && (
+                                <span className="block text-[9px] opacity-85">-{tp.discountPercent}%</span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="lg:col-span-3 flex flex-col gap-1.5">
+                      <div className="text-right font-mono-tabular text-xs text-slate-600 dark:text-slate-300">
+                        Prix ciblé :{' '}
+                        <strong className="text-sm text-slate-900 dark:text-slate-100">
+                          {formatCurrencyAmount(baseEur, globalCurrency, language, priceXof)}
+                        </strong>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!chosenModel}
+                        onClick={() => {
+                          if (!chosenModel) return;
+                          setCheckoutTarget({
+                            itemType: 'model_credits',
+                            selectedModelCatalogId: chosenModel.id,
+                            selectedModelName: chosenModel.displayName,
+                            targetedCredits: chosenPack.credits,
+                            customAmount: displayAmount,
+                            customLabel: `Crédits ciblés · ${chosenModel.displayName}`,
+                            customCredits: chosenPack.credits,
+                            customDescription: `${chosenPack.credits} crédits dédiés exclusivement à ${chosenModel.displayName} (sans abonnement ni expiration).`,
+                          });
+                          setCheckoutModalOpen(true);
+                        }}
+                        className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-indigo-600 to-sky-600 hover:from-indigo-700 hover:to-sky-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>Acheter pour ce modèle</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+
           {/* General Unified Payment Form */}
           <div ref={paymentFormRef}>
             <GeneralPaymentForm
@@ -907,6 +1104,78 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
 
         return (
           <div className="space-y-5 studio-enter">
+            {/* Free Tier Server Availability & Flexible Switch Banner */}
+            {(freeAvailability?.isFreeTier || currentPlanTier === 'free') && !planRuntime?.microPassActive && (
+              <div className="p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Server className="w-4 h-4 text-sky-700 dark:text-sky-400" />
+                    <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                      Mode Découverte (Gratuit) · Disponibilité Serveur
+                    </span>
+                    <span
+                      className={`text-[11px] font-semibold px-2 py-0.5 rounded-md border ${
+                        freeAvailability?.availabilityLevel === 'unavailable'
+                          ? 'bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 border-red-200 dark:border-red-800'
+                          : freeAvailability?.availabilityLevel === 'moderate' ||
+                            freeAvailability?.availabilityLevel === 'busy'
+                          ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                          : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                      }`}
+                    >
+                      {freeAvailability?.availabilityLabel || 'Capacité serveur active'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed max-w-3xl">
+                    {freeAvailability?.availabilityDetail ||
+                      'L’accès gratuit ne comporte pas de dotation fixe de crédits mensuels et s’adapte à la disponibilité du serveur partagé.'}
+                    {freeAvailability && freeAvailability.dailyCap > 0 && (
+                      <span className="ml-2 font-mono-tabular font-semibold text-slate-800 dark:text-slate-200">
+                        · Utilisation du jour : {freeAvailability.dailyUsed} / {freeAvailability.dailyCap} requêtes
+                      </span>
+                    )}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {freeAvailability?.phoneStepUpRequired && (
+                    <button
+                      type="button"
+                      onClick={() => setPhoneStepUpOpen(true)}
+                      className="px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <Phone className="w-3.5 h-3.5" />
+                      <span>Vérifier par SMS (Twilio)</span>
+                    </button>
+                  )}
+                  {economyConfig?.microPassEnabled && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={handleActivateMicroPass}
+                      className="px-3 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <Zap className="w-3.5 h-3.5" />
+                      <span>Pass Journée 24h</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab('payments');
+                      setTimeout(() => {
+                        targetedSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }, 120);
+                    }}
+                    className="px-3 py-2 rounded-xl border border-indigo-300 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-800 dark:text-indigo-200 hover:bg-indigo-100 text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <Cpu className="w-3.5 h-3.5" />
+                    <span>Crédits pour un modèle précis</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
             {planRuntime?.microPassActive && (
               <div className="p-4 rounded-2xl border border-emerald-300 dark:border-emerald-800 bg-gradient-to-r from-emerald-50 via-teal-50/80 to-sky-50 dark:from-emerald-950/50 dark:via-teal-950/40 dark:to-sky-950/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 text-xs text-emerald-900 dark:text-emerald-200">
@@ -1137,7 +1406,9 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
                               {p.name}
                             </h3>
                             <div className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
-                              {Number(p.monthlyIncludedCredits || 0).toLocaleString('fr-FR')} cr./mois
+                              {isFreePlan && Number(p.monthlyIncludedCredits || 0) === 0
+                                ? 'Selon disponibilité serveur'
+                                : `${Number(p.monthlyIncludedCredits || 0).toLocaleString('fr-FR')} cr./mois`}
                             </div>
                           </div>
                         </div>
@@ -1439,6 +1710,9 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
         selectedPackId={checkoutTarget.packId}
         selectedPlanId={checkoutTarget.planId}
         selectedInvoice={checkoutTarget.invoice}
+        selectedModelCatalogId={checkoutTarget.selectedModelCatalogId}
+        selectedModelName={checkoutTarget.selectedModelName}
+        targetedCredits={checkoutTarget.targetedCredits}
         customAmount={checkoutTarget.customAmount}
         customLabel={checkoutTarget.customLabel}
         customCredits={checkoutTarget.customCredits}
@@ -1455,6 +1729,17 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
             goalName: 'payment_confirmed',
             serviceName: 'payments',
           });
+          await Promise.all([loadData(), onRefreshWorkspace()]);
+        }}
+      />
+
+      <PhoneStepUpModal
+        open={phoneStepUpOpen}
+        organizationId={organizationId}
+        reason={freeAvailability?.phoneStepUpReason}
+        onClose={() => setPhoneStepUpOpen(false)}
+        onVerified={async (msg) => {
+          setNotice(msg);
           await Promise.all([loadData(), onRefreshWorkspace()]);
         }}
       />

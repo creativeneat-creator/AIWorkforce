@@ -28,6 +28,7 @@ import { storeDeskBinaryFile } from './deskFileStorage.ts';
 import { phase46Repo } from './repositoryPhase46.ts';
 import { executeCmsAction, rollbackCmsAction } from './cmsAndRuntime.ts';
 import { generateUnifiedAiTextOrJson, parseJsonSafely } from './unifiedAiBrain.ts';
+import { embedFreeTierWatermark, inspectDeskTurnAntiAbuse } from './antiAbuseEngine.ts';
 import {
   buildDeliverableArtifact,
   inferRequestedDeliverableFormats,
@@ -52,14 +53,9 @@ import {
   HD_IMAGE_CREDIT_COST,
 } from './smartDelegationEngine.ts';
 
-import { getActiveStorageDriver } from './cloudflareStore.ts';
-
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function canUseSupabaseDesk(organizationId: string): boolean {
-  if (getActiveStorageDriver() === 'cloudflare_r2') {
-    return false;
-  }
+export function canUseSupabaseDesk(organizationId: string): boolean {
   return Boolean(getSupabaseAdmin() && UUID_RE.test(organizationId));
 }
 
@@ -157,6 +153,7 @@ function mapDeskCategoryToAssetCategory(cat: DeskAttachmentCategory): AssetCateg
 export interface ProcessedDeskUpload {
   attachment: DeskChatAttachment;
   geminiParts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }>;
+  sha256?: string;
 }
 
 /**
@@ -175,6 +172,7 @@ export async function processUploadedDeskFiles(
     const mimeType = file.mimetype || 'application/octet-stream';
     const category = classifyAttachmentCategory(filename, mimeType);
     const id = `att-${crypto.randomUUID().slice(0, 10)}`;
+    const sha256 = crypto.createHash('sha256').update(file.buffer).digest('hex');
     const geminiParts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
     const kbLabel = `${Math.max(1, Math.round(file.size / 1024))} Ko`;
 
@@ -283,6 +281,7 @@ export async function processUploadedDeskFiles(
         extractedSummary,
       },
       geminiParts,
+      sha256,
     });
   }
 
@@ -2476,6 +2475,23 @@ export async function runAgentDeskMessageTurn(input: {
     ? planRuntime.planTier === 'free' && !planRuntime.microPassActive
     : false;
   const leadAgent = participants[0];
+
+  if (isFreePlan) {
+    await inspectDeskTurnAntiAbuse({
+      organizationId,
+      userId: input.userId,
+      planTier: planRuntime?.planTier || 'free',
+      interactionMode: thread.interactionMode,
+      agentRole: leadAgent.roleTitle,
+      messageText: trimmedUserMsg,
+      attachmentChecksums: uploads.map((u) => ({
+        filename: u.attachment.filename,
+        sha256: u.sha256 || '',
+        mimeType: u.attachment.mimeType,
+      })),
+    }).catch(() => undefined);
+  }
+
   const smartDecision = detectSmartDelegationIntent({
     message: trimmedUserMsg,
     agent: leadAgent,
@@ -3214,8 +3230,11 @@ export async function runAgentDeskMessageTurn(input: {
     }
 
     const baseReply = (turn.reply || '').trim() || 'Compte rendu mis à jour dans le tableau de suivi.';
-    const finalReply =
+    const combinedReply =
       executionNotes.length > 0 ? `${baseReply}\n\n${executionNotes.join('\n')}` : baseReply;
+    const finalReply = isFreePlan
+      ? await embedFreeTierWatermark(combinedReply, organizationId).catch(() => combinedReply)
+      : combinedReply;
 
     const contextualLink = detectContextualLinkPrompt({
       userMessage: trimmedUserMsg,

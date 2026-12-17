@@ -1,25 +1,37 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   CheckCircle2,
   Coins,
   Cpu,
   ExternalLink,
+  Gauge,
   KeyRound,
   Landmark,
   Loader2,
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
+  ShieldAlert,
+  Timer,
   Trash2,
 } from 'lucide-react';
+import { AdminAntiAbuseRadarTab } from './AdminAntiAbuseRadarTab';
 import type {
   AdminAiModelSpec,
   AdminFinanceSummary,
+  AdminFreePoolStatePayload,
   AdminProviderConnectionPublic,
   AiModelPriorityTier,
   AiRoleDomain,
   DirectAiProvider,
+  FreePoolDurationType,
+  FreePoolGlobalConfig,
+  FreePoolModelSpec,
+  FreePoolProviderConfig,
+  FreePoolProviderId,
   SupportedLanguage,
 } from '../shared/types';
 import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
@@ -34,6 +46,10 @@ import {
   ROLE_DOMAIN_LABELS,
   computeModelMissionEconomics,
 } from '../shared/aiModelsCatalog';
+import {
+  FREE_POOL_DURATION_LABELS,
+  FREE_POOL_PROVIDERS_META,
+} from '../shared/freeAiPoolCatalog';
 
 interface AdminAiCatalogPanelProps {
   organizationId: string;
@@ -97,10 +113,26 @@ export const AdminAiCatalogPanel: React.FC<AdminAiCatalogPanelProps> = ({
   language = 'fr',
   onRefreshWorkspace,
 }) => {
-  const [activeTab, setActiveTab] = useState<'providers' | 'models' | 'ledger'>('providers');
+  const [activeTab, setActiveTab] = useState<'providers' | 'models' | 'ledger' | 'free_pool' | 'anti_abuse'>('providers');
   const [providers, setProviders] = useState<AdminProviderConnectionPublic[]>([]);
   const [models, setModels] = useState<AdminAiModelSpec[]>([]);
   const [finance, setFinance] = useState<AdminFinanceSummary | null>(null);
+  const [freePoolState, setFreePoolState] = useState<AdminFreePoolStatePayload | null>(null);
+  const [freePoolGlobalDraft, setFreePoolGlobalDraft] = useState<FreePoolGlobalConfig | null>(null);
+  const [freePoolKeyInputs, setFreePoolKeyInputs] = useState<Record<string, string>>({});
+  const [freePoolProviderDrafts, setFreePoolProviderDrafts] = useState<
+    Record<
+      string,
+      {
+        durationType: FreePoolDurationType;
+        trialDurationDays: string;
+        dailyRequestLimit: string;
+        monthlyRequestLimit: string;
+        dailyTokenLimit: string;
+        priorityOrder: string;
+      }
+    >
+  >({});
   const [providerKeyInputs, setProviderKeyInputs] = useState<Record<string, string>>({});
   const [providerBalances, setProviderBalances] = useState<
     Record<string, { prepaidBalanceEur: string; lowBalanceThresholdEur: string }>
@@ -128,10 +160,38 @@ export const AdminAiCatalogPanel: React.FC<AdminAiCatalogPanelProps> = ({
     setProviderBalances(next);
   }
 
+  function syncFreePoolInputs(pool: AdminFreePoolStatePayload | null) {
+    setFreePoolState(pool);
+    if (!pool) return;
+    setFreePoolGlobalDraft(pool.global);
+    const drafts: Record<
+      string,
+      {
+        durationType: FreePoolDurationType;
+        trialDurationDays: string;
+        dailyRequestLimit: string;
+        monthlyRequestLimit: string;
+        dailyTokenLimit: string;
+        priorityOrder: string;
+      }
+    > = {};
+    for (const p of pool.providers) {
+      drafts[p.provider] = {
+        durationType: p.durationType,
+        trialDurationDays: p.trialDurationDays != null ? String(p.trialDurationDays) : '30',
+        dailyRequestLimit: String(p.dailyRequestLimit),
+        monthlyRequestLimit: String(p.monthlyRequestLimit),
+        dailyTokenLimit: String(p.dailyTokenLimit),
+        priorityOrder: String(p.priorityOrder),
+      };
+    }
+    setFreePoolProviderDrafts(drafts);
+  }
+
   async function loadAll() {
     setError(null);
     try {
-      const [provRes, modRes, finRes] = await Promise.all([
+      const [provRes, modRes, finRes, poolRes] = await Promise.all([
         apiFetch<{ providers: AdminProviderConnectionPublic[] }>(
           `/api/admin/ai-providers?organizationId=${encodeURIComponent(organizationId)}`,
         ),
@@ -141,12 +201,16 @@ export const AdminAiCatalogPanel: React.FC<AdminAiCatalogPanelProps> = ({
         apiFetch<AdminFinanceSummary>(
           `/api/admin/ai-finance-ledger?organizationId=${encodeURIComponent(organizationId)}`,
         ),
+        apiFetch<AdminFreePoolStatePayload>(
+          `/api/admin/free-pool?organizationId=${encodeURIComponent(organizationId)}`,
+        ).catch(() => null),
       ]);
       const provs = provRes.providers || [];
       setProviders(provs);
       syncProviderBalanceInputs(provs);
       setModels(modRes.models || []);
       setFinance(finRes);
+      syncFreePoolInputs(poolRes);
     } catch (err: any) {
       if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible de charger la gouvernance IA Admin.');
@@ -369,6 +433,146 @@ export const AdminAiCatalogPanel: React.FC<AdminAiCatalogPanelProps> = ({
     }
   }
 
+  async function handleSaveFreePoolGlobal(overridePatch?: Partial<FreePoolGlobalConfig>) {
+    if (!freePoolGlobalDraft && !overridePatch) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const payload = {
+        ...(freePoolGlobalDraft || {}),
+        ...(overridePatch || {}),
+        organizationId,
+      };
+      const res = await apiFetch<AdminFreePoolStatePayload>('/api/admin/free-pool/global', {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+      syncFreePoolInputs(res);
+      setNotice('Paramètres globaux du Moteur de Gratuité enregistrés.');
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Erreur lors de la sauvegarde du Pool Gratuit.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSaveFreePoolProvider(
+    provider: FreePoolProviderId,
+    options?: { clearKey?: boolean; isEnabledOverride?: boolean },
+  ) {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const draft = freePoolProviderDrafts[provider];
+      const typedKey = (freePoolKeyInputs[provider] || '').trim();
+      const res = await apiFetch<AdminFreePoolStatePayload>('/api/admin/free-pool/providers', {
+        method: 'POST',
+        body: JSON.stringify({
+          organizationId,
+          provider,
+          apiKey: options?.clearKey ? undefined : typedKey || undefined,
+          clearKey: Boolean(options?.clearKey),
+          ...(options?.isEnabledOverride !== undefined ? { isEnabled: options.isEnabledOverride } : {}),
+          ...(draft
+            ? {
+                durationType: draft.durationType,
+                trialDurationDays:
+                  draft.durationType === 'trial_days'
+                    ? Math.max(1, Number(draft.trialDurationDays) || 30)
+                    : null,
+                dailyRequestLimit: Math.max(1, Number(draft.dailyRequestLimit) || 200),
+                monthlyRequestLimit: Math.max(1, Number(draft.monthlyRequestLimit) || 2000),
+                dailyTokenLimit: Math.max(1000, Number(draft.dailyTokenLimit) || 250000),
+                priorityOrder: Math.max(1, Number(draft.priorityOrder) || 1),
+              }
+            : {}),
+        }),
+      });
+      syncFreePoolInputs(res);
+      setFreePoolKeyInputs((prev) => ({ ...prev, [provider]: '' }));
+      setNotice(
+        options?.clearKey
+          ? `Clé API gratuite retirée pour ${provider}.`
+          : `Fournisseur gratuit ${provider} mis à jour.`,
+      );
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Erreur sauvegarde fournisseur gratuit.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleTestFreePoolProvider(provider: FreePoolProviderId) {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiFetch<{
+        ok: boolean;
+        latencyMs: number;
+        message: string;
+        state: AdminFreePoolStatePayload;
+      }>(`/api/admin/free-pool/providers/${encodeURIComponent(provider)}/test`, {
+        method: 'POST',
+        body: JSON.stringify({ organizationId }),
+      });
+      if (res.state) syncFreePoolInputs(res.state);
+      if (res.ok) setNotice(res.message);
+      else setError(res.message);
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Échec du test fournisseur gratuit.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleUpdateFreePoolModel(
+    modelSpec: FreePoolModelSpec,
+    patch: Partial<Pick<FreePoolModelSpec, 'isEnabled' | 'priorityRank'>>,
+  ) {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await apiFetch<AdminFreePoolStatePayload>(
+        `/api/admin/free-pool/models/${encodeURIComponent(modelSpec.id)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ organizationId, ...patch }),
+        },
+      );
+      syncFreePoolInputs(res);
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Impossible de modifier ce modèle gratuit.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleResetFreePoolUsage() {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiFetch<AdminFreePoolStatePayload>('/api/admin/free-pool/reset-usage', {
+        method: 'POST',
+        body: JSON.stringify({ organizationId }),
+      });
+      syncFreePoolInputs(res);
+      setNotice('Compteurs journaliers et mensuels de la Jauge de Gratuité réinitialisés.');
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Erreur réinitialisation de la jauge.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="p-5 sm:p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-5">
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
@@ -417,6 +621,35 @@ export const AdminAiCatalogPanel: React.FC<AdminAiCatalogPanelProps> = ({
             }`}
           >
             Trésorerie Just-in-Time
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('free_pool')}
+            className={`px-3 py-1.5 rounded-md font-medium transition-colors inline-flex items-center gap-1.5 ${
+              activeTab === 'free_pool'
+                ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            <Gauge className="w-3.5 h-3.5" />
+            Pool Gratuit & Jauge
+            {freePoolState && (
+              <span className="font-mono-tabular text-[10px] opacity-80">
+                ({freePoolState.telemetry.globalRemainingPercent}%)
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('anti_abuse')}
+            className={`px-3 py-1.5 rounded-md font-medium transition-colors inline-flex items-center gap-1.5 ${
+              activeTab === 'anti_abuse'
+                ? 'bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-400 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            <ShieldAlert className="w-3.5 h-3.5" />
+            Radar Anti-Abus & Twilio
           </button>
         </div>
       </div>
@@ -1333,6 +1566,579 @@ export const AdminAiCatalogPanel: React.FC<AdminAiCatalogPanelProps> = ({
             </>
           )}
         </div>
+      )}
+
+      {/* TAB 4: ZERO-BURN FREE AI POOL & JAUGE DE GRATUITÉ */}
+      {activeTab === 'free_pool' && (
+        <div className="space-y-5 text-xs">
+          {!freePoolState || !freePoolGlobalDraft ? (
+            <div className="py-8 flex items-center gap-2 text-slate-500">
+              <Loader2 className="w-4 h-4 animate-spin" /> Chargement du Moteur de Gratuité Intelligente...
+            </div>
+          ) : (
+            <>
+              {/* Global Gauge & Controls */}
+              <div className="p-4 sm:p-5 rounded-xl border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/40 dark:bg-emerald-950/20 space-y-4">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Gauge className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+                      <h3 className="font-display font-bold text-sm text-slate-900 dark:text-slate-100">
+                        Jauge de Gratuité en Temps Réel (Voie Découverte Zero-Burn)
+                      </h3>
+                    </div>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                      Les utilisateurs du forfait Découverte utilisent uniquement ces moteurs gratuits avec bascule automatique par spécialité — 0 € prélevé sur vos crédits payants.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => loadAll()}
+                      className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-medium inline-flex items-center gap-1"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" /> Actualiser
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={handleResetFreePoolUsage}
+                      className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-medium inline-flex items-center gap-1"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" /> Réinitialiser compteurs
+                    </button>
+                  </div>
+                </div>
+
+                {/* Live Capacity Progress Bar */}
+                {(() => {
+                  const pct = freePoolState.telemetry.globalRemainingPercent;
+                  const barTone =
+                    pct >= 50
+                      ? 'bg-emerald-600'
+                      : pct >= 20
+                      ? 'bg-amber-500'
+                      : 'bg-red-600';
+                  return (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] font-mono-tabular">
+                        <span className="text-slate-600 dark:text-slate-400">
+                          Capacité restante aujourd’hui ({freePoolState.telemetry.dayKey})
+                        </span>
+                        <span className="font-bold text-slate-900 dark:text-slate-100">
+                          {pct}% disponible · {freePoolState.telemetry.totalRemainingRequestsToday.toLocaleString()} / {freePoolState.telemetry.totalDailyCapacityRequests.toLocaleString()} req.
+                        </span>
+                      </div>
+                      <div className="w-full h-2.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                        <div
+                          className={`h-full transition-all duration-300 ${barTone}`}
+                          style={{ width: `${Math.max(2, pct)}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* Telemetry KPI Grid */}
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+                    <div className="text-[11px] text-slate-500">Utilisé aujourd’hui / mois</div>
+                    <div className="text-base font-display font-bold font-mono-tabular mt-0.5 text-slate-900 dark:text-slate-100">
+                      {freePoolState.telemetry.totalRequestsToday} req. / {freePoolState.telemetry.totalRequestsThisMonth} mois
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+                    <div className="text-[11px] text-slate-500">Tokens gratuits traités (24h)</div>
+                    <div className="text-base font-display font-bold font-mono-tabular mt-0.5 text-slate-900 dark:text-slate-100">
+                      {freePoolState.telemetry.totalTokensToday.toLocaleString()} tokens
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+                    <div className="text-[11px] text-slate-500">Fournisseurs prêts / activés</div>
+                    <div className="text-base font-display font-bold font-mono-tabular mt-0.5 text-emerald-700 dark:text-emerald-400">
+                      {freePoolState.telemetry.activeReadyProvidersCount} / {freePoolState.telemetry.totalEnabledProvidersCount} actifs
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+                    <div className="text-[11px] text-slate-500">Bascules auto (Failovers 24h)</div>
+                    <div className="text-base font-display font-bold font-mono-tabular mt-0.5 text-sky-700 dark:text-sky-400">
+                      {freePoolState.telemetry.failoversToday} bascules
+                    </div>
+                  </div>
+                </div>
+
+                {/* Global Engine Switches */}
+                <div className="pt-3 border-t border-emerald-200/70 dark:border-emerald-900/50 grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
+                  <div className="lg:col-span-5 space-y-2">
+                    <label className="flex items-center gap-2 cursor-pointer font-medium text-slate-800 dark:text-slate-200">
+                      <input
+                        type="checkbox"
+                        checked={freePoolGlobalDraft.engineEnabled}
+                        onChange={(e) => {
+                          const nextVal = e.target.checked;
+                          setFreePoolGlobalDraft((g) => (g ? { ...g, engineEnabled: nextVal } : g));
+                          handleSaveFreePoolGlobal({ engineEnabled: nextVal });
+                        }}
+                      />
+                      Activer le Moteur Gratuit pour le forfait Découverte
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer text-slate-600 dark:text-slate-400">
+                      <input
+                        type="checkbox"
+                        checked={freePoolGlobalDraft.autoFailoverEnabled}
+                        onChange={(e) => {
+                          const nextVal = e.target.checked;
+                          setFreePoolGlobalDraft((g) => (g ? { ...g, autoFailoverEnabled: nextVal } : g));
+                          handleSaveFreePoolGlobal({ autoFailoverEnabled: nextVal });
+                        }}
+                      />
+                      Bascule automatique silencieuse si un fournisseur sature
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer text-slate-600 dark:text-slate-400">
+                      <input
+                        type="checkbox"
+                        checked={freePoolGlobalDraft.fallbackToPlatformKeyWhenUnconfigured}
+                        onChange={(e) => {
+                          const nextVal = e.target.checked;
+                          setFreePoolGlobalDraft((g) =>
+                            g ? { ...g, fallbackToPlatformKeyWhenUnconfigured: nextVal } : g,
+                          );
+                          handleSaveFreePoolGlobal({ fallbackToPlatformKeyWhenUnconfigured: nextVal });
+                        }}
+                      />
+                      Secours léger via clé Gemini serveur si aucune clé gratuite n’est saisie
+                    </label>
+                  </div>
+                  <div className="lg:col-span-2">
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Plafond/jour client (0 = illimité)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={500}
+                      value={freePoolGlobalDraft.userDailyFairUseCap}
+                      onChange={(e) =>
+                        setFreePoolGlobalDraft((g) =>
+                          g ? { ...g, userDailyFairUseCap: Math.max(0, Number(e.target.value) || 0) } : g,
+                        )
+                      }
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-tabular"
+                    />
+                  </div>
+                  <div className="lg:col-span-3">
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Message public de disponibilité
+                    </label>
+                    <input
+                      type="text"
+                      value={freePoolGlobalDraft.publicStatusMessage}
+                      onChange={(e) =>
+                        setFreePoolGlobalDraft((g) =>
+                          g ? { ...g, publicStatusMessage: e.target.value } : g,
+                        )
+                      }
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                    />
+                  </div>
+                  <div className="lg:col-span-2 flex justify-end">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleSaveFreePoolGlobal()}
+                      className="w-full px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold"
+                    >
+                      Enregistrer
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* 7 Free Providers Cards */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-semibold text-sm text-slate-900 dark:text-slate-100">
+                    Fournisseurs Gratuits & Durées d’Usage ({freePoolState.providers.length})
+                  </h3>
+                  <span className="text-[11px] text-slate-500">
+                    Triés par priorité de bascule automatique
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  {freePoolState.providers.map((prov: FreePoolProviderConfig) => {
+                    const meta = FREE_POOL_PROVIDERS_META.find((m) => m.provider === prov.provider);
+                    const tel = freePoolState.telemetry.byProvider[prov.provider];
+                    const draft = freePoolProviderDrafts[prov.provider] || {
+                      durationType: prov.durationType,
+                      trialDurationDays: String(prov.trialDurationDays ?? 30),
+                      dailyRequestLimit: String(prov.dailyRequestLimit),
+                      monthlyRequestLimit: String(prov.monthlyRequestLimit),
+                      dailyTokenLimit: String(prov.dailyTokenLimit),
+                      priorityOrder: String(prov.priorityOrder),
+                    };
+                    const trialWarn =
+                      prov.durationType === 'trial_days' &&
+                      tel?.trialDaysRemaining !== null &&
+                      tel?.trialDaysRemaining !== undefined &&
+                      tel.trialDaysRemaining <= 5;
+
+                    return (
+                      <div
+                        key={prov.provider}
+                        className={`p-4 rounded-xl border space-y-3 ${
+                          prov.isEnabled
+                            ? 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40'
+                            : 'border-slate-200/70 dark:border-slate-800/70 bg-slate-100/40 dark:bg-slate-950/20 opacity-75'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="font-semibold text-slate-900 dark:text-slate-100 flex flex-wrap items-center gap-2">
+                              <span className="font-mono-tabular text-[11px] text-sky-700 dark:text-sky-400">
+                                #{prov.priorityOrder}
+                              </span>
+                              <span>{prov.label}</span>
+                              {trialWarn && (
+                                <span className="text-[10px] font-semibold text-amber-700 dark:text-amber-400 inline-flex items-center gap-1">
+                                  <Timer className="w-3 h-3" /> Expire dans {tel?.trialDaysRemaining} j
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                              {prov.description}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <a
+                              href={prov.portalUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-[11px] text-sky-700 dark:text-sky-400 hover:underline inline-flex items-center gap-1"
+                            >
+                              Portail <ExternalLink className="w-3 h-3" />
+                            </a>
+                            <label className="inline-flex items-center gap-1.5 cursor-pointer font-semibold text-[11px]">
+                              <input
+                                type="checkbox"
+                                checked={prov.isEnabled}
+                                onChange={(e) =>
+                                  handleSaveFreePoolProvider(prov.provider, {
+                                    isEnabledOverride: e.target.checked,
+                                  })
+                                }
+                              />
+                              {prov.isEnabled ? 'Actif' : 'Inactif'}
+                            </label>
+                          </div>
+                        </div>
+
+                        {/* Individual Gauge Bar */}
+                        {tel && (
+                          <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-tabular">
+                              <span>
+                                État :{' '}
+                                <strong
+                                  className={
+                                    tel.isAvailableNow
+                                      ? 'text-emerald-700 dark:text-emerald-400'
+                                      : 'text-amber-700 dark:text-amber-400'
+                                  }
+                                >
+                                  {tel.isAvailableNow
+                                    ? 'Prêt à router'
+                                    : tel.unavailableReason || 'Indisponible'}
+                                </strong>
+                                {prov.hasKey && ` · ${prov.keyMasked}`}
+                              </span>
+                              <span className="text-slate-600 dark:text-slate-400">
+                                {tel.requestsToday}/{prov.dailyRequestLimit} req./j · {tel.dailyCapacityRemainingPercent}% libre
+                              </span>
+                            </div>
+                            <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                              <div
+                                className={`h-full ${
+                                  tel.dailyCapacityRemainingPercent >= 50
+                                    ? 'bg-emerald-600'
+                                    : tel.dailyCapacityRemainingPercent >= 20
+                                    ? 'bg-amber-500'
+                                    : 'bg-red-600'
+                                }`}
+                                style={{ width: `${Math.max(2, tel.dailyCapacityRemainingPercent)}%` }}
+                              />
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono-tabular text-slate-500">
+                              <span>
+                                Tokens 24h : {tel.tokensToday.toLocaleString()} / {prov.dailyTokenLimit.toLocaleString()} · Mois : {tel.requestsThisMonth}/{prov.monthlyRequestLimit}
+                              </span>
+                              <span>
+                                Reset : {new Date(tel.nextResetAt).toLocaleDateString()}
+                              </span>
+                            </div>
+                          </div>
+                        )}
+
+                        {prov.lastError && (
+                          <p className="text-[11px] text-red-600 dark:text-red-400">{prov.lastError}</p>
+                        )}
+
+                        {/* Key input + test */}
+                        <div className="flex flex-wrap gap-2">
+                          <input
+                            type="password"
+                            value={freePoolKeyInputs[prov.provider] || ''}
+                            onChange={(e) =>
+                              setFreePoolKeyInputs((prev) => ({
+                                ...prev,
+                                [prov.provider]: e.target.value,
+                              }))
+                            }
+                            placeholder={
+                              prov.hasKey
+                                ? 'Nouvelle clé gratuite pour remplacer...'
+                                : `Clé API (${meta?.envVarHint || prov.envVarHint})...`
+                            }
+                            className="flex-1 min-w-40 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-tabular"
+                          />
+                          {prov.hasKey && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleTestFreePoolProvider(prov.provider)}
+                                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium"
+                              >
+                                Tester
+                              </button>
+                              {prov.keySource === 'admin_vault' && (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => handleSaveFreePoolProvider(prov.provider, { clearKey: true })}
+                                  className="px-2.5 py-1.5 rounded-lg border border-red-200 dark:border-red-900 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
+                                >
+                                  Retirer
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </div>
+
+                        {/* Duration & Quotas */}
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-200/80 dark:border-slate-800">
+                          <div className="col-span-2 sm:col-span-2">
+                            <label className="block text-[10px] font-medium text-slate-500 mb-0.5">
+                              Type de durée / gratuité
+                            </label>
+                            <select
+                              value={draft.durationType}
+                              onChange={(e) =>
+                                setFreePoolProviderDrafts((prev) => ({
+                                  ...prev,
+                                  [prov.provider]: {
+                                    ...draft,
+                                    durationType: e.target.value as FreePoolDurationType,
+                                  },
+                                }))
+                              }
+                              className="w-full px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px]"
+                            >
+                              {(Object.keys(FREE_POOL_DURATION_LABELS) as FreePoolDurationType[]).map((dt) => (
+                                <option key={dt} value={dt}>
+                                  {FREE_POOL_DURATION_LABELS[dt]}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-medium text-slate-500 mb-0.5">
+                              {draft.durationType === 'trial_days' ? 'Durée essai (j)' : 'Priorité'}
+                            </label>
+                            {draft.durationType === 'trial_days' ? (
+                              <input
+                                type="number"
+                                min={1}
+                                value={draft.trialDurationDays}
+                                onChange={(e) =>
+                                  setFreePoolProviderDrafts((prev) => ({
+                                    ...prev,
+                                    [prov.provider]: { ...draft, trialDurationDays: e.target.value },
+                                  }))
+                                }
+                                className="w-full px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-tabular"
+                              />
+                            ) : (
+                              <input
+                                type="number"
+                                min={1}
+                                value={draft.priorityOrder}
+                                onChange={(e) =>
+                                  setFreePoolProviderDrafts((prev) => ({
+                                    ...prev,
+                                    [prov.provider]: { ...draft, priorityOrder: e.target.value },
+                                  }))
+                                }
+                                className="w-full px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-tabular"
+                              />
+                            )}
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-medium text-slate-500 mb-0.5">
+                              Req. / jour max
+                            </label>
+                            <input
+                              type="number"
+                              min={1}
+                              value={draft.dailyRequestLimit}
+                              onChange={(e) =>
+                                setFreePoolProviderDrafts((prev) => ({
+                                  ...prev,
+                                  [prov.provider]: { ...draft, dailyRequestLimit: e.target.value },
+                                }))
+                              }
+                              className="w-full px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-tabular"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-medium text-slate-500 mb-0.5">
+                              Req. / mois max
+                            </label>
+                            <input
+                              type="number"
+                              min={1}
+                              value={draft.monthlyRequestLimit}
+                              onChange={(e) =>
+                                setFreePoolProviderDrafts((prev) => ({
+                                  ...prev,
+                                  [prov.provider]: { ...draft, monthlyRequestLimit: e.target.value },
+                                }))
+                              }
+                              className="w-full px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-tabular"
+                            />
+                          </div>
+                          <div className="flex items-end">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleSaveFreePoolProvider(prov.provider)}
+                              className="w-full px-2.5 py-1 rounded-lg bg-sky-700 hover:bg-sky-800 text-white font-semibold text-[11px]"
+                            >
+                              Sauvegarder
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Free Models Domain Routing Table */}
+              <div className="space-y-2">
+                <h3 className="font-semibold text-sm text-slate-900 dark:text-slate-100">
+                  Modèles Gratuits & Routage par Spécialité Métier ({freePoolState.models.length})
+                </h3>
+                <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+                  {freePoolState.models.map((fm) => (
+                    <div
+                      key={fm.id}
+                      className={`p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
+                        fm.isEnabled
+                          ? 'bg-white dark:bg-slate-900'
+                          : 'bg-slate-50/70 dark:bg-slate-950/50 opacity-65'
+                      }`}
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono-tabular text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                            #{fm.priorityRank}
+                          </span>
+                          <span className="font-semibold text-slate-900 dark:text-slate-100">
+                            {fm.displayName}
+                          </span>
+                          <span className="font-mono-tabular text-[11px] text-slate-500">
+                            ({fm.modelId}) · {fm.provider}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                          {fm.bestForSummary}
+                        </p>
+                        <div className="flex flex-wrap gap-1.5 text-[10px] font-medium text-sky-800 dark:text-sky-300">
+                          {fm.domains.map((dom) => (
+                            <span
+                              key={dom}
+                              className="px-2 py-0.5 rounded bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-900"
+                            >
+                              {ROLE_DOMAIN_LABELS[dom]?.split(',')[0] || dom}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <label className="text-[11px] text-slate-500 flex items-center gap-1">
+                          Rang
+                          <input
+                            type="number"
+                            min={1}
+                            max={99}
+                            value={fm.priorityRank}
+                            onChange={(e) =>
+                              handleUpdateFreePoolModel(fm, {
+                                priorityRank: Math.max(1, Number(e.target.value) || 1),
+                              })
+                            }
+                            className="w-14 px-1.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-tabular text-center"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleUpdateFreePoolModel(fm, { isEnabled: !fm.isEnabled })}
+                          className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium"
+                        >
+                          {fm.isEnabled ? 'Désactiver' : 'Activer'}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Recent Failover Events */}
+              {freePoolState.telemetry.recentFailovers.length > 0 && (
+                <div className="space-y-2">
+                  <h3 className="font-semibold text-sm text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                    <Activity className="w-4 h-4 text-sky-700 dark:text-sky-400" />
+                    Journal des Bascules Automatiques (Failover)
+                  </h3>
+                  <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800">
+                    {freePoolState.telemetry.recentFailovers.slice(0, 12).map((ev) => (
+                      <div key={ev.id} className="p-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <span className="font-mono-tabular text-slate-500">
+                          {new Date(ev.at).toLocaleTimeString()}
+                        </span>
+                        <span className="font-medium text-slate-800 dark:text-slate-200">
+                          {ev.fromProvider} ({ev.fromModelId}) → {ev.toProvider} ({ev.toModelId})
+                        </span>
+                        <span className="text-slate-500">{ev.domain}</span>
+                        <span className="text-amber-700 dark:text-amber-400 truncate max-w-xs">
+                          {ev.reason}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'anti_abuse' && (
+        <AdminAntiAbuseRadarTab organizationId={organizationId} />
       )}
     </div>
   );

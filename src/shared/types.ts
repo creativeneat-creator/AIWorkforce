@@ -2909,7 +2909,130 @@ export interface UserFreeAvailabilityStatus {
   freeEngineOperational: boolean;
   modelCreditsTotal: number;
   modelCreditBalances: ModelTargetedCreditAllocation[];
+  phoneStepUpRequired?: boolean;
+  phoneStepUpReason?: string | null;
+  phoneVerified?: boolean;
+  softDegraded?: boolean;
+  clusterEffectiveUsed?: number;
+  clusterEffectiveCap?: number;
 }
+
+// --- Bouclier Anti-Abus Multi-Couches, Séparation Parents/Écoles & Twilio Phone OTP ---
+
+export type AntiAbuseSignalSource =
+  | 'device_hash'
+  | 'storage_anchor'
+  | 'ip_asn_vpn'
+  | 'subnet_velocity'
+  | 'watermark_relay'
+  | 'enterprise_dna'
+  | 'chat_continuity'
+  | 'file_sha256'
+  | 'phone_otp_shared'
+  | 'rapid_automation';
+
+export type AntiAbuseRiskLevel = 'low' | 'medium' | 'high' | 'critical';
+
+export interface AntiAbuseSignalEvidence {
+  source: AntiAbuseSignalSource;
+  label: string;
+  weight: number;
+  detail: string;
+  detectedAt: string;
+  relatedOrgId?: string | null;
+}
+
+export interface AntiAbuseGlobalConfig {
+  enabled: boolean;
+  shadowThrottlingEnabled: boolean;
+  watermarkingEnabled: boolean;
+  semanticDnaEnabled: boolean;
+  pedagogicalCohortExemptionEnabled: boolean;
+  twilioStepUpEnabled: boolean;
+  blockVoipNumbers: boolean;
+  stepUpRiskThreshold: number;
+  shadowThrottleRiskThreshold: number;
+  maxAccountsPerVerifiedPhone: number;
+  maxSmsPerDevicePer24h: number;
+  updatedAt: string;
+}
+
+export interface TwilioAdminConfigPublic {
+  isConfigured: boolean;
+  source: 'admin_vault' | 'env' | 'unconfigured';
+  accountSidMasked: string;
+  hasAuthToken: boolean;
+  fromNumber: string;
+  verifyServiceSidMasked: string;
+  status: 'unconfigured' | 'configured' | 'verified' | 'error';
+  lastTestedAt?: string | null;
+  lastError?: string | null;
+}
+
+export interface AntiAbuseClusterRecord {
+  clusterId: string;
+  riskScore: number;
+  riskLevel: AntiAbuseRiskLevel;
+  clusterDailyUsed: number;
+  clusterDailyCap: number;
+  linkedOrgIds: string[];
+  linkedOrgNames: string[];
+  linkedEmailsMasked: string[];
+  signalSources: AntiAbuseSignalSource[];
+  topReason: string;
+  isWhitelisted: boolean;
+  whitelistNote?: string;
+  softDegraded: boolean;
+  phoneStepUpForced: boolean;
+  phoneVerifiedCount: number;
+  watermarkRelayHits: number;
+  pedagogicalCohortExemptions: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AntiAbuseOrgAssessment {
+  organizationId: string;
+  organizationName: string;
+  userId: string;
+  emailMasked: string;
+  planTier: string;
+  trustScore: number;
+  riskScore: number;
+  riskLevel: AntiAbuseRiskLevel;
+  clusterId: string;
+  phoneVerified: boolean;
+  phoneHashMasked?: string | null;
+  stepUpRequired: boolean;
+  stepUpReason?: string | null;
+  shadowThrottled: boolean;
+  softDegraded: boolean;
+  pedagogicalCohortExemptions: number;
+  signals: AntiAbuseSignalEvidence[];
+  deviceHashesCount: number;
+  lastIpMasked?: string | null;
+  lastAsnType: 'residential_mobile' | 'vpn_datacenter' | 'shared_campus' | 'unknown';
+  updatedAt: string;
+}
+
+export interface AdminAntiAbuseRadarPayload {
+  config: AntiAbuseGlobalConfig;
+  twilio: TwilioAdminConfigPublic;
+  stats: {
+    monitoredOrgsCount: number;
+    activeClustersCount: number;
+    multiAccountClustersCount: number;
+    stepUpPendingCount: number;
+    phoneVerifiedOrgsCount: number;
+    watermarkRelayDetections: number;
+    shadowThrottledRequestsToday: number;
+    pedagogicalCohortExemptionsToday: number;
+    whitelistedClustersCount: number;
+  };
+  clusters: AntiAbuseClusterRecord[];
+  assessments: AntiAbuseOrgAssessment[];
+}
+
 
 
 

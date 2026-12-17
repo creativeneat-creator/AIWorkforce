@@ -783,10 +783,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 Groupe Genuis Box · {texts.heroEyebrow}
               </div>
 
-              <h1
-                className="font-display font-extrabold tracking-tight text-slate-900 dark:text-slate-100 leading-[1.08]"
-                style={{ fontSize: 'clamp(2.0rem, 3.5vw, 3.2rem)', textWrap: 'balance' }}
-              >
+              <h1 className="font-display font-extrabold tracking-tight text-slate-900 dark:text-slate-100 leading-[1.08] text-[clamp(2rem,3.5vw,3.2rem)] text-balance">
                 Remplacez et automatisez vos fonctions par l’IA dans{' '}
                 <span className="bg-gradient-to-r from-sky-600 via-indigo-600 to-cyan-500 bg-clip-text text-transparent">
                   tous les métiers du monde.
@@ -926,10 +923,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div className="text-xs font-semibold text-sky-700 dark:text-sky-400">
                 01. Annuaire mondial des compétences
               </div>
-              <h2
-                className="font-display text-2xl lg:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-100"
-                style={{ textWrap: 'balance' }}
-              >
+              <h2 className="font-display text-2xl lg:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-100 text-balance">
                 {texts.professionsBannerTitle}
               </h2>
               <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
@@ -1128,10 +1122,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <div className="text-xs font-semibold text-sky-700 dark:text-sky-400 mb-2">
                   03. Souveraineté et protection vérifiable
                 </div>
-                <h2
-                  className="font-display text-2xl lg:text-3xl font-bold tracking-tight"
-                  style={{ textWrap: 'balance' }}
-                >
+                <h2 className="font-display text-2xl lg:text-3xl font-bold tracking-tight text-balance">
                   {texts.securityTitle}
                 </h2>
                 <p className="mt-3 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
@@ -1371,7 +1362,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         </div>
                         <div className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
                           <Sparkles className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                          <span>{Number(plan.monthlyIncludedCredits || 0).toLocaleString('fr-FR')} cr/mois</span>
+                          <span>
+                            {plan.monthlyPriceEur === 0 && Number(plan.monthlyIncludedCredits || 0) === 0
+                              ? 'Selon serveur'
+                              : `${Number(plan.monthlyIncludedCredits || 0).toLocaleString('fr-FR')} cr/mois`}
+                          </span>
                         </div>
                       </div>
 
@@ -1455,6 +1450,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     <span>Formule Flexible Découverte · Sans engagement mensuel</span>
                   </div>
                   <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    <span>
+                      Le mode Découverte fonctionne selon la disponibilité serveur partagée (sans dotation mensuelle fixe).{' '}
+                    </span>
                     {economyConfig.earnedCreditsEnabled && (
                       <span>
                         Gagnez jusqu’à{' '}
@@ -1464,7 +1462,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                             Number(economyConfig.referralBonus || 0)}{' '}
                           crédits offerts au mérite
                         </strong>{' '}
-                        (validation e-mail, installation app PC/mobile, parrainage).{' '}
+                        ou achetez des{' '}
+                        <strong className="text-slate-900 dark:text-slate-100">
+                          crédits ciblés pour un modèle précis
+                        </strong>{' '}
+                        sans engagement.{' '}
                       </span>
                     )}
                     {economyConfig.microPassEnabled && (

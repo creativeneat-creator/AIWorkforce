@@ -146,6 +146,9 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
                 {siteSettings?.legalTexts.aboutVision ||
                   'Déployer des équipes autonomes adaptées à la langue, à la devise et aux réalités réglementaires de chaque pays.'}
               </p>
+              <p>
+                La plateforme propose un accès souple et graduel : un mode Découverte gratuit piloté selon la disponibilité serveur partagée, des options ponctuelles sans engagement (Pass Journée 24h et crédits ciblés pour un modèle IA précis) ainsi que des forfaits professionnels souverains.
+              </p>
             </section>
 
             {siteSettings && (
@@ -223,6 +226,15 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
                 exclusivement comme outils d’aide à la préparation et ne se substituent jamais à la validation d’un professionnel humain qualifié.
               </p>
             </section>
+
+            <section className="space-y-2 border-t border-slate-200 dark:border-slate-800 pt-6">
+              <h2 className="font-semibold text-base text-slate-900 dark:text-slate-100">
+                5. Disponibilité du service et modes d’accès
+              </h2>
+              <p>
+                L’accès au mode Découverte gratuit s’effectue sans engagement ni dotation fixe de crédits mensuels : sa continuité dépend en temps réel de la capacité serveur disponible. Les détenteurs d’un Pass Journée 24h, de crédits ciblés sur un modèle précis ou d’un forfait payant bénéficient d’un routage dédié prioritaire.
+              </p>
+            </section>
           </article>
         )}
 
@@ -261,7 +273,19 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
 
             <section className="space-y-2 border-t border-slate-200 dark:border-slate-800 pt-6">
               <h2 className="font-semibold text-base text-slate-900 dark:text-slate-100">
-                3. Vos droits (Accès, Export, Rectification, Suppression)
+                3. Confidentialité des traitements IA : Mode Découverte vs Accès Payant / Souverain
+              </h2>
+              <p>
+                Afin de proposer un accès gratuit durable sans facturation, le <strong>Mode Découverte (gratuit)</strong> peut s’appuyer sur des infrastructures partagées ou communautaires qui ne garantissent pas contractuellement l’absence d’utilisation des requêtes pour l’amélioration de leurs modèles. Par prudence, <strong>ne transmettez aucune donnée confidentielle d’entreprise, information médicale, pièce comptable sensible ou donnée personnelle critique</strong> dans le cadre du mode gratuit.
+              </p>
+              <p>
+                À l’inverse, les <strong>forfaits payants</strong>, le <strong>Pass Journée 24h</strong>, les <strong>crédits ciblés sur un modèle précis</strong> et vos propres clés (BYOM) empruntent des voies privées dédiées avec strict engagement de non-exploitation et confidentialité renforcée.
+              </p>
+            </section>
+
+            <section className="space-y-2 border-t border-slate-200 dark:border-slate-800 pt-6">
+              <h2 className="font-semibold text-base text-slate-900 dark:text-slate-100">
+                4. Vos droits (Accès, Export, Rectification, Suppression)
               </h2>
               <p>
                 {siteSettings?.legalTexts.privacyDataRetention ||
@@ -298,10 +322,13 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
             <section className="space-y-2 border-t border-slate-200 dark:border-slate-800 pt-6">
               <div className="flex items-center gap-2 text-slate-900 dark:text-slate-100 font-semibold text-base">
                 <ShieldCheck className="w-4 h-4 text-sky-700 dark:text-sky-400" />
-                <h2>3. Abonnements, crédits et résiliation</h2>
+                <h2>3. Forfait Découverte gratuit, Pass 24h, Crédits ciblés et Abonnements</h2>
               </div>
               <p>
-                Les forfaits mensuels et packs de crédits sont affichés dans la devise choisie par l’utilisateur. L’utilisateur peut modifier ou résilier son forfait à tout moment sans pénalité.
+                <strong>Forfait Découverte (Gratuit) :</strong> L’accès gratuit ne comporte aucune dotation fixe de crédits mensuels ni garantie de disponibilité permanente. Il fonctionne dynamiquement selon la disponibilité en temps réel du serveur partagé et dans le respect des limites journalières d’usage raisonnable. En période de forte affluence ou de saturation de la capacité gratuite, le service peut limiter ou suspendre temporairement les exécutions gratuites.
+              </p>
+              <p>
+                <strong>Options ponctuelles sans engagement & Abonnements :</strong> L’utilisateur peut à tout moment activer un <strong>Pass Journée 24h</strong>, acheter des <strong>crédits ciblés dédiés à un modèle IA précis</strong> (sans date d’expiration), recharger des packs de crédits permanents ou souscrire à un forfait mensuel. L’utilisateur peut modifier ou résilier son abonnement à tout moment sans pénalité.
               </p>
             </section>
           </article>

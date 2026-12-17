@@ -17,6 +17,11 @@ import {
   getSupabaseAdmin,
   isMissingSchemaTableError,
 } from './supabase.ts';
+import {
+  isConfiguredPlatformAdminEmail,
+  isNonAdminDemoEmail,
+  isOfficialDemoAdminEmail,
+} from './adminIdentity.ts';
 
 // Built-in canonical Universal Profession Engine catalog (read-only system templates)
 export const SYSTEM_PROFESSIONS: ProfessionDefinition[] = [
@@ -441,11 +446,10 @@ export class WorkforceRepository {
       const org = ensurePreviewOrg(userId);
       const activeOrg =
         previewStore.organizations.find((o) => o.id === requestedOrgId) || org;
-      const isNonAdminDemo =
-        email === 'demo.entreprise@workforce.demo' || email === 'demo.particulier@workforce.demo';
+      const isNonAdminDemo = isNonAdminDemoEmail(email);
       const isPlatformAdminMem =
         !isNonAdminDemo &&
-        (email === 'demo.admin@workforce.demo' || email === 'codjiabernadette@gmail.com');
+        (isOfficialDemoAdminEmail(email) || isConfiguredPlatformAdminEmail(email));
       return {
         readiness,
         isPlatformAdmin: isPlatformAdminMem,
@@ -589,13 +593,12 @@ export class WorkforceRepository {
         .maybeSingle(),
     ]);
 
-    const isNonAdminDemo =
-      email === 'demo.entreprise@workforce.demo' || email === 'demo.particulier@workforce.demo';
+    const isNonAdminDemo = isNonAdminDemoEmail(email);
 
     const isPlatformAdmin =
-      email === 'demo.admin@workforce.demo' ||
+      isOfficialDemoAdminEmail(email) ||
       (!isNonAdminDemo &&
-        (email === 'codjiabernadette@gmail.com' || Boolean(profileRes.data?.is_platform_admin)));
+        (isConfiguredPlatformAdminEmail(email) || Boolean(profileRes.data?.is_platform_admin)));
 
     const dbAgents = agentRes.error && this.isMissingTableErr(agentRes.error)
       ? []
@@ -790,14 +793,30 @@ export class WorkforceRepository {
       }
       return previewStore.organizations.map((o) => ({ id: o.id, name: o.name }));
     }
-    const { data, error } = await admin.from('organizations').select('id, name').limit(50);
-    if ((error && this.isMissingTableErr(error)) || !data || data.length === 0) {
+    const allOrgs: { id: string; name: string }[] = [];
+    const pageSize = 500;
+    for (let offset = 0; offset < 5000; offset += pageSize) {
+      const { data, error } = await admin
+        .from('organizations')
+        .select('id, name')
+        .range(offset, offset + pageSize - 1);
+      if (error && this.isMissingTableErr(error)) {
+        if (previewStore.organizations.length === 0) {
+          ensurePreviewOrg('preview-user');
+        }
+        return previewStore.organizations.map((o) => ({ id: o.id, name: o.name }));
+      }
+      if (!data || data.length === 0) break;
+      allOrgs.push(...data);
+      if (data.length < pageSize) break;
+    }
+    if (allOrgs.length === 0) {
       if (previewStore.organizations.length === 0) {
         ensurePreviewOrg('preview-user');
       }
       return previewStore.organizations.map((o) => ({ id: o.id, name: o.name }));
     }
-    return data;
+    return allOrgs;
   }
 
   async getOrganizationSchedulerSnapshot(organizationId: string): Promise<{
@@ -855,7 +874,10 @@ export class WorkforceRepository {
       previewStore.organizations[idx] = { ...previewStore.organizations[idx], planTier };
       const w = previewStore.wallets[orgId];
       if (w) {
-        w.monthlyIncludedCredits = Math.max(w.monthlyIncludedCredits, monthlyGrantCredits);
+        w.monthlyIncludedCredits =
+          planTier === 'free' && monthlyGrantCredits === 0
+            ? 0
+            : Math.max(w.monthlyIncludedCredits, monthlyGrantCredits);
         w.updatedAt = new Date().toISOString();
       }
       return previewStore.organizations[idx];
@@ -874,7 +896,10 @@ export class WorkforceRepository {
       }
       const w = previewStore.wallets[orgId];
       if (w) {
-        w.monthlyIncludedCredits = Math.max(w.monthlyIncludedCredits, monthlyGrantCredits);
+        w.monthlyIncludedCredits =
+          planTier === 'free' && monthlyGrantCredits === 0
+            ? 0
+            : Math.max(w.monthlyIncludedCredits, monthlyGrantCredits);
         w.updatedAt = new Date().toISOString();
       }
       return previewStore.organizations[idx] || {
@@ -1148,12 +1173,12 @@ export class WorkforceRepository {
       return;
     }
     const profEmail = String(profile?.email || '').toLowerCase();
-    if (profEmail === 'demo.entreprise@workforce.demo' || profEmail === 'demo.particulier@workforce.demo') {
+    if (isNonAdminDemoEmail(profEmail)) {
       throw new Error('Espace réservé aux administrateurs de la plateforme.');
     }
     const isAdmin =
-      profEmail === 'demo.admin@workforce.demo' ||
-      profEmail === 'codjiabernadette@gmail.com' ||
+      isOfficialDemoAdminEmail(profEmail) ||
+      isConfiguredPlatformAdminEmail(profEmail) ||
       Boolean(profile?.is_platform_admin);
     if (!isAdmin) {
       throw new Error('Droits administrateur plateforme requis pour cette opération.');
@@ -1183,8 +1208,8 @@ export class WorkforceRepository {
     }
     const profEmail = String(profile?.email || '').toLowerCase();
     const isAllowed =
-      profEmail === 'demo.admin@workforce.demo' ||
-      profEmail === 'codjiabernadette@gmail.com' ||
+      isOfficialDemoAdminEmail(profEmail) ||
+      isConfiguredPlatformAdminEmail(profEmail) ||
       Boolean(profile?.is_platform_admin) ||
       org?.owner_user_id === userId ||
       member?.role === 'owner' ||
@@ -2177,6 +2202,27 @@ export class WorkforceRepository {
     });
   }
 
+  private walletLocks = new Map<string, Promise<void>>();
+
+  private async withOrgWalletLock<T>(orgId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.walletLocks.get(orgId) || Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const chained = prev.then(() => gate);
+    this.walletLocks.set(orgId, chained);
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (this.walletLocks.get(orgId) === chained) {
+        this.walletLocks.delete(orgId);
+      }
+    }
+  }
+
   async meterCredits(
     orgId: string,
     resourceType: CreditLedgerEntry['resourceType'],
@@ -2184,97 +2230,124 @@ export class WorkforceRepository {
     description: string,
     idempotencyKey: string,
   ) {
-    const meterMemory = () => {
-      if (previewStore.ledger.some((l) => l.idempotencyKey === idempotencyKey)) return;
-      previewStore.ledger.unshift({
-        id: crypto.randomUUID(),
-        organizationId: orgId,
-        resourceType,
-        deltaCredits,
-        byomExternal: false,
-        description,
-        idempotencyKey,
-        createdAt: new Date().toISOString(),
-      });
-      const wallet = previewStore.wallets[orgId] || {
-        organizationId: orgId,
-        purchasedCredits: 100,
-        monthlyIncludedCredits: 50,
-        updatedAt: new Date().toISOString(),
-      };
-      const spend = deltaCredits < 0 ? Math.abs(deltaCredits) : 0;
-      const creditAdd = deltaCredits > 0 ? deltaCredits : 0;
-      if (creditAdd > 0) {
-        wallet.purchasedCredits = Number((wallet.purchasedCredits + creditAdd).toFixed(4));
-      } else if (spend > 0) {
-        if (wallet.monthlyIncludedCredits >= spend) {
-          wallet.monthlyIncludedCredits = Number((wallet.monthlyIncludedCredits - spend).toFixed(4));
-        } else {
-          const rem = spend - wallet.monthlyIncludedCredits;
-          wallet.monthlyIncludedCredits = 0;
-          wallet.purchasedCredits = Math.max(0, Number((wallet.purchasedCredits - rem).toFixed(4)));
+    return this.withOrgWalletLock(orgId, async () => {
+      const meterMemory = () => {
+        if (previewStore.ledger.some((l) => l.idempotencyKey === idempotencyKey)) return;
+        previewStore.ledger.unshift({
+          id: crypto.randomUUID(),
+          organizationId: orgId,
+          resourceType,
+          deltaCredits,
+          byomExternal: false,
+          description,
+          idempotencyKey,
+          createdAt: new Date().toISOString(),
+        });
+        const wallet = previewStore.wallets[orgId] || {
+          organizationId: orgId,
+          purchasedCredits: 100,
+          monthlyIncludedCredits: 50,
+          updatedAt: new Date().toISOString(),
+        };
+        const spend = deltaCredits < 0 ? Math.abs(deltaCredits) : 0;
+        const creditAdd = deltaCredits > 0 ? deltaCredits : 0;
+        if (creditAdd > 0) {
+          wallet.purchasedCredits = Number((wallet.purchasedCredits + creditAdd).toFixed(4));
+        } else if (spend > 0) {
+          if (wallet.monthlyIncludedCredits >= spend) {
+            wallet.monthlyIncludedCredits = Number((wallet.monthlyIncludedCredits - spend).toFixed(4));
+          } else {
+            const rem = spend - wallet.monthlyIncludedCredits;
+            wallet.monthlyIncludedCredits = 0;
+            wallet.purchasedCredits = Math.max(0, Number((wallet.purchasedCredits - rem).toFixed(4)));
+          }
         }
+        wallet.updatedAt = new Date().toISOString();
+        previewStore.wallets[orgId] = wallet;
+      };
+
+      const admin = getSupabaseAdmin();
+      if (!admin) {
+        meterMemory();
+        return;
       }
-      wallet.updatedAt = new Date().toISOString();
-      previewStore.wallets[orgId] = wallet;
-    };
 
-    const admin = getSupabaseAdmin();
-    if (!admin) {
-      meterMemory();
-      return;
-    }
+      const { error } = await admin.from('credit_ledger').insert({
+        organization_id: orgId,
+        resource_type: resourceType,
+        delta_credits: deltaCredits,
+        byom_external: false,
+        description,
+        idempotency_key: idempotencyKey,
+      });
+      if (error) {
+        if (this.isMissingTableErr(error)) {
+          meterMemory();
+          return;
+        }
+        if (error.code === '23505') {
+          return;
+        }
+        console.warn('[CreditLedger] Insert warning:', error.message);
+        return;
+      }
 
-    const { error } = await admin.from('credit_ledger').insert({
-      organization_id: orgId,
-      resource_type: resourceType,
-      delta_credits: deltaCredits,
-      byom_external: false,
-      description,
-      idempotency_key: idempotencyKey,
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const { data: wallet } = await admin
+          .from('credit_wallets')
+          .select('*')
+          .eq('organization_id', orgId)
+          .maybeSingle();
+
+        if (!wallet) {
+          const initialPurchased = deltaCredits > 0 ? Number((100 + deltaCredits).toFixed(4)) : 100;
+          const initialMonthly =
+            deltaCredits < 0 ? Math.max(0, Number((50 + deltaCredits).toFixed(4))) : 50;
+          const { error: initErr } = await admin.from('credit_wallets').insert({
+            organization_id: orgId,
+            purchased_credits: initialPurchased,
+            monthly_included_credits: initialMonthly,
+            updated_at: new Date().toISOString(),
+          });
+          if (!initErr) return;
+          continue;
+        }
+
+        const curPurchased = Number(wallet.purchased_credits);
+        const curMonthly = Number(wallet.monthly_included_credits);
+        let nextPurchased = curPurchased;
+        let nextMonthly = curMonthly;
+
+        if (deltaCredits > 0) {
+          nextPurchased = Number((curPurchased + deltaCredits).toFixed(4));
+        } else if (deltaCredits < 0) {
+          const spend = Math.abs(deltaCredits);
+          if (curMonthly >= spend) {
+            nextMonthly = Number((curMonthly - spend).toFixed(4));
+          } else {
+            const rem = spend - curMonthly;
+            nextMonthly = 0;
+            nextPurchased = Math.max(0, Number((curPurchased - rem).toFixed(4)));
+          }
+        }
+
+        const { data: updated } = await admin
+          .from('credit_wallets')
+          .update({
+            monthly_included_credits: nextMonthly,
+            purchased_credits: nextPurchased,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('organization_id', orgId)
+          .eq('monthly_included_credits', wallet.monthly_included_credits)
+          .eq('purchased_credits', wallet.purchased_credits)
+          .select('organization_id')
+          .maybeSingle();
+
+        if (updated) return;
+      }
+      console.error(`[CreditWallet] Optimistic CAS failed after retries for org=${orgId}`);
     });
-    if (error) {
-      if (this.isMissingTableErr(error)) meterMemory();
-      return;
-    }
-
-    const { data: wallet } = await admin
-      .from('credit_wallets')
-      .select('*')
-      .eq('organization_id', orgId)
-      .maybeSingle();
-
-    if (wallet && deltaCredits > 0) {
-      const updatedPurchased = Number(
-        (Number(wallet.purchased_credits) + deltaCredits).toFixed(4),
-      );
-      await admin
-        .from('credit_wallets')
-        .update({
-          purchased_credits: updatedPurchased,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('organization_id', orgId);
-    } else if (wallet && deltaCredits < 0) {
-      const spend = Math.abs(deltaCredits);
-      let monthly = Number(wallet.monthly_included_credits);
-      let purchased = Number(wallet.purchased_credits);
-      if (monthly >= spend) {
-        monthly = Number((monthly - spend).toFixed(4));
-      } else {
-        const rem = spend - monthly;
-        monthly = 0;
-        purchased = Math.max(0, Number((purchased - rem).toFixed(4)));
-      }
-      await admin
-        .from('credit_wallets')
-        .update({
-          monthly_included_credits: monthly,
-          purchased_credits: purchased,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('organization_id', orgId);
-    }
   }
 
   async recordAudit(

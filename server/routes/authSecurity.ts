@@ -47,6 +47,13 @@ import {
   storePopupOAuthResult,
   verifyPending2faTicket,
 } from '../services/oauthAndSession.ts';
+import {
+  getDemoAdminAuthStatus,
+  isConfiguredPlatformAdminEmail,
+  isNonAdminDemoEmail,
+  isOfficialDemoAdminEmail,
+  verifyOrClaimDemoAdminPasscode,
+} from '../services/adminIdentity.ts';
 
 export const authSecurityApiRouter = express.Router();
 export const authOAuthCallbackRouter = express.Router();
@@ -409,7 +416,7 @@ async function issueOtpAndSend(params: {
   });
 
   const allowOtpPreview =
-    process.env.ALLOW_OTP_PREVIEW === 'true' || process.env.NODE_ENV !== 'production';
+    process.env.NODE_ENV !== 'production' && process.env.ALLOW_OTP_PREVIEW !== 'false';
 
   if (!dispatch.dispatched && !dispatch.previewMode) {
     await authSecurityStore.updateOtpChallengeState(challengeId, {
@@ -522,12 +529,25 @@ authSecurityApiRouter.get('/auth/providers/public', async (_req, res) => {
       authSecurityStore.listDemoAccounts(),
       authSecurityStore.getSecuritySettings(),
     ]);
+    const adminStatus = getDemoAdminAuthStatus();
+    const visibleDemos = demos.filter((d) => {
+      if (d.status !== 'active') return false;
+      if (d.demoKey === 'admin' && adminStatus.isProduction && (!adminStatus.enabledInEnv || !adminStatus.hasEnvPasscode)) {
+        return false;
+      }
+      return true;
+    });
     res.json({
       oauthProviders: oauth.map((o) => ({
         provider: o.provider,
         enabled: o.enabled,
       })),
-      demos: demos.filter((d) => d.status === 'active'),
+      demos: visibleDemos,
+      adminDemoAuth: {
+        requiresPasscode: true,
+        requiresFirstRunClaim: !adminStatus.hasEnvPasscode && !adminStatus.hasClaimedPasscode && !adminStatus.enabledInEnv,
+        bypassedInDevEnv: !adminStatus.isProduction && adminStatus.enabledInEnv && !adminStatus.hasEnvPasscode,
+      },
       otpRequiredOnSignup: true,
       otpRequiredOnLogin: settings.otpRequiredOnLogin,
       twoFactorPolicy: settings.twoFactorPolicy,
@@ -537,9 +557,30 @@ authSecurityApiRouter.get('/auth/providers/public', async (_req, res) => {
   }
 });
 
-// ==================== 5-LAYER EMAIL SHIELD ====================
+// ==================== 5-LAYER EMAIL SHIELD & AUTH RATE GUARD ====================
 
 const emailValidateRateWindow = new Map<string, number[]>();
+const authAttemptRateWindow = new Map<string, number[]>();
+
+function isAuthRateLimited(key: string, maxRequests: number, windowMs: number): boolean {
+  const now = Date.now();
+  const windowStart = now - windowMs;
+  const recent = (authAttemptRateWindow.get(key) || []).filter((ts) => ts >= windowStart);
+  if (recent.length >= maxRequests) {
+    authAttemptRateWindow.set(key, recent);
+    return true;
+  }
+  recent.push(now);
+  authAttemptRateWindow.set(key, recent);
+  if (authAttemptRateWindow.size > 2000) {
+    for (const [k, list] of authAttemptRateWindow.entries()) {
+      if (list.every((ts) => ts < windowStart)) {
+        authAttemptRateWindow.delete(k);
+      }
+    }
+  }
+  return false;
+}
 
 function isEmailValidateRateLimited(ip: string): boolean {
   const now = Date.now();
@@ -599,8 +640,8 @@ authSecurityApiRouter.post('/auth/signup/request-otp', async (req, res) => {
       res.status(400).json({ error: 'Adresse e-mail requise.' });
       return;
     }
-    if (!password || typeof password !== 'string' || password.length < 6) {
-      res.status(400).json({ error: 'Votre mot de passe doit contenir au moins 6 caractères.' });
+    if (!password || typeof password !== 'string' || password.length < 8) {
+      res.status(400).json({ error: 'Votre mot de passe doit contenir au moins 8 caractères.' });
       return;
     }
     if (!fullName || typeof fullName !== 'string' || fullName.trim().length < 2) {
@@ -657,8 +698,8 @@ authSecurityApiRouter.post('/auth/signup/verify-otp', async (req, res) => {
       res.status(400).json({ error: 'Code de vérification et mot de passe requis.' });
       return;
     }
-    if (typeof password !== 'string' || password.length < 6) {
-      res.status(400).json({ error: 'Votre mot de passe doit contenir au moins 6 caractères.' });
+    if (typeof password !== 'string' || password.length < 8) {
+      res.status(400).json({ error: 'Votre mot de passe doit contenir au moins 8 caractères.' });
       return;
     }
     if (fullName !== undefined && (typeof fullName !== 'string' || fullName.trim().length < 2)) {
@@ -709,12 +750,22 @@ authSecurityApiRouter.post('/auth/signup/verify-otp', async (req, res) => {
 
 authSecurityApiRouter.post('/auth/login', async (req, res) => {
   try {
+    const clientIp = getClientIp(req);
     const { email, password } = req.body || {};
     if (!email || !password) {
       res.status(400).json({ error: 'Adresse e-mail et mot de passe requis.' });
       return;
     }
     const cleanEmail = String(email).trim().toLowerCase();
+    if (
+      isAuthRateLimited(`login:ip:${clientIp}`, 20, 15 * 60_000) ||
+      isAuthRateLimited(`login:email:${cleanEmail}`, 10, 15 * 60_000)
+    ) {
+      res.status(429).json({
+        error: 'Trop de tentatives de connexion. Patientez 15 minutes avant de réessayer.',
+      });
+      return;
+    }
 
     const supaPublic = getSupabasePublic();
     let userId = '';
@@ -1101,10 +1152,34 @@ authSecurityApiRouter.post('/auth/oauth/popup-result', (req, res) => {
 
 authSecurityApiRouter.post('/auth/demo/login', async (req, res) => {
   try {
+    const clientIp = getClientIp(req);
+    if (isAuthRateLimited(`demo:ip:${clientIp}`, 20, 15 * 60_000)) {
+      res.status(429).json({ error: 'Trop de tentatives de connexion démo. Patientez quelques minutes.' });
+      return;
+    }
+
     const demoKey = String(req.body?.demoKey || '') as DemoKey;
     if (!['admin', 'enterprise', 'individual'].includes(demoKey)) {
       res.status(400).json({ error: 'Profil démo inconnu.' });
       return;
+    }
+
+    if (demoKey === 'admin') {
+      const check = verifyOrClaimDemoAdminPasscode(req.body?.passcode);
+      if (!check.ok) {
+        await authSecurityStore.logSecurityEvent({
+          eventType: 'demo_admin_gate_blocked',
+          emailMasked: 'demo.admin@workforce.demo',
+          provider: 'demo',
+          ipAddress: clientIp,
+          riskReason: check.code,
+        });
+        res.status(check.code === 'ADMIN_DEMO_DISABLED' ? 403 : 401).json({
+          error: check.message,
+          code: check.code,
+        });
+        return;
+      }
     }
 
     const demo = await authSecurityStore.getDemoAccount(demoKey);
@@ -1167,7 +1242,9 @@ authSecurityApiRouter.get('/auth/2fa/status', verifySupabaseAuth, async (req: Au
       authSecurityStore.getSecuritySettings(),
     ]);
     const isAdmin =
-      email === 'demo.admin@workforce.demo' || Boolean(req.platformSession?.isPlatformAdmin);
+      isOfficialDemoAdminEmail(email) ||
+      (!isNonAdminDemoEmail(email) &&
+        (isConfiguredPlatformAdminEmail(email) || Boolean(req.platformSession?.isPlatformAdmin)));
 
     res.json({
       enabled: Boolean(cfg?.enabled),
@@ -1924,8 +2001,8 @@ authSecurityApiRouter.post('/user/change-password', verifySupabaseAuth, async (r
       return;
     }
     const { newPassword } = req.body || {};
-    if (!newPassword || typeof newPassword !== 'string' || newPassword.length < 6) {
-      res.status(400).json({ error: 'Le nouveau mot de passe doit comporter au moins 6 caractères.' });
+    if (!newPassword || typeof newPassword !== 'string' || newPassword.length < 8) {
+      res.status(400).json({ error: 'Le nouveau mot de passe doit comporter au moins 8 caractères.' });
       return;
     }
     const admin = getSupabaseAdmin();

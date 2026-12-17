@@ -1,5 +1,9 @@
 import { GoogleGenAI } from '@google/genai';
-import type { AgentAiModelPreference, DirectAiProvider } from '../../src/shared/types.ts';
+import type {
+  AgentAiModelPreference,
+  DirectAiProvider,
+  FreePoolProviderId,
+} from '../../src/shared/types.ts';
 import { computeModelMissionEconomics } from '../../src/shared/aiModelsCatalog.ts';
 import {
   listPublicActiveAiModels,
@@ -19,6 +23,14 @@ import {
   resolveGrandRagSignature,
 } from './grandRagAndCacheService.ts';
 import { adminPlatformStore } from './adminPlatformStore.ts';
+import {
+  callFreePoolWithAutoFailover,
+  getFreePoolOperationalSummary,
+} from './freeAiPoolStore.ts';
+import {
+  embedFreeTierWatermark,
+  enforceAndConsumeFreePoolAntiAbuseGate,
+} from './antiAbuseEngine.ts';
 
 export interface UnifiedAiRequest {
   organizationId?: string;
@@ -51,7 +63,7 @@ export interface UnifiedAiRequest {
 
 export interface UnifiedAiResponse {
   text: string;
-  provider: DirectAiProvider | 'byom';
+  provider: DirectAiProvider | FreePoolProviderId | 'byom';
   modelId: string;
   modelUsed?: string;
   modelDisplayName: string;
@@ -313,11 +325,133 @@ export async function generateUnifiedAiTextOrJson(
     }
   }
 
-  // 1b) Enforce pre-flight credit balance & dynamic daily mission cap (unless user BYOM succeeded above)
+  const runtime = req.organizationId
+    ? await adminPlatformStore.getOrganizationPlanRuntime(req.organizationId).catch(() => null)
+    : null;
+  const isFreeDiscoveryMode = Boolean(
+    runtime && runtime.planTier === 'free' && !runtime.microPassActive,
+  );
+  const targetedModelBalance =
+    isFreeDiscoveryMode &&
+    req.organizationId &&
+    req.preference?.mode === 'admin_catalog' &&
+    req.preference.catalogModelId
+      ? await adminPlatformStore
+          .getModelTargetedBalance(req.organizationId, req.preference.catalogModelId)
+          .catch(() => 0)
+      : 0;
+  const hasTargetedModelAllowance = targetedModelBalance > 0;
+
+  // 1a) Zero-Burn Free Discovery Mode routing (uses Admin Free AI Pool, 0 paid credits burned)
+  if (isFreeDiscoveryMode && !hasTargetedModelAllowance && req.preference?.mode !== 'user_byom') {
+    const freeSummary = await getFreePoolOperationalSummary();
+    if (!freeSummary.engineEnabled) {
+      throw new Error(
+        'Le mode Découverte gratuit est temporairement en pause sur nos serveurs. Activez le Pass Journée 24h ou achetez des crédits pour un modèle précis pour continuer immédiatement.',
+      );
+    }
+
+    let gateResult = { softDegraded: false, preferLightweight: false };
+    if (req.organizationId) {
+      gateResult = await enforceAndConsumeFreePoolAntiAbuseGate({
+        organizationId: req.organizationId,
+        userId: req.userId,
+        prompt: cacheablePromptBase || req.prompt,
+        agentRole: req.agentRole,
+        dailyCap: freeSummary.userDailyFairUseCap,
+        orgDailyUsedBefore: runtime?.dailyUsed || 0,
+      });
+      await adminPlatformStore.consumeDailyMissionSlot(
+        req.organizationId,
+        freeSummary.userDailyFairUseCap,
+      );
+    }
+
+    const isStructuredJson = Boolean(
+      req.jsonMode || req.responseSchema || req.responseMimeType === 'application/json',
+    );
+
+    if (!hasBinaryAttachment) {
+      try {
+        const freeOut = await callFreePoolWithAutoFailover({
+          prompt: req.prompt,
+          systemInstruction: effectiveSystem || undefined,
+          agentRole: req.agentRole,
+          maxTokens: gateResult.softDegraded ? Math.min(1150, req.maxTokens || 1150) : req.maxTokens,
+          jsonMode: isStructuredJson,
+          preferLightweight: gateResult.preferLightweight,
+        });
+        const outputText =
+          !isStructuredJson && req.organizationId
+            ? await embedFreeTierWatermark(freeOut.text, req.organizationId)
+            : freeOut.text;
+        cacheSuccessResponse(
+          outputText,
+          freeOut.modelId,
+          freeOut.tokensInput,
+          freeOut.tokensOutput,
+          0,
+        );
+        return {
+          text: outputText,
+          provider: freeOut.provider,
+          modelId: freeOut.modelId,
+          modelUsed: freeOut.modelId,
+          modelDisplayName: freeOut.modelDisplayName,
+          tokensInput: freeOut.tokensInput,
+          tokensOutput: freeOut.tokensOutput,
+          creditsCharged: 0,
+          grossClientAmountEur: 0,
+          supplierReserveEur: 0,
+        };
+      } catch (freeErr: any) {
+        errors.push(`FreePool: ${freeErr?.message || 'no capacity'}`);
+      }
+    }
+
+    // Optional lightweight fallback if admin enabled fallbackToPlatformKeyWhenUnconfigured
+    const platformGeminiKey = (process.env.GEMINI_API_KEY || '').trim();
+    if (freeSummary.fallbackToPlatformKeyWhenUnconfigured && platformGeminiKey) {
+      const liteModel = 'gemini-3.5-flash-lite';
+      const out = await runGoogleNativeWithParts({
+        apiKey: platformGeminiKey,
+        modelName: liteModel,
+        prompt: req.prompt,
+        contentsParts: req.contentsParts,
+        systemInstruction: effectiveSystem || undefined,
+        jsonMode: isStructuredJson,
+        responseSchema: req.responseSchema,
+      });
+      const outputText =
+        !isStructuredJson && req.organizationId
+          ? await embedFreeTierWatermark(out.text, req.organizationId)
+          : out.text;
+      cacheSuccessResponse(outputText, liteModel, out.tokensInput, out.tokensOutput, 0);
+      return {
+        text: outputText,
+        provider: 'google_free',
+        modelId: liteModel,
+        modelUsed: liteModel,
+        modelDisplayName: `${liteModel} · Mode Découverte`,
+        tokensInput: out.tokensInput,
+        tokensOutput: out.tokensOutput,
+        creditsCharged: 0,
+        grossClientAmountEur: 0,
+        supplierReserveEur: 0,
+      };
+    }
+
+    throw new Error(
+      'Capacité serveur Découverte actuellement saturée. Revenez après la réinitialisation du quota, activez un Pass Journée 24h ou achetez des crédits pour un modèle précis.',
+    );
+  }
+
+  // 1b) Enforce pre-flight credit balance & dynamic daily mission cap (unless user BYOM or targeted model credits apply)
   if (
     typeof req.availableCredits === 'number' &&
     req.availableCredits <= 0 &&
-    req.preference?.mode !== 'user_byom'
+    req.preference?.mode !== 'user_byom' &&
+    !hasTargetedModelAllowance
   ) {
     throw new Error(
       `Crédits insuffisants (${req.availableCredits} cr. disponibles). Rechargez votre portefeuille ou activez un connecteur BYOM.`,
@@ -329,18 +463,18 @@ export async function generateUnifiedAiTextOrJson(
     'affordable_elite',
     'premium_frontier',
   ];
-  if (req.organizationId) {
+  if (req.organizationId && !hasTargetedModelAllowance) {
     try {
       await adminPlatformStore.consumeDailyMissionSlot(req.organizationId);
-      const runtime = await adminPlatformStore.getOrganizationPlanRuntime(req.organizationId);
       if (
+        runtime &&
         Array.isArray(runtime.entitlements.allowedAiModelTiers) &&
         runtime.entitlements.allowedAiModelTiers.length > 0
       ) {
         allowedTiers = runtime.entitlements.allowedAiModelTiers;
       }
     } catch (capErr: any) {
-      if (capErr?.message?.includes('Plafond journalier')) {
+      if (capErr?.message?.includes('Plafond journalier') || capErr?.message?.includes('Limite journalière')) {
         throw capErr;
       }
     }
@@ -349,7 +483,9 @@ export async function generateUnifiedAiTextOrJson(
   // 2) Admin Catalog configured models (sorted by requested -> default -> priorityRank)
   try {
     const fullCatalog = await listPublicActiveAiModels();
-    const tierFilteredCatalog = fullCatalog.filter((m) => allowedTiers.includes(m.priorityTier));
+    const tierFilteredCatalog = hasTargetedModelAllowance
+      ? fullCatalog
+      : fullCatalog.filter((m) => allowedTiers.includes(m.priorityTier));
     const catalog = tierFilteredCatalog.length > 0 ? tierFilteredCatalog : fullCatalog;
     const sorted = [...catalog].sort((a, b) => {
       const aRequested =
@@ -398,6 +534,21 @@ export async function generateUnifiedAiTextOrJson(
           Math.max(supplierReserveEur, supplierReserveEur * (1 + modelSpec.markupPercent / 100)).toFixed(5),
         );
 
+        let usedTargetedCredit = false;
+        if (
+          req.organizationId &&
+          isFreeDiscoveryMode &&
+          req.preference?.mode === 'admin_catalog' &&
+          req.preference.catalogModelId === modelSpec.id
+        ) {
+          const consumed = await adminPlatformStore.consumeModelTargetedCredits(
+            req.organizationId,
+            modelSpec.id,
+            economics.creditsPerMission,
+          );
+          usedTargetedCredit = consumed.consumed;
+        }
+
         if (req.recordLedger !== false && req.organizationId) {
           await recordFinanceSplitEntry({
             organizationId: req.organizationId,
@@ -427,10 +578,12 @@ export async function generateUnifiedAiTextOrJson(
           provider: modelSpec.provider,
           modelId: modelSpec.modelId,
           modelUsed: modelSpec.modelId,
-          modelDisplayName: `${modelSpec.displayName} (${modelSpec.modelId})`,
+          modelDisplayName: usedTargetedCredit
+            ? `${modelSpec.displayName} (${modelSpec.modelId}) · Crédit Modèle`
+            : `${modelSpec.displayName} (${modelSpec.modelId})`,
           tokensInput: completion.tokensInput,
           tokensOutput: completion.tokensOutput,
-          creditsCharged: economics.creditsPerMission,
+          creditsCharged: usedTargetedCredit ? 0 : economics.creditsPerMission,
           grossClientAmountEur,
           supplierReserveEur,
         };

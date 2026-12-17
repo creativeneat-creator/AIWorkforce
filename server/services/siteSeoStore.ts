@@ -115,11 +115,11 @@ const DEFAULT_LEGAL_TEXTS: SiteLegalTextsConfig = {
   legalHostingDetails:
     'L’ensemble des espaces de travail, documents et archives multimédias est hébergé sur des infrastructures hautement sécurisées dotées de redondance géographique et de cloisonnement logique strict entre organisations.',
   privacySummary:
-    'Vos données professionnelles, scolaires et personnelles vous appartiennent intégralement. Le groupe Genuis Box ne vend, ne loue et n’exploite jamais vos fichiers, conversations, copies d’élèves ou documents internes à des fins publicitaires.',
+    'Vos données professionnelles, scolaires et personnelles vous appartiennent intégralement. Le groupe Genuis Box ne vend ni ne loue jamais vos fichiers. En mode Découverte gratuit, les traitements passent par des moteurs partagés (évitez d’y soumettre des documents sensibles), tandis que les forfaits payants, Pass 24h et crédits ciblés utilisent des voies privées souveraines.',
   privacyDataRetention:
     'Conformément aux réglementations internationales (RGPD et cadres équivalents), vous pouvez consulter, exporter vos documents ou demander la suppression complète de votre compte à tout moment.',
   termsSummary:
-    'Les présentes Conditions Générales d’Utilisation régissent l’accès aux services de la plateforme Geniis, propriété du groupe Genuis Box, par tout utilisateur particulier, établissement éducatif ou entreprise.',
+    'Les présentes Conditions Générales d’Utilisation régissent l’accès aux services de la plateforme Geniis, propriété du groupe Genuis Box. Le forfait Découverte gratuit fonctionne selon la disponibilité serveur partagée (sans dotation fixe de crédits mensuels), avec passage libre à tout moment vers un Pass Journée 24h, des crédits ciblés pour un modèle précis ou un forfait payant.',
   termsGovernance:
     'L’utilisateur conserve la responsabilité et l’autorité finale sur ses agents IA et leurs actions. Les opérations externes, publications ou transactions critiques restent soumises à approbation explicite.',
   aboutHeadline: 'Geniis (Groupe Genuis Box) — La main-d’œuvre IA souveraine pour chaque organisation et chaque famille.',
@@ -263,9 +263,9 @@ function createDefaultFaqs(): SiteFaqItem[] {
     {
       id: 'faq-8',
       category: 'Tarifs & Crédits',
-      question: 'Quelle est la différence entre crédits mensuels inclus et crédits achetés ?',
+      question: 'Quelle est la différence entre mode Découverte gratuit, crédits mensuels et crédits permanents ?',
       answer:
-        'Votre abonnement inclut chaque mois une dotation de crédits consommée en priorité. Les crédits supplémentaires achetés à la carte sont permanents et n’expirent jamais : ils prennent le relais uniquement si votre dotation mensuelle est épuisée.',
+        'Le forfait Découverte gratuit fonctionne sans dotation mensuelle fixe : il dépend de la disponibilité en temps réel du serveur partagé et des plafonds journaliers d’usage raisonnable. Les forfaits payants incluent chaque mois une dotation prioritaire de crédits, tandis que les packs et crédits ciblés par modèle achetés à la carte n’expirent jamais.',
     },
     {
       id: 'faq-9',
@@ -294,6 +294,20 @@ function createDefaultFaqs(): SiteFaqItem[] {
       question: 'Comment sont gérées les langues, les devises et les fuseaux horaires ?',
       answer:
         'La langue et la devise (20 devises internationales dont EUR, USD, FCFA XOF/XAF, GBP, CAD, MAD...) s’adaptent automatiquement à votre appareil sans traçage externe, avec possibilité de basculer manuellement à tout instant.',
+    },
+    {
+      id: 'faq-13',
+      category: 'Tarifs & Crédits',
+      question: 'Pourquoi le forfait Découverte gratuit n’affiche-t-il pas un nombre fixe de crédits mensuels ?',
+      answer:
+        'Afin d’offrir des tests gratuits sans carte bancaire tout en garantissant la stabilité de la plateforme, le mode Découverte s’appuie sur la capacité disponible du serveur gratuit partagé et des limites journalières équitables. En cas de forte affluence, vous pouvez à tout instant activer un Pass Journée 24h ou acheter des crédits dédiés à un modèle précis sans abonnement.',
+    },
+    {
+      id: 'faq-14',
+      category: 'Tarifs & Crédits',
+      question: 'Comment utiliser un modèle IA professionnel précis ou débloquer les modules sans abonnement mensuel ?',
+      answer:
+        'Depuis l’onglet Forfaits & Paiements, vous disposez de deux options ponctuelles sans engagement : le Pass Journée 24h (débloque les modules avancés pendant 24h) et l’achat de crédits ciblés pour le modèle IA de votre choix, qui exécutent vos missions via des voies privées dédiées même si votre compte reste sur le forfait Découverte.',
     },
   ];
 
@@ -1094,13 +1108,22 @@ export const siteSeoStore = {
       const { data, error } = await q;
       if (!error && data && data.length > 0) {
         const mapped = data.map(rowToFaq);
-        // If DB still only contains the old 4 legacy seed items, serve the upgraded 12-item catalog
+        // If DB still only contains the old 4 legacy seed items, serve the upgraded catalog
         const isLegacy4Only =
           mapped.length <= 4 &&
           mapped.every((f) => /^faq-[1-4]$/.test(f.id) || f.question.includes('Convient-elle autant'));
-        const resolved = isLegacy4Only
+        let resolved = isLegacy4Only
           ? (publishedOnly ? mem.faqs.filter((f) => f.published) : mem.faqs)
           : mapped;
+        if (!isLegacy4Only) {
+          const existingIds = new Set(resolved.map((f) => f.id));
+          const missingSystemFaqs = mem.faqs.filter(
+            (f) => (f.id === 'faq-13' || f.id === 'faq-14') && !existingIds.has(f.id) && (!publishedOnly || f.published),
+          );
+          if (missingSystemFaqs.length > 0) {
+            resolved = [...resolved, ...missingSystemFaqs];
+          }
+        }
         faqsCache = {
           ...(faqsCache && faqsCache.expiresAt > now ? faqsCache : {}),
           ...(publishedOnly ? { published: resolved } : { all: resolved }),

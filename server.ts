@@ -58,18 +58,124 @@ import { recordFinanceSplitEntry } from './server/services/adminAiCatalogStore.t
 import { detectBotName, injectSeoIntoHtml } from './server/services/htmlSeoInjector.ts';
 import { getAppBaseUrl } from './server/services/authSecurityStore.ts';
 import { siteSeoStore } from './server/services/siteSeoStore.ts';
-import { startWorkforceScheduler } from './server/services/schedulerEngine.ts';
+import {
+  getSchedulerStatus,
+  startWorkforceScheduler,
+  stopWorkforceScheduler,
+} from './server/services/schedulerEngine.ts';
 import {
   ingestDeliverableAsGoldStandard,
   purgeAgentIntelligenceCache,
 } from './server/services/grandRagAndCacheService.ts';
 import { adminPlatformStore } from './server/services/adminPlatformStore.ts';
+import {
+  antiAbuseRequestMiddleware,
+  recordOrganizationOrRoleDna,
+} from './server/services/antiAbuseEngine.ts';
+import {
+  isConfiguredPlatformAdminEmail,
+  isNonAdminDemoEmail,
+  isOfficialDemoAdminEmail,
+} from './server/services/adminIdentity.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+app.disable('x-powered-by');
 app.set('trust proxy', 1);
+
+function resolveAllowedOrigins(req: express.Request): Set<string> {
+  const allowed = new Set<string>();
+  const envOrigins = (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (const origin of envOrigins) allowed.add(origin);
+  const appUrl = (process.env.APP_URL || '').trim();
+  if (appUrl) {
+    try {
+      allowed.add(new URL(appUrl).origin);
+    } catch {
+      // ignore invalid APP_URL
+    }
+  }
+  const host = req.get('x-forwarded-host') || req.get('host');
+  const proto = (req.get('x-forwarded-proto') || req.protocol || 'http').split(',')[0].trim();
+  if (host) {
+    allowed.add(`${proto}://${host}`);
+    allowed.add(`https://${host}`);
+    allowed.add(`http://${host}`);
+  }
+  if (process.env.NODE_ENV !== 'production') {
+    allowed.add('http://localhost:3000');
+    allowed.add('http://127.0.0.1:3000');
+  }
+  return allowed;
+}
+
+app.use((req, res, next) => {
+  const origin = req.get('origin');
+  if (origin) {
+    const allowedOrigins = resolveAllowedOrigins(req);
+    if (allowedOrigins.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+      res.setHeader('Vary', 'Origin');
+    }
+  }
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
+
+  // Baseline security headers without X-Frame-Options so AI Studio iFrame remains supported
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=(self)');
+  if (process.env.NODE_ENV === 'production') {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  next();
+});
+
+const apiRateBuckets = new Map<string, { count: number; resetAt: number }>();
+app.use('/api', (req, res, next) => {
+  if (req.path === '/health' || req.path === '/system/public-config') {
+    next();
+    return;
+  }
+  const ip =
+    (req.get('cf-connecting-ip') || req.get('x-forwarded-for')?.split(',')[0] || req.ip || 'unknown')
+      .trim()
+      .slice(0, 64);
+  const isTightPublicForm = req.path === '/site/contact' || req.path === '/site/track';
+  const maxRequests = isTightPublicForm ? 45 : 300;
+  const bucketKey = `${ip}:${isTightPublicForm ? 'pub' : 'api'}`;
+  const now = Date.now();
+  if (apiRateBuckets.size > 5000) {
+    for (const [k, v] of apiRateBuckets.entries()) {
+      if (v.resetAt <= now) apiRateBuckets.delete(k);
+    }
+  }
+  const current = apiRateBuckets.get(bucketKey);
+  if (!current || current.resetAt <= now) {
+    apiRateBuckets.set(bucketKey, { count: 1, resetAt: now + 60_000 });
+    next();
+    return;
+  }
+  current.count += 1;
+  if (current.count > maxRequests) {
+    const retryAfterSec = Math.max(1, Math.ceil((current.resetAt - now) / 1000));
+    res.setHeader('Retry-After', String(retryAfterSec));
+    res.status(429).json({ error: 'Trop de requêtes sur cette interface. Réessayez dans quelques instants.' });
+    return;
+  }
+  next();
+});
+
 app.use(
   express.json({
     limit: '6mb',
@@ -79,6 +185,7 @@ app.use(
   }),
 );
 app.use(cookieParser());
+app.use(antiAbuseRequestMiddleware);
 
 app.use((_req, res, next) => {
   const startedAt = Date.now();
@@ -110,16 +217,15 @@ async function requirePlatformAdminActor(req: AuthenticatedRequest, orgId?: stri
   const email = (req.authUser?.email || '').toLowerCase();
   const demoKey = req.platformSession?.demoKey;
   if (
-    email === 'demo.entreprise@workforce.demo' ||
-    email === 'demo.particulier@workforce.demo' ||
+    isNonAdminDemoEmail(email) ||
     demoKey === 'enterprise' ||
     demoKey === 'individual'
   ) {
     throw new Error('Action réservée exclusivement à l’administrateur de la plateforme.');
   }
   if (
-    email === 'demo.admin@workforce.demo' ||
-    email === 'codjiabernadette@gmail.com' ||
+    isOfficialDemoAdminEmail(email) ||
+    isConfiguredPlatformAdminEmail(email) ||
     Boolean(req.platformSession?.isPlatformAdmin)
   ) {
     await repository.assertAdminAuthority(userId, orgId || 'preview-org-default');
@@ -130,6 +236,20 @@ async function requirePlatformAdminActor(req: AuthenticatedRequest, orgId?: stri
   }
   await repository.assertAdminAuthority(userId, orgId || 'preview-org-default');
 }
+
+// Health check & system readiness
+app.get('/api/health', (_req, res) => {
+  const readiness = getIntegrationReadiness();
+  const scheduler = getSchedulerStatus();
+  res.json({
+    ok: true,
+    status: 'healthy',
+    persistenceMode: readiness.persistenceMode,
+    schedulerActive: scheduler.active,
+    uptimeSeconds: Math.round(process.uptime()),
+    timestamp: new Date().toISOString(),
+  });
+});
 
 // Public non-secret configuration for client Supabase Auth initialization
 app.get('/api/system/public-config', (_req, res) => {
@@ -150,6 +270,17 @@ app.get('/api/workspace/bootstrap', verifySupabaseAuth, async (req: Authenticate
     const planRuntime = data.activeOrganization?.id
       ? await adminPlatformStore.getOrganizationPlanRuntime(data.activeOrganization.id).catch(() => undefined)
       : undefined;
+    if (data.activeOrganization?.id) {
+      void recordOrganizationOrRoleDna({
+        organizationId: data.activeOrganization.id,
+        organizationName: data.activeOrganization.name,
+        userId,
+        email,
+        planTier: planRuntime?.planTier || data.activeOrganization.planTier || 'free',
+        sector: data.activeOrganization.sector,
+        country: data.activeOrganization.country,
+      }).catch(() => undefined);
+    }
     res.json({ ...data, planRuntime });
   } catch (err) {
     console.error('Bootstrap error:', err);
@@ -160,7 +291,7 @@ app.get('/api/workspace/bootstrap', verifySupabaseAuth, async (req: Authenticate
 // Organizations (Multi-tenant)
 app.post('/api/organizations', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
-    const { userId } = getActor(req);
+    const { userId, email } = getActor(req);
     const { name, sector, country, currency, timezone } = req.body || {};
     if (!name || typeof name !== 'string' || name.trim().length < 2) {
       res.status(400).json({ error: 'Nom d’organisation requis (2 caractères min).' });
@@ -173,6 +304,15 @@ app.post('/api/organizations', verifySupabaseAuth, async (req: AuthenticatedRequ
       currency: String(currency || 'EUR'),
       timezone: String(timezone || 'Europe/Paris'),
     });
+    void recordOrganizationOrRoleDna({
+      organizationId: org.id,
+      organizationName: org.name,
+      userId,
+      email,
+      planTier: org.planTier || 'free',
+      sector: org.sector,
+      country: org.country,
+    }).catch(() => undefined);
     res.status(201).json({ organization: org });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur création organisation.' });
@@ -367,6 +507,12 @@ app.post('/api/agents/design-and-create', verifySupabaseAuth, async (req: Authen
     });
 
     await phase23Repo.ensurePositionForAgent(userId, created.agent).catch(() => undefined);
+    void recordOrganizationOrRoleDna({
+      organizationId: String(organizationId),
+      userId,
+      roleTitle: created.agent.roleTitle,
+      userInstructions: prompt.trim(),
+    }).catch(() => undefined);
 
     await repository.meterCredits(
       String(organizationId),
@@ -449,6 +595,13 @@ app.post('/api/agents', verifySupabaseAuth, async (req: AuthenticatedRequest, re
         .catch(() => undefined);
     }
     await phase23Repo.ensurePositionForAgent(userId, created.agent).catch(() => undefined);
+    void recordOrganizationOrRoleDna({
+      organizationId: String(body.organizationId),
+      userId,
+      roleTitle: created.agent.roleTitle,
+      userInstructions: String(body.roleProfile?.userInstructions || body.missionSummary || ''),
+      specificContextText: JSON.stringify(body.roleProfile?.specificContext || {}),
+    }).catch(() => undefined);
     res.status(201).json(created);
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur création manuelle agent.' });
@@ -595,6 +748,13 @@ app.patch('/api/agents/:id/role-profile', verifySupabaseAuth, async (req: Authen
     }
 
     await purgeAgentIntelligenceCache(orgId, agentId).catch(() => undefined);
+    void recordOrganizationOrRoleDna({
+      organizationId: orgId,
+      userId,
+      roleTitle: updated.roleTitle,
+      userInstructions: String(mergedProfile.userInstructions || updated.missionSummary || ''),
+      specificContextText: JSON.stringify(mergedProfile.specificContext || {}),
+    }).catch(() => undefined);
     res.json({ agent: updated, ...(savedSchedule ? { schedule: savedSchedule } : {}) });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur lors de la personnalisation du rôle.' });
@@ -865,7 +1025,17 @@ app.post('/api/missions/run', verifySupabaseAuth, async (req: AuthenticatedReque
     res.status(result.deduplicated ? 200 : 201).json(result);
   } catch (err: any) {
     console.error('Mission run error:', err);
-    res.status(500).json({ error: err?.message || 'Erreur lors de l’exécution de la mission.' });
+    const isPhoneStepUp =
+      err?.code === 'PHONE_STEPUP_REQUIRED' ||
+      String(err?.message || '').includes('PHONE_STEPUP_REQUIRED');
+    const cleanMsg = String(err?.message || 'Erreur lors de l’exécution de la mission.').replace(
+      /^PHONE_STEPUP_REQUIRED:\s*/,
+      '',
+    );
+    res.status(isPhoneStepUp ? 403 : 500).json({
+      error: cleanMsg,
+      ...(isPhoneStepUp ? { code: 'PHONE_STEPUP_REQUIRED' } : {}),
+    });
   }
 });
 
@@ -1370,6 +1540,25 @@ app.use('/api', deviceAutopilotRouter);
 app.use('/api', omnichannelRouter);
 app.use('/api', sharedRagPacksRouter);
 
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'Point de terminaison API introuvable.' });
+});
+
+app.use((err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (res.headersSent) {
+    next(err);
+    return;
+  }
+  const statusCode = Number(err?.statusCode || err?.status || 500);
+  const safeStatus = statusCode >= 400 && statusCode < 600 ? statusCode : 500;
+  console.error('[HTTP Error]', err?.message || err);
+  const clientMsg =
+    safeStatus >= 500 && process.env.NODE_ENV === 'production'
+      ? 'Erreur interne du serveur.'
+      : err?.message || 'Erreur inattendue lors du traitement de la requête.';
+  res.status(safeStatus).json({ error: clientMsg });
+});
+
 function isHtmlPageRequest(req: express.Request): boolean {
   if (req.method !== 'GET') return false;
   const p = req.path || '/';
@@ -1483,11 +1672,26 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const httpServer = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Geniis Platform listening on http://0.0.0.0:${PORT}`);
     void ensureSupabaseSchemaBootstrapped();
     startWorkforceScheduler(60000);
   });
+
+  const gracefulShutdown = (signal: string) => {
+    console.log(`[Server] Signal ${signal} reçu, arrêt gracieux en cours...`);
+    stopWorkforceScheduler();
+    httpServer.close(() => {
+      console.log('[Server] Connexions HTTP fermées proprement.');
+      process.exit(0);
+    });
+    setTimeout(() => {
+      process.exit(0);
+    }, 8000).unref();
+  };
+
+  process.once('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.once('SIGINT', () => gracefulShutdown('SIGINT'));
 }
 
 startServer();

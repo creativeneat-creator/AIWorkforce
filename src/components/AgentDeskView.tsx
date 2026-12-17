@@ -63,6 +63,7 @@ import {
 import { AgentSiteAutopilotModal } from './AgentSiteAutopilotModal';
 import { AgentDeviceAutopilotModal } from './AgentDeviceAutopilotModal';
 import { AgentGrandRagModal } from './AgentGrandRagModal';
+import { PhoneStepUpModal } from './PhoneStepUpModal';
 import { SmartDelegationCard } from './SmartDelegationCard';
 import type {
   AgentInteractionMode,
@@ -226,6 +227,8 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
   const [pendingPreviews, setPendingPreviews] = useState<Record<string, string>>({});
   const [horizonHint, setHorizonHint] = useState<WorkHorizon | ''>('');
   const [sending, setSending] = useState(false);
+  const [phoneStepUpOpen, setPhoneStepUpOpen] = useState(false);
+  const [phoneStepUpReason, setPhoneStepUpReason] = useState<string | null>(null);
   const [delegationBusyMsgId, setDelegationBusyMsgId] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1110,6 +1113,10 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
       }
     } catch (err: any) {
       if (err && isActionCancelled(err)) return;
+      if (err?.code === 'PHONE_STEPUP_REQUIRED') {
+        setPhoneStepUpReason(err?.message || null);
+        setPhoneStepUpOpen(true);
+      }
       setError(err?.message || 'Impossible d’envoyer le message.');
     } finally {
       setSending(false);
@@ -5076,6 +5083,18 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
           onNotice={(msg) => setNotice(msg)}
         />
       )}
+
+      <PhoneStepUpModal
+        open={phoneStepUpOpen}
+        organizationId={organizationId}
+        reason={phoneStepUpReason}
+        onClose={() => setPhoneStepUpOpen(false)}
+        onVerified={async (msg) => {
+          setError(null);
+          setNotice(`${msg} Vous pouvez maintenant renvoyer votre message.`);
+          await onRefreshWorkspace?.();
+        }}
+      />
     </div>
   );
 };

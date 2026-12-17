@@ -54,6 +54,14 @@ import {
   uploadBufferToR2,
 } from '../services/r2.ts';
 import { adminPlatformStore } from '../services/adminPlatformStore.ts';
+import { buildUserFreeAvailabilityStatus } from '../services/freeAiPoolStore.ts';
+import { TARGETED_MODEL_CREDIT_PACKS } from '../../src/shared/freeAiPoolCatalog.ts';
+import {
+  triggerFreeTierPhoneOtpRequest,
+  verifyFreeTierPhoneOtpChallenge,
+} from '../services/antiAbuseEngine.ts';
+import { listPublicActiveAiModels } from '../services/adminAiCatalogStore.ts';
+import { computeModelMissionEconomics } from '../../src/shared/aiModelsCatalog.ts';
 
 const MAX_TICKET_IMAGE_BYTES = 90 * 1024; // 90 Ko max strict
 const proofUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
@@ -370,6 +378,8 @@ router.post('/phase711/payments/create', verifySupabaseAuth, async (req: Authent
       packId,
       planTier,
       invoiceId,
+      modelCatalogId,
+      creditsAmount,
       currency = 'XOF',
       cryptoNetwork,
       cryptoTxHash,
@@ -425,6 +435,32 @@ router.post('/phase711/payments/create', verifySupabaseAuth, async (req: Authent
         amount = Number(((cfg.microPassPriceEur || 2) * 1.1).toFixed(2));
       } else {
         amount = Number(cfg.microPassPriceXof || 1500);
+      }
+    } else if (itemType === 'model_credits') {
+      const targetModelId = String(modelCatalogId || '').trim();
+      const activeModels = await listPublicActiveAiModels();
+      const modelSpec = activeModels.find((m) => m.id === targetModelId || m.modelId === targetModelId);
+      if (!modelSpec) {
+        res.status(404).json({ error: 'Modèle IA introuvable ou inactif pour cet achat ciblé.' });
+        return;
+      }
+      const credits = Math.round(Number(creditsAmount || 0));
+      if (!Number.isFinite(credits) || credits < 1 || credits > 10000) {
+        res.status(400).json({ error: 'Nombre de crédits ciblés invalide (1 à 10 000).' });
+        return;
+      }
+      const matchedPack = TARGETED_MODEL_CREDIT_PACKS.find((p) => p.credits === credits);
+      const discountPercent = matchedPack ? matchedPack.discountPercent : 0;
+      const eurPerCredit = Math.max(0.01, Number(modelSpec.eurPerCredit || 0.04));
+      const baseEur = Math.max(0.5, Number((credits * eurPerCredit * (1 - discountPercent / 100)).toFixed(2)));
+      planOrPackLabel = `model_credits:${modelSpec.id}:${credits}`;
+      totalCredits = credits;
+      if (safeCurrency === 'EUR') {
+        amount = baseEur;
+      } else if (safeCurrency === 'USD') {
+        amount = Number((baseEur * 1.09).toFixed(2));
+      } else {
+        amount = Math.max(500, Math.round(baseEur * 655.957));
       }
     } else if (itemType === 'invoice' && invoiceId) {
       const inv = await adminPlatformStore.getInvoiceById(String(invoiceId));
@@ -654,7 +690,11 @@ router.post(
         res.json({ order, alreadyConfirmed: true });
         return;
       }
-      if (order.creditsToGrant > 0 && !order.planOrPack.startsWith('plan_upgrade:')) {
+      if (
+        order.creditsToGrant > 0 &&
+        !order.planOrPack.startsWith('plan_upgrade:') &&
+        !order.planOrPack.startsWith('model_credits:')
+      ) {
         await repository.meterCredits(
           order.organizationId,
           'purchase',
@@ -668,6 +708,21 @@ router.post(
         await repository.incrementExtraAgentSlots(userId, order.organizationId, slots);
       } else if (order.planOrPack.startsWith('micro_pass:')) {
         await adminPlatformStore.activateMicroPass(order.organizationId);
+      } else if (order.planOrPack.startsWith('model_credits:')) {
+        const [, rawModelId = '', rawCredits = '0'] = order.planOrPack.split(':');
+        const credits = Math.max(1, Number(rawCredits || order.creditsToGrant || 0));
+        const activeModels = await listPublicActiveAiModels();
+        const spec = activeModels.find((m) => m.id === rawModelId || m.modelId === rawModelId);
+        await adminPlatformStore.grantModelTargetedCredits(
+          order.organizationId,
+          {
+            modelCatalogId: spec?.id || rawModelId,
+            modelId: spec?.modelId || rawModelId,
+            displayName: spec?.displayName || rawModelId,
+            provider: spec?.provider || 'deepseek',
+          },
+          credits,
+        );
       } else if (order.planOrPack.startsWith('plan_upgrade:')) {
         const planTier = order.planOrPack.slice('plan_upgrade:'.length).trim() as PlanTier;
         const spec = await adminPlatformStore.getPlanById(planTier);
@@ -717,7 +772,11 @@ async function settleOrderFromVerifiedWebhook(order: any, railLabel: string) {
     `Confirmé par webhook ${railLabel} vérifié`,
   );
   if (!confirmed) return;
-  if (order.creditsToGrant > 0 && !order.planOrPack.startsWith('plan_upgrade:')) {
+  if (
+    order.creditsToGrant > 0 &&
+    !order.planOrPack.startsWith('plan_upgrade:') &&
+    !order.planOrPack.startsWith('model_credits:')
+  ) {
     await repository.meterCredits(
       order.organizationId,
       'purchase',
@@ -731,6 +790,21 @@ async function settleOrderFromVerifiedWebhook(order: any, railLabel: string) {
     await repository.incrementExtraAgentSlots(`${railLabel}-webhook`, order.organizationId, slots);
   } else if (order.planOrPack.startsWith('micro_pass:')) {
     await adminPlatformStore.activateMicroPass(order.organizationId);
+  } else if (order.planOrPack.startsWith('model_credits:')) {
+    const [, rawModelId = '', rawCredits = '0'] = order.planOrPack.split(':');
+    const credits = Math.max(1, Number(rawCredits || order.creditsToGrant || 0));
+    const activeModels = await listPublicActiveAiModels();
+    const spec = activeModels.find((m) => m.id === rawModelId || m.modelId === rawModelId);
+    await adminPlatformStore.grantModelTargetedCredits(
+      order.organizationId,
+      {
+        modelCatalogId: spec?.id || rawModelId,
+        modelId: spec?.modelId || rawModelId,
+        displayName: spec?.displayName || rawModelId,
+        provider: spec?.provider || 'deepseek',
+      },
+      credits,
+    );
   } else if (order.planOrPack.startsWith('plan_upgrade:')) {
     const planTier = order.planOrPack.slice('plan_upgrade:'.length).trim() as PlanTier;
     const spec = await adminPlatformStore.getPlanById(planTier);
@@ -1012,6 +1086,93 @@ router.get('/phase711/plans', async (_req, res) => {
   res.json({ plans: plans.length > 0 ? plans : PLAN_CATALOG, economyConfig });
 });
 
+router.get('/phase711/free-availability', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.query.organizationId || '').trim();
+    if (!orgId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await ensureAccess(req, orgId);
+    const [runtime, activeModels] = await Promise.all([
+      adminPlatformStore.getOrganizationPlanRuntime(orgId),
+      listPublicActiveAiModels(),
+    ]);
+    const status = await buildUserFreeAvailabilityStatus({
+      organizationId: orgId,
+      planTier: runtime.planTier,
+      microPassActive: runtime.microPassActive,
+      microPassExpiresAt: runtime.microPassExpiresAt,
+      dailyUsed: runtime.dailyUsed,
+      modelCreditBalances: runtime.modelCreditBalances || [],
+    });
+    const eligibleModels = activeModels.map((m) => {
+      const economics = computeModelMissionEconomics(m, 40);
+      return {
+        id: m.id,
+        modelId: m.modelId,
+        displayName: m.displayName,
+        provider: m.provider,
+        providerLabel: m.providerLabel,
+        priorityTier: m.priorityTier,
+        strengthsSummary: m.strengthsSummary,
+        eurPerCredit: m.eurPerCredit,
+        creditsPerMission: economics.creditsPerMission,
+        clientPricePerMissionEur: economics.clientPricePerMissionEur,
+      };
+    });
+    res.json({
+      status,
+      targetedPacks: TARGETED_MODEL_CREDIT_PACKS,
+      eligibleModels,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur chargement disponibilité serveur.' });
+  }
+});
+
+router.post('/phase711/free-tier/phone-otp/request', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const userId = getActorId(req);
+    const { organizationId, phoneNumber } = req.body || {};
+    if (!organizationId || !phoneNumber) {
+      res.status(400).json({ error: 'organizationId et numéro mobile international requis.' });
+      return;
+    }
+    const orgId = String(organizationId).trim();
+    await ensureAccess(req, orgId);
+    const result = await triggerFreeTierPhoneOtpRequest({
+      organizationId: orgId,
+      userId,
+      phoneNumber: String(phoneNumber),
+    });
+    res.json(result);
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Impossible d’envoyer le code SMS Twilio.' });
+  }
+});
+
+router.post('/phase711/free-tier/phone-otp/verify', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId, challengeId, code, phoneNumber } = req.body || {};
+    if (!organizationId || !challengeId || !code) {
+      res.status(400).json({ error: 'organizationId, challengeId et code SMS requis.' });
+      return;
+    }
+    const orgId = String(organizationId).trim();
+    await ensureAccess(req, orgId);
+    const result = await verifyFreeTierPhoneOtpChallenge({
+      organizationId: orgId,
+      challengeId: String(challengeId).trim(),
+      code: String(code).trim(),
+      phoneNumber: phoneNumber ? String(phoneNumber) : undefined,
+    });
+    res.json(result);
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Code SMS invalide ou expiré.' });
+  }
+});
+
 router.post('/phase711/earned-credits/claim', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const { organizationId, bonusType } = req.body || {};
@@ -1072,9 +1233,15 @@ router.post('/phase711/plans/upgrade', verifySupabaseAuth, async (req: Authentic
       return;
     }
     await ensureAccess(req, String(organizationId));
-    await repository.assertAdminAuthority(userId, String(organizationId));
     const dynamicPlan = await adminPlatformStore.getPlanById(String(planTier));
     const spec = dynamicPlan || getPlanSpec(planTier as PlanTier);
+    const isFreeTier =
+      Number(spec.monthlyPriceEur || 0) <= 0 && Number(spec.monthlyPriceXof || 0) <= 0;
+    if (isFreeTier) {
+      await repository.assertOrgAdminAuthority(userId, String(organizationId));
+    } else {
+      await repository.assertAdminAuthority(userId, String(organizationId));
+    }
     const organization = await repository.updateOrganizationPlan(
       userId,
       String(organizationId),

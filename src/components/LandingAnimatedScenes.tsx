@@ -221,7 +221,7 @@ export const StudioEngineeringAnimatedScene: React.FC = () => {
         <div className="absolute left-[40%] bottom-[18%] w-[24%] h-[34%] rounded-full bg-indigo-500/20 blur-xl animate-orbit-pulse" />
       </div>
       <div className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-slate-950/40 border border-indigo-400/35 text-[10px] font-semibold text-indigo-200 flex items-center gap-1.5 backdrop-blur-md">
-        <Cpu className="w-3 h-3 text-cyan-400 animate-spin" style={{ animationDuration: '8s' }} />
+        <Cpu className="w-3 h-3 text-cyan-400 animate-[spin_8s_linear_infinite]" />
         <span>Studio & Diff Temps Réel</span>
       </div>
     </div>
@@ -246,7 +246,7 @@ export const SecurityVaultAnimatedScene: React.FC = () => {
             <div className="w-full h-6 bg-gradient-to-b from-transparent via-emerald-400/30 to-transparent animate-holo-scan" />
           </div>
           <div className="absolute left-1/2 top-[44%] -translate-x-1/2 -translate-y-1/2 w-32 h-32 rounded-full border border-emerald-400/40 animate-orbit-pulse" />
-          <div className="absolute left-1/2 top-[44%] -translate-x-1/2 -translate-y-1/2 w-44 h-44 rounded-full border border-sky-400/25 animate-ping" style={{ animationDuration: '4s' }} />
+          <div className="absolute left-1/2 top-[44%] -translate-x-1/2 -translate-y-1/2 w-44 h-44 rounded-full border border-sky-400/25 animate-[ping_4s_cubic-bezier(0,0,0.2,1)_infinite]" />
         </div>
         <div className="absolute top-2.5 right-2.5 sm:top-3 sm:right-3 px-2.5 py-1 rounded-md bg-slate-950/40 border border-emerald-400/35 text-[10px] font-mono-tabular text-emerald-200 flex items-center gap-1.5 backdrop-blur-md">
           <Lock className="w-3 h-3 text-emerald-400 animate-pulse" />

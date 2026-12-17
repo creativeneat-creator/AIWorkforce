@@ -45,7 +45,12 @@ omnichannelRouter.get('/omnichannel/webhook/whatsapp', (req, res) => {
 omnichannelRouter.post('/omnichannel/webhook/whatsapp', async (req: RawBodyRequest, res) => {
   try {
     const sigHeader = req.get('x-hub-signature-256');
-    const appSecret = process.env.WHATSAPP_APP_SECRET;
+    const appSecret = (process.env.WHATSAPP_APP_SECRET || '').trim();
+    const allowUnsignedDev =
+      process.env.NODE_ENV !== 'production' && process.env.ALLOW_UNSIGNED_WEBHOOKS_DEV === 'true';
+    if (!appSecret && !allowUnsignedDev) {
+      return res.status(503).json({ error: 'Webhook WhatsApp non configuré (WHATSAPP_APP_SECRET requis).' });
+    }
     if (appSecret && !verifyHmacSha256Signature(req.rawBody || JSON.stringify(req.body || {}), sigHeader, appSecret)) {
       return res.status(401).json({ error: 'Signature WhatsApp invalide.' });
     }
@@ -79,7 +84,12 @@ omnichannelRouter.post('/omnichannel/webhook/:channel', async (req: RawBodyReque
   try {
     const channel = normalizeOmnichannelChannel(req.params.channel);
     const sigHeader = req.get('x-webhook-signature') || req.get('x-aiworkforce-signature');
-    const secret = process.env.OMNICHANNEL_WEBHOOK_SECRET;
+    const secret = (process.env.OMNICHANNEL_WEBHOOK_SECRET || '').trim();
+    const allowUnsignedDev =
+      process.env.NODE_ENV !== 'production' && process.env.ALLOW_UNSIGNED_WEBHOOKS_DEV === 'true';
+    if (!secret && !allowUnsignedDev) {
+      return res.status(503).json({ error: 'Webhook omnicanal non configuré (OMNICHANNEL_WEBHOOK_SECRET requis).' });
+    }
     if (secret && !verifyHmacSha256Signature(req.rawBody || JSON.stringify(req.body || {}), sigHeader, secret)) {
       return res.status(401).json({ error: 'Signature webhook omnicanal invalide.' });
     }

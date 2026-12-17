@@ -60,6 +60,11 @@ interface PublicProvidersState {
   demos: DemoAccountRecord[];
   otpRequiredOnSignup: boolean;
   otpRequiredOnLogin: boolean;
+  adminDemoAuth?: {
+    enabled: boolean;
+    requiresPasscode: boolean;
+    claimRequired: boolean;
+  };
 }
 
 type AuthStep = 'form' | 'signup_otp' | 'two_factor';
@@ -188,7 +193,13 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
   const [busy, setBusy] = useState(false);
   const [oauthBusy, setOauthBusy] = useState<OAuthProviderId | null>(null);
+  const [oauthFallbackUrl, setOauthFallbackUrl] = useState<string | null>(null);
   const [demoBusy, setDemoBusy] = useState<DemoKey | null>(null);
+  const [adminPasscodeModal, setAdminPasscodeModal] = useState<{
+    open: boolean;
+    claimRequired: boolean;
+    passcode: string;
+  }>({ open: false, claimRequired: false, passcode: '' });
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [emailSuggestion, setEmailSuggestion] = useState<string | null>(null);
@@ -213,6 +224,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             typeof data.otpRequiredOnLogin === 'boolean'
               ? data.otpRequiredOnLogin
               : prev.otpRequiredOnLogin,
+          adminDemoAuth: data.adminDemoAuth || prev.adminDemoAuth,
         }));
       }
     } catch {
@@ -331,12 +343,14 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     }
 
     setOauthBusy(provider);
+    setOauthFallbackUrl(null);
     try {
       const { url } = await apiFetch<{ url: string }>(`/api/auth/oauth/${provider}/url`);
       const popup = window.open(url, 'uaw_oauth_popup', 'width=600,height=720');
       if (!popup) {
         setOauthBusy(null);
-        setError('Votre navigateur a bloqué la fenêtre de connexion. Autorisez les popups pour continuer.');
+        setOauthFallbackUrl(url);
+        setError('Votre navigateur ou l’iframe a bloqué la fenêtre contextuelle. Cliquez sur le lien direct ci-dessous pour finaliser la connexion.');
         return;
       }
       popupRef.current = popup;
@@ -358,9 +372,23 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     }
   }
 
-  async function handleDemoLogin(demoKey: DemoKey) {
+  async function handleDemoLogin(demoKey: DemoKey, adminPasscode?: string) {
     setError(null);
     setMessage(null);
+    if (
+      demoKey === 'admin' &&
+      !adminPasscode &&
+      providersState.adminDemoAuth?.requiresPasscode &&
+      !adminPasscodeModal.open
+    ) {
+      setAdminPasscodeModal({
+        open: true,
+        claimRequired: Boolean(providersState.adminDemoAuth?.claimRequired),
+        passcode: '',
+      });
+      return;
+    }
+
     setDemoBusy(demoKey);
     try {
       const res = await apiFetch<{
@@ -368,12 +396,29 @@ export const AuthGate: React.FC<AuthGateProps> = ({
         user: { userId: string; email: string; fullName?: string };
       }>('/api/auth/demo/login', {
         method: 'POST',
-        body: JSON.stringify({ demoKey }),
+        body: JSON.stringify({
+          demoKey,
+          ...(adminPasscode ? { passcode: adminPasscode } : {}),
+        }),
       });
+      setAdminPasscodeModal({ open: false, claimRequired: false, passcode: '' });
       setPlatformSessionToken(res.sessionToken);
       onSuccessOrPreview(false, res.user);
     } catch (err: any) {
       if (isActionCancelled(err)) return;
+      const code = String(err?.data?.code || '');
+      if (
+        demoKey === 'admin' &&
+        (code === 'ADMIN_PASSCODE_CLAIM_REQUIRED' ||
+          code === 'ADMIN_PASSCODE_REQUIRED' ||
+          code === 'ADMIN_PASSCODE_INVALID')
+      ) {
+        setAdminPasscodeModal((prev) => ({
+          open: true,
+          claimRequired: code === 'ADMIN_PASSCODE_CLAIM_REQUIRED',
+          passcode: code === 'ADMIN_PASSCODE_INVALID' ? '' : prev.passcode,
+        }));
+      }
       setError(err?.message || 'Ce compte démo n’est plus disponible.');
       await loadPublicProviders();
     } finally {
@@ -643,15 +688,12 @@ export const AuthGate: React.FC<AuthGateProps> = ({
         </div>
 
         <div className="relative z-10 p-8 lg:p-12 space-y-6 text-white max-w-xl">
-          <div className="space-y-3 studio-enter" style={{ animationDelay: '60ms' }}>
+          <div className="space-y-3 studio-enter delay-75">
             <p className="text-xs font-semibold text-sky-300 inline-flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 animate-holo-flicker" />
               Espace souverain pour entreprises et particuliers
             </p>
-            <h2
-              className="font-display text-2xl lg:text-4xl font-bold leading-tight"
-              style={{ textWrap: 'balance' }}
-            >
+            <h2 className="font-display text-2xl lg:text-4xl font-bold leading-tight text-balance">
               Un bureau privé protégé pour diriger tous les métiers du monde.
             </h2>
             <p className="text-sm text-slate-200 leading-relaxed">
@@ -660,10 +702,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             </p>
           </div>
 
-          <div
-            className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-4 border-t border-white/15 text-xs text-slate-100 studio-enter"
-            style={{ animationDelay: '120ms' }}
-          >
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-4 border-t border-white/15 text-xs text-slate-100 studio-enter delay-150">
             <div className="flex items-start gap-2.5 p-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 transition-all duration-200 hover:-translate-y-0.5">
               <ShieldCheck className="w-4 h-4 text-sky-300 shrink-0 mt-0.5 animate-orbit-pulse" />
               <span>Bouclier anti-adresses jetables, factices & doublons</span>
@@ -674,23 +713,19 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             </div>
           </div>
 
-          <div
-            className="flex items-center gap-3 pt-2 studio-enter"
-            style={{ animationDelay: '180ms' }}
-          >
+          <div className="flex items-center gap-3 pt-2 studio-enter delay-200">
             <div className="flex -space-x-2">
               {[
                 '/src/assets/images/avatar_exec_classic_1797192275768.jpg',
                 '/src/assets/images/avatar_creative_studio_1797192275289.jpg',
                 '/src/assets/images/avatar_global_heritage_1797192277674.jpg',
                 '/src/assets/images/avatar_tutor_pedagogy_1797192276921.jpg',
-              ].map((src, idx) => (
+              ].map((src) => (
                 <img
                   key={src}
                   src={src}
                   alt="Spécialiste métier"
                   referrerPolicy="no-referrer"
-                  style={{ animationDelay: `${idx * 450}ms` }}
                   className="w-9 h-9 rounded-full object-cover border-2 border-slate-900 shadow-md transition-transform duration-200 hover:-translate-y-1 hover:scale-110 hover:z-10 animate-holo-float"
                 />
               ))}
@@ -903,10 +938,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               <div className="relative flex p-1 rounded-xl bg-slate-200/75 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                 <div
                   aria-hidden="true"
-                  className="absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-lg bg-white dark:bg-slate-800 shadow-xs transition-transform duration-200 ease-out"
-                  style={{
-                    transform: mode === 'signin' ? 'translateX(100%)' : 'translateX(0%)',
-                  }}
+                  className={`absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-lg bg-white dark:bg-slate-800 shadow-xs transition-transform duration-200 ease-out ${
+                    mode === 'signin' ? 'translate-x-full' : 'translate-x-0'
+                  }`}
                 />
                 <button
                   type="button"
@@ -999,10 +1033,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     <input
                       type="password"
                       required
-                      minLength={6}
+                      minLength={8}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="6 caractères minimum"
+                      placeholder="8 caractères minimum"
                       className="w-full pl-9 pr-3 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:border-sky-600 focus:ring-2 focus:ring-sky-500/20 transition-all duration-200"
                     />
                   </div>
@@ -1011,6 +1045,16 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                 {error && (
                   <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300 space-y-2 studio-enter">
                     <p>{error}</p>
+                    {oauthFallbackUrl && (
+                      <a
+                        href={oauthFallbackUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-sky-700 text-white font-semibold hover:bg-sky-800"
+                      >
+                        Ouvrir la connexion OAuth dans un nouvel onglet →
+                      </a>
+                    )}
                     {emailSuggestion && (
                       <button
                         type="button"
@@ -1141,13 +1185,12 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     <span className="text-[11px] text-slate-500">Gérable par l’Admin</span>
                   </div>
                   <div className="grid grid-cols-1 gap-2">
-                    {providersState.demos.map((demo, idx) => (
+                    {providersState.demos.map((demo) => (
                       <button
                         key={demo.demoKey}
                         type="button"
                         disabled={demoBusy !== null}
                         onClick={() => handleDemoLogin(demo.demoKey)}
-                        style={{ animationDelay: `${idx * 50}ms` }}
                         className="group w-full p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-sky-500 dark:hover:border-sky-500 bg-slate-50 dark:bg-slate-950/60 hover:bg-sky-50/50 dark:hover:bg-sky-950/20 text-left transition-all duration-200 hover:-translate-y-0.5 flex items-center justify-between gap-3 studio-enter"
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
@@ -1169,6 +1212,51 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                       </button>
                     ))}
                   </div>
+
+                  {adminPasscodeModal.open && (
+                    <div className="p-3 rounded-lg border border-sky-300 dark:border-sky-800 bg-sky-50/80 dark:bg-sky-950/30 space-y-2.5 studio-enter">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-sky-900 dark:text-sky-200 flex items-center gap-1.5">
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          {adminPasscodeModal.claimRequired
+                            ? 'Définir le code secret Administrateur (1re ouverture)'
+                            : 'Code d’accès Administrateur requis'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setAdminPasscodeModal({ open: false, claimRequired: false, passcode: '' })}
+                          className="text-[11px] text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                        >
+                          Fermer
+                        </button>
+                      </div>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                        {adminPasscodeModal.claimRequired
+                          ? 'Choisissez un code d’au moins 8 caractères qui protégera cet accès Démo Administrateur.'
+                          : 'Saisissez votre code administrateur pour ouvrir le Back-Office.'}
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="password"
+                          minLength={8}
+                          value={adminPasscodeModal.passcode}
+                          onChange={(e) =>
+                            setAdminPasscodeModal((prev) => ({ ...prev, passcode: e.target.value }))
+                          }
+                          placeholder="8 caractères minimum"
+                          className="flex-1 px-2.5 py-1.5 text-xs rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:border-sky-600"
+                        />
+                        <button
+                          type="button"
+                          disabled={demoBusy === 'admin' || adminPasscodeModal.passcode.trim().length < 8}
+                          onClick={() => void handleDemoLogin('admin', adminPasscodeModal.passcode.trim())}
+                          className="px-3 py-1.5 rounded-md bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white text-xs font-semibold shrink-0"
+                        >
+                          {demoBusy === 'admin' ? 'Validation...' : 'Valider'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 

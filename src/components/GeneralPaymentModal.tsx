@@ -21,6 +21,9 @@ export interface GeneralPaymentModalProps {
   selectedPackId?: string;
   selectedPlanId?: string;
   selectedInvoice?: InvoiceRecord;
+  selectedModelCatalogId?: string;
+  selectedModelName?: string;
+  targetedCredits?: number;
   customAmount?: number;
   customLabel?: string;
   customCredits?: number;

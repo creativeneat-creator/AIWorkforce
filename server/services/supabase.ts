@@ -222,15 +222,24 @@ export async function verifySupabaseAuth(
   }
 
   const { supabaseAuthReady } = getIntegrationReadiness();
-  if (!supabaseAuthReady) {
-    req.isPreviewSession = true;
-    next();
+  const allowUnauthPreview =
+    process.env.NODE_ENV !== 'production' && process.env.ALLOW_UNAUTH_PREVIEW === 'true';
+
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    if (!supabaseAuthReady && allowUnauthPreview) {
+      req.isPreviewSession = true;
+      next();
+      return;
+    }
+    res.status(401).json({
+      error: 'Authentification requise pour accéder à cet espace.',
+    });
     return;
   }
 
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+  if (!supabaseAuthReady) {
     res.status(401).json({
-      error: 'Authentification requise pour accéder à cet espace.',
+      error: 'Session invalide ou expirée. Veuillez vous connecter.',
     });
     return;
   }

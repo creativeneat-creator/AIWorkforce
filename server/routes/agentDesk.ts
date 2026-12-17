@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import express from 'express';
 import multer from 'multer';
 import {
@@ -227,7 +228,7 @@ agentDeskRouter.post('/desk/tts', verifySupabaseAuth, async (req: AuthenticatedR
           'ai_reasoning',
           -0.2,
           'Synthèse vocale Studio IA de l’agent',
-          `tts-${Date.now()}`,
+          `tts-${req.authUser?.id || 'anon'}-${crypto.randomUUID()}`,
         )
         .catch(() => undefined);
     }
@@ -712,7 +713,16 @@ agentDeskRouter.post(
       });
     } catch (err: any) {
       console.error('Desk chat turn error:', err);
-      res.status(500).json({ error: err?.message || 'Erreur lors de l’échange avec l’employé IA.' });
+      const isPhoneStepUp =
+        err?.code === 'PHONE_STEPUP_REQUIRED' ||
+        String(err?.message || '').includes('PHONE_STEPUP_REQUIRED');
+      res.status(isPhoneStepUp ? 403 : 500).json({
+        error: String(err?.message || 'Erreur lors de l’échange avec l’employé IA.').replace(
+          /^PHONE_STEPUP_REQUIRED:\s*/,
+          '',
+        ),
+        ...(isPhoneStepUp ? { code: 'PHONE_STEPUP_REQUIRED' } : {}),
+      });
     }
   },
 );

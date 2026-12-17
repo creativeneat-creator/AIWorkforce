@@ -40,6 +40,11 @@ import {
 } from '../services/supabase.ts';
 import { repository } from '../services/repository.ts';
 import {
+  isConfiguredPlatformAdminEmail,
+  isNonAdminDemoEmail,
+  isOfficialDemoAdminEmail,
+} from '../services/adminIdentity.ts';
+import {
   computeDeterministicGradebook,
   phase23Repo,
 } from '../services/repositoryPhase23.ts';
@@ -177,16 +182,15 @@ async function isPlatformAdminActor(req: AuthenticatedRequest, orgId: string): P
   const email = (req.authUser?.email || '').toLowerCase();
   const demoKey = req.platformSession?.demoKey;
   if (
-    email === 'demo.entreprise@workforce.demo' ||
-    email === 'demo.particulier@workforce.demo' ||
+    isNonAdminDemoEmail(email) ||
     demoKey === 'enterprise' ||
     demoKey === 'individual'
   ) {
     return false;
   }
   if (
-    email === 'demo.admin@workforce.demo' ||
-    email === 'codjiabernadette@gmail.com' ||
+    isOfficialDemoAdminEmail(email) ||
+    isConfiguredPlatformAdminEmail(email) ||
     Boolean(req.platformSession?.isPlatformAdmin)
   ) {
     return true;

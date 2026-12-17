@@ -23,6 +23,7 @@ import {
   Layers,
   Megaphone,
   MessagesSquare,
+  Phone,
   Play,
   Scale,
   Search,
@@ -51,12 +52,14 @@ import type {
   ProfessionDefinition,
   StorageAsset,
   UiMode,
+  UserFreeAvailabilityStatus,
 } from '../shared/types';
 import type { NavSectionId } from '../lib/i18n';
 import { RISK_LABELS } from '../lib/i18n';
 import { computeUnlockedRoleCapabilities } from '../shared/roleIntelligence';
 import { apiFetch } from '../lib/supabaseClient';
 import { ModernDoubleRowRail } from './ModernDoubleRowRail';
+import { PhoneStepUpModal } from './PhoneStepUpModal';
 import type { CatalogRecruitIntent } from './AgentAndProfessionViews';
 
 interface OverviewProps {
@@ -590,6 +593,21 @@ export const OverviewView: React.FC<OverviewProps> = ({
   const [spaceCategory, setSpaceCategory] = useState<SpaceCategoryId>('ALL');
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
   const [perfList, setPerfList] = useState<AgentPerformanceSummary[]>([]);
+  const [freeAvailability, setFreeAvailability] = useState<UserFreeAvailabilityStatus | null>(null);
+  const [phoneStepUpOpen, setPhoneStepUpOpen] = useState(false);
+
+  const reloadFreeAvailability = () => {
+    apiFetch<{ status?: UserFreeAvailabilityStatus }>(
+      `/api/phase711/free-availability?organizationId=${encodeURIComponent(organization.id)}`,
+      { skipConfirm: true },
+    )
+      .then((res) => {
+        if (res.status) setFreeAvailability(res.status);
+      })
+      .catch(() => {
+        // non-blocking
+      });
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -603,6 +621,18 @@ export const OverviewView: React.FC<OverviewProps> = ({
       })
       .catch(() => {
         // non-blocking telemetry
+      });
+    apiFetch<{ status?: UserFreeAvailabilityStatus }>(
+      `/api/phase711/free-availability?organizationId=${encodeURIComponent(organization.id)}`,
+      { skipConfirm: true },
+    )
+      .then((res) => {
+        if (!cancelled && res.status) {
+          setFreeAvailability(res.status);
+        }
+      })
+      .catch(() => {
+        // non-blocking
       });
     return () => {
       cancelled = true;
@@ -926,24 +956,68 @@ export const OverviewView: React.FC<OverviewProps> = ({
 
         <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
-            <span>Crédits & coffre</span>
+            <span>{freeAvailability?.isFreeTier && totalCredits <= 0 ? 'Mode Découverte & Coffre' : 'Crédits & coffre'}</span>
             <Wallet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
           </div>
-          <div className="mt-2.5 flex items-baseline justify-between">
-            <span className="text-2xl font-bold font-mono-tabular text-slate-900 dark:text-slate-100">
-              {totalCredits.toFixed(1)}
-            </span>
-            <button
-              type="button"
-              onClick={() => onNavigate('payments')}
-              className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline inline-flex items-center gap-1"
-            >
-              Recharger <ArrowRight className="w-3 h-3" />
-            </button>
-          </div>
-          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono-tabular">
-            {assets.length} fichier(s) · {wallet.purchasedCredits.toFixed(0)} permanents
-          </p>
+          {freeAvailability?.isFreeTier && totalCredits <= 0 ? (
+            <>
+              <div className="mt-2.5 flex items-baseline justify-between gap-2">
+                <span className="text-lg font-bold text-slate-900 dark:text-slate-100 truncate">
+                  {freeAvailability.availabilityLevel === 'optimal'
+                    ? 'Serveur disponible'
+                    : freeAvailability.availabilityLevel === 'moderate'
+                    ? 'Affluence modérée'
+                    : 'Capacité limitée'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('payments')}
+                  className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline inline-flex items-center gap-1 shrink-0"
+                >
+                  Pass 24h / Crédits <ArrowRight className="w-3 h-3" />
+                </button>
+              </div>
+              <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono-tabular">
+                {freeAvailability.dailyCap > 0
+                  ? `${freeAvailability.dailyUsed}/${freeAvailability.dailyCap} req./jour`
+                  : 'Accès selon serveur'}
+                {freeAvailability.modelCreditsTotal > 0
+                  ? ` · +${freeAvailability.modelCreditsTotal} cr. modèle`
+                  : ` · ${assets.length} fichier(s)`}
+              </p>
+              {freeAvailability.phoneStepUpRequired && (
+                <button
+                  type="button"
+                  onClick={() => setPhoneStepUpOpen(true)}
+                  className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold"
+                >
+                  <Phone className="w-3 h-3" />
+                  <span>Débloquer via SMS (Twilio)</span>
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="mt-2.5 flex items-baseline justify-between">
+                <span className="text-2xl font-bold font-mono-tabular text-slate-900 dark:text-slate-100">
+                  {totalCredits.toFixed(1)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('payments')}
+                  className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline inline-flex items-center gap-1"
+                >
+                  Recharger <ArrowRight className="w-3 h-3" />
+                </button>
+              </div>
+              <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono-tabular">
+                {assets.length} fichier(s) · {wallet.purchasedCredits.toFixed(0)} permanents
+                {freeAvailability && freeAvailability.modelCreditsTotal > 0
+                  ? ` · +${freeAvailability.modelCreditsTotal} cr. modèle`
+                  : ''}
+              </p>
+            </>
+          )}
         </div>
       </div>
 
@@ -1365,6 +1439,16 @@ export const OverviewView: React.FC<OverviewProps> = ({
           </div>
         </div>
       </div>
+
+      <PhoneStepUpModal
+        open={phoneStepUpOpen}
+        organizationId={organization.id}
+        reason={freeAvailability?.phoneStepUpReason}
+        onClose={() => setPhoneStepUpOpen(false)}
+        onVerified={async () => {
+          reloadFreeAvailability();
+        }}
+      />
     </div>
   );
 };

@@ -12,6 +12,7 @@ import type { AssetCategory } from '../../src/shared/types.ts';
 import { getDynamicR2Config } from './cloudflareStore.ts';
 
 let cachedR2Client: S3Client | null = null;
+let cachedR2ConfigFingerprint = '';
 
 export function getR2Config() {
   const dynamic = getDynamicR2Config();
@@ -36,7 +37,8 @@ function getR2Client(): S3Client {
   if (!isR2Configured()) {
     throw new Error('Le coffre de stockage sécurisé est momentanément indisponible.');
   }
-  if (!cachedR2Client) {
+  const fingerprint = `${cfg.accountId}|${cfg.accessKeyId}|${cfg.secretAccessKey}|${cfg.bucketName}`;
+  if (!cachedR2Client || cachedR2ConfigFingerprint !== fingerprint) {
     cachedR2Client = new S3Client({
       region: 'auto',
       endpoint: `https://${cfg.accountId}.r2.cloudflarestorage.com`,
@@ -45,6 +47,7 @@ function getR2Client(): S3Client {
         secretAccessKey: cfg.secretAccessKey,
       },
     });
+    cachedR2ConfigFingerprint = fingerprint;
   }
   return cachedR2Client;
 }

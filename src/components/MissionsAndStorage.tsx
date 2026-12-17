@@ -1248,6 +1248,7 @@ export const StorageView: React.FC<StorageViewProps> = ({
   const [filterCat, setFilterCat] = useState<'all' | AssetCategory>('all');
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [signedLinkPreview, setSignedLinkPreview] = useState<{ filename: string; url: string } | null>(null);
   const [fullTextQuery, setFullTextQuery] = useState('');
   const [searchingText, setSearchingText] = useState(false);
   const [searchHits, setSearchHits] = useState<
@@ -1335,13 +1336,22 @@ export const StorageView: React.FC<StorageViewProps> = ({
         {
           title: 'Ouvrir le lien sécurisé du document',
           description: 'Confirmez la génération d’un lien d’accès temporaire chiffré pour ce fichier.',
-          successMessage: 'Lien sécurisé généré et document ouvert.',
+          successMessage: 'Lien sécurisé généré et document prêt à l’ouverture.',
         },
         async () => {
           const data = await apiFetch<{ signedUrl: string }>(
             `/api/assets/${assetId}/signed-url?organizationId=${encodeURIComponent(organizationId)}`,
           );
-          window.open(data.signedUrl, '_blank', 'noopener,noreferrer');
+          const matchedAsset = assets.find((a) => a.id === assetId);
+          setSignedLinkPreview({
+            filename: matchedAsset?.filename || 'Document sécurisé',
+            url: data.signedUrl,
+          });
+          const link = document.createElement('a');
+          link.href = data.signedUrl;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.click();
         },
       );
     } catch (err: any) {
@@ -1441,6 +1451,32 @@ export const StorageView: React.FC<StorageViewProps> = ({
             <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
               L’administrateur de la plateforme n’a pas encore finalisé la liaison de stockage externe sécurisé pour cet environnement.
             </p>
+          </div>
+        </div>
+      )}
+
+      {signedLinkPreview && (
+        <div className="p-3.5 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50/80 dark:bg-emerald-950/30 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs text-emerald-900 dark:text-emerald-200">
+            Lien temporaire prêt pour <span className="font-semibold">{signedLinkPreview.filename}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <a
+              href={signedLinkPreview.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>Ouvrir / Télécharger</span>
+            </a>
+            <button
+              type="button"
+              onClick={() => setSignedLinkPreview(null)}
+              className="text-xs text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 px-2 py-1"
+            >
+              Fermer
+            </button>
           </div>
         </div>
       )}

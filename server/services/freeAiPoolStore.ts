@@ -20,6 +20,7 @@ import {
 } from '../../src/shared/freeAiPoolCatalog.ts';
 import { callDirectProviderCompletionWithUsage } from './byomRouter.ts';
 import { deleteVaultSecret, maskSecret, readVaultSecret, storeVaultSecret } from './vault.ts';
+import { getOrgAntiAbuseSnapshot } from './antiAbuseEngine.ts';
 
 const PLATFORM_VAULT_ORG = 'PLATFORM_ADMIN';
 const CONFIG_TARGET_ID = 'free_ai_pool_config_v1';
@@ -688,6 +689,7 @@ export async function getFreePoolOperationalSummary(): Promise<{
 }
 
 export async function buildUserFreeAvailabilityStatus(input: {
+  organizationId?: string;
   planTier: string;
   microPassActive: boolean;
   microPassExpiresAt: string | null;
@@ -697,7 +699,19 @@ export async function buildUserFreeAvailabilityStatus(input: {
   const state = await getFreePoolAdminState();
   const isFreeTier = input.planTier === 'free' && !input.microPassActive;
   const dailyCap = state.global.userDailyFairUseCap;
-  const dailyRemaining = dailyCap > 0 ? Math.max(0, dailyCap - input.dailyUsed) : 999;
+
+  const abuseSnap =
+    input.organizationId && isFreeTier
+      ? await getOrgAntiAbuseSnapshot({
+          organizationId: input.organizationId,
+          userDailyUsed: input.dailyUsed,
+          userDailyCap: dailyCap,
+          planTier: input.planTier,
+        }).catch(() => null)
+      : null;
+
+  const effectiveUsed = abuseSnap ? Math.max(input.dailyUsed, abuseSnap.clusterEffectiveUsed) : input.dailyUsed;
+  const dailyRemaining = dailyCap > 0 ? Math.max(0, dailyCap - effectiveUsed) : 999;
 
   const hasPlatformFallback =
     state.global.fallbackToPlatformKeyWhenUnconfigured && Boolean((process.env.GEMINI_API_KEY || '').trim());
@@ -710,7 +724,15 @@ export async function buildUserFreeAvailabilityStatus(input: {
   if (!state.global.engineEnabled) {
     availabilityLevel = 'unavailable';
     availabilityLabel = 'Moteur découverte temporairement en pause';
-  } else if (!freeEngineOperational || (state.telemetry.activeReadyProvidersCount > 0 && state.telemetry.globalRemainingPercent <= 0 && !hasPlatformFallback)) {
+  } else if (abuseSnap?.phoneStepUpRequired) {
+    availabilityLevel = 'busy';
+    availabilityLabel = 'Vérification SMS requise pour continuer';
+  } else if (
+    !freeEngineOperational ||
+    (state.telemetry.activeReadyProvidersCount > 0 &&
+      state.telemetry.globalRemainingPercent <= 0 &&
+      !hasPlatformFallback)
+  ) {
     availabilityLevel = 'unavailable';
     availabilityLabel = 'Serveur gratuit saturé pour le moment';
   } else if (dailyCap > 0 && dailyRemaining <= 0) {
@@ -739,12 +761,18 @@ export async function buildUserFreeAvailabilityStatus(input: {
     availabilityDetail:
       state.global.publicStatusMessage ||
       'Accès gratuit soumis à la capacité serveur partagée. Passez au Pass Journée 24h ou achetez des crédits pour un modèle précis.',
-    dailyUsed: input.dailyUsed,
+    dailyUsed: effectiveUsed,
     dailyCap,
     dailyRemaining,
     freeEngineOperational,
     modelCreditsTotal: Number(modelCreditsTotal.toFixed(2)),
     modelCreditBalances: input.modelCreditBalances,
+    phoneStepUpRequired: Boolean(abuseSnap?.phoneStepUpRequired),
+    phoneStepUpReason: abuseSnap?.phoneStepUpReason || null,
+    phoneVerified: Boolean(abuseSnap?.phoneVerified),
+    softDegraded: Boolean(abuseSnap?.softDegraded),
+    clusterEffectiveUsed: effectiveUsed,
+    clusterEffectiveCap: dailyCap,
   };
 }
 
@@ -754,6 +782,7 @@ export async function callFreePoolWithAutoFailover(input: {
   agentRole?: string | null;
   maxTokens?: number;
   jsonMode?: boolean;
+  preferLightweight?: boolean;
 }): Promise<{
   text: string;
   provider: FreePoolProviderId;
@@ -792,7 +821,9 @@ export async function callFreePoolWithAutoFailover(input: {
     if (!telemetry.isAvailableNow) continue;
 
     const domainMatchBonus = model.domains.includes(domain) ? -500 : model.domains.includes('general') ? -100 : 0;
-    const score = domainMatchBonus + pCfg.priorityOrder * 10 + model.priorityRank;
+    const isLiteModel = /lite|8b|nano|mini|gemma/i.test(`${model.modelId} ${model.displayName}`);
+    const liteBonus = input.preferLightweight && isLiteModel ? -350 : 0;
+    const score = domainMatchBonus + liteBonus + pCfg.priorityOrder * 10 + model.priorityRank;
     candidates.push({ model, providerCfg: pCfg, apiKey: secret.apiKey, score });
   }
 
@@ -808,13 +839,16 @@ export async function callFreePoolWithAutoFailover(input: {
     const candidate = candidates[i];
     const pUsage = usage.providers[candidate.model.provider]!;
     try {
+      const effectiveMaxTokens = input.preferLightweight
+        ? Math.min(1150, candidate.model.maxOutputTokens || 1150, input.maxTokens || 1150)
+        : Math.min(candidate.model.maxOutputTokens || 4096, input.maxTokens || 2400);
       const out = await callDirectProviderCompletionWithUsage({
         provider: candidate.model.provider,
         modelName: candidate.model.modelId,
         apiKey: candidate.apiKey,
         prompt: input.prompt,
         systemInstruction: input.systemInstruction,
-        maxTokens: Math.min(candidate.model.maxOutputTokens || 4096, input.maxTokens || 2400),
+        maxTokens: effectiveMaxTokens,
         jsonMode: input.jsonMode,
       });
 

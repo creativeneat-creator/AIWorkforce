@@ -23,9 +23,8 @@ const EPHEMERAL_DESK_SIGNING_KEY = crypto.randomBytes(32).toString('hex');
 
 function getDeskFileSigningKey(): Buffer {
   const seed = (
+    process.env.DESK_FILE_SIGNING_SECRET ||
     process.env.VAULT_ENCRYPTION_KEY ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.GEMINI_API_KEY ||
     EPHEMERAL_DESK_SIGNING_KEY
   ).trim();
   return crypto.createHash('sha256').update(`desk-file-hmac:${seed}`).digest();

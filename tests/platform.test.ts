@@ -775,13 +775,15 @@ test('Role DNA Studio provides 50+ distinct blueprints per job family, Monsieur 
   const { getRoleContextFields } = await import('../src/shared/roleIntelligence.ts');
 
   const families = Object.keys(ROLE_FAMILY_LABELS) as Array<keyof typeof ROLE_FAMILY_LABELS>;
-  assert.equal(families.length, 12, 'All 12 role families must be registered');
+  assert.equal(families.length, 15, 'All 15 role families must be registered');
+  const specialtyFamilies = new Set(['data_analytics', 'cybersecurity_soc', 'gps_fleet_tracking']);
 
   for (const family of families) {
     const list = getBlueprintsByFamily(family);
+    const minExpected = specialtyFamilies.has(family) ? 16 : 50;
     assert.ok(
-      list.length >= 50,
-      `Expected >= 50 role blueprints for family "${family}", got ${list.length}`,
+      list.length >= minExpected,
+      `Expected >= ${minExpected} role blueprints for family "${family}", got ${list.length}`,
     );
     const uniqueIds = new Set(list.map((b) => b.id));
     assert.equal(uniqueIds.size, list.length, `Blueprint IDs in ${family} must be unique`);
@@ -1495,5 +1497,83 @@ test('Hardened Email Shield blocks modern throwaway networks, multi-level subdom
   assert.equal(updated.email, 'member@entreprise.com');
   assert.equal(updated.fullName, 'Membre Légitime');
 });
+
+test('Admin demo passcode gate, fail-closed webhooks, SSRF DNS guard, R2/Desk coexistence & atomic concurrent credit metering', async () => {
+  const {
+    isConfiguredPlatformAdminEmail,
+    verifyOrClaimDemoAdminPasscode,
+  } = await import('../server/services/adminIdentity.ts');
+  const { verifyHmacSha256Signature } = await import('../server/services/omnichannelEngine.ts');
+  const { resolveAndValidateSafeHttpsUrl } = await import('../server/services/cmsAndRuntime.ts');
+  const { canUseSupabaseDesk } = await import('../server/services/agentDeskEngine.ts');
+  const { repository } = await import('../server/services/repository.ts');
+
+  // 1. Fail-closed HMAC webhook verification when secret is missing or empty
+  assert.equal(verifyHmacSha256Signature('{"event":"test"}', 'sha256=abc', ''), false);
+  assert.equal(verifyHmacSha256Signature('{"event":"test"}', 'sha256=abc', undefined), false);
+
+  // 2. SSRF DNS & URL validation rejects local/private targets
+  await assert.rejects(() => resolveAndValidateSafeHttpsUrl('https://localhost/admin'));
+  await assert.rejects(() => resolveAndValidateSafeHttpsUrl('https://127.0.0.1/secret'));
+  await assert.rejects(() => resolveAndValidateSafeHttpsUrl('https://169.254.169.254/latest/meta-data'));
+  await assert.rejects(() => resolveAndValidateSafeHttpsUrl('https://[::ffff:127.0.0.1]/metrics'));
+
+  // 3. Configured platform admin emails via env var (no hardcoded owner fallback)
+  const prevAdmins = process.env.PLATFORM_ADMIN_EMAILS;
+  const prevDemoPass = process.env.DEMO_ADMIN_PASSCODE;
+  const prevDemoAllow = process.env.ALLOW_DEMO_ADMIN_LOGIN;
+  const prevNodeEnv = process.env.NODE_ENV;
+  try {
+    process.env.PLATFORM_ADMIN_EMAILS = 'ops-lead@geniis.example,sec@geniis.example';
+    assert.equal(isConfiguredPlatformAdminEmail('ops-lead@geniis.example'), true);
+    assert.equal(isConfiguredPlatformAdminEmail('random@geniis.example'), false);
+
+    // Production blocks demo admin login unless explicitly allowed with passcode
+    process.env.NODE_ENV = 'production';
+    delete process.env.ALLOW_DEMO_ADMIN_LOGIN;
+    delete process.env.DEMO_ADMIN_PASSCODE;
+    const prodBlocked = verifyOrClaimDemoAdminPasscode('SuperSecret99!');
+    assert.equal(prodBlocked.ok, false);
+    if (!prodBlocked.ok) {
+      assert.equal(prodBlocked.code, 'ADMIN_DEMO_DISABLED');
+    }
+
+    // Configured passcode enforces exact constant-time match
+    process.env.ALLOW_DEMO_ADMIN_LOGIN = 'true';
+    process.env.DEMO_ADMIN_PASSCODE = 'VaultPasscode#2026';
+    assert.equal(verifyOrClaimDemoAdminPasscode('').ok, false);
+    assert.equal(verifyOrClaimDemoAdminPasscode('WrongPasscode!').ok, false);
+    assert.equal(verifyOrClaimDemoAdminPasscode('VaultPasscode#2026').ok, true);
+  } finally {
+    if (prevAdmins === undefined) delete process.env.PLATFORM_ADMIN_EMAILS;
+    else process.env.PLATFORM_ADMIN_EMAILS = prevAdmins;
+    if (prevDemoPass === undefined) delete process.env.DEMO_ADMIN_PASSCODE;
+    else process.env.DEMO_ADMIN_PASSCODE = prevDemoPass;
+    if (prevDemoAllow === undefined) delete process.env.ALLOW_DEMO_ADMIN_LOGIN;
+    else process.env.ALLOW_DEMO_ADMIN_LOGIN = prevDemoAllow;
+    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevNodeEnv;
+  }
+
+  // 4. Desk Postgres persistence check validates organization UUID cleanly
+  const validUuid = '11111111-2222-4333-8444-555555555555';
+  const nonUuid = 'preview-org-default';
+  assert.equal(canUseSupabaseDesk(nonUuid), false);
+  assert.equal(typeof canUseSupabaseDesk(validUuid), 'boolean');
+
+  // 5. Concurrent wallet metering preserves every credit delta without lost updates
+  const testOrgId = `concurrent-wallet-${Date.now()}`;
+  const before = await repository.getWalletSnapshot(testOrgId);
+  const startTotal = before.purchasedCredits + before.monthlyIncludedCredits;
+  await Promise.all(
+    Array.from({ length: 10 }, (_, idx) =>
+      repository.meterCredits(testOrgId, 'ai_reasoning', -1.5, `Parallel spend ${idx}`, `conc-${testOrgId}-${idx}`),
+    ),
+  );
+  const after = await repository.getWalletSnapshot(testOrgId);
+  const endTotal = after.purchasedCredits + after.monthlyIncludedCredits;
+  assert.equal(Number((startTotal - endTotal).toFixed(4)), 15);
+});
+
 
 

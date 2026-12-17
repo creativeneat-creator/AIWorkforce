@@ -5,6 +5,7 @@ import type {
   AgentPlatformAccessGrant,
   AutonomyLevel,
   CustomNeedField,
+  DirectAiProvider,
   ModelTier,
   PermissionScopeType,
   RiskClass,
@@ -518,15 +519,26 @@ export async function planAndRunMissionWithUAIE(input: {
     modelUsed: aiResult.modelDisplayName,
     creditsSpent: aiResult.creditsCharged,
     cacheHit: Boolean(aiResult.cacheHit),
-    splitAccounting: {
-      provider: aiResult.provider,
-      modelId: aiResult.modelId,
-      modelDisplayName: aiResult.modelDisplayName,
-      tokensInput: aiResult.tokensInput,
-      tokensOutput: aiResult.tokensOutput,
-      creditsCharged: aiResult.creditsCharged,
-      grossClientAmountEur: aiResult.grossClientAmountEur,
-      supplierReserveEur: aiResult.supplierReserveEur,
-    },
+    splitAccounting: ([
+      'deepseek',
+      'google',
+      'mistral',
+      'qwen',
+      'openai',
+      'cohere',
+      'anthropic',
+      'byom',
+    ] as const).includes(aiResult.provider as DirectAiProvider | 'byom')
+      ? {
+          provider: aiResult.provider as DirectAiProvider | 'byom',
+          modelId: aiResult.modelId,
+          modelDisplayName: aiResult.modelDisplayName,
+          tokensInput: aiResult.tokensInput,
+          tokensOutput: aiResult.tokensOutput,
+          creditsCharged: aiResult.creditsCharged,
+          grossClientAmountEur: aiResult.grossClientAmountEur,
+          supplierReserveEur: aiResult.supplierReserveEur,
+        }
+      : undefined,
   };
 }

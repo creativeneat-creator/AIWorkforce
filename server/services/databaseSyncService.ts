@@ -512,7 +512,9 @@ export async function testDatabaseConnection(overridePgUrl?: string): Promise<Pg
   const isLocalhost = normalized.includes('localhost') || normalized.includes('127.0.0.1');
   const client = new pg.Client({
     connectionString: normalized,
-    ssl: isLocalhost ? false : { rejectUnauthorized: false },
+    ssl: isLocalhost
+      ? false
+      : { rejectUnauthorized: process.env.PG_ALLOW_SELF_SIGNED !== 'true' },
     connectionTimeoutMillis: 12000,
   });
 
@@ -592,7 +594,9 @@ export async function executeDatabaseSync(params: SyncExecutionParams = {}): Pro
     const isLocalhost = targetPgUrl.includes('localhost') || targetPgUrl.includes('127.0.0.1');
     const client = new pg.Client({
       connectionString: targetPgUrl,
-      ssl: isLocalhost ? false : { rejectUnauthorized: false },
+      ssl: isLocalhost
+        ? false
+        : { rejectUnauthorized: process.env.PG_ALLOW_SELF_SIGNED !== 'true' },
       connectionTimeoutMillis: 15000,
     });
 

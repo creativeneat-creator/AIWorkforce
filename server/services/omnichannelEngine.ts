@@ -42,7 +42,7 @@ export function verifyHmacSha256Signature(
   secret: string | undefined,
 ): boolean {
   const cleanSecret = (secret || '').trim();
-  if (!cleanSecret) return true; // Optional when not configured
+  if (!cleanSecret) return false;
   const rawSig = (headerSig || '').trim();
   if (!rawSig) return false;
   const cleanHex = rawSig.replace(/^sha256=/i, '').trim();

@@ -8,6 +8,7 @@ import {
   requestGlobalConfirmation,
   shouldSkipAutoConfirm,
 } from './actionConfirmBus';
+import { getEncodedDeviceSignalHeader } from './deviceFingerprint';
 
 export { ActionCancelledError, isActionCancelled };
 
@@ -99,9 +100,15 @@ export async function apiFetch<T = any>(
   }
 
   const headers = new Headers(fetchOptions.headers);
-  const token = await resolveAuthToken();
+  const [token, deviceHeader] = await Promise.all([
+    resolveAuthToken(),
+    getEncodedDeviceSignalHeader().catch(() => null),
+  ]);
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
+  }
+  if (deviceHeader && !headers.has('X-Geniis-Device-Signal')) {
+    headers.set('X-Geniis-Device-Signal', deviceHeader);
   }
   if (typeof fetchOptions.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');

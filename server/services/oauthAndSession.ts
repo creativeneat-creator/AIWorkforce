@@ -6,13 +6,19 @@ export const STATE_COOKIE_NAME = 'uaw_oauth_state_nonce';
 export const SESSION_COOKIE_NAME = 'uaw_platform_session';
 
 const EPHEMERAL_SIGNING_SECRET = crypto.randomBytes(32).toString('hex');
+let sessionKeyWarned = false;
 
 function getSessionSigningKey(): string {
-  return (
-    (process.env['VAULT_ENCRYPTION_KEY'] || '').trim() ||
-    (process.env['SUPABASE_SERVICE_ROLE_KEY'] || '').trim() ||
-    EPHEMERAL_SIGNING_SECRET
-  );
+  const configured =
+    (process.env['SESSION_SIGNING_SECRET'] || '').trim() ||
+    (process.env['COOKIE_SECRET'] || '').trim() ||
+    (process.env['VAULT_ENCRYPTION_KEY'] || '').trim();
+  if (configured) return configured;
+  if (!sessionKeyWarned && process.env['NODE_ENV'] === 'production') {
+    sessionKeyWarned = true;
+    console.warn('[Session] SESSION_SIGNING_SECRET non configuré : les sessions seront invalidées au redémarrage.');
+  }
+  return EPHEMERAL_SIGNING_SECRET;
 }
 
 export interface PlatformSessionPayload {

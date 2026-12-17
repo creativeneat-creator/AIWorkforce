@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
 import net from 'node:net';
 import type { CmsProvider, IntegrationLayer, RuntimePlatform } from '../../src/shared/types.ts';
 
@@ -133,7 +134,33 @@ function isPrivateIpv4(ip: string): boolean {
   if (a === 172 && b >= 16 && b <= 31) return true;
   if (a === 192 && b === 168) return true;
   if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a >= 224) return true;
   return false;
+}
+
+function isPrivateIpAddress(ip: string): boolean {
+  const clean = ip.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  const ver = net.isIP(clean);
+  if (ver === 4) return isPrivateIpv4(clean);
+  if (ver === 6) {
+    if (
+      clean === '::1' ||
+      clean === '::' ||
+      clean.startsWith('fc') ||
+      clean.startsWith('fd') ||
+      clean.startsWith('fe80') ||
+      clean.startsWith('ff')
+    ) {
+      return true;
+    }
+    if (clean.startsWith('::ffff:')) {
+      const mapped = clean.slice('::ffff:'.length);
+      if (net.isIP(mapped) === 4) return isPrivateIpv4(mapped);
+      return true;
+    }
+    return false;
+  }
+  return true;
 }
 
 export function assertSafeExternalHttpsUrl(rawUrl: string): URL {
@@ -155,24 +182,35 @@ export function assertSafeExternalHttpsUrl(rawUrl: string): URL {
     host === '::1' ||
     host === '::' ||
     host.endsWith('.local') ||
-    host.endsWith('.internal')
+    host.endsWith('.internal') ||
+    host.endsWith('.localhost')
   ) {
     throw new Error('Les hôtes locaux ou privés sont bloqués par sécurité.');
   }
   const ipVer = net.isIP(host);
-  if (ipVer === 4 && isPrivateIpv4(host)) {
-    throw new Error('Les adresses IP privées sont bloquées par sécurité.');
+  if (ipVer !== 0 && isPrivateIpAddress(host)) {
+    throw new Error('Les adresses IP privées ou locales sont bloquées par sécurité.');
   }
-  if (ipVer === 6) {
-    if (
-      host === '::1' ||
-      host === '::' ||
-      host.startsWith('fc') ||
-      host.startsWith('fd') ||
-      host.startsWith('fe80') ||
-      host.startsWith('::ffff:')
-    ) {
-      throw new Error('Les adresses IPv6 locales sont bloquées par sécurité.');
+  return parsed;
+}
+
+export async function resolveAndValidateSafeHttpsUrl(rawUrl: string): Promise<URL> {
+  const parsed = assertSafeExternalHttpsUrl(rawUrl);
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (net.isIP(host) === 0) {
+    let records: { address: string }[];
+    try {
+      records = await dns.lookup(host, { all: true });
+    } catch {
+      throw new Error(`Impossible de résoudre le nom de domaine externe « ${host} ».`);
+    }
+    if (!Array.isArray(records) || records.length === 0) {
+      throw new Error(`Aucune adresse IP publique trouvée pour « ${host} ».`);
+    }
+    for (const rec of records) {
+      if (isPrivateIpAddress(rec.address)) {
+        throw new Error('Résolution DNS vers une adresse IP privée ou locale bloquée par sécurité.');
+      }
     }
   }
   return parsed;
@@ -184,7 +222,7 @@ export async function testCmsEndpointLive(input: {
   username?: string;
   secretToken?: string;
 }): Promise<{ ok: boolean; details: string }> {
-  const safeUrl = assertSafeExternalHttpsUrl(input.siteUrl);
+  const safeUrl = await resolveAndValidateSafeHttpsUrl(input.siteUrl);
   let endpoint = safeUrl.toString();
   if (input.provider === 'wordpress') {
     endpoint = new URL('/wp-json/wp/v2/posts?per_page=1', safeUrl.origin).toString();
@@ -225,6 +263,7 @@ export async function testCmsEndpointLive(input: {
     const res = await fetch(endpoint, {
       method: 'GET',
       headers,
+      redirect: 'error',
       signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) {
@@ -247,7 +286,7 @@ export async function createWordPressDraftOrPost(input: {
   contentHtml: string;
   status: 'draft' | 'publish';
 }): Promise<{ ok: boolean; postId?: number; link?: string; error?: string }> {
-  const safeUrl = assertSafeExternalHttpsUrl(input.siteUrl);
+  const safeUrl = await resolveAndValidateSafeHttpsUrl(input.siteUrl);
   const endpoint = new URL('/wp-json/wp/v2/posts', safeUrl.origin).toString();
   const authHeader = input.username
     ? `Basic ${Buffer.from(`${input.username}:${input.secretToken}`).toString('base64')}`
@@ -265,6 +304,7 @@ export async function createWordPressDraftOrPost(input: {
         content: input.contentHtml,
         status: input.status,
       }),
+      redirect: 'error',
       signal: AbortSignal.timeout(10000),
     });
     const json: any = await res.json().catch(() => ({}));
@@ -302,7 +342,7 @@ export async function syncWooCommerceStock(input: {
   syncedAt: string;
   message: string;
 }> {
-  const safeUrl = assertSafeExternalHttpsUrl(input.siteUrl);
+  const safeUrl = await resolveAndValidateSafeHttpsUrl(input.siteUrl);
   const endpoint = new URL('/wp-json/wc/v3/products?per_page=50', safeUrl.origin).toString();
   const headers: Record<string, string> = {
     Accept: 'application/json',
@@ -323,6 +363,7 @@ export async function syncWooCommerceStock(input: {
     const res = await fetch(endpoint, {
       method: 'GET',
       headers,
+      redirect: 'error',
       signal: AbortSignal.timeout(10000),
     });
     if (!res.ok) {
@@ -392,10 +433,11 @@ export async function inspectWebPageSnapshot(rawUrl: string): Promise<{
   formsCount: number;
   excerpt: string;
 }> {
-  const parsed = assertSafeExternalHttpsUrl(rawUrl);
+  const parsed = await resolveAndValidateSafeHttpsUrl(rawUrl);
   const res = await fetch(parsed.toString(), {
     method: 'GET',
     headers: { 'User-Agent': 'Geniis-SmartBrowser/1.0' },
+    redirect: 'error',
     signal: AbortSignal.timeout(10000),
   });
   const html = await res.text();
@@ -442,7 +484,7 @@ export async function executeCmsAction(input: {
 
   let safeUrl: URL;
   try {
-    safeUrl = assertSafeExternalHttpsUrl(input.siteUrl);
+    safeUrl = await resolveAndValidateSafeHttpsUrl(input.siteUrl);
   } catch (err: any) {
     return { ok: false, error: err?.message || 'URL de site invalide.' };
   }
@@ -601,7 +643,7 @@ export async function rollbackCmsAction(input: {
   }
   let safeUrl: URL;
   try {
-    safeUrl = assertSafeExternalHttpsUrl(input.siteUrl);
+    safeUrl = await resolveAndValidateSafeHttpsUrl(input.siteUrl);
   } catch (err: any) {
     return { ok: false, details: '', error: err?.message || 'URL invalide.' };
   }

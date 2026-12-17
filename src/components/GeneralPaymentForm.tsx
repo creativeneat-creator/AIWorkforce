@@ -36,7 +36,7 @@ import type {
 import { apiFetch, downloadAuthenticatedBinary, isActionCancelled } from '../lib/supabaseClient';
 import { emitGlobalToast } from '../lib/actionConfirmBus';
 
-export type PaymentItemType = 'pack' | 'plan' | 'invoice' | 'micro_pass' | 'custom';
+export type PaymentItemType = 'pack' | 'plan' | 'invoice' | 'micro_pass' | 'model_credits' | 'custom';
 export type PaymentMethodId = 'mobile_money' | 'card' | 'bank_transfer' | 'crypto';
 
 interface GeneralPaymentFormProps {
@@ -48,6 +48,9 @@ interface GeneralPaymentFormProps {
   selectedPackId?: string;
   selectedPlanId?: string;
   selectedInvoice?: InvoiceRecord;
+  selectedModelCatalogId?: string;
+  selectedModelName?: string;
+  targetedCredits?: number;
   customAmount?: number;
   customLabel?: string;
   customCredits?: number;
@@ -102,6 +105,9 @@ export const GeneralPaymentForm: React.FC<GeneralPaymentFormProps> = ({
   selectedPackId = 'pack_250',
   selectedPlanId,
   selectedInvoice,
+  selectedModelCatalogId,
+  selectedModelName,
+  targetedCredits,
   customAmount,
   customLabel,
   customCredits,
@@ -212,6 +218,19 @@ export const GeneralPaymentForm: React.FC<GeneralPaymentFormProps> = ({
       };
     }
 
+    if (currentItemType === 'model_credits') {
+      const cr = targetedCredits ?? customCredits ?? 15;
+      return {
+        title: customLabel || `Crédits ciblés · ${selectedModelName || 'Modèle IA'}`,
+        description:
+          customDescription ||
+          `${cr} crédits dédiés uniquement au modèle sélectionné, sans abonnement ni expiration.`,
+        credits: cr,
+        amount: customAmount ?? (currency === 'XOF' ? 500 : 1),
+        currency,
+      };
+    }
+
     if (currentItemType === 'custom' && customAmount) {
       return {
         title: customLabel || 'Paiement Personnalisé',
@@ -238,7 +257,21 @@ export const GeneralPaymentForm: React.FC<GeneralPaymentFormProps> = ({
       amount,
       currency,
     };
-  }, [currentItemType, planId, plans, selectedInvoice, customAmount, customLabel, packId, packs, currency]);
+  }, [
+    currentItemType,
+    planId,
+    plans,
+    selectedInvoice,
+    selectedModelName,
+    targetedCredits,
+    customAmount,
+    customLabel,
+    customCredits,
+    customDescription,
+    packId,
+    packs,
+    currency,
+  ]);
 
   // Copy helper
   async function handleCopy(text: string, fieldId: string) {
@@ -392,6 +425,9 @@ export const GeneralPaymentForm: React.FC<GeneralPaymentFormProps> = ({
         payload.planTier = planId;
       } else if (currentItemType === 'invoice' && selectedInvoice) {
         payload.invoiceId = selectedInvoice.id;
+      } else if (currentItemType === 'model_credits') {
+        payload.modelCatalogId = selectedModelCatalogId;
+        payload.creditsAmount = targetedCredits ?? customCredits ?? orderDetails.credits;
       } else if (currentItemType === 'pack') {
         payload.packId = packId;
       }
@@ -436,8 +472,11 @@ export const GeneralPaymentForm: React.FC<GeneralPaymentFormProps> = ({
         setLiveStatus('PENDING');
         setPollingActive(true);
         if (selectedMethod === 'card' && res.paymentUrl) {
-          // Open FeexPay Card Checkout URL cleanly in a popup/tab or display prompt
-          window.open(res.paymentUrl, '_blank', 'noopener,noreferrer');
+          const link = document.createElement('a');
+          link.href = res.paymentUrl;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.click();
         }
       }
 
@@ -1042,7 +1081,7 @@ export const GeneralPaymentForm: React.FC<GeneralPaymentFormProps> = ({
                   <a
                     href={feexpayPaymentUrl}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white font-semibold"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />

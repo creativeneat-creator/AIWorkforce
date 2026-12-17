@@ -569,7 +569,6 @@ export default function App() {
       path,
       serviceName: appView === 'workspace' ? activeSection : appView,
       countryCode: orgCountry,
-      city: data?.activeOrganization?.country ? undefined : undefined,
       targetAudience,
     });
   }, [
@@ -1107,21 +1106,28 @@ export default function App() {
                         </span>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const url = data.planRuntime?.economyConfig?.sponsorCardUrl;
-                        if (url && url !== '#tarifs' && url.startsWith('http')) {
-                          window.open(url, '_blank', 'noopener,noreferrer');
-                        } else {
-                          setActiveSection('payments');
-                        }
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 self-start sm:self-auto"
-                    >
-                      <span>{data.planRuntime.economyConfig.sponsorCardCtaLabel || 'Découvrir'}</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </button>
+                    {data.planRuntime?.economyConfig?.sponsorCardUrl &&
+                    data.planRuntime.economyConfig.sponsorCardUrl !== '#tarifs' &&
+                    /^https?:\/\//i.test(data.planRuntime.economyConfig.sponsorCardUrl) ? (
+                      <a
+                        href={data.planRuntime.economyConfig.sponsorCardUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 self-start sm:self-auto"
+                      >
+                        <span>{data.planRuntime.economyConfig.sponsorCardCtaLabel || 'Découvrir'}</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection('payments')}
+                        className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 self-start sm:self-auto"
+                      >
+                        <span>{data.planRuntime.economyConfig.sponsorCardCtaLabel || 'Découvrir'}</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -1505,7 +1511,7 @@ export default function App() {
         </footer>
       </div>
 
-      <MobileBottomNav activeSection={activeSection} onSelect={setActiveSection} />
+      <MobileBottomNav activeSection={activeSection} onSelect={setActiveSection} language={language} />
       <AppsDownloadModal
         open={appsModalOpen}
         onClose={() => setAppsModalOpen(false)}

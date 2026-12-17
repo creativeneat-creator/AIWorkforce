@@ -18,6 +18,7 @@ import { getSupabaseAdmin } from './supabase.ts';
 import { decryptSecretValue, encryptSecretValue, maskSecret } from './vault.ts';
 import type { EmailProviderRuntimeConfig, OtpPurpose } from './otpEngine.ts';
 import { canonicalizeEmail } from './emailShield.ts';
+import { isConfiguredPlatformAdminEmail, isOfficialDemoAdminEmail } from './adminIdentity.ts';
 
 export interface InternalOAuthConfig {
   provider: OAuthProviderId;
@@ -1197,9 +1198,8 @@ export class AuthSecurityStore {
       notifyMissions: true,
       notifySecurity: true,
       notifyApprovals: true,
-      isPlatformAdmin: ['codjiabernadette@gmail.com', 'demo.admin@workforce.demo'].includes(
-        email.trim().toLowerCase(),
-      ),
+      isPlatformAdmin:
+        isOfficialDemoAdminEmail(email) || isConfiguredPlatformAdminEmail(email),
       updatedAt: new Date().toISOString(),
     };
     mem.userProfiles.set(userId, fallback);

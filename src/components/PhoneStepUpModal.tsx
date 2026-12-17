@@ -55,7 +55,7 @@ export const PhoneStepUpModal: React.FC<PhoneStepUpModalProps> = ({
       setNotice(
         res.previewCode
           ? `Code de vérification généré (mode prévisualisation) pour ${res.maskedPhone}.`
-          : `Code SMS envoyé par Twilio vers ${res.maskedPhone} (valable ${res.expiresInMinutes} min).`,
+          : `Code SMS envoyé vers ${res.maskedPhone} (valable ${res.expiresInMinutes} min).`,
       );
     } catch (err: any) {
       if (isActionCancelled(err)) return;
@@ -109,7 +109,7 @@ export const PhoneStepUpModal: React.FC<PhoneStepUpModalProps> = ({
             </div>
             <div>
               <h3 className="text-sm font-display font-bold text-slate-900 dark:text-slate-100">
-                Vérification Mobile SMS (Twilio OTP)
+                Vérification Mobile par SMS
               </h3>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 Protection de la capacité gratuite partagée
@@ -129,7 +129,7 @@ export const PhoneStepUpModal: React.FC<PhoneStepUpModalProps> = ({
         <div className="p-5 space-y-4 text-xs">
           <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
             {reason ||
-              'Confirmez votre numéro de téléphone mobile réel par SMS (code unique Twilio) pour débloquer et sécuriser votre accès gratuit Découverte.'}
+              'Confirmez votre numéro de téléphone mobile réel par SMS (code unique) pour débloquer et sécuriser votre accès gratuit Découverte.'}
           </p>
 
           {error && (
@@ -176,7 +176,7 @@ export const PhoneStepUpModal: React.FC<PhoneStepUpModalProps> = ({
                 className="w-full py-2.5 px-4 rounded-xl bg-sky-700 hover:bg-sky-800 text-white font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60"
               >
                 {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Phone className="w-4 h-4" />}
-                <span>Recevoir le code SMS Twilio</span>
+                <span>Recevoir le code SMS</span>
               </button>
             </form>
           ) : (

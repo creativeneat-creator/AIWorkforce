@@ -331,6 +331,29 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
                 <strong>Options ponctuelles sans engagement & Abonnements :</strong> L’utilisateur peut à tout moment activer un <strong>Pass Journée 24h</strong>, acheter des <strong>crédits ciblés dédiés à un modèle IA précis</strong> (sans date d’expiration), recharger des packs de crédits permanents ou souscrire à un forfait mensuel. L’utilisateur peut modifier ou résilier son abonnement à tout moment sans pénalité.
               </p>
             </section>
+
+            <section className="space-y-2 border-t border-slate-200 dark:border-slate-800 pt-6">
+              <h2 className="font-semibold text-base text-slate-900 dark:text-slate-100">
+                4. Mode Économie (Gratuit), Voix Live, Recherche documentaire et Tâches automatiques
+              </h2>
+              <p>
+                Afin de protéger l’utilisateur contre toute dépense involontaire, la plateforme applique par défaut une politique de transparence et d’économie stricte :
+              </p>
+              <ul className="list-disc pl-5 space-y-1.5">
+                <li>
+                  <strong>Priorité à votre clé personnelle (BYOM) & Mode Économie (Gratuit · 0 crédit) :</strong> Si vous configurez votre propre connecteur ou clé modèle (BYOM), celui-ci est utilisé en priorité (0 crédit plateforme consommé). En Mode Économie, aucun basculement automatique vers un moteur payant n’est déclenché sans votre accord explicite.
+                </li>
+                <li>
+                  <strong>Voix Live & Voix Navigateur :</strong> L’appel vocal temps réel HD est réservé aux comptes disposant d’une clé BYOM personnelle, d’un Pass 24h ou de crédits suffisants (avec durée maximale de session et facturation transparente à la minute). Sans clé BYOM ni crédits, l’appel bascule par défaut sur le mode <strong>Micro + Voix Navigateur (Gratuit · 0 crédit)</strong>.
+                </li>
+                <li>
+                  <strong>Indexation & Recherche documentaire :</strong> Les comptes gratuits utilisent le moteur d’indexation rapide local (gratuit). La recherche sémantique vectorielle avancée avec mise en cache des requêtes identiques est réservée aux comptes payants, clés BYOM ou activation volontaire.
+                </li>
+                <li>
+                  <strong>Essaims multi-agents & File proactive (tâches planifiées) :</strong> En forfait Découverte gratuit, les tâches automatiques sont limitées à 3 tâches actives avec un intervalle minimal de 60 minutes (15 minutes sur forfait payant) et à 2 essaims par jour, exécutés par défaut en mode Économie sans repli payant.
+                </li>
+              </ul>
+            </section>
           </article>
         )}
       </main>

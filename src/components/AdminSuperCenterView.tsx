@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   ArrowDown,
   ArrowLeft,
   ArrowUp,
@@ -40,6 +41,7 @@ import {
   Save,
   Search,
   Send,
+  Server,
   Settings,
   ShieldAlert,
   ShieldCheck,
@@ -75,6 +77,7 @@ import type {
   PlanCustomOption,
   PlanFeatureKey,
   PlanModuleEntitlements,
+  RenderReadinessReport,
   RiskClass,
   RuntimePlatform,
   SharedWorkforceResource,
@@ -185,6 +188,7 @@ export const AdminSuperCenterView: React.FC<AdminSuperCenterViewProps> = ({
   const [recentTickets, setRecentTickets] = useState<AdminSupportTicketView[]>([]);
   const [recentPayments, setRecentPayments] = useState<PaymentOrder[]>([]);
   const [pendingResources, setPendingResources] = useState<SharedWorkforceResource[]>([]);
+  const [renderReport, setRenderReport] = useState<RenderReadinessReport | null>(null);
 
   // 2. Plans & Packs
   const [plans, setPlans] = useState<AdminPlanSpec[]>([]);
@@ -279,16 +283,24 @@ export const AdminSuperCenterView: React.FC<AdminSuperCenterViewProps> = ({
 
   const loadOverview = useCallback(async () => {
     try {
-      const res = await apiFetch<{
-        stats: AdminSuperOverviewStats;
-        recentTickets: AdminSupportTicketView[];
-        recentPayments: PaymentOrder[];
-        pendingResources: SharedWorkforceResource[];
-      }>(`/api/admin/super/overview?organizationId=${encodeURIComponent(organizationId)}`);
+      const [res, infraRes] = await Promise.all([
+        apiFetch<{
+          stats: AdminSuperOverviewStats;
+          recentTickets: AdminSupportTicketView[];
+          recentPayments: PaymentOrder[];
+          pendingResources: SharedWorkforceResource[];
+        }>(`/api/admin/super/overview?organizationId=${encodeURIComponent(organizationId)}`),
+        apiFetch<{ report: RenderReadinessReport }>(
+          `/api/nextgen/render-readiness?organizationId=${encodeURIComponent(organizationId)}`,
+        ).catch(() => ({ report: null as RenderReadinessReport | null })),
+      ]);
       setOverviewStats(res.stats);
       setRecentTickets(res.recentTickets || []);
       setRecentPayments(res.recentPayments || []);
       setPendingResources(res.pendingResources || []);
+      if (infraRes?.report) {
+        setRenderReport(infraRes.report);
+      }
     } catch (err: any) {
       setError(err?.message || 'Erreur chargement vue globale admin.');
     }
@@ -1486,6 +1498,90 @@ table{width:100%;border-collapse:collapse;margin-top:24px}th,td{padding:10px;bor
                   )}
                 </div>
               </div>
+
+              {renderReport && (
+                <div className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                        <Server className="w-4 h-4 text-sky-600" />
+                        Diagnostic Infrastructure & Serveur (Admin Uniquement)
+                      </h2>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Node {renderReport.nodeVersion} · Port effectif {renderReport.effectivePort} · Blueprint render.yaml {renderReport.renderBlueprintPresent ? 'présent' : 'absent'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {[
+                      {
+                        label: 'Port dynamique process.env.PORT',
+                        ok: renderReport.portBoundEnv,
+                        detail: `Lié à 0.0.0.0:${renderReport.effectivePort}`,
+                      },
+                      {
+                        label: 'Pont WebSocket /ws/live-voice',
+                        ok: renderReport.websocketServerReady,
+                        detail: renderReport.websocketServerReady ? 'Actif sur HTTP upgrade' : 'Inactif',
+                      },
+                      {
+                        label: 'File Proactive Durable',
+                        ok: renderReport.durableQueueBackend === 'supabase_postgres',
+                        detail:
+                          renderReport.durableQueueBackend === 'supabase_postgres'
+                            ? 'PostgreSQL Supabase (multi-instances)'
+                            : 'Mémoire RAM (configurer Supabase)',
+                      },
+                      {
+                        label: 'Stockage Fichiers Persistant (R2)',
+                        ok: renderReport.r2ObjectStorageReady,
+                        detail: renderReport.r2ObjectStorageReady
+                          ? 'Cloudflare R2 actif (disque sûr)'
+                          : 'Non configuré (disque éphémère)',
+                      },
+                      {
+                        label: 'Audio Duplex & Embeddings',
+                        ok: renderReport.geminiLiveReady,
+                        detail: renderReport.geminiLiveReady ? 'Clé API vocale active' : 'Clé manquante',
+                      },
+                      {
+                        label: 'Téléphonie Vocale Twilio PSTN',
+                        ok: renderReport.twilioVoiceReady,
+                        detail: renderReport.twilioVoiceReady ? 'Prêt pour appels sortants' : 'Optionnel non configuré',
+                      },
+                    ].map((c, idx) => (
+                      <div
+                        key={idx}
+                        className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex items-start gap-2.5"
+                      >
+                        {c.ok ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                        ) : (
+                          <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                        )}
+                        <div className="text-xs">
+                          <div className="font-bold text-slate-900 dark:text-slate-100">{c.label}</div>
+                          <div className="text-slate-500 dark:text-slate-400 mt-0.5">{c.detail}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {renderReport.warnings.length > 0 && (
+                    <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 space-y-1">
+                      <div className="text-xs font-bold text-amber-800 dark:text-amber-300">
+                        Actions recommandées dans vos Variables d’Environnement Serveur :
+                      </div>
+                      <ul className="list-disc list-inside text-xs text-amber-800/90 dark:text-amber-200/90 space-y-0.5">
+                        {renderReport.warnings.map((w, i) => (
+                          <li key={i}>{w}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -2277,8 +2373,84 @@ table{width:100%;border-collapse:collapse;margin-top:24px}th,td{padding:10px;bor
                   </div>
                 </div>
 
+                {/* 4. Agent Chasseur de Clients (Option autonome séparée) */}
+                <div className="space-y-3 border-t border-slate-200 dark:border-slate-800 pt-3 text-xs">
+                  <label className="inline-flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-100">
+                    <input
+                      type="checkbox"
+                      checked={economyConfig.revenueHunterAddonEnabled ?? true}
+                      onChange={(e) =>
+                        setEconomyConfig({ ...economyConfig, revenueHunterAddonEnabled: e.target.checked })
+                      }
+                    />
+                    Proposer l&apos;Agent Chasseur de Clients &amp; Veille en paiement séparé (Mobile Money, Carte, Virement, Crypto) en plus de l&apos;inclusion forfait
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div className="sm:col-span-2 lg:col-span-1">
+                      <label className="block text-[10px] text-slate-500 mb-0.5">Libellé option autonome</label>
+                      <input
+                        type="text"
+                        value={
+                          economyConfig.revenueHunterAddonLabel ??
+                          'Agent Chasseur Clients & Veille (Option autonome 30j)'
+                        }
+                        onChange={(e) =>
+                          setEconomyConfig({ ...economyConfig, revenueHunterAddonLabel: e.target.value })
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-500 mb-0.5">Durée (jours)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={economyConfig.revenueHunterAddonDurationDays ?? 30}
+                        onChange={(e) =>
+                          setEconomyConfig({
+                            ...economyConfig,
+                            revenueHunterAddonDurationDays: Number(e.target.value),
+                          })
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-500 mb-0.5">Prix EUR</label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min={1}
+                        value={economyConfig.revenueHunterAddonPriceEur ?? 15}
+                        onChange={(e) =>
+                          setEconomyConfig({
+                            ...economyConfig,
+                            revenueHunterAddonPriceEur: Number(e.target.value),
+                          })
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-500 mb-0.5">Prix FCFA (XOF)</label>
+                      <input
+                        type="number"
+                        min={500}
+                        value={economyConfig.revenueHunterAddonPriceXof ?? 9500}
+                        onChange={(e) =>
+                          setEconomyConfig({
+                            ...economyConfig,
+                            revenueHunterAddonPriceXof: Number(e.target.value),
+                          })
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                  </div>
+                </div>
+
                 <button type="submit" disabled={busy} className="px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5">
-                  <Save className="w-4 h-4" /> Enregistrer la stratégie Forfait Gratuit &amp; Micro-Pass
+                  <Save className="w-4 h-4" /> Enregistrer la stratégie Forfait Gratuit, Micro-Pass &amp; Options
                 </button>
               </form>
             </div>

@@ -20,11 +20,14 @@ import {
   MessagesSquare,
   Palette,
   Play,
+  PlugZap,
   Settings,
   Share2,
   ShieldCheck,
   Sparkles,
+  Target,
   Users,
+  Workflow,
 } from 'lucide-react';
 import type { AgentRecord, OrganizationPlanRuntime, SupportedLanguage, ThemeMode, UiMode } from '../shared/types';
 import { computeUnlockedRoleCapabilities } from '../shared/roleIntelligence';
@@ -79,11 +82,14 @@ const CORE_GROUPS: { groupKey: NavGroupKey; items: NavItemSpec[] }[] = [
     items: [
       { id: 'workforce', icon: BriefcaseBusiness },
       { id: 'team', icon: Users },
+      { id: 'revenue_hunter', icon: Target },
     ],
   },
 ];
 
 const ECOSYSTEM_ITEMS: NavItemSpec[] = [
+  { id: 'integrations', icon: PlugZap },
+  { id: 'nextgen_hub', icon: Workflow },
   { id: 'runtime', icon: Laptop },
   { id: 'network', icon: Share2 },
   { id: 'byom', icon: Cpu },

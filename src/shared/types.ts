@@ -86,6 +86,9 @@ export type NavSectionId =
   | 'payments'
   | 'byom'
   | 'storage'
+  | 'integrations'
+  | 'nextgen_hub'
+  | 'revenue_hunter'
   | 'admin_backoffice'
   | 'admin_database'
   | 'site_settings'
@@ -204,6 +207,11 @@ export interface FreeTierEconomyConfig {
   microPassPriceEur: number;
   microPassPriceXof: number;
   microPassCreditsGranted: number;
+  revenueHunterAddonEnabled?: boolean;
+  revenueHunterAddonLabel?: string;
+  revenueHunterAddonDurationDays?: number;
+  revenueHunterAddonPriceEur?: number;
+  revenueHunterAddonPriceXof?: number;
 }
 
 export interface PlanTierSpec {
@@ -224,6 +232,19 @@ export interface PlanTierSpec {
   customOptions?: PlanCustomOption[];
 }
 
+export interface RevenueHunterEntitlement {
+  hasAccess: boolean;
+  mode: 'included_in_plan' | 'standalone_addon' | 'micro_pass' | 'available_as_addon';
+  planName: string;
+  standaloneActive: boolean;
+  standaloneExpiresAt: string | null;
+  standaloneEnabled: boolean;
+  addonLabel: string;
+  addonDurationDays: number;
+  addonPriceEur: number;
+  addonPriceXof: number;
+}
+
 export interface OrganizationPlanRuntime {
   planTier: string;
   planSpec: PlanTierSpec;
@@ -234,6 +255,9 @@ export interface OrganizationPlanRuntime {
   microPassLabel: string | null;
   dailyUsed: number;
   claimedBonuses: string[];
+  minPaidPlanPriceEur?: number;
+  minPaidPlanPriceXof?: number;
+  minPaidPlanPriceUsd?: number;
 }
 
 export interface ProfessionDefinition {
@@ -3033,6 +3057,439 @@ export interface AdminAntiAbuseRadarPayload {
   assessments: AntiAbuseOrgAssessment[];
 }
 
+// ==================== 3,000+ NATIVE INTEGRATIONS HUB ====================
 
+export type IntegrationAuthProtocol = 'oauth2' | 'api_key' | 'webhook' | 'mcp_rest';
 
+export interface IntegrationCatalogItem {
+  id: string;
+  slug: string;
+  name: string;
+  category: string;
+  description: string;
+  authProtocol: IntegrationAuthProtocol;
+  baseUrl?: string;
+  testEndpoint?: string;
+  authHeaderName?: string;
+  authPrefix?: string;
+  setupSteps: string[];
+  fieldGuides?: {
+    baseUrlHelp?: string;
+    baseUrlLink?: string;
+    baseUrlLinkLabel?: string;
+    secretHelp?: string;
+    secretLink?: string;
+    secretLinkLabel?: string;
+    webhookHelp?: string;
+    webhookLink?: string;
+    webhookLinkLabel?: string;
+  };
+  popular?: boolean;
+  regions: string[];
+  capabilities: string[];
+}
 
+export interface ConnectedOrgIntegration {
+  id: string;
+  organizationId: string;
+  catalogId: string;
+  slug: string;
+  name: string;
+  category: string;
+  authProtocol: IntegrationAuthProtocol;
+  baseUrl?: string | null;
+  webhookInboundUrl: string;
+  webhookOutboundUrl?: string | null;
+  status: 'active' | 'paused' | 'error';
+  hasSecret: boolean;
+  lastTestedAt?: string | null;
+  lastTestStatus?: 'ok' | 'error' | null;
+  lastTestMessage?: string | null;
+  triggersCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface IntegrationExecutionLog {
+  id: string;
+  organizationId: string;
+  integrationId: string;
+  integrationName: string;
+  direction: 'outbound_action' | 'inbound_webhook' | 'health_ping';
+  httpStatus?: number | null;
+  success: boolean;
+  summary: string;
+  durationMs: number;
+  createdAt: string;
+}
+
+export interface IntegrationRecipe {
+  id: string;
+  title: string;
+  summary: string;
+  triggerAppSlug: string;
+  actionAppSlugs: string[];
+  category: string;
+  estimatedSetupSeconds: number;
+}
+
+// ==================== CLOUD SANDBOX & EXECUTION ====================
+
+export type SandboxRuntimeLanguage = 'javascript' | 'python' | 'web_probe';
+
+export interface CloudSandboxRunResult {
+  id: string;
+  organizationId: string;
+  agentId?: string | null;
+  language: SandboxRuntimeLanguage;
+  title: string;
+  status: 'completed' | 'failed' | 'timeout';
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  resultJson?: unknown;
+  durationMs: number;
+  runtimeEngine: string;
+  createdAt: string;
+}
+
+// ==================== AGENTIC SWARMS & PROACTIVE QUEUE ====================
+
+export type ProactiveJobStatus = 'pending' | 'running' | 'completed' | 'failed' | 'paused';
+
+export type NextGenBillingMode = 'eco_zero_cost' | 'byom_zero_cost' | 'paid_credits';
+
+export interface NextGenEconomyPolicy {
+  organizationId: string;
+  planTier: PlanTier;
+  planName: string;
+  isFreePlan: boolean;
+  microPassActive: boolean;
+  availableCredits: number;
+  hasPersonalGeminiByomKey: boolean;
+  hasAnyByomConnector: boolean;
+  liveVoiceDefaultMode: 'eco_browser' | 'gemini_live_byom' | 'gemini_live_paid';
+  liveVoiceGeminiAllowed: boolean;
+  liveVoiceMaxSeconds: number;
+  liveVoiceCreditsPerMinute: number;
+  liveVoiceBlockReason?: string | null;
+  ragDefaultMode: 'eco_sparse' | 'gemini_embedding_2';
+  proactiveMinCronMinutes: number;
+  proactiveMaxActiveJobsFree: number;
+  swarmsDailyFreeLimit: number;
+  swarmsUsedToday: number;
+}
+
+export interface ProactiveJobRecord {
+  id: string;
+  organizationId: string;
+  agentId?: string | null;
+  jobType: 'scheduled_briefing' | 'swarm_workflow' | 'integration_sync' | 'webhook_dispatch' | 'custom_mission';
+  title: string;
+  payload: Record<string, unknown>;
+  executionMode?: 'eco_only' | 'standard_paid';
+  cronMinutes?: number | null;
+  nextRunAt: string;
+  lastRunAt?: string | null;
+  lockedByInstance?: string | null;
+  lockedUntil?: string | null;
+  status: ProactiveJobStatus;
+  retryCount: number;
+  lastResultSummary?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SwarmStepTrace {
+  stepIndex: number;
+  roleTitle: string;
+  agentName: string;
+  status: 'completed' | 'awaiting_approval' | 'failed';
+  summary: string;
+  outputExcerpt: string;
+  durationMs: number;
+  riskClass: RiskClass;
+  creditsCharged?: number;
+  modelDisplayName?: string;
+}
+
+export interface AgentSwarmRunRecord {
+  id: string;
+  organizationId: string;
+  templateId: string;
+  title: string;
+  objective: string;
+  status: 'completed' | 'awaiting_approval' | 'failed';
+  steps: SwarmStepTrace[];
+  finalDeliverableMarkdown: string;
+  dispatchedChannels: string[];
+  billingMode?: NextGenBillingMode;
+  creditsCharged?: number;
+  totalDurationMs: number;
+  createdAt: string;
+}
+
+// ==================== VECTOR RAG & LONG-TERM MEMORY GRAPH ====================
+
+export interface SemanticSearchHit {
+  id: string;
+  sourceType: 'clause' | 'memory' | 'document' | 'knowledge_pack';
+  title: string;
+  excerpt: string;
+  similarityScore: number;
+  vectorBackend: 'gemini-embedding-2' | 'hybrid-lexical-sparse';
+}
+
+export type MemoryGraphNodeType = 'client' | 'student' | 'policy' | 'product' | 'supplier' | 'agent' | 'topic';
+
+export interface MemoryGraphNode {
+  id: string;
+  organizationId: string;
+  nodeType: MemoryGraphNodeType;
+  label: string;
+  attributes: Record<string, string>;
+  confidence: number;
+  updatedAt: string;
+}
+
+export interface MemoryGraphEdge {
+  id: string;
+  organizationId: string;
+  sourceNodeId: string;
+  targetNodeId: string;
+  relation: string;
+  weight: number;
+  evidence?: string;
+  createdAt: string;
+}
+
+// ==================== TALENT STORE MARKETPLACE ====================
+
+export interface TalentStoreListing {
+  id: string;
+  authorOrgId: string;
+  authorName: string;
+  authorLocation: string;
+  title: string;
+  roleTitle: string;
+  department: string;
+  sector: string;
+  description: string;
+  expertSystemPrompt: string;
+  recommendedIntegrations: string[];
+  languages: SupportedLanguage[];
+  monthlyPriceEur: number;
+  creatorRoyaltyPercent: number;
+  installCount: number;
+  rating: number;
+  verified: boolean;
+  createdAt: string;
+}
+
+// ==================== VOICE & TELEPHONY ====================
+
+export interface VoiceCallLogRecord {
+  id: string;
+  organizationId: string;
+  agentId?: string | null;
+  agentName?: string | null;
+  channel: 'gemini_live_duplex' | 'eco_browser_duplex' | 'twilio_outbound_call' | 'twilio_inbound_call';
+  targetNumber?: string | null;
+  voiceName: string;
+  status: 'active' | 'completed' | 'failed';
+  transcriptExcerpt?: string | null;
+  durationSeconds: number;
+  billingMode?: NextGenBillingMode;
+  creditsCharged?: number;
+  createdAt: string;
+}
+
+export interface RenderReadinessReport {
+  portBoundEnv: boolean;
+  effectivePort: number;
+  nodeVersion: string;
+  websocketServerReady: boolean;
+  durableQueueBackend: 'supabase_postgres' | 'in_memory_fallback';
+  r2ObjectStorageReady: boolean;
+  geminiLiveReady: boolean;
+  embeddingsReady: boolean;
+  twilioVoiceReady: boolean;
+  renderBlueprintPresent: boolean;
+  warnings: string[];
+}
+
+// ==================== REVENUE HUNTER & WHATSADS NATIVE BRIDGE ====================
+
+export type WhatsAdsChannelType =
+  | 'whatsapp_status'
+  | 'whatsapp_channel'
+  | 'tiktok'
+  | 'youtube'
+  | 'facebook'
+  | 'instagram'
+  | 'telegram'
+  | 'web_partner';
+
+export interface RevenueHunterProfile {
+  id: string;
+  organizationId: string;
+  activated: boolean;
+  activeAgentId?: string | null;
+  activeAgentName?: string | null;
+  companyOfferSummary: string;
+  idealCustomerProfile: string;
+  valueProposition: string;
+  targetCountries: string[];
+  targetCities: string[];
+  targetSectors: string[];
+  competitorNames: string[];
+  competitorUrls: string[];
+  lastScanAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RevenueLeadOpportunity {
+  id: string;
+  organizationId: string;
+  sourceType: 'intent_signal' | 'competitor_intercept' | 'social_radar' | 'inbound_whatsads';
+  leadName: string;
+  companyOrHandle: string;
+  channel: string;
+  country: string;
+  city?: string | null;
+  intentScore: number;
+  needSummary: string;
+  competitorWeakness?: string | null;
+  recommendedPitch: string;
+  recommendedWhatsAdsChannel: WhatsAdsChannelType;
+  status: 'new' | 'contacted' | 'whatsads_targeted' | 'won' | 'dismissed';
+  createdAt: string;
+}
+
+export interface AgentAccessRequest {
+  id: string;
+  organizationId: string;
+  agentId?: string | null;
+  agentName: string;
+  requestedTool: string;
+  scopeDescription: string;
+  reason: string;
+  riskClass: RiskClass;
+  status: 'pending' | 'approved' | 'revoked';
+  grantedByUserId?: string | null;
+  createdAt: string;
+  resolvedAt?: string | null;
+}
+
+export interface WhatsAdsConnectionStatus {
+  connected: boolean;
+  authMode: 'oauth2' | 'bridge_token' | 'none';
+  baseUrl: string;
+  advertiserId?: string | null;
+  accountLabel?: string | null;
+  walletBalanceMinor: number;
+  currency: string;
+  scopes: string[];
+  oauthConfiguredOnServer: boolean;
+  hmacWebhookReady: boolean;
+  callbackUrl: string;
+  webhookUrl: string;
+  connectedAt?: string | null;
+  lastSyncedAt?: string | null;
+}
+
+export interface WhatsAdsWorthPrediction {
+  estimatedViews: number;
+  estimatedClicks: number;
+  confidenceScore: number;
+}
+
+export interface WhatsAdsAutopilotProposal {
+  id: string;
+  campaignId?: string | null;
+  campaignTitle?: string | null;
+  proposalType: string;
+  summary: string;
+  reason?: string | null;
+  recommendedAction?: string | null;
+  estimatedImpact?: string | null;
+  status: 'pending_approval' | 'approved' | 'rejected' | 'applied';
+  createdAt: string;
+  decidedAt?: string | null;
+}
+
+export interface WhatsAdsBridgeCampaign {
+  id: string;
+  organizationId: string;
+  draftId?: string | null;
+  intentId?: string | null;
+  whatsadsCampaignId?: string | null;
+  title: string;
+  objective: string;
+  channelType: WhatsAdsChannelType;
+  billingModel: 'CPV' | 'CPC' | 'CPA';
+  targetCountries: string[];
+  targetCity?: string | null;
+  ageBracket?: string | null;
+  gender?: string | null;
+  interest?: string | null;
+  headline: string;
+  bodyText: string;
+  mediaUrl?: string | null;
+  studioSource: 'whatsads_ai_studio' | 'geniis_agent_creative';
+  aiStudioAssetId?: string | null;
+  estimatedCostMinor: number;
+  currency: string;
+  worthPrediction?: WhatsAdsWorthPrediction | null;
+  status: 'draft_prepared' | 'checkout_opened' | 'submitted_for_approval' | 'approved' | 'rejected' | 'paused';
+  checkoutUrl?: string | null;
+  whatsadsStatsUrl?: string | null;
+  impressions: number;
+  worthVerifiedViews: number;
+  clicks: number;
+  leadsCaptured: number;
+  spentMinor: number;
+  lastWebhookAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WhatsAdsStudioRenderResult {
+  source: 'whatsads_ai_studio' | 'geniis_studio_blueprint';
+  assetId?: string | null;
+  mediaUrl?: string | null;
+  previewSvgDataUrl?: string | null;
+  adaptedAspectRatio: string;
+  channelType: WhatsAdsChannelType;
+  headline: string;
+  bodyText: string;
+  visualPrompt: string;
+  message: string;
+}
+
+export function buildWhatsAdsUtmUrl(params: {
+  baseUrl?: string | null;
+  path?: string;
+  organizationId?: string | null;
+  agentRole?: string | null;
+}): string {
+  const safeBase = (params.baseUrl || 'https://whatsads.onrender.com').trim().replace(/\/+$/, '');
+  const cleanPath = params.path
+    ? params.path.startsWith('/')
+      ? params.path
+      : `/${params.path}`
+    : '/';
+  try {
+    const u = new URL(`${safeBase}${cleanPath}`);
+    u.searchParams.set('utm_source', 'geniis');
+    u.searchParams.set('utm_medium', 'bridge_agent');
+    if (params.organizationId) {
+      u.searchParams.set('geniis_org', params.organizationId);
+    }
+    u.searchParams.set('geniis_agent', params.agentRole || 'revenue_hunter');
+    return u.toString();
+  } catch {
+    return safeBase;
+  }
+}

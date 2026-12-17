@@ -436,6 +436,23 @@ router.post('/phase711/payments/create', verifySupabaseAuth, async (req: Authent
       } else {
         amount = Number(cfg.microPassPriceXof || 1500);
       }
+    } else if (itemType === 'revenue_hunter_addon') {
+      const cfg = await adminPlatformStore.getEconomyConfig();
+      if (cfg.revenueHunterAddonEnabled === false) {
+        res.status(403).json({ error: 'L’option autonome Agent Chasseur de Clients est actuellement désactivée par l’administrateur.' });
+        return;
+      }
+      const days = Math.max(1, Number(cfg.revenueHunterAddonDurationDays || 30));
+      planOrPackLabel = `revenue_hunter_addon:${days}d`;
+      totalCredits = 0;
+      const eurPrice = Number(cfg.revenueHunterAddonPriceEur || 15);
+      if (safeCurrency === 'EUR') {
+        amount = eurPrice;
+      } else if (safeCurrency === 'USD') {
+        amount = Number((eurPrice * 1.09).toFixed(2));
+      } else {
+        amount = Number(cfg.revenueHunterAddonPriceXof || 9500);
+      }
     } else if (itemType === 'model_credits') {
       const targetModelId = String(modelCatalogId || '').trim();
       const activeModels = await listPublicActiveAiModels();
@@ -708,6 +725,12 @@ router.post(
         await repository.incrementExtraAgentSlots(userId, order.organizationId, slots);
       } else if (order.planOrPack.startsWith('micro_pass:')) {
         await adminPlatformStore.activateMicroPass(order.organizationId);
+      } else if (order.planOrPack.startsWith('revenue_hunter_addon:')) {
+        const rawDays = Number(order.planOrPack.slice('revenue_hunter_addon:'.length).replace(/d$/i, ''));
+        await adminPlatformStore.activateRevenueHunterAddon(
+          order.organizationId,
+          Number.isFinite(rawDays) && rawDays > 0 ? rawDays : undefined,
+        );
       } else if (order.planOrPack.startsWith('model_credits:')) {
         const [, rawModelId = '', rawCredits = '0'] = order.planOrPack.split(':');
         const credits = Math.max(1, Number(rawCredits || order.creditsToGrant || 0));
@@ -790,6 +813,12 @@ async function settleOrderFromVerifiedWebhook(order: any, railLabel: string) {
     await repository.incrementExtraAgentSlots(`${railLabel}-webhook`, order.organizationId, slots);
   } else if (order.planOrPack.startsWith('micro_pass:')) {
     await adminPlatformStore.activateMicroPass(order.organizationId);
+  } else if (order.planOrPack.startsWith('revenue_hunter_addon:')) {
+    const rawDays = Number(order.planOrPack.slice('revenue_hunter_addon:'.length).replace(/d$/i, ''));
+    await adminPlatformStore.activateRevenueHunterAddon(
+      order.organizationId,
+      Number.isFinite(rawDays) && rawDays > 0 ? rawDays : undefined,
+    );
   } else if (order.planOrPack.startsWith('model_credits:')) {
     const [, rawModelId = '', rawCredits = '0'] = order.planOrPack.split(':');
     const credits = Math.max(1, Number(rawCredits || order.creditsToGrant || 0));

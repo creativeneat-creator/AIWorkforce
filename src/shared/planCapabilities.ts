@@ -107,7 +107,7 @@ export const DEFAULT_FREE_TIER_ECONOMY_CONFIG: FreeTierEconomyConfig = {
   sponsorCardEnabled: true,
   sponsorCardBadge: 'Partenaire Offre Découverte',
   sponsorCardTitle: 'Propulsez votre activité avec Geniis Pro & Packs Crédits',
-  sponsorCardText: 'Débloquez les modèles IA premium, les exports sans mention et l’automatisation 24/7 dès 19 €/mois.',
+  sponsorCardText: 'Débloquez les modèles IA premium, les exports sans mention et l’automatisation 24/7 dès {{MIN_PAID_PRICE}}/mois.',
   sponsorCardCtaLabel: 'Découvrir les offres',
   sponsorCardUrl: '#tarifs',
   microPassEnabled: true,
@@ -116,7 +116,23 @@ export const DEFAULT_FREE_TIER_ECONOMY_CONFIG: FreeTierEconomyConfig = {
   microPassPriceEur: 1.5,
   microPassPriceXof: 950,
   microPassCreditsGranted: 80,
+  revenueHunterAddonEnabled: true,
+  revenueHunterAddonLabel: 'Agent Chasseur Clients & Veille (Option autonome 30j)',
+  revenueHunterAddonDurationDays: 30,
+  revenueHunterAddonPriceEur: 15,
+  revenueHunterAddonPriceXof: 9500,
 };
+
+export function resolveSponsorCardText(
+  rawText: string | undefined | null,
+  formattedMinPaidPrice: string,
+): string {
+  const base = String(rawText || DEFAULT_FREE_TIER_ECONOMY_CONFIG.sponsorCardText).trim();
+  if (!base) return '';
+  return base
+    .replace(/\{\{\s*MIN_PAID_PRICE\s*\}\}/gi, formattedMinPaidPrice)
+    .replace(/\b19\s*€/g, formattedMinPaidPrice);
+}
 
 export function getDefaultEntitlementsForPlan(
   planId: string,

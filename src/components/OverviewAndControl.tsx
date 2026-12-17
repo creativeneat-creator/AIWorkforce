@@ -19,6 +19,7 @@ import {
   GraduationCap,
   HardHat,
   HeartPulse,
+  Info,
   Languages,
   Layers,
   Megaphone,
@@ -47,15 +48,18 @@ import type {
   CreditWallet,
   IntegrationReadiness,
   MissionRecord,
+  NextGenEconomyPolicy,
   Organization,
   PermissionPolicy,
   ProfessionDefinition,
   StorageAsset,
+  SupportedLanguage,
   UiMode,
   UserFreeAvailabilityStatus,
 } from '../shared/types';
 import type { NavSectionId } from '../lib/i18n';
 import { RISK_LABELS } from '../lib/i18n';
+import { formatCurrencyAmount, type SupportedCurrency } from '../lib/localeCurrency';
 import { computeUnlockedRoleCapabilities } from '../shared/roleIntelligence';
 import { apiFetch } from '../lib/supabaseClient';
 import { ModernDoubleRowRail } from './ModernDoubleRowRail';
@@ -64,6 +68,8 @@ import type { CatalogRecruitIntent } from './AgentAndProfessionViews';
 
 interface OverviewProps {
   uiMode: UiMode;
+  language?: SupportedLanguage;
+  currency?: SupportedCurrency;
   organization: Organization;
   readiness: IntegrationReadiness;
   agents: AgentRecord[];
@@ -576,6 +582,8 @@ const SPECIALIZED_SPACES: SpecializedSpaceItem[] = [
 
 export const OverviewView: React.FC<OverviewProps> = ({
   uiMode,
+  language = 'fr',
+  currency = 'XOF',
   organization,
   readiness,
   agents,
@@ -594,6 +602,8 @@ export const OverviewView: React.FC<OverviewProps> = ({
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
   const [perfList, setPerfList] = useState<AgentPerformanceSummary[]>([]);
   const [freeAvailability, setFreeAvailability] = useState<UserFreeAvailabilityStatus | null>(null);
+  const [economyPolicy, setEconomyPolicy] = useState<NextGenEconomyPolicy | null>(null);
+  const [economyInfoOpen, setEconomyInfoOpen] = useState(false);
   const [phoneStepUpOpen, setPhoneStepUpOpen] = useState(false);
 
   const reloadFreeAvailability = () => {
@@ -629,6 +639,18 @@ export const OverviewView: React.FC<OverviewProps> = ({
       .then((res) => {
         if (!cancelled && res.status) {
           setFreeAvailability(res.status);
+        }
+      })
+      .catch(() => {
+        // non-blocking
+      });
+    apiFetch<{ policy?: NextGenEconomyPolicy }>(
+      `/api/nextgen/economy-policy?organizationId=${encodeURIComponent(organization.id)}`,
+      { skipConfirm: true },
+    )
+      .then((res) => {
+        if (!cancelled && res.policy) {
+          setEconomyPolicy(res.policy);
         }
       })
       .catch(() => {
@@ -954,7 +976,7 @@ export const OverviewView: React.FC<OverviewProps> = ({
           </p>
         </div>
 
-        <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+        <div className="relative p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
             <span>{freeAvailability?.isFreeTier && totalCredits <= 0 ? 'Mode Découverte & Coffre' : 'Crédits & coffre'}</span>
             <Wallet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
@@ -992,7 +1014,7 @@ export const OverviewView: React.FC<OverviewProps> = ({
                   className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold"
                 >
                   <Phone className="w-3 h-3" />
-                  <span>Débloquer via SMS (Twilio)</span>
+                  <span>Débloquer par SMS</span>
                 </button>
               )}
             </>
@@ -1017,6 +1039,97 @@ export const OverviewView: React.FC<OverviewProps> = ({
                   : ''}
               </p>
             </>
+          )}
+
+          {economyPolicy && (
+            <div className="mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 text-[11px]">
+              <span
+                className={`font-semibold truncate ${
+                  economyPolicy.hasPersonalGeminiByomKey
+                    ? 'text-sky-700 dark:text-sky-400'
+                    : economyPolicy.isFreePlan
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {economyPolicy.hasPersonalGeminiByomKey
+                  ? 'Clé BYOM active · 0 cr.'
+                  : economyPolicy.isFreePlan
+                    ? `Mode Économie (${formatCurrencyAmount(0, currency, language)}) actif`
+                    : `${economyPolicy.planName} · Routage dédié`}
+              </span>
+              <button
+                type="button"
+                onClick={() => setEconomyInfoOpen((prev) => !prev)}
+                aria-expanded={economyInfoOpen}
+                className="inline-flex items-center gap-1 text-slate-500 hover:text-sky-700 dark:text-slate-400 dark:hover:text-sky-300 font-medium shrink-0"
+              >
+                <Info className="w-3.5 h-3.5" />
+                <span>Détails</span>
+              </button>
+            </div>
+          )}
+
+          {economyPolicy && economyInfoOpen && (
+            <div className="absolute right-0 top-full mt-2 w-80 max-w-[calc(100vw-2rem)] p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl z-30 text-xs space-y-2">
+              <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-1.5">
+                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                  Gestion transparente des coûts IA
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setEconomyInfoOpen(false)}
+                  className="text-slate-400 hover:text-slate-600"
+                  aria-label="Fermer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <ul className="space-y-1.5 text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
+                <li>
+                  <strong>Voix :</strong>{' '}
+                  {economyPolicy.hasPersonalGeminiByomKey
+                    ? 'Voix Live HD sur votre clé BYOM (0 cr. plateforme).'
+                    : economyPolicy.liveVoiceGeminiAllowed
+                      ? `Voix Live HD autorisée (${economyPolicy.liveVoiceCreditsPerMinute} cr./min) ou Voix Navigateur gratuite.`
+                      : `Micro + Voix Navigateur gratuite (${formatCurrencyAmount(0, currency, language)}) par défaut.`}
+                </li>
+                <li>
+                  <strong>Recherche documentaire :</strong>{' '}
+                  {economyPolicy.ragDefaultMode === 'gemini_embedding_2'
+                    ? 'Recherche sémantique avancée avec cache (ou moteur local gratuit au choix).'
+                    : `Moteur de recherche rapide gratuit (${formatCurrencyAmount(0, currency, language)}).`}
+                </li>
+                <li>
+                  <strong>Essaims & CRON :</strong>{' '}
+                  {economyPolicy.isFreePlan
+                    ? `${economyPolicy.swarmsUsedToday}/${economyPolicy.swarmsDailyFreeLimit} essaims aujourd’hui · CRON min ${economyPolicy.proactiveMinCronMinutes} min · aucun repli payant.`
+                    : `CRON dès ${economyPolicy.proactiveMinCronMinutes} min · Mode Éco ou Standard au choix.`}
+                </li>
+              </ul>
+              <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEconomyInfoOpen(false);
+                    onNavigate('nextgen_hub');
+                  }}
+                  className="font-semibold text-sky-700 dark:text-sky-400 hover:underline"
+                >
+                  Régler dans le Hub IA
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEconomyInfoOpen(false);
+                    onNavigate('byom');
+                  }}
+                  className="font-medium text-slate-600 dark:text-slate-300 hover:underline"
+                >
+                  Clés BYOM
+                </button>
+              </div>
+            </div>
           )}
         </div>
       </div>

@@ -157,6 +157,32 @@ export const PLATFORM_TABLE_CATEGORIES: TableCategoryInfo[] = [
       'shared_knowledge_packs',
     ],
   },
+  {
+    category: 'Hub 3000+ Intégrations, Essaims, Sandbox, Voix & Talent Store (11 tables)',
+    tables: [
+      'org_integrations',
+      'integration_execution_logs',
+      'proactive_job_queue',
+      'cloud_sandbox_runs',
+      'agent_swarm_runs',
+      'memory_graph_nodes',
+      'memory_graph_edges',
+      'rag_vector_embeddings',
+      'talent_store_listings',
+      'talent_store_installs',
+      'voice_call_logs',
+    ],
+  },
+  {
+    category: 'Chasseur Clients, Accès & Pont WhatsAds (5 tables)',
+    tables: [
+      'revenue_hunter_profiles',
+      'revenue_lead_opportunities',
+      'agent_access_requests',
+      'whatsads_bridge_connections',
+      'whatsads_bridge_campaigns',
+    ],
+  },
 ];
 
 export const ALL_PLATFORM_TABLES: string[] = PLATFORM_TABLE_CATEGORIES.flatMap((c) => c.tables);
@@ -470,6 +496,135 @@ export interface PgConnectionTestResult {
   ignoredWarnings: { name: string; reason: string }[];
 }
 
+function isPgTlsCertificateError(err: any): boolean {
+  const code = String(err?.code || '').toUpperCase();
+  const msg = String(err?.message || '').toLowerCase();
+  return (
+    code === 'SELF_SIGNED_CERT_IN_CHAIN' ||
+    code === 'DEPTH_ZERO_SELF_SIGNED_CERT' ||
+    code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' ||
+    code === 'CERT_HAS_EXPIRED' ||
+    msg.includes('self-signed certificate') ||
+    msg.includes('certificate in certificate chain') ||
+    msg.includes('unable to verify the first certificate')
+  );
+}
+
+function buildPgClientOptions(
+  rawNormalizedUrl: string,
+  timeoutMs: number,
+  forceRelaxedSsl = false,
+): {
+  config: pg.ClientConfig;
+  parsedHost: string;
+  usedRelaxedSsl: boolean;
+  canRetryRelaxedSsl: boolean;
+} {
+  let parsedHost = 'hôte PostgreSQL';
+  let hostname = '';
+  let sslMode = '';
+  let cleanedUrl = rawNormalizedUrl;
+
+  try {
+    const u = new URL(rawNormalizedUrl);
+    hostname = u.hostname.toLowerCase();
+    parsedHost = `${u.hostname}${u.port ? `:${u.port}` : ''}`;
+    sslMode = (u.searchParams.get('sslmode') || '').trim().toLowerCase();
+
+    // Remove sslmode / sslrootcert query params when configuring TLS explicitly,
+    // because pg@8 (pg-connection-string) otherwise overrides config.ssl with {}.
+    const sslParams = ['sslmode', 'sslrootcert', 'sslcert', 'sslkey', 'uselibpqcompat'];
+    let mutated = false;
+    for (const param of sslParams) {
+      if (u.searchParams.has(param)) {
+        u.searchParams.delete(param);
+        mutated = true;
+      }
+    }
+    if (mutated) {
+      cleanedUrl = u.toString();
+    }
+  } catch {
+    // Keep normalized string as-is
+  }
+
+  const isLocalhost =
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    hostname === '::1' ||
+    rawNormalizedUrl.includes('localhost') ||
+    rawNormalizedUrl.includes('127.0.0.1');
+
+  const envSelfSigned = (process.env.PG_ALLOW_SELF_SIGNED || '').trim().toLowerCase();
+  const explicitStrict = envSelfSigned === 'false' || envSelfSigned === '0' || envSelfSigned === 'no';
+  const explicitAllowSelfSigned =
+    envSelfSigned === 'true' || envSelfSigned === '1' || envSelfSigned === 'yes';
+
+  const isManagedCloudPgHost =
+    hostname.endsWith('.supabase.co') ||
+    hostname.endsWith('.supabase.com') ||
+    hostname.endsWith('.pooler.supabase.com') ||
+    hostname.endsWith('.render.com') ||
+    hostname.endsWith('.neon.tech') ||
+    hostname.endsWith('.amazonaws.com');
+
+  if (isLocalhost || sslMode === 'disable') {
+    return {
+      config: {
+        connectionString: cleanedUrl,
+        ssl: false,
+        connectionTimeoutMillis: timeoutMs,
+      },
+      parsedHost,
+      usedRelaxedSsl: false,
+      canRetryRelaxedSsl: false,
+    };
+  }
+
+  const useRelaxedSsl =
+    !explicitStrict &&
+    (forceRelaxedSsl || explicitAllowSelfSigned || sslMode === 'no-verify' || isManagedCloudPgHost);
+
+  return {
+    config: {
+      connectionString: cleanedUrl,
+      ssl: { rejectUnauthorized: !useRelaxedSsl },
+      connectionTimeoutMillis: timeoutMs,
+    },
+    parsedHost,
+    usedRelaxedSsl: useRelaxedSsl,
+    canRetryRelaxedSsl: !useRelaxedSsl && !explicitStrict,
+  };
+}
+
+async function connectPgClientWithTlsFallback(
+  normalizedUrl: string,
+  timeoutMs: number,
+  onTlsRetry?: () => void,
+): Promise<{ client: pg.Client; parsedHost: string }> {
+  const primaryOpts = buildPgClientOptions(normalizedUrl, timeoutMs, false);
+  const primaryClient = new pg.Client(primaryOpts.config);
+  try {
+    await primaryClient.connect();
+    return { client: primaryClient, parsedHost: primaryOpts.parsedHost };
+  } catch (err: any) {
+    await primaryClient.end().catch(() => null);
+    if (primaryOpts.canRetryRelaxedSsl && isPgTlsCertificateError(err)) {
+      onTlsRetry?.();
+      const retryOpts = buildPgClientOptions(normalizedUrl, timeoutMs, true);
+      const retryClient = new pg.Client(retryOpts.config);
+      try {
+        await retryClient.connect();
+        return { client: retryClient, parsedHost: retryOpts.parsedHost };
+      } catch (retryErr) {
+        await retryClient.end().catch(() => null);
+        throw retryErr;
+      }
+    }
+    throw err;
+  }
+}
+
 export async function testDatabaseConnection(overridePgUrl?: string): Promise<PgConnectionTestResult> {
   const diag = getPgEnvDiagnostics();
   const rawCandidate = overridePgUrl?.trim() ? overridePgUrl.trim() : diag.connectionString;
@@ -501,26 +656,14 @@ export async function testDatabaseConnection(overridePgUrl?: string): Promise<Pg
   }
 
   const normalized = normalizePgConnectionString(rawCandidate);
-  let parsedHost = '';
-  try {
-    const u = new URL(normalized);
-    parsedHost = `${u.hostname}${u.port ? `:${u.port}` : ''}`;
-  } catch {
-    parsedHost = 'hôte PostgreSQL';
-  }
-
-  const isLocalhost = normalized.includes('localhost') || normalized.includes('127.0.0.1');
-  const client = new pg.Client({
-    connectionString: normalized,
-    ssl: isLocalhost
-      ? false
-      : { rejectUnauthorized: process.env.PG_ALLOW_SELF_SIGNED !== 'true' },
-    connectionTimeoutMillis: 12000,
-  });
+  let parsedHost = buildPgClientOptions(normalized, 12000).parsedHost;
+  let client: pg.Client | null = null;
 
   const t0 = Date.now();
   try {
-    await client.connect();
+    const connected = await connectPgClientWithTlsFallback(normalized, 12000);
+    client = connected.client;
+    parsedHost = connected.parsedHost;
     const res = await client.query<{ version: string; db: string; usr: string }>(
       'SELECT version() AS version, current_database() AS db, current_user AS usr;',
     );
@@ -548,7 +691,7 @@ export async function testDatabaseConnection(overridePgUrl?: string): Promise<Pg
       ignoredWarnings: diag.ignoredVars,
     };
   } finally {
-    await client.end().catch(() => null);
+    await client?.end().catch(() => null);
   }
 }
 
@@ -590,21 +733,17 @@ export async function executeDatabaseSync(params: SyncExecutionParams = {}): Pro
       throw new Error('L’URL de connexion PostgreSQL doit commencer par postgres:// ou postgresql://');
     }
     const targetPgUrl = normalizePgConnectionString(rawTargetPgUrl);
-    logs.push('[Exécution DDL] Tentative d’exécution directe via client PostgreSQL natif (mot de passe normalisé)...');
-    const isLocalhost = targetPgUrl.includes('localhost') || targetPgUrl.includes('127.0.0.1');
-    const client = new pg.Client({
-      connectionString: targetPgUrl,
-      ssl: isLocalhost
-        ? false
-        : { rejectUnauthorized: process.env.PG_ALLOW_SELF_SIGNED !== 'true' },
-      connectionTimeoutMillis: 15000,
-    });
+    logs.push('[Exécution DDL] Tentative d’exécution directe via client PostgreSQL natif (TLS & mot de passe normalisés)...');
+    let client: pg.Client | null = null;
 
     try {
-      await client.connect();
-      logs.push('[PostgreSQL] Connexion établie avec succès au serveur de base de données.');
+      const connected = await connectPgClientWithTlsFallback(targetPgUrl, 15000, () => {
+        logs.push('[PostgreSQL TLS] Chaîne de certificats cloud détectée, bascule TLS compatible activée.');
+      });
+      client = connected.client;
+      logs.push(`[PostgreSQL] Connexion établie avec succès sur ${connected.parsedHost}.`);
       await client.query(sqlScript);
-      logs.push('[PostgreSQL] Migration SQL exécutée avec succès (78 tables, index, RLS & triggers).');
+      logs.push(`[PostgreSQL] Migration SQL exécutée avec succès (${ALL_PLATFORM_TABLES.length} tables, index, RLS & triggers).`);
       try {
         await client.query("NOTIFY pgrst, 'reload schema';");
         logs.push('[PostgreSQL] Signal PostgREST envoyé : NOTIFY pgrst, reload schema.');
@@ -617,7 +756,7 @@ export async function executeDatabaseSync(params: SyncExecutionParams = {}): Pro
       logs.push(`[PostgreSQL Erreur] Échec d'exécution directe : ${pgErr?.message || pgErr}`);
       throw new Error(`Erreur PostgreSQL : ${pgErr?.message || 'Échec de connexion'}`);
     } finally {
-      await client.end().catch(() => null);
+      await client?.end().catch(() => null);
     }
   } else if (targetMgmtToken && projectRef) {
     // 2. Supabase Management API execution

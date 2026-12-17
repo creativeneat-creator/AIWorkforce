@@ -8,6 +8,7 @@ import type {
 } from '../../src/shared/types.ts';
 import { getSupabaseAdmin, isMissingSchemaTableError } from './supabase.ts';
 import { getAgentContextualMemoryDigest } from './enterpriseMemory.ts';
+import { indexDocumentVectorChunk, searchSemanticRagVectors } from './vectorRagEngine.ts';
 
 // Default cache TTL: 30 days (freshness guarantee)
 const DEFAULT_CACHE_TTL_DAYS = 30;
@@ -943,6 +944,14 @@ export async function createEnterpriseClause(input: {
     }
   }
 
+  void indexDocumentVectorChunk({
+    organizationId: clause.organizationId,
+    sourceType: 'clause',
+    sourceRefId: clause.id,
+    title: clause.title,
+    chunkText: `${clause.category}: ${clause.content}`,
+  }).catch(() => undefined);
+
   return clause;
 }
 
@@ -1304,11 +1313,29 @@ export async function buildGrandRagContext(
     }
 
     // Combine with meeting minutes & active task contextual memory
-    const activeMemory = await getAgentContextualMemoryDigest(
-      organizationId,
-      effectiveAgentId,
-      effectiveQuery,
-    );
+    const [activeMemory, semanticHits] = await Promise.all([
+      getAgentContextualMemoryDigest(organizationId, effectiveAgentId, effectiveQuery),
+      effectiveQuery
+        ? searchSemanticRagVectors({
+            organizationId,
+            queryText: effectiveQuery,
+            topK: 3,
+          }).catch(() => [])
+        : Promise.resolve([]),
+    ]);
+    if (semanticHits.length > 0) {
+      const filteredHits = semanticHits.filter((h) => h.similarityScore >= 0.25);
+      if (filteredHits.length > 0) {
+        sections.push(
+          [
+            'RECHERCHE VECTORIELLE SÉMANTIQUE (Documents & Clauses pertinentes) :',
+            ...filteredHits.map(
+              (h) => `  • [${h.title} · score ${(h.similarityScore * 100).toFixed(0)}%] ${h.excerpt.replace(/\s+/g, ' ').slice(0, 240)}`,
+            ),
+          ].join('\n'),
+        );
+      }
+    }
     if (activeMemory) {
       sections.push(activeMemory);
     }

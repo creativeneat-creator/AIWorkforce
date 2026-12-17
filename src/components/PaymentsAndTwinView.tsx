@@ -46,13 +46,18 @@ import {
   formatStorageQuotaLabel,
   getDisplayOptionsForPlan,
   resolvePlanEntitlements,
+  resolveSponsorCardText,
 } from '../shared/planCapabilities';
 import {
   apiFetch,
   downloadAuthenticatedBinary,
   isActionCancelled,
 } from '../lib/supabaseClient';
-import { formatCurrencyAmount, type SupportedCurrency } from '../lib/localeCurrency';
+import {
+  formatCurrencyAmount,
+  formatMicroCurrencyAmount,
+  type SupportedCurrency,
+} from '../lib/localeCurrency';
 import { GeneralPaymentForm, type PaymentItemType } from './GeneralPaymentForm';
 import { GeneralPaymentModal } from './GeneralPaymentModal';
 import { PhoneStepUpModal } from './PhoneStepUpModal';
@@ -703,7 +708,7 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
                                 +{totalCredits.toLocaleString('fr-FR')} cr.
                               </div>
                               <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                                ≈ {globalCurrency === 'XOF' ? `${unitXof} FCFA` : `${unitEur.toFixed(3)} €`} / cr.
+                                ≈ {formatMicroCurrencyAmount(unitEur, globalCurrency, language)} / cr.
                               </div>
                             </div>
                           </div>
@@ -1145,7 +1150,7 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
                       className="px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
                     >
                       <Phone className="w-3.5 h-3.5" />
-                      <span>Vérifier par SMS (Twilio)</span>
+                      <span>Vérifier par SMS</span>
                     </button>
                   )}
                   {economyConfig?.microPassEnabled && (
@@ -1206,7 +1211,19 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
                     {economyConfig.sponsorCardTitle}
                   </div>
                   <p className="text-xs text-slate-600 dark:text-slate-400">
-                    {economyConfig.sponsorCardText}
+                    {(() => {
+                      const paidPlans = plans
+                        .filter((p) => Number(p.monthlyPriceEur || 0) > 0)
+                        .sort((a, b) => Number(a.monthlyPriceEur) - Number(b.monthlyPriceEur));
+                      const minPlan = paidPlans[0];
+                      const formattedMin = formatCurrencyAmount(
+                        minPlan?.monthlyPriceEur ?? planRuntime?.minPaidPlanPriceEur ?? 19,
+                        globalCurrency,
+                        language,
+                        minPlan?.monthlyPriceXof ?? planRuntime?.minPaidPlanPriceXof,
+                      );
+                      return resolveSponsorCardText(economyConfig.sponsorCardText, formattedMin);
+                    })()}
                   </p>
                 </div>
                 {economyConfig.sponsorCardUrl && (

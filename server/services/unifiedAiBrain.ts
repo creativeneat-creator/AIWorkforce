@@ -59,6 +59,8 @@ export interface UnifiedAiRequest {
   operationLabel?: string;
   recordLedger?: boolean;
   availableCredits?: number;
+  /** When true, strictly uses Cache -> BYOM -> Free AI Pool (0 € / 0 credit), never falling back to paid Catalog or paid server GEMINI_API_KEY. */
+  ecoOnly?: boolean;
 }
 
 export interface UnifiedAiResponse {
@@ -341,11 +343,14 @@ export async function generateUnifiedAiTextOrJson(
           .catch(() => 0)
       : 0;
   const hasTargetedModelAllowance = targetedModelBalance > 0;
+  const useEcoPoolRoute = Boolean(
+    req.ecoOnly || (isFreeDiscoveryMode && !hasTargetedModelAllowance && req.preference?.mode !== 'user_byom'),
+  );
 
-  // 1a) Zero-Burn Free Discovery Mode routing (uses Admin Free AI Pool, 0 paid credits burned)
-  if (isFreeDiscoveryMode && !hasTargetedModelAllowance && req.preference?.mode !== 'user_byom') {
+  // 1a) Zero-Burn Eco / Free Discovery Mode routing (uses Admin Free AI Pool, 0 paid credits burned)
+  if (useEcoPoolRoute) {
     const freeSummary = await getFreePoolOperationalSummary();
-    if (!freeSummary.engineEnabled) {
+    if (!freeSummary.engineEnabled && !req.ecoOnly) {
       throw new Error(
         'Le mode Découverte gratuit est temporairement en pause sur nos serveurs. Activez le Pass Journée 24h ou achetez des crédits pour un modèle précis pour continuer immédiatement.',
       );
@@ -409,9 +414,9 @@ export async function generateUnifiedAiTextOrJson(
       }
     }
 
-    // Optional lightweight fallback if admin enabled fallbackToPlatformKeyWhenUnconfigured
+    // Optional lightweight fallback ONLY when NOT strict ecoOnly and admin enabled fallbackToPlatformKeyWhenUnconfigured
     const platformGeminiKey = (process.env.GEMINI_API_KEY || '').trim();
-    if (freeSummary.fallbackToPlatformKeyWhenUnconfigured && platformGeminiKey) {
+    if (!req.ecoOnly && freeSummary.fallbackToPlatformKeyWhenUnconfigured && platformGeminiKey) {
       const liteModel = 'gemini-3.5-flash-lite';
       const out = await runGoogleNativeWithParts({
         apiKey: platformGeminiKey,
@@ -442,7 +447,9 @@ export async function generateUnifiedAiTextOrJson(
     }
 
     throw new Error(
-      'Capacité serveur Découverte actuellement saturée. Revenez après la réinitialisation du quota, activez un Pass Journée 24h ou achetez des crédits pour un modèle précis.',
+      req.ecoOnly
+        ? 'Mode Économie (0 €) : capacité gratuite temporairement saturée et aucun repli payant autorisé. Réessayez dans un instant, ajoutez votre clé BYOM ou basculez vers le mode Standard (Crédits).'
+        : 'Capacité serveur Découverte actuellement saturée. Revenez après la réinitialisation du quota, activez un Pass Journée 24h ou achetez des crédits pour un modèle précis.',
     );
   }
 

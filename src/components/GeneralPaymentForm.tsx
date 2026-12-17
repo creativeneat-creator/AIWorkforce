@@ -36,7 +36,14 @@ import type {
 import { apiFetch, downloadAuthenticatedBinary, isActionCancelled } from '../lib/supabaseClient';
 import { emitGlobalToast } from '../lib/actionConfirmBus';
 
-export type PaymentItemType = 'pack' | 'plan' | 'invoice' | 'micro_pass' | 'model_credits' | 'custom';
+export type PaymentItemType =
+  | 'pack'
+  | 'plan'
+  | 'invoice'
+  | 'micro_pass'
+  | 'model_credits'
+  | 'revenue_hunter_addon'
+  | 'custom';
 export type PaymentMethodId = 'mobile_money' | 'card' | 'bank_transfer' | 'crypto';
 
 interface GeneralPaymentFormProps {
@@ -214,6 +221,18 @@ export const GeneralPaymentForm: React.FC<GeneralPaymentFormProps> = ({
         description: customDescription || 'Déblocage complet temporaire des modules & crédits bonus',
         credits: customCredits || 0,
         amount: customAmount ?? (currency === 'XOF' ? 950 : 1.5),
+        currency,
+      };
+    }
+
+    if (currentItemType === 'revenue_hunter_addon') {
+      return {
+        title: customLabel || 'Agent Chasseur Clients & Veille (Option autonome)',
+        description:
+          customDescription ||
+          'Activation autonome de l’Agent Chasseur de Clients & Veille Concurrentielle (Mobile Money, Carte bancaire, Virement, Crypto)',
+        credits: 0,
+        amount: customAmount ?? (currency === 'XOF' ? 9500 : currency === 'USD' ? 16 : 15),
         currency,
       };
     }
@@ -1142,7 +1161,11 @@ export const GeneralPaymentForm: React.FC<GeneralPaymentFormProps> = ({
                   <option key={p.id} value={p.id}>
                     {p.label}
                     {(p as any).bonusCredits ? ` (+${(p as any).bonusCredits} bonus)` : ''} —{' '}
-                    {currency === 'EUR' ? `${p.amountEur} €` : currency === 'USD' ? `${Math.round(p.amountEur * 1.09)} $` : `${p.amountXof.toLocaleString()} XOF`}
+                    {currency === 'EUR'
+                      ? `${p.amountEur} EUR`
+                      : currency === 'USD'
+                        ? `${Math.round(p.amountEur * 1.09)} USD`
+                        : `${p.amountXof.toLocaleString('fr-FR')} FCFA`}
                   </option>
                 ))}
               </select>
@@ -1164,10 +1187,10 @@ export const GeneralPaymentForm: React.FC<GeneralPaymentFormProps> = ({
                   <option key={pl.id} value={pl.id}>
                     Forfait {pl.name} —{' '}
                     {currency === 'EUR'
-                      ? `${pl.monthlyPriceEur} €/mois`
+                      ? `${pl.monthlyPriceEur} EUR/mois`
                       : currency === 'USD'
-                        ? `${pl.monthlyPriceUsd ?? Math.round(pl.monthlyPriceEur * 1.09)} $/mois`
-                        : `${pl.monthlyPriceXof.toLocaleString()} XOF/mois`}
+                        ? `${pl.monthlyPriceUsd ?? Math.round(pl.monthlyPriceEur * 1.09)} USD/mois`
+                        : `${pl.monthlyPriceXof.toLocaleString('fr-FR')} FCFA/mois`}
                   </option>
                 ))}
               </select>

@@ -24,9 +24,11 @@ import type {
   UiMode,
 } from './shared/types';
 import { computeUnlockedRoleCapabilities } from './shared/roleIntelligence';
+import { resolveSponsorCardText } from './shared/planCapabilities';
 import { getUiTexts, isRtlLanguage, type NavSectionId } from './lib/i18n';
 import {
   detectLocalGeoContext,
+  formatCurrencyAmount,
   type DetectedGeoContext,
   type SupportedCurrency,
 } from './lib/localeCurrency';
@@ -185,6 +187,15 @@ const AgentDeskView = lazyWithRetry(() =>
 );
 const TrainAgentView = lazyWithRetry(() =>
   import('./components/TrainAgentView').then((m) => ({ default: m.TrainAgentView })),
+);
+const IntegrationsHubView = lazyWithRetry(() =>
+  import('./components/IntegrationsHubView').then((m) => ({ default: m.IntegrationsHubView })),
+);
+const NextGenPlatformHubView = lazyWithRetry(() =>
+  import('./components/NextGenPlatformHubView').then((m) => ({ default: m.NextGenPlatformHubView })),
+);
+const RevenueHunterWhatsAdsView = lazyWithRetry(() =>
+  import('./components/RevenueHunterWhatsAdsView').then((m) => ({ default: m.RevenueHunterWhatsAdsView })),
 );
 
 const LazyViewFallback = () => (
@@ -1102,7 +1113,16 @@ export default function App() {
                           {data.planRuntime.economyConfig.sponsorCardTitle}
                         </span>
                         <span className="text-slate-600 dark:text-slate-400">
-                          — {data.planRuntime.economyConfig.sponsorCardText}
+                          —{' '}
+                          {resolveSponsorCardText(
+                            data.planRuntime.economyConfig.sponsorCardText,
+                            formatCurrencyAmount(
+                              data.planRuntime.minPaidPlanPriceEur ?? 19,
+                              currency,
+                              language,
+                              data.planRuntime.minPaidPlanPriceXof,
+                            ),
+                          )}
                         </span>
                       </div>
                     </div>
@@ -1188,6 +1208,8 @@ export default function App() {
                   {activeSection === 'overview' && (
                     <OverviewView
                       uiMode={uiMode}
+                      language={language}
+                      currency={currency}
                       organization={data.activeOrganization}
                       readiness={data.readiness}
                       agents={data.agents}
@@ -1206,6 +1228,7 @@ export default function App() {
                     <AgentDeskView
                       uiMode={uiMode}
                       language={language}
+                      currency={currency}
                       organizationId={data.activeOrganization.id}
                       organizationName={data.activeOrganization.name}
                       agents={data.agents}
@@ -1382,6 +1405,36 @@ export default function App() {
                       agents={data.agents}
                       isPlatformAdmin={Boolean(data.isPlatformAdmin)}
                       onOpenAgentDesk={handleOpenAgentDesk}
+                    />
+                  )}
+                  {activeSection === 'integrations' && (
+                    <IntegrationsHubView
+                      uiMode={uiMode}
+                      organizationId={data.activeOrganization.id}
+                      organizationName={data.activeOrganization.name}
+                      onNavigate={setActiveSection}
+                    />
+                  )}
+                  {activeSection === 'revenue_hunter' && (
+                    <RevenueHunterWhatsAdsView
+                      uiMode={uiMode}
+                      currency={currency}
+                      language={language}
+                      organizationId={data.activeOrganization.id}
+                      organizationName={data.activeOrganization.name}
+                      organizationCountry={data.activeOrganization.country}
+                      onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
+                    />
+                  )}
+                  {activeSection === 'nextgen_hub' && (
+                    <NextGenPlatformHubView
+                      uiMode={uiMode}
+                      currency={currency}
+                      language={language}
+                      organizationId={data.activeOrganization.id}
+                      organizationName={data.activeOrganization.name}
+                      agents={data.agents}
+                      onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
                     />
                   )}
                   {activeSection === 'runtime' && (

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { EnterpriseMemoryEntry } from '../../src/shared/types.ts';
 import { getSupabaseAdmin, isMissingSchemaTableError } from './supabase.ts';
+import { buildMemoryGraphContextDigest } from './memoryGraphEngine.ts';
 
 const memoryStore = new Map<string, EnterpriseMemoryEntry[]>();
 
@@ -268,6 +269,11 @@ export async function getAgentContextualMemoryDigest(
             .join(', ')}`,
         );
       }
+    }
+
+    const graphDigest = await buildMemoryGraphContextDigest(organizationId, queryHint).catch(() => '');
+    if (graphDigest) {
+      lines.push(graphDigest);
     }
   } catch {
     return lines.join('\n').slice(0, 2600);

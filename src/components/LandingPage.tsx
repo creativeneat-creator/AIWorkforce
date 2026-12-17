@@ -373,6 +373,16 @@ const FAQ_ITEMS: LandingFaqEntry[] = [
     a: 'Oui, dès le forfait Starter, le routeur BYOM permet de connecter vos propres modèles cloud ou locaux chiffrés (OpenAI, Anthropic, Mistral, Ollama/vLLM...) et d’assigner un moteur spécifique par poste.',
   },
   {
+    category: 'Tarifs & Crédits',
+    q: 'Comment fonctionne le Mode Économie (Gratuit) et comment évitez-vous les coûts IA imprévus ?',
+    a: 'Par défaut, les comptes gratuits utilisent le Mode Économie (0 crédit) : Micro + Voix Navigateur gratuite, recherche documentaire locale rapide, modèles gratuits et priorité automatique à votre clé personnelle BYOM (0 crédit plateforme). Aucun repli payant n’est jamais déclenché sans votre accord explicite.',
+  },
+  {
+    category: 'Tarifs & Crédits',
+    q: 'Quelles sont les limites entre Mode Économie (Gratuit) et Mode Premium (Voix Live, RAG, Essaims) ?',
+    a: 'En Mode Économie (Découverte), la Voix Navigateur et la recherche documentaire locale coûtent 0 crédit, les tâches proactives planifiées sont espacées d’au moins 60 min (3 actives max) et les essaims à 2/jour. Avec un forfait payant, un Pass 24h ou votre clé BYOM, vous débloquez la Voix Live HD (<400 ms, plafonnée en durée), la recherche sémantique avancée avec cache et la planification dès 15 min.',
+  },
+  {
     category: 'Général & Métiers',
     q: 'Comment fonctionnent les langues, les devises et les fuseaux horaires ?',
     a: 'La langue et la devise (20 devises internationales dont EUR, USD, FCFA, GBP, CAD, MAD...) s’adaptent automatiquement à votre appareil sans aucun traçage externe, avec choix manuel libre à tout moment.',

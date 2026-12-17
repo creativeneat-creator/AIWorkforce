@@ -9,6 +9,7 @@ import {
   postSiteAutopilotWelcomeToDesk,
 } from './agentDeskEngine.ts';
 import { adminPlatformStore } from './adminPlatformStore.ts';
+import { processDueProactiveJobs } from './proactiveQueueAndSwarm.ts';
 
 export interface SchedulerStatus {
   active: boolean;
@@ -268,6 +269,10 @@ export async function runSchedulerTick(): Promise<{
       missionsEvaluated += missions.length;
       state.scheduledMissionsCount = missionsEvaluated;
     }
+
+    // 3. Process durable multi-instance Render-safe proactive job queue
+    const proactiveProcessed = await processDueProactiveJobs(6).catch(() => 0);
+    missionsEvaluated += proactiveProcessed;
 
     state.lastError = null;
     return { delegationsExpired, briefingsDispatched, missionsEvaluated };

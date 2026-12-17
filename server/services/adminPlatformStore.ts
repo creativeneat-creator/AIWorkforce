@@ -569,6 +569,11 @@ class AdminPlatformStore {
     string,
     { expiresAt: string; activatedAt: string; label: string }
   >();
+  private revenueHunterAddonsLoaded = false;
+  private activeRevenueHunterAddons = new Map<
+    string,
+    { expiresAt: string; activatedAt: string; label: string }
+  >();
   private earnedBonusesLoaded = false;
   private earnedBonusesMap = new Map<string, string[]>();
   private modelCreditsLoaded = false;
@@ -707,6 +712,24 @@ class AdminPlatformStore {
       sponsorCardCtaLabel: String(patch.sponsorCardCtaLabel ?? current.sponsorCardCtaLabel).trim(),
       sponsorCardUrl: String(patch.sponsorCardUrl ?? current.sponsorCardUrl).trim() || '#tarifs',
       microPassLabel: String(patch.microPassLabel ?? current.microPassLabel).trim() || 'Pass Journée 24h',
+      revenueHunterAddonEnabled: Boolean(
+        patch.revenueHunterAddonEnabled ?? current.revenueHunterAddonEnabled ?? true,
+      ),
+      revenueHunterAddonLabel:
+        String(patch.revenueHunterAddonLabel ?? current.revenueHunterAddonLabel ?? '').trim() ||
+        'Agent Chasseur Clients & Veille (Option autonome 30j)',
+      revenueHunterAddonDurationDays: Math.max(
+        1,
+        Number(patch.revenueHunterAddonDurationDays ?? current.revenueHunterAddonDurationDays ?? 30),
+      ),
+      revenueHunterAddonPriceEur: Math.max(
+        1,
+        Number(patch.revenueHunterAddonPriceEur ?? current.revenueHunterAddonPriceEur ?? 15),
+      ),
+      revenueHunterAddonPriceXof: Math.max(
+        500,
+        Number(patch.revenueHunterAddonPriceXof ?? current.revenueHunterAddonPriceXof ?? 9500),
+      ),
     };
     this.economyConfigCache = next;
     this.economyConfigLoaded = true;
@@ -769,6 +792,98 @@ class AdminPlatformStore {
       plaintext: JSON.stringify(Object.fromEntries(this.activeMicroPasses.entries())),
     }).catch(() => undefined);
     return record;
+  }
+
+  private async ensureRevenueHunterAddonsLoaded(): Promise<void> {
+    if (this.revenueHunterAddonsLoaded) return;
+    try {
+      const raw = await readVaultSecret({
+        organizationId: PLATFORM_VAULT_SCOPE,
+        kind: 'platform_secret',
+        targetId: 'revenue_hunter_addons_v1',
+      });
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          Object.entries(parsed).forEach(([orgId, val]: [string, any]) => {
+            if (val?.expiresAt) {
+              this.activeRevenueHunterAddons.set(orgId, val);
+            }
+          });
+        }
+      }
+    } catch {
+      // ignore
+    } finally {
+      this.revenueHunterAddonsLoaded = true;
+    }
+  }
+
+  async activateRevenueHunterAddon(
+    organizationId: string,
+    durationDays?: number,
+    label?: string,
+  ): Promise<{ expiresAt: string; activatedAt: string; label: string }> {
+    await this.ensureRevenueHunterAddonsLoaded();
+    const cfg = await this.getEconomyConfig();
+    const days = Math.max(1, durationDays ?? cfg.revenueHunterAddonDurationDays ?? 30);
+    const now = Date.now();
+    const existing = this.activeRevenueHunterAddons.get(organizationId);
+    const baseMs =
+      existing && Date.parse(existing.expiresAt) > now ? Date.parse(existing.expiresAt) : now;
+    const record = {
+      activatedAt: new Date(now).toISOString(),
+      expiresAt: new Date(baseMs + days * 24 * 3600 * 1000).toISOString(),
+      label: label || cfg.revenueHunterAddonLabel || `Agent Chasseur ${days}j`,
+    };
+    this.activeRevenueHunterAddons.set(organizationId, record);
+    await storeVaultSecret({
+      organizationId: PLATFORM_VAULT_SCOPE,
+      kind: 'platform_secret',
+      targetId: 'revenue_hunter_addons_v1',
+      plaintext: JSON.stringify(Object.fromEntries(this.activeRevenueHunterAddons.entries())),
+    }).catch(() => undefined);
+    return record;
+  }
+
+  async getRevenueHunterEntitlement(organizationId: string): Promise<{
+    hasAccess: boolean;
+    mode: 'included_in_plan' | 'standalone_addon' | 'micro_pass' | 'available_as_addon';
+    planName: string;
+    standaloneActive: boolean;
+    standaloneExpiresAt: string | null;
+    standaloneEnabled: boolean;
+    addonLabel: string;
+    addonDurationDays: number;
+    addonPriceEur: number;
+    addonPriceXof: number;
+  }> {
+    await this.ensureRevenueHunterAddonsLoaded();
+    const runtime = await this.getOrganizationPlanRuntime(organizationId);
+    const cfg = runtime.economyConfig;
+    const rec = this.activeRevenueHunterAddons.get(organizationId);
+    const standaloneActive = Boolean(rec && Date.parse(rec.expiresAt) > Date.now());
+    const includedInPlan = Boolean(runtime.entitlements.enterpriseWorkforceEnabled);
+    const mode = runtime.microPassActive
+      ? 'micro_pass'
+      : standaloneActive
+        ? 'standalone_addon'
+        : includedInPlan
+          ? 'included_in_plan'
+          : 'available_as_addon';
+
+    return {
+      hasAccess: Boolean(includedInPlan || standaloneActive || runtime.microPassActive),
+      mode,
+      planName: runtime.planSpec.name,
+      standaloneActive,
+      standaloneExpiresAt: standaloneActive && rec ? rec.expiresAt : null,
+      standaloneEnabled: Boolean(cfg.revenueHunterAddonEnabled ?? true),
+      addonLabel: cfg.revenueHunterAddonLabel || 'Agent Chasseur Clients & Veille (Option autonome 30j)',
+      addonDurationDays: Number(cfg.revenueHunterAddonDurationDays || 30),
+      addonPriceEur: Number(cfg.revenueHunterAddonPriceEur || 15),
+      addonPriceXof: Number(cfg.revenueHunterAddonPriceXof || 9500),
+    };
   }
 
   private async ensureEarnedBonusesLoaded(): Promise<void> {
@@ -973,17 +1088,22 @@ class AdminPlatformStore {
     dailyUsed: number;
     claimedBonuses: string[];
     modelCreditBalances: ModelTargetedCreditAllocation[];
+    minPaidPlanPriceEur: number;
+    minPaidPlanPriceXof: number;
+    minPaidPlanPriceUsd: number;
   }> {
     await Promise.all([
       this.ensurePlanMetaLoaded(),
       this.ensureMicroPassesLoaded(),
+      this.ensureRevenueHunterAddonsLoaded(),
       this.ensureEarnedBonusesLoaded(),
       this.ensureModelCreditsLoaded(),
     ]);
-    const [snapshot, economyConfig, modelCreditBalances] = await Promise.all([
+    const [snapshot, economyConfig, modelCreditBalances, activePlans] = await Promise.all([
       repository.getOrganizationQuotaSnapshot(organizationId).catch(() => null),
       this.getEconomyConfig(),
       this.listModelCreditBalances(organizationId),
+      this.listPlans(false).catch(() => []),
     ]);
     const planTier = snapshot?.organization?.planTier || 'free';
     const planSpec = await this.getPlanById(planTier);
@@ -1008,6 +1128,16 @@ class AdminPlatformStore {
         }
       : baseEntitlements;
 
+    const paidPlans = (activePlans || [])
+      .filter((p) => Number(p.monthlyPriceEur) > 0)
+      .sort((a, b) => Number(a.monthlyPriceEur) - Number(b.monthlyPriceEur));
+    const minPaid = paidPlans[0];
+    const minPaidPlanPriceEur = minPaid ? Number(minPaid.monthlyPriceEur) : 19;
+    const minPaidPlanPriceXof = minPaid ? Number(minPaid.monthlyPriceXof) : 12500;
+    const minPaidPlanPriceUsd = minPaid
+      ? Number(minPaid.monthlyPriceUsd || Math.round(minPaid.monthlyPriceEur * 1.09))
+      : 21;
+
     const today = new Date().toISOString().slice(0, 10);
     const counter = this.dailyUsageCounter.get(organizationId);
     const dailyUsed = counter && counter.date === today ? counter.count : 0;
@@ -1023,6 +1153,9 @@ class AdminPlatformStore {
       dailyUsed,
       claimedBonuses: this.earnedBonusesMap.get(organizationId) || [],
       modelCreditBalances,
+      minPaidPlanPriceEur,
+      minPaidPlanPriceXof,
+      minPaidPlanPriceUsd,
     };
   }
 

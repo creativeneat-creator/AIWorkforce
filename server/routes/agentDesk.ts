@@ -234,27 +234,26 @@ agentDeskRouter.post('/desk/tts', verifySupabaseAuth, async (req: AuthenticatedR
     }
 
     const { GoogleGenAI } = await import('@google/genai');
-    const ai = new GoogleGenAI({ apiKey });
+    const ai = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
     const cleanText = rawText.slice(0, 1200);
 
-    const audioRes = await (ai as any).models.generateContent({
+    const interaction = await (ai as any).interactions.create({
       model: 'gemini-3.8-flash-lite-tts',
-      contents: cleanText,
-      config: {
-        responseMimeType: 'audio/mp3',
-      },
-    }).catch(async () => {
-      return (ai as any).interactions.create({
-        model: 'gemini-3.8-flash-lite-tts',
-        input: cleanText,
-      });
+      input: cleanText,
     });
 
-    const candidate = audioRes?.candidates?.[0]?.content?.parts?.[0];
-    if (candidate?.inlineData?.data) {
+    const outputs = Array.isArray(interaction?.outputs) ? interaction.outputs : [];
+    const audioOut = outputs.find(
+      (o: any) => o?.type === 'audio' && typeof o?.data === 'string',
+    );
+    if (audioOut?.data) {
       res.json({
-        audioBase64: candidate.inlineData.data,
-        mimeType: candidate.inlineData.mimeType || 'audio/mp3',
+        audioBase64: audioOut.data,
+        mimeType: audioOut.mime_type || 'audio/mp3',
       });
       return;
     }

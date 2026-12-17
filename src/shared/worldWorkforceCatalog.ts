@@ -6225,6 +6225,37 @@ export const WORLD_JOB_POSITIONS: WorldJobPositionTemplate[] = [
       "itineraire",
       "tracking"
     ]
+  },
+  {
+    "id": "pos-com-chasseur-clients-veille-revenue-hunter",
+    "title": "Chasseur de Clients, Veille Concurrentielle & Croissance (Revenue Hunter)",
+    "department": "Direction Commerciale, Ventes & Prospection",
+    "hierarchyTier": 3,
+    "requiresHumanEscalation": true,
+    "requiredSoftware": [
+      "WhatsAds Bridge",
+      "WhatsApp Business",
+      "Meta Business Suite",
+      "LinkedIn Sales",
+      "CRM Entreprise"
+    ],
+    "responsibilities": [
+      "Analyser les offres, marges, documents et clients idéaux (ICP) de l'entreprise",
+      "Détecter les prospects chauds sur le web et les réseaux sociaux et intercepter la demande des concurrents",
+      "Demander les accès nécessaires à l'entreprise, orchestrer les créations publicitaires WhatsAds et suivre le ROI"
+    ],
+    "domain": "Acquisition Clients & Veille Concurrentielle",
+    "sector": "Multi-secteurs · Croissance & Revenus",
+    "keywords": [
+      "chasseur de clients",
+      "revenue hunter",
+      "prospection",
+      "veille concurrentielle",
+      "whatsads",
+      "publicite",
+      "leads",
+      "ventes"
+    ]
   }
 ];
 

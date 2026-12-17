@@ -24,6 +24,7 @@ import {
   GraduationCap,
   Headphones,
   Image as ImageIcon,
+  Info,
   Laptop,
   Layers,
   Loader2,
@@ -37,6 +38,7 @@ import {
   Paperclip,
   Pause,
   PauseCircle,
+  PhoneCall,
   Play,
   Plus,
   Presentation,
@@ -63,6 +65,7 @@ import {
 import { AgentSiteAutopilotModal } from './AgentSiteAutopilotModal';
 import { AgentDeviceAutopilotModal } from './AgentDeviceAutopilotModal';
 import { AgentGrandRagModal } from './AgentGrandRagModal';
+import { LiveVoiceCallModal } from './LiveVoiceCallModal';
 import { PhoneStepUpModal } from './PhoneStepUpModal';
 import { SmartDelegationCard } from './SmartDelegationCard';
 import type {
@@ -78,6 +81,7 @@ import type {
   DeskDeliverableFile,
   DeskDeliverablePreviewPayload,
   DeskTaskStep,
+  NextGenEconomyPolicy,
   OmnichannelChannel,
   OmnichannelDispatchResult,
   OmnichannelMessageRecord,
@@ -86,12 +90,14 @@ import type {
   WorkHorizon,
 } from '../shared/types';
 import type { NavSectionId } from '../lib/i18n';
+import { formatCurrencyAmount, type SupportedCurrency } from '../lib/localeCurrency';
 import { apiFetch, downloadAuthenticatedBinary, isActionCancelled } from '../lib/supabaseClient';
 import { confirmAndRunAction } from '../lib/actionConfirmBus';
 
 interface AgentDeskViewProps {
   uiMode: UiMode;
   language: SupportedLanguage;
+  currency?: SupportedCurrency;
   organizationId: string;
   organizationName: string;
   agents: AgentRecord[];
@@ -177,6 +183,7 @@ function formatScheduleText(sched?: AgentSchedule): string {
 export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
   uiMode,
   language,
+  currency = 'XOF',
   organizationId,
   organizationName,
   agents,
@@ -229,6 +236,9 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
   const [sending, setSending] = useState(false);
   const [phoneStepUpOpen, setPhoneStepUpOpen] = useState(false);
   const [phoneStepUpReason, setPhoneStepUpReason] = useState<string | null>(null);
+  const [liveVoiceOpen, setLiveVoiceOpen] = useState(false);
+  const [economyPolicy, setEconomyPolicy] = useState<NextGenEconomyPolicy | null>(null);
+  const [showEconomyPopover, setShowEconomyPopover] = useState(false);
   const [delegationBusyMsgId, setDelegationBusyMsgId] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -727,6 +737,16 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
 
   useEffect(() => {
     loadDeskState(initialAgentId);
+    apiFetch<{ policy?: NextGenEconomyPolicy }>(
+      `/api/nextgen/economy-policy?organizationId=${encodeURIComponent(organizationId)}`,
+      { skipConfirm: true },
+    )
+      .then((res) => {
+        if (res.policy) setEconomyPolicy(res.policy);
+      })
+      .catch(() => {
+        // non-blocking
+      });
   }, [organizationId, agents.length]);
 
   useEffect(() => {
@@ -2086,8 +2106,8 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
             {activeThread && (
               <>
                 {/* Thread Role-Aware Header + Expand/Reduce Mode & Contextual Option Bar */}
-                <div className="p-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2.5 shrink-0">
-                  <div className="flex items-start justify-between gap-3">
+                <div className="p-3.5 sm:p-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2.5 shrink-0">
+                  <div className="flex items-start justify-between gap-2.5">
                     <div className="flex items-center gap-3 min-w-0 flex-1">
                       {activeThread.type === 'meeting' ? (
                         <div className="w-10 h-10 rounded-lg bg-sky-700 text-white flex items-center justify-center shrink-0">
@@ -2131,7 +2151,41 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                    {/* Compact Expand / Reduce Focus Chat Icon */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (chatExpanded) {
+                          setChatExpanded(false);
+                          setExpandedDrawer(null);
+                        } else {
+                          setChatExpanded(true);
+                          setExpandedDrawer(null);
+                        }
+                      }}
+                      aria-label={chatExpanded ? 'Réduire le chat' : 'Agrandir le chat'}
+                      title={
+                        chatExpanded
+                          ? 'Réduire le chat et revenir à la vue complète (Échap)'
+                          : 'Agrandir le chat en mode large (les autres fenêtres passent en options)'
+                      }
+                      className={`p-2 rounded-lg border transition-all duration-200 active:scale-95 shrink-0 ${
+                        chatExpanded
+                          ? 'border-sky-600 bg-sky-700 text-white hover:bg-sky-800 shadow-xs'
+                          : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-sky-500 hover:text-sky-700 dark:hover:text-sky-300'
+                      }`}
+                    >
+                      {chatExpanded ? (
+                        <Minimize2 className="w-4 h-4" />
+                      ) : (
+                        <Maximize2 className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Action Controls Row: never covers or squeezes employee/meeting name */}
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-slate-200/70 dark:border-slate-800/80">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {activeThread.type === 'meeting' && (
                         <>
                           <button
@@ -2185,6 +2239,118 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                         </>
                       )}
 
+                      {/* Subtle Mode Economie / Cost Transparency Indicator */}
+                      {economyPolicy && (
+                        <div className="relative">
+                          <button
+                            type="button"
+                            onClick={() => setShowEconomyPopover((prev) => !prev)}
+                            aria-expanded={showEconomyPopover}
+                            title={`Comprendre le mode de consommation IA actif (Mode Économie ${formatCurrencyAmount(0, currency || 'XOF', language)}, BYOM ou Crédits)`}
+                            className={`px-2 py-1.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 transition-colors shrink-0 ${
+                              economyPolicy.hasPersonalGeminiByomKey
+                                ? 'border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 text-sky-700 dark:text-sky-300'
+                                : economyPolicy.isFreePlan
+                                  ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300'
+                                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            <Info className="w-3.5 h-3.5 shrink-0" />
+                            <span className="hidden lg:inline">
+                              {economyPolicy.hasPersonalGeminiByomKey
+                                ? 'BYOM · 0 cr.'
+                                : economyPolicy.isFreePlan
+                                  ? `Mode Éco · ${formatCurrencyAmount(0, currency || 'XOF', language)}`
+                                  : `${economyPolicy.availableCredits.toFixed(0)} cr.`}
+                            </span>
+                          </button>
+
+                          {showEconomyPopover && (
+                            <div className="absolute left-0 top-full mt-1.5 w-72 p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl z-50 text-xs space-y-2">
+                              <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-1.5">
+                                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                                  Mode actif : {economyPolicy.planName}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setShowEconomyPopover(false)}
+                                  className="text-slate-400 hover:text-slate-600"
+                                  aria-label="Fermer"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                              <ul className="space-y-1.5 text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
+                                <li>
+                                  <strong>Échanges & Tâches :</strong>{' '}
+                                  {economyPolicy.hasPersonalGeminiByomKey
+                                    ? 'Clé BYOM prioritaire (0 crédit plateforme).'
+                                    : economyPolicy.isFreePlan
+                                      ? `Routage gratuit (${formatCurrencyAmount(0, currency || 'XOF', language)}) sans bascule payante automatique.`
+                                      : `Solde disponible : ${economyPolicy.availableCredits.toFixed(1)} crédits.`}
+                                </li>
+                                <li>
+                                  <strong>Appels & Voix :</strong>{' '}
+                                  {economyPolicy.liveVoiceGeminiAllowed
+                                    ? `Appel Voix Live HD autorisé (${economyPolicy.hasPersonalGeminiByomKey ? 'BYOM 0 cr.' : `${economyPolicy.liveVoiceCreditsPerMinute} cr./min`}) ou Voix Navigateur gratuite.`
+                                    : `Voix Navigateur gratuite (${formatCurrencyAmount(0, currency || 'XOF', language)}) activée par défaut.`}
+                                </li>
+                                <li>
+                                  <strong>Documents :</strong>{' '}
+                                  {economyPolicy.ragDefaultMode === 'gemini_embedding_2'
+                                    ? 'Indexation sémantique avancée avec cache.'
+                                    : 'Indexation rapide locale gratuite.'}
+                                </li>
+                              </ul>
+                              {onNavigate && (
+                                <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px]">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setShowEconomyPopover(false);
+                                      onNavigate('nextgen_hub');
+                                    }}
+                                    className="font-semibold text-sky-700 dark:text-sky-400 hover:underline"
+                                  >
+                                    Hub Économie & IA
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setShowEconomyPopover(false);
+                                      onNavigate('payments');
+                                    }}
+                                    className="font-medium text-slate-600 dark:text-slate-300 hover:underline"
+                                  >
+                                    Pass 24h / Crédits
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 ml-auto shrink-0">
+                      {/* Live Full-Duplex Voice & Phone Call Button */}
+                      <button
+                        type="button"
+                        onClick={() => setLiveVoiceOpen(true)}
+                        aria-label="Appel vocal duplex en direct ou téléphone"
+                        title={
+                          economyPolicy && !economyPolicy.liveVoiceGeminiAllowed
+                            ? `Appel vocal en Mode Économie (${formatCurrencyAmount(0, currency || 'XOF', language)} · Voix Navigateur) ou téléphone`
+                            : 'Démarrer un appel audio Full-Duplex (<400ms) ou un appel téléphonique sortant'
+                        }
+                        className="p-2 rounded-lg border border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/50 transition-all duration-200 active:scale-95 shrink-0 inline-flex items-center gap-1.5"
+                      >
+                        <PhoneCall className="w-4 h-4" />
+                        <span className="hidden md:inline text-[11px] font-semibold">
+                          Appel Live
+                        </span>
+                      </button>
+
                       {/* Agent Voice Dropdown / Switch */}
                       <div className="relative">
                         <button
@@ -2195,7 +2361,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                             agentAudioMode === 'off'
                               ? 'Désactivée (Texte seul)'
                               : agentAudioMode === 'ai_neural'
-                              ? 'Studio IA Gemini (~0.2 crédit / rép.)'
+                              ? 'Voix Studio IA HD (~0.2 crédit / rép.)'
                               : 'Gratuite Navigateur (0 crédit)'
                           }`}
                           className={`p-2 rounded-lg border transition-all duration-200 active:scale-95 shrink-0 inline-flex items-center gap-1.5 ${
@@ -2294,37 +2460,6 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                           </div>
                         )}
                       </div>
-
-                      {/* Compact Expand / Reduce Focus Chat Icon */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (chatExpanded) {
-                            setChatExpanded(false);
-                            setExpandedDrawer(null);
-                          } else {
-                            setChatExpanded(true);
-                            setExpandedDrawer(null);
-                          }
-                        }}
-                        aria-label={chatExpanded ? 'Réduire le chat' : 'Agrandir le chat'}
-                        title={
-                          chatExpanded
-                            ? 'Réduire le chat et revenir à la vue complète (Échap)'
-                            : 'Agrandir le chat en mode large (les autres fenêtres passent en options)'
-                        }
-                        className={`p-2 rounded-lg border transition-all duration-200 active:scale-95 shrink-0 ${
-                          chatExpanded
-                            ? 'border-sky-600 bg-sky-700 text-white hover:bg-sky-800 shadow-xs'
-                            : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-sky-500 hover:text-sky-700 dark:hover:text-sky-300'
-                        }`}
-                      >
-                        {chatExpanded ? (
-                          <Minimize2 className="w-4 h-4" />
-                        ) : (
-                          <Maximize2 className="w-4 h-4" />
-                        )}
-                      </button>
                     </div>
                   </div>
 
@@ -5094,6 +5229,15 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
           setNotice(`${msg} Vous pouvez maintenant renvoyer votre message.`);
           await onRefreshWorkspace?.();
         }}
+      />
+
+      <LiveVoiceCallModal
+        open={liveVoiceOpen}
+        onClose={() => setLiveVoiceOpen(false)}
+        organizationId={organizationId}
+        agent={primaryAgent}
+        currency={currency}
+        language={language}
       />
     </div>
   );

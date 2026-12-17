@@ -52,7 +52,7 @@ import type {
   WorkSchedulePreset,
 } from '../shared/types';
 import { AUTONOMY_LABELS, RISK_LABELS } from '../lib/i18n';
-import type { SupportedCurrency } from '../lib/localeCurrency';
+import { formatCurrencyAmount, type SupportedCurrency } from '../lib/localeCurrency';
 import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
 import { confirmAndRunAction } from '../lib/actionConfirmBus';
 import { useBodyScrollLock } from '../lib/scrollLock';
@@ -496,7 +496,7 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
       'Taux de Réussite %',
       'Retard Cumulé (min)',
       'Score de Mérite /100',
-      'Prime Annuelle Estimée (€)',
+      `Prime Annuelle Estimée (${currency})`,
     ];
 
     const rows = filteredAgents.map((ag) => {
@@ -510,12 +510,12 @@ export const TeamAndAiWorkforceTab: React.FC<TeamAndAiWorkforceTabProps> = ({
       const rewardBonus =
         perf?.grantedRewardLabel ||
         (perf?.annualRewardTier === 'or'
-          ? '500 € (Excellence Or)'
+          ? `${formatCurrencyAmount(500, currency, language)} (Excellence Or)`
           : perf?.annualRewardTier === 'argent'
-            ? '300 € (Tableau Argent)'
+            ? `${formatCurrencyAmount(300, currency, language)} (Tableau Argent)`
             : perf?.annualRewardTier === 'bronze'
-              ? '150 € (Mention Bronze)'
-              : '0 €');
+              ? `${formatCurrencyAmount(150, currency, language)} (Mention Bronze)`
+              : formatCurrencyAmount(0, currency, language));
       const workHours = sched ? `${sched.startTime} - ${sched.endTime}` : '09:00 - 18:00';
       const workDays = sched?.workDays?.length ? sched.workDays.join(', ') : 'Lun - Ven';
 

@@ -192,6 +192,21 @@ async function resolveTwilioCredentials(): Promise<ResolvedTwilioCredentials> {
   };
 }
 
+export async function getTwilioVoiceCredentials(): Promise<{
+  accountSid: string;
+  authToken: string;
+  fromNumber: string;
+  configured: boolean;
+}> {
+  const creds = await resolveTwilioCredentials();
+  return {
+    accountSid: creds.accountSid,
+    authToken: creds.authToken,
+    fromNumber: creds.fromNumber,
+    configured: Boolean(creds.accountSid && creds.authToken && creds.fromNumber),
+  };
+}
+
 export async function getTwilioPublicConfig(): Promise<TwilioAdminConfigPublic> {
   const creds = await resolveTwilioCredentials();
   const isConfigured =
@@ -478,7 +493,7 @@ export async function requestTwilioPhoneOtp(input: {
     );
     const data = (await resp.json().catch(() => ({}))) as any;
     if (!resp.ok) {
-      throw new Error(data?.message || `Échec d’envoi SMS Twilio (${resp.status}).`);
+      throw new Error(data?.message || `Échec d’envoi SMS (${resp.status}).`);
     }
     deliveryMode = 'twilio_sms';
   } else if (process.env.ALLOW_OTP_PREVIEW === 'true') {
@@ -486,7 +501,7 @@ export async function requestTwilioPhoneOtp(input: {
     previewCode = code;
   } else {
     throw new Error(
-      'La passerelle SMS Twilio n’est pas encore configurée par l’administrateur. Contactez le support ou activez un Pass Journée 24h.',
+      'La passerelle d’envoi SMS n’est pas encore configurée par l’administrateur. Contactez le support ou activez un Pass Journée 24h.',
     );
   }
 

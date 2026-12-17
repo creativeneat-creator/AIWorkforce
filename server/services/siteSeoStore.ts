@@ -119,7 +119,7 @@ const DEFAULT_LEGAL_TEXTS: SiteLegalTextsConfig = {
   privacyDataRetention:
     'Conformément aux réglementations internationales (RGPD et cadres équivalents), vous pouvez consulter, exporter vos documents ou demander la suppression complète de votre compte à tout moment.',
   termsSummary:
-    'Les présentes Conditions Générales d’Utilisation régissent l’accès aux services de la plateforme Geniis, propriété du groupe Genuis Box. Le forfait Découverte gratuit fonctionne selon la disponibilité serveur partagée (sans dotation fixe de crédits mensuels), avec passage libre à tout moment vers un Pass Journée 24h, des crédits ciblés pour un modèle précis ou un forfait payant.',
+    'Les présentes Conditions Générales d’Utilisation régissent l’accès aux services de la plateforme Geniis, propriété du groupe Genuis Box. Le forfait Découverte gratuit fonctionne selon la disponibilité serveur partagée et le Mode Économie (Gratuit, sans bascule payante automatique), avec passage libre à tout moment vers un Pass Journée 24h, des crédits ciblés pour un modèle précis, vos propres clés BYOM ou un forfait payant.',
   termsGovernance:
     'L’utilisateur conserve la responsabilité et l’autorité finale sur ses agents IA et leurs actions. Les opérations externes, publications ou transactions critiques restent soumises à approbation explicite.',
   aboutHeadline: 'Geniis (Groupe Genuis Box) — La main-d’œuvre IA souveraine pour chaque organisation et chaque famille.',
@@ -308,6 +308,20 @@ function createDefaultFaqs(): SiteFaqItem[] {
       question: 'Comment utiliser un modèle IA professionnel précis ou débloquer les modules sans abonnement mensuel ?',
       answer:
         'Depuis l’onglet Forfaits & Paiements, vous disposez de deux options ponctuelles sans engagement : le Pass Journée 24h (débloque les modules avancés pendant 24h) et l’achat de crédits ciblés pour le modèle IA de votre choix, qui exécutent vos missions via des voies privées dédiées même si votre compte reste sur le forfait Découverte.',
+    },
+    {
+      id: 'faq-15',
+      category: 'Tarifs & Crédits',
+      question: 'Comment fonctionne le Mode Économie (Gratuit) et comment évitez-vous les coûts IA imprévus ?',
+      answer:
+        'Par défaut, les comptes gratuits utilisent le Mode Économie (0 crédit) : Micro + Voix Navigateur gratuite au lieu de la Voix Live serveur, moteur de recherche documentaire local rapide, routage sur modèles gratuits et priorité automatique à votre clé personnelle BYOM (0 crédit plateforme). Aucun repli payant n’est jamais déclenché automatiquement sans votre choix explicite.',
+    },
+    {
+      id: 'faq-16',
+      category: 'Tarifs & Crédits',
+      question: 'Quelles sont les différences entre Mode Économie (Gratuit) et Mode Premium sur la Voix Live, la Recherche et les Essaims ?',
+      answer:
+        'En Mode Économie (forfait Découverte), la Voix Navigateur et la recherche documentaire locale sont illimitées sans crédit, les tâches automatiques sont espacées d’au moins 60 minutes (3 actives max) et les essaims multi-agents sont plafonnés à 2 par jour. Avec un forfait payant, un Pass 24h ou votre clé BYOM, vous accédez à la Voix Live HD (<400 ms avec durée plafonnée), à la recherche sémantique avancée (avec cache) et aux tâches proactives dès 15 minutes.',
     },
   ];
 
@@ -1118,7 +1132,10 @@ export const siteSeoStore = {
         if (!isLegacy4Only) {
           const existingIds = new Set(resolved.map((f) => f.id));
           const missingSystemFaqs = mem.faqs.filter(
-            (f) => (f.id === 'faq-13' || f.id === 'faq-14') && !existingIds.has(f.id) && (!publishedOnly || f.published),
+            (f) =>
+              (f.id === 'faq-13' || f.id === 'faq-14' || f.id === 'faq-15' || f.id === 'faq-16') &&
+              !existingIds.has(f.id) &&
+              (!publishedOnly || f.published),
           );
           if (missingSystemFaqs.length > 0) {
             resolved = [...resolved, ...missingSystemFaqs];

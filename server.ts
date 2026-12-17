@@ -54,6 +54,13 @@ import { siteAutopilotRouter } from './server/routes/siteAutopilot.ts';
 import { deviceAutopilotRouter } from './server/routes/deviceAutopilot.ts';
 import { omnichannelRouter } from './server/routes/omnichannel.ts';
 import sharedRagPacksRouter from './server/routes/sharedRagPacks.ts';
+import { integrationsHubRouter } from './server/routes/integrationsHub.ts';
+import { nextgenPlatformRouter } from './server/routes/nextgenPlatform.ts';
+import {
+  revenueHunterWhatsAdsRouter,
+  whatsadsOAuthCallbackRouter,
+} from './server/routes/revenueHunterWhatsAds.ts';
+import { attachLiveVoiceWebSocketServer } from './server/services/liveVoiceEngine.ts';
 import { recordFinanceSplitEntry } from './server/services/adminAiCatalogStore.ts';
 import { detectBotName, injectSeoIntoHtml } from './server/services/htmlSeoInjector.ts';
 import { getAppBaseUrl } from './server/services/authSecurityStore.ts';
@@ -1526,6 +1533,7 @@ app.use((req, res, next) => {
 });
 app.use('/', sitePublicRouter);
 app.use('/', authOAuthCallbackRouter);
+app.use('/', whatsadsOAuthCallbackRouter);
 app.use('/api', authSecurityApiRouter);
 app.use('/api', siteAndSeoApiRouter);
 app.use('/api', phase23Router);
@@ -1539,6 +1547,9 @@ app.use('/api', siteAutopilotRouter);
 app.use('/api', deviceAutopilotRouter);
 app.use('/api', omnichannelRouter);
 app.use('/api', sharedRagPacksRouter);
+app.use('/api', integrationsHubRouter);
+app.use('/api', nextgenPlatformRouter);
+app.use('/api', revenueHunterWhatsAdsRouter);
 
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'Point de terminaison API introuvable.' });
@@ -1564,6 +1575,7 @@ function isHtmlPageRequest(req: express.Request): boolean {
   const p = req.path || '/';
   if (
     p.startsWith('/api') ||
+    p.startsWith('/ws') ||
     p.startsWith('/auth') ||
     p.startsWith('/src') ||
     p.startsWith('/@') ||
@@ -1587,7 +1599,7 @@ function resolveReqBaseUrl(req: express.Request): string {
 }
 
 async function startServer() {
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: {
@@ -1677,6 +1689,7 @@ async function startServer() {
     void ensureSupabaseSchemaBootstrapped();
     startWorkforceScheduler(60000);
   });
+  attachLiveVoiceWebSocketServer(httpServer);
 
   const gracefulShutdown = (signal: string) => {
     console.log(`[Server] Signal ${signal} reçu, arrêt gracieux en cours...`);

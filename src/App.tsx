@@ -1121,8 +1121,8 @@ export default function App() {
           <div className="flex items-center gap-3 min-w-0">
             {(() => {
               const mode = siteSettings?.seoConfig?.brandDisplayMode || 'logo_only';
-              const size = siteSettings?.seoConfig?.brandLogoSize || 'standard';
-              const mobH = size === 'large' ? 'h-12 max-w-[210px]' : size === 'compact' ? 'h-9 max-w-[155px]' : 'h-10 max-w-[185px]';
+              const size = siteSettings?.seoConfig?.brandLogoSize || 'large';
+              const mobH = size === 'large' ? 'h-13 sm:h-14 max-w-[240px]' : size === 'compact' ? 'h-9 max-w-[160px]' : 'h-11 sm:h-12 max-w-[200px]';
               const hasLogo = Boolean(siteSettings?.logoUrl || siteSettings?.logoUrlLight || siteSettings?.logoUrlDark);
               if (hasLogo && mode === 'logo_only') {
                 return (

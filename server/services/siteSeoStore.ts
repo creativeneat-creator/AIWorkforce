@@ -691,6 +691,15 @@ function normalizeLegacyBrand(value: string | null | undefined, replacement: str
   return trimmed;
 }
 
+function normalizeTrimmedLogoUrl(url?: string | null): string {
+  if (!url || typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  if (trimmed.startsWith('data:image/webp;base64,UklGRpYcAQBXRUJQV')) {
+    return '/images/logo_geniis.webp';
+  }
+  return trimmed;
+}
+
 function rowToSettings(row: any): SiteAdminSettings {
   const defaults = createDefaultSiteAdminSettings();
   const socialLinks: SocialLinksConfig = {
@@ -721,6 +730,7 @@ function rowToSettings(row: any): SiteAdminSettings {
   const seoConfig: SiteSeoConfig = {
     ...DEFAULT_SEO_CONFIG,
     ...rawSeoConfig,
+    brandLogoSize: (rawSeoConfig.brandLogoSize || DEFAULT_SEO_CONFIG.brandLogoSize) as 'compact' | 'standard' | 'large',
     metaTitle: normalizeLegacyBrand(rawSeoConfig.metaTitle, DEFAULT_SEO_CONFIG.metaTitle, [
       'Universal AI Workforce · Équipes IA multi-métiers souveraines',
     ]),
@@ -735,6 +745,14 @@ function rowToSettings(row: any): SiteAdminSettings {
       : DEFAULT_SEO_CONFIG.sitemapExtraPaths,
   };
 
+  const rawLogo = normalizeTrimmedLogoUrl(row.logo_url || (rawSeoConfig.logoUrlLight as string) || (rawSeoConfig.logoUrlDark as string) || (rawSeoConfig.logoUrl as string) || '');
+  const rawLogoLight = normalizeTrimmedLogoUrl(
+    rawSeoConfig.logoUrlLight !== undefined
+      ? String(rawSeoConfig.logoUrlLight || '')
+      : row.logo_url || '',
+  );
+  const rawLogoDark = normalizeTrimmedLogoUrl((rawSeoConfig.logoUrlDark as string) || '');
+
   const merged = {
     id: row.id || 'default',
     siteName: normalizeLegacyBrand(row.site_name, defaults.siteName, [
@@ -742,12 +760,9 @@ function rowToSettings(row: any): SiteAdminSettings {
       'Universal AI Workforce Platform',
     ]),
     slogan: row.slogan || defaults.slogan,
-    logoUrl: row.logo_url || (rawSeoConfig.logoUrlLight as string) || (rawSeoConfig.logoUrlDark as string) || (rawSeoConfig.logoUrl as string) || '',
-    logoUrlLight:
-      rawSeoConfig.logoUrlLight !== undefined
-        ? String(rawSeoConfig.logoUrlLight || '')
-        : row.logo_url || '',
-    logoUrlDark: (rawSeoConfig.logoUrlDark as string) || '',
+    logoUrl: rawLogo,
+    logoUrlLight: rawLogoLight || rawLogo,
+    logoUrlDark: rawLogoDark,
     faviconUrl: row.favicon_url || '',
     companyLegalName: normalizeLegacyBrand(row.company_legal_name, defaults.companyLegalName, [
       'Universal AI Workforce · Groupe Genuis Box',

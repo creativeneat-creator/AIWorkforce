@@ -613,7 +613,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 h-20 sm:h-[88px] flex items-center justify-between gap-4 lg:gap-8">
           <a
             href="#top"
-            className="flex items-center gap-3 font-display font-bold text-lg tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 min-w-[140px] h-12 group"
+            className="flex items-center gap-3 font-display font-bold text-lg tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 min-w-[170px] h-16 sm:h-20 group"
           >
             {(() => {
               const mode = siteSettings?.seoConfig?.brandDisplayMode || 'logo_only';
@@ -621,10 +621,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               const size = siteSettings?.seoConfig?.brandLogoSize || 'standard';
               const logoHeightClass =
                 size === 'large'
-                  ? 'h-13 sm:h-[62px] max-w-[310px]'
+                  ? 'h-16 sm:h-[76px] max-w-[380px]'
                   : size === 'compact'
-                    ? 'h-9 sm:h-10 max-w-[195px]'
-                    : 'h-11 sm:h-[50px] max-w-[260px]';
+                    ? 'h-10 sm:h-12 max-w-[220px]'
+                    : 'h-15 sm:h-[68px] max-w-[340px]';
 
               if (hasLogo && mode === 'logo_only') {
                 return (
@@ -634,8 +634,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     logoUrlDark={siteSettings?.logoUrlDark || siteSettings?.logoUrl}
                     theme={theme}
                     alt={brandName}
-                    width={180}
-                    height={50}
+                    width={240}
+                    height={72}
                     className={`${logoHeightClass} w-auto object-contain transition-transform duration-200 group-hover:scale-[1.02]`}
                   />
                 );
@@ -649,11 +649,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       logoUrlDark={siteSettings?.logoUrlDark || siteSettings?.logoUrl}
                       theme={theme}
                       alt={brandName}
-                      width={140}
-                      height={40}
-                      className="h-9 sm:h-10 w-auto max-w-[160px] object-contain"
+                      width={160}
+                      height={50}
+                      className="h-11 sm:h-14 w-auto max-w-[210px] object-contain"
                     />
-                    <span>{brandName}</span>
+                    <span className="text-xl font-bold tracking-tight">{brandName}</span>
                   </>
                 );
               }

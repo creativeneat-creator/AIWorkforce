@@ -18,8 +18,8 @@ export const SmartBrandLogo: React.FC<SmartBrandLogoProps> = ({
   theme,
   logoUrlLight,
   logoUrlDark,
-  width = 160,
-  height = 40,
+  width = 240,
+  height = 72,
 }) => {
   const effectiveSrc = React.useMemo(() => {
     if (theme === 'dark') {

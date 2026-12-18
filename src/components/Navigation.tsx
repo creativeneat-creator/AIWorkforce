@@ -219,7 +219,7 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
                 theme={theme}
                 alt={siteName || texts.appTitle}
                 className={`${
-                  brandLogoSize === 'large' ? 'h-12 max-w-[195px]' : brandLogoSize === 'compact' ? 'h-9 max-w-[155px]' : 'h-10 max-w-[175px]'
+                  brandLogoSize === 'compact' ? 'h-9 max-w-[160px]' : 'h-13 sm:h-14 max-w-[215px]'
                 } w-auto object-contain`}
               />
             ) : (logoUrl || logoUrlLight || logoUrlDark) && brandDisplayMode === 'logo_and_name' ? (

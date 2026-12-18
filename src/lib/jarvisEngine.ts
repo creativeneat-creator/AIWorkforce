@@ -9,6 +9,8 @@ import { detectInputLanguage } from '../shared/languageDetector';
 export interface JarvisContextSnapshot {
   isAuthenticated: boolean;
   appView: 'landing' | 'auth' | 'workspace' | 'admin' | 'legal' | 'local_seo';
+  userName?: string | null;
+  userEmail?: string | null;
   section?: NavSectionId;
   organizationId?: string;
   organizationName?: string;

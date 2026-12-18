@@ -44,15 +44,13 @@ import {
 import { resetAllBodyScrollLocks } from './lib/scrollLock';
 import { confirmAndRunAction, emitGlobalToast } from './lib/actionConfirmBus';
 import { trackSiteAction, trackSitePageview } from './lib/siteTracker';
-import { DesktopSidebar, MobileBottomNav } from './components/Navigation';
 import { LandingPage } from './components/LandingPage';
-import { AuthGate } from './components/AuthGate';
 import type { LegalDocTab } from './components/LegalPagesView';
 import { LocaleCurrencySelector } from './components/LocaleCurrencySelector';
 import type { CatalogRecruitIntent } from './components/AgentAndProfessionViews';
-import { AppsDownloadModal, OfflineIndicator, PWAInstallButton } from './components/PWAInstallControls';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallControls';
 import { SmartBrandLogo } from './components/SmartBrandLogo';
-import { JarvisCopilotWidget, type JarvisPrefillAgentPayload } from './components/JarvisCopilotWidget';
+import type { JarvisPrefillAgentPayload } from './components/JarvisCopilotWidget';
 import {
   jarvisTracker,
   purgeAnonymousJarvisSession,
@@ -136,6 +134,21 @@ class ViewErrorBoundary extends Component<
   }
 }
 
+const AuthGate = lazyWithRetry(() =>
+  import('./components/AuthGate').then((m) => ({ default: m.AuthGate })),
+);
+const DesktopSidebar = lazyWithRetry(() =>
+  import('./components/Navigation').then((m) => ({ default: m.DesktopSidebar })),
+);
+const MobileBottomNav = lazyWithRetry(() =>
+  import('./components/Navigation').then((m) => ({ default: m.MobileBottomNav })),
+);
+const AppsDownloadModal = lazyWithRetry(() =>
+  import('./components/PWAInstallControls').then((m) => ({ default: m.AppsDownloadModal })),
+);
+const JarvisCopilotWidget = lazyWithRetry(() =>
+  import('./components/JarvisCopilotWidget').then((m) => ({ default: m.JarvisCopilotWidget })),
+);
 const LegalPagesView = lazyWithRetry(() =>
   import('./components/LegalPagesView').then((m) => ({ default: m.LegalPagesView })),
 );
@@ -232,6 +245,7 @@ interface BootstrapPayload {
   planRuntime?: OrganizationPlanRuntime;
   isPlatformAdmin?: boolean;
   userOrgRole?: string;
+  userFullName?: string;
 }
 
 type AppView = 'landing' | 'auth' | 'workspace' | 'legal' | 'local_seo';
@@ -265,8 +279,33 @@ function parseInitialPathState(): {
   return { initialView: 'landing', initialLegalTab: 'legal', initialLocalRoute: null };
 }
 
+function readSsrBootstrap(): {
+  settings: SitePublicSettings | null;
+  faqs: SiteFaqItem[];
+  localPages: SeoLocalPage[];
+  plans: any[];
+  economyConfig: FreeTierEconomyConfig | null;
+} {
+  try {
+    const raw = (window as Window & { __GENIIS_INITIAL_SITE__?: any }).__GENIIS_INITIAL_SITE__;
+    if (raw && typeof raw === 'object') {
+      return {
+        settings: raw.settings || null,
+        faqs: Array.isArray(raw.faqs) ? raw.faqs : [],
+        localPages: Array.isArray(raw.localPages) ? raw.localPages : [],
+        plans: Array.isArray(raw.plans) ? raw.plans : [],
+        economyConfig: raw.economyConfig || null,
+      };
+    }
+  } catch {
+    // fallback to async fetch
+  }
+  return { settings: null, faqs: [], localPages: [], plans: [], economyConfig: null };
+}
+
 export default function App() {
   const pathInit = parseInitialPathState();
+  const ssrBoot = readSsrBootstrap();
   const [geoContext, setGeoContext] = useState<DetectedGeoContext>(() => detectLocalGeoContext());
   const [appView, setAppView] = useState<AppView>(pathInit.initialView);
   const [returnViewFromLegal, setReturnViewFromLegal] = useState<Exclude<AppView, 'legal'>>('landing');
@@ -285,11 +324,11 @@ export default function App() {
   const [uiMode, setUiMode] = useState<UiMode>('simple');
   const [appsModalOpen, setAppsModalOpen] = useState(false);
 
-  const [siteSettings, setSiteSettings] = useState<SitePublicSettings | null>(null);
-  const [publicFaqs, setPublicFaqs] = useState<SiteFaqItem[]>([]);
-  const [publicLocalPages, setPublicLocalPages] = useState<SeoLocalPage[]>([]);
-  const [publicPlans, setPublicPlans] = useState<any[]>([]);
-  const [publicEconomyConfig, setPublicEconomyConfig] = useState<FreeTierEconomyConfig | null>(null);
+  const [siteSettings, setSiteSettings] = useState<SitePublicSettings | null>(ssrBoot.settings);
+  const [publicFaqs, setPublicFaqs] = useState<SiteFaqItem[]>(ssrBoot.faqs);
+  const [publicLocalPages, setPublicLocalPages] = useState<SeoLocalPage[]>(ssrBoot.localPages);
+  const [publicPlans, setPublicPlans] = useState<any[]>(ssrBoot.plans);
+  const [publicEconomyConfig, setPublicEconomyConfig] = useState<FreeTierEconomyConfig | null>(ssrBoot.economyConfig);
 
   const [language, setLanguage] = useState<SupportedLanguage>(() => {
     try {
@@ -513,6 +552,11 @@ export default function App() {
       },
       async () => {
         purgeAnonymousJarvisSession();
+        try {
+          sessionStorage.removeItem('uaw_jarvis_greeted_user');
+        } catch {
+          // ignore
+        }
         setPlatformSessionToken(null);
         setPlatformUser(null);
         setPreviewBypassed(false);
@@ -564,6 +608,18 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    // If SSR bootstrap already provided initial site settings, schedule background refresh at browser idle so initial paint & LCP don't compete for bandwidth
+    if (typeof window !== 'undefined' && (window as any).__GENIIS_INITIAL_SITE__?.settings) {
+      const ric = (window as any).requestIdleCallback;
+      if (typeof ric === 'function') {
+        const handle = ric(() => refreshPublicSiteConfig(), { timeout: 2000 });
+        return () => {
+          if (typeof (window as any).cancelIdleCallback === 'function') (window as any).cancelIdleCallback(handle);
+        };
+      }
+      const timer = window.setTimeout(refreshPublicSiteConfig, 1200);
+      return () => window.clearTimeout(timer);
+    }
     refreshPublicSiteConfig();
   }, [refreshPublicSiteConfig]);
 
@@ -655,15 +711,17 @@ export default function App() {
         target?.getAttribute?.('data-jarvis-target') ||
         target?.closest?.('button')?.textContent?.trim()?.slice(0, 32) ||
         '';
-      if (key) {
-        const trigger = jarvisTracker.recordClick(key);
-        if (trigger) setJarvisProactive(trigger);
-      }
-      resetInactivity();
+      window.requestAnimationFrame(() => {
+        if (key) {
+          const trigger = jarvisTracker.recordClick(key);
+          if (trigger) setJarvisProactive(trigger);
+        }
+        resetInactivity();
+      });
     };
     resetInactivity();
-    window.addEventListener('click', onGlobalClick, true);
-    window.addEventListener('keydown', resetInactivity);
+    window.addEventListener('click', onGlobalClick, { capture: true, passive: true });
+    window.addEventListener('keydown', resetInactivity, { passive: true });
     return () => {
       if (timerId) window.clearTimeout(timerId);
       window.removeEventListener('click', onGlobalClick, true);
@@ -783,6 +841,25 @@ export default function App() {
   }, [data?.isPlatformAdmin, workspaceViewMode]);
 
   const texts = getUiTexts(language, uiMode);
+  const userEmailResolved = platformUser?.email || authUser?.email || null;
+  const userDisplayName = (() => {
+    const explicit =
+      platformUser?.fullName?.trim() ||
+      (typeof authUser?.user_metadata?.full_name === 'string'
+        ? authUser.user_metadata.full_name.trim()
+        : '') ||
+      (typeof authUser?.user_metadata?.name === 'string'
+        ? authUser.user_metadata.name.trim()
+        : '') ||
+      data?.userFullName?.trim() ||
+      '';
+    if (explicit) return explicit;
+    if (userEmailResolved && userEmailResolved !== 'session@locale.privee') {
+      const local = userEmailResolved.split('@')[0] || '';
+      if (local) return local.charAt(0).toUpperCase() + local.slice(1);
+    }
+    return '';
+  })();
   const pendingApprovalsCount =
     data?.missions.filter((m) => m.status === 'awaiting_approval').length || 0;
   const roleCapabilities = computeUnlockedRoleCapabilities(
@@ -902,26 +979,30 @@ export default function App() {
           onOpenLocalPage={handleOpenLocalPage}
           onSignOut={handleSignOut}
         />
-        <JarvisCopilotWidget
-          language={language}
-          context={{
-            isAuthenticated: Boolean(authUser || platformUser || getPlatformSessionToken()),
-            appView: 'landing',
-          }}
-          agents={data?.agents || []}
-          proactiveTrigger={jarvisProactive}
-          onDismissProactive={() => setJarvisProactive(null)}
-          onNavigate={(sec) => {
-            if (Boolean(authUser || platformUser || getPlatformSessionToken())) {
-              setActiveSection(sec);
-              setAppView('workspace');
-            } else {
-              setAuthMode('signup');
-              setAppView('auth');
-            }
-          }}
-          onOpenApps={() => setAppsModalOpen(true)}
-        />
+        <Suspense fallback={null}>
+          <JarvisCopilotWidget
+            language={language}
+            context={{
+              isAuthenticated: Boolean(authUser || platformUser || getPlatformSessionToken()),
+              appView: 'landing',
+              userName: userDisplayName || null,
+              userEmail: userEmailResolved,
+            }}
+            agents={data?.agents || []}
+            proactiveTrigger={jarvisProactive}
+            onDismissProactive={() => setJarvisProactive(null)}
+            onNavigate={(sec) => {
+              if (Boolean(authUser || platformUser || getPlatformSessionToken())) {
+                setActiveSection(sec);
+                setAppView('workspace');
+              } else {
+                setAuthMode('signup');
+                setAppView('auth');
+              }
+            }}
+            onOpenApps={() => setAppsModalOpen(true)}
+          />
+        </Suspense>
       </>
     );
   }
@@ -929,41 +1010,47 @@ export default function App() {
   if (appView === 'auth') {
     return (
       <>
-        <AuthGate
-          initialMode={authMode}
-          readiness={publicReadiness}
-          language={language}
-          currency={currency}
-          detectedCountryLabel={geoContext.countryLabel}
-          theme={theme}
-          onChangeLanguage={handleChangeLanguage}
-          onChangeCurrency={handleChangeCurrency}
-          onResetAuto={handleResetAutoLocale}
-          onToggleTheme={handleToggleTheme}
-          onOpenLegal={(tab) => handleOpenLegal(tab, 'auth')}
-          onBackToLanding={() => setAppView('landing')}
-          siteSettings={siteSettings}
-          onSuccessOrPreview={(isPreview, userInfo) => {
-            if (isPreview) setPreviewBypassed(true);
-            if (userInfo) setPlatformUser(userInfo);
-            const redirectedToPlan = consumePendingPlanChoice();
-            if (!redirectedToPlan) {
-              setActiveSection('overview');
-            }
-            setAppView('workspace');
-          }}
-        />
-        <JarvisCopilotWidget
-          language={language}
-          context={{
-            isAuthenticated: false,
-            appView: 'auth',
-          }}
-          agents={[]}
-          proactiveTrigger={jarvisProactive}
-          onDismissProactive={() => setJarvisProactive(null)}
-          onOpenApps={() => setAppsModalOpen(true)}
-        />
+        <ViewErrorBoundary>
+          <Suspense fallback={<LazyViewFallback />}>
+            <AuthGate
+              initialMode={authMode}
+              readiness={publicReadiness}
+              language={language}
+              currency={currency}
+              detectedCountryLabel={geoContext.countryLabel}
+              theme={theme}
+              onChangeLanguage={handleChangeLanguage}
+              onChangeCurrency={handleChangeCurrency}
+              onResetAuto={handleResetAutoLocale}
+              onToggleTheme={handleToggleTheme}
+              onOpenLegal={(tab) => handleOpenLegal(tab, 'auth')}
+              onBackToLanding={() => setAppView('landing')}
+              siteSettings={siteSettings}
+              onSuccessOrPreview={(isPreview, userInfo) => {
+                if (isPreview) setPreviewBypassed(true);
+                if (userInfo) setPlatformUser(userInfo);
+                const redirectedToPlan = consumePendingPlanChoice();
+                if (!redirectedToPlan) {
+                  setActiveSection('overview');
+                }
+                setAppView('workspace');
+              }}
+            />
+          </Suspense>
+        </ViewErrorBoundary>
+        <Suspense fallback={null}>
+          <JarvisCopilotWidget
+            language={language}
+            context={{
+              isAuthenticated: false,
+              appView: 'auth',
+            }}
+            agents={[]}
+            proactiveTrigger={jarvisProactive}
+            onDismissProactive={() => setJarvisProactive(null)}
+            onOpenApps={() => setAppsModalOpen(true)}
+          />
+        </Suspense>
       </>
     );
   }
@@ -998,7 +1085,8 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-      <DesktopSidebar
+      <Suspense fallback={null}>
+        <DesktopSidebar
         activeSection={activeSection}
         onSelect={setActiveSection}
         collapsed={sidebarCollapsed}
@@ -1024,7 +1112,8 @@ export default function App() {
         userEmail={platformUser?.email || authUser?.email || null}
         onSignOut={handleSignOut}
         absenceMandateActive={absenceMandateActive}
-      />
+        />
+      </Suspense>
 
       <div className="flex-1 min-w-0 flex flex-col pb-20 lg:pb-0">
         {/* Top Bar Contract */}
@@ -1358,6 +1447,7 @@ export default function App() {
                       currency={currency}
                       organizationId={data.activeOrganization.id}
                       organizationName={data.activeOrganization.name}
+                      userName={userDisplayName || null}
                       agents={data.agents}
                       schedules={data.schedules}
                       isPlatformAdmin={Boolean(data.isPlatformAdmin)}
@@ -1495,6 +1585,11 @@ export default function App() {
                       onNavigateToWorkforce={() => setActiveSection('workforce')}
                       onOpenAgentDesk={handleOpenAgentDesk}
                       onSignedOut={() => {
+                        try {
+                          sessionStorage.removeItem('uaw_jarvis_greeted_user');
+                        } catch {
+                          // ignore
+                        }
                         setPlatformSessionToken(null);
                         setPlatformUser(null);
                         setData(null);
@@ -1707,40 +1802,48 @@ export default function App() {
         </footer>
       </div>
 
-      <MobileBottomNav activeSection={activeSection} onSelect={setActiveSection} language={language} />
-      <AppsDownloadModal
-        open={appsModalOpen}
-        onClose={() => setAppsModalOpen(false)}
-        organizationId={data?.activeOrganization?.id}
-        appInstallers={siteSettings?.appInstallers}
-      />
+      <Suspense fallback={null}>
+        <MobileBottomNav activeSection={activeSection} onSelect={setActiveSection} language={language} />
+        {appsModalOpen && (
+          <AppsDownloadModal
+            open={appsModalOpen}
+            onClose={() => setAppsModalOpen(false)}
+            organizationId={data?.activeOrganization?.id}
+            appInstallers={siteSettings?.appInstallers}
+          />
+        )}
+      </Suspense>
       <OfflineIndicator />
-      <JarvisCopilotWidget
-        language={language}
-        context={{
-          isAuthenticated: true,
-          appView: 'workspace',
-          section: activeSection,
-          organizationId: data?.activeOrganization?.id,
-          organizationName: data?.activeOrganization?.name,
-          agentsCount: data?.agents?.length || 0,
-          absenceMandateActive,
-          pendingValidationsCount: pendingApprovalsCount,
-          creditsRemaining:
-            Number(data?.wallet?.monthlyIncludedCredits || 0) +
-            Number(data?.wallet?.purchasedCredits || 0),
-        }}
-        agents={data?.agents || []}
-        proactiveTrigger={jarvisProactive}
-        onDismissProactive={() => setJarvisProactive(null)}
-        externalPromptRequest={jarvisExternalPrompt}
-        onConsumeExternalPrompt={() => setJarvisExternalPrompt(null)}
-        recentTechnicalError={jarvisTechError}
-        onClearTechnicalError={() => setJarvisTechError(null)}
-        onNavigate={setActiveSection}
-        onOpenApps={() => setAppsModalOpen(true)}
-        onPrefillAgent={handlePrefillAgentFromJarvis}
-      />
+      <Suspense fallback={null}>
+        <JarvisCopilotWidget
+          language={language}
+          context={{
+            isAuthenticated: true,
+            appView: 'workspace',
+            userName: userDisplayName || null,
+            userEmail: userEmailResolved,
+            section: activeSection,
+            organizationId: data?.activeOrganization?.id,
+            organizationName: data?.activeOrganization?.name,
+            agentsCount: data?.agents?.length || 0,
+            absenceMandateActive,
+            pendingValidationsCount: pendingApprovalsCount,
+            creditsRemaining:
+              Number(data?.wallet?.monthlyIncludedCredits || 0) +
+              Number(data?.wallet?.purchasedCredits || 0),
+          }}
+          agents={data?.agents || []}
+          proactiveTrigger={jarvisProactive}
+          onDismissProactive={() => setJarvisProactive(null)}
+          externalPromptRequest={jarvisExternalPrompt}
+          onConsumeExternalPrompt={() => setJarvisExternalPrompt(null)}
+          recentTechnicalError={jarvisTechError}
+          onClearTechnicalError={() => setJarvisTechError(null)}
+          onNavigate={setActiveSection}
+          onOpenApps={() => setAppsModalOpen(true)}
+          onPrefillAgent={handlePrefillAgentFromJarvis}
+        />
+      </Suspense>
     </div>
   );
 }

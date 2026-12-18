@@ -454,6 +454,8 @@ export class WorkforceRepository {
         readiness,
         isPlatformAdmin: isPlatformAdminMem,
         userOrgRole: isNonAdminDemo ? ('member' as const) : ('owner' as const),
+        userFullName:
+          email && email !== 'session@locale.privee' ? email.split('@')[0] : undefined,
         organizations: previewStore.organizations,
         activeOrganization: activeOrg,
         professions: previewStore.professions,
@@ -584,7 +586,7 @@ export class WorkforceRepository {
     ];
 
     const [profileRes, roleRes] = await Promise.all([
-      admin.from('user_profiles').select('is_platform_admin').eq('id', userId).maybeSingle(),
+      admin.from('user_profiles').select('is_platform_admin, full_name').eq('id', userId).maybeSingle(),
       admin
         .from('organization_members')
         .select('role')
@@ -688,6 +690,9 @@ export class WorkforceRepository {
       readiness,
       isPlatformAdmin,
       userOrgRole: String(roleRes.data?.role || (activeOrganization.ownerUserId === userId ? 'owner' : 'member')),
+      userFullName:
+        (typeof profileRes.data?.full_name === 'string' && profileRes.data.full_name.trim()) ||
+        (email && email !== 'session@locale.privee' ? email.split('@')[0] : undefined),
       organizations,
       activeOrganization,
       professions: mergedProfessions,

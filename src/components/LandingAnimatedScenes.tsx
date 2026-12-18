@@ -7,8 +7,12 @@ export const HeroAnimatedScene: React.FC = () => {
       {/* Exact 1376x768 panoramic frame so 100% of the illustration shows on desktop & mobile */}
       <div className="relative w-full aspect-[1376/768] overflow-hidden bg-slate-950">
         <img
-          src="/src/assets/images/hero_ai_workforce_1797195324115.jpg"
+          src="/images/hero_ai_workforce.webp"
+          srcSet="/images/hero_ai_workforce-640.webp 640w, /images/hero_ai_workforce.webp 1280w"
+          sizes="(max-width: 1024px) 100vw, 50vw"
           alt="Équipe autonome d'agents et collaborateurs IA remplaçant les fonctions traditionnelles"
+          width={1280}
+          height={714}
           fetchPriority="high"
           decoding="async"
           referrerPolicy="no-referrer"
@@ -120,8 +124,10 @@ export const WorldProfessionsAnimatedScene: React.FC = () => {
   return (
     <div className="relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-950 aspect-[1376/768] shadow-xl group">
       <img
-        src="/src/assets/images/ai_world_professions_1797196758031.jpg"
+        src="/images/ai_world_professions.webp"
         alt="Centre d’opérations mondial où des agents IA spécialisés remplacent les fonctions traditionnelles en médecine, finance, ingénierie et droit"
+        width={1100}
+        height={614}
         loading="lazy"
         decoding="async"
         referrerPolicy="no-referrer"
@@ -164,8 +170,10 @@ export const PedagogyAnimatedScene: React.FC = () => {
   return (
     <div className="relative aspect-[1200/896] bg-slate-950 overflow-hidden group">
       <img
-        src="/src/assets/images/ai_pedagogy_tutor_1797196757529.jpg"
+        src="/images/ai_pedagogy_tutor.webp"
         alt="Agent répétiteur IA holographique accompagnant un élève avec modélisation 3D et pédagogie socratique"
+        width={960}
+        height={717}
         loading="lazy"
         decoding="async"
         referrerPolicy="no-referrer"
@@ -200,8 +208,10 @@ export const StudioEngineeringAnimatedScene: React.FC = () => {
   return (
     <div className="relative aspect-[1200/896] bg-slate-950 overflow-hidden group">
       <img
-        src="/src/assets/images/ai_studio_engineering_1797196760249.jpg"
+        src="/images/ai_studio_engineering.webp"
         alt="Poste de travail autonome d'ingénierie et création IA générant code, diffs, architectures 3D et médias"
+        width={960}
+        height={717}
         loading="lazy"
         decoding="async"
         referrerPolicy="no-referrer"
@@ -233,8 +243,10 @@ export const SecurityVaultAnimatedScene: React.FC = () => {
     <div className="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-950 shadow-xl group">
       <div className="relative aspect-[1200/896] bg-slate-950 overflow-hidden">
         <img
-          src="/src/assets/images/sovereignty_defense_vault_1797195321464.jpg"
+          src="/images/sovereignty_defense_vault.webp"
           alt="Poste de cybersécurité souveraine avec portail de validation humaine biométrique"
+          width={960}
+          height={717}
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"

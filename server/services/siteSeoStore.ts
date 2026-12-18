@@ -7,6 +7,7 @@ import type {
   GenuisAnalyticsReport,
   GenuisSearchConsoleReport,
   SeoAuditSnapshot,
+  SeoAutoHealEvent,
   SeoCompetitorRecord,
   SeoGa4Snapshot,
   SeoGscSnapshot,
@@ -14,6 +15,7 @@ import type {
   SeoKeywordStatus,
   SeoLocalPage,
   SeoPeriodWindow,
+  SeoTrendsReport,
   SiteAdminSettings,
   SiteBehaviorSummary,
   SiteContactMessage,
@@ -73,6 +75,7 @@ const DEFAULT_ROBOTS_TXT = `User-agent: *
 Allow: /
 Allow: /secteur/
 Allow: /a-propos
+Allow: /llms.txt
 Disallow: /api/
 Disallow: /auth/
 
@@ -99,12 +102,12 @@ const DEFAULT_SOCIAL_LINKS: SocialLinksConfig = {
 };
 
 const DEFAULT_ABOUT_GALLERY: string[] = [
-  '/src/assets/images/ai_world_professions_1797196758031.jpg',
-  '/src/assets/images/hero_ai_workforce_1797195324115.jpg',
-  '/src/assets/images/ai_studio_engineering_1797196760249.jpg',
-  '/src/assets/images/ai_pedagogy_tutor_1797196757529.jpg',
-  '/src/assets/images/sovereignty_defense_vault_1797195321464.jpg',
-  '/src/assets/images/security_vault_trust_1797193931703.jpg',
+  '/images/ai_world_professions.webp',
+  '/images/hero_ai_workforce.webp',
+  '/images/ai_studio_engineering.webp',
+  '/images/ai_pedagogy_tutor.webp',
+  '/images/sovereignty_defense_vault.webp',
+  '/images/security_vault_trust.webp',
 ];
 
 const DEFAULT_LEGAL_TEXTS: SiteLegalTextsConfig = {
@@ -130,9 +133,9 @@ const DEFAULT_LEGAL_TEXTS: SiteLegalTextsConfig = {
 };
 
 const DEFAULT_SEO_CONFIG: SiteSeoConfig = {
-  metaTitle: 'Geniis · Équipes IA multi-métiers souveraines',
+  metaTitle: 'Geniis · Équipes IA Multi-Métiers Souveraines',
   metaDescription:
-    'Pilotez des équipes et assistants IA spécialisés dans tous les métiers du monde pour entreprises, écoles et particuliers, avec validation humaine et coffre chiffré.',
+    'Geniis (Groupe Genuis Box) : orchestrez des équipes IA multi-métiers pour entreprises, écoles et particuliers avec contrôle humain et coffre chiffré.',
   targetKeywords: [
     'equipe agents ia entreprise',
     'assistant ia multi metiers',
@@ -140,10 +143,10 @@ const DEFAULT_SEO_CONFIG: SiteSeoConfig = {
     'automatisation metiers afrique europe',
     'gouvernance ia validation humaine',
   ],
-  ogTitle: 'Geniis · Équipes IA multi-métiers souveraines',
+  ogTitle: 'Geniis · Équipes IA Multi-Métiers Souveraines',
   ogDescription:
-    'Créez vos agents, attribuez-leur un métier, des horaires et des permissions vérifiables pour entreprises et particuliers.',
-  ogImageUrl: '/src/assets/images/hero_ai_workforce_1797195324115.jpg',
+    'Geniis (Groupe Genuis Box) : orchestrez des équipes IA multi-métiers pour entreprises, écoles et particuliers avec contrôle humain et coffre chiffré.',
+  ogImageUrl: '/images/hero_ai_workforce.webp',
   twitterHandle: '@geniisapp',
   schemaJsonLdEnabled: true,
   autoPilotMinorGaps: false,
@@ -191,7 +194,7 @@ function createDefaultSiteAdminSettings(): SiteAdminSettings {
     bankIban: 'FR76 3000 6000 0112 3456 7890 189',
     bankBic: 'BNPAFRPPXXX',
     socialLinks: { ...DEFAULT_SOCIAL_LINKS },
-    aboutHeroUrl: '/src/assets/images/ai_world_professions_1797196758031.jpg',
+    aboutHeroUrl: '/images/ai_world_professions.webp',
     aboutGallery: [...DEFAULT_ABOUT_GALLERY],
     legalTexts: { ...DEFAULT_LEGAL_TEXTS },
     seoConfig: { ...DEFAULT_SEO_CONFIG },
@@ -613,6 +616,8 @@ interface SiteSeoMemoryState {
   gscSnapshots: SeoGscSnapshot[];
   analyticsEvents: SiteTelemetryEventRecord[];
   auditSnapshots: SeoAuditSnapshot[];
+  autoHealLogs: SeoAutoHealEvent[];
+  latestTrends: SeoTrendsReport | null;
   contactMessages: SiteContactMessage[];
 }
 
@@ -630,12 +635,20 @@ if (!g.__uawSiteSeoMem) {
     gscSnapshots: [],
     analyticsEvents: createDefaultAnalyticsEvents(),
     auditSnapshots: [],
+    autoHealLogs: [],
+    latestTrends: null,
     contactMessages: [],
   };
 }
 const mem = g.__uawSiteSeoMem;
 if (!Array.isArray(mem.gscSnapshots)) {
   mem.gscSnapshots = [];
+}
+if (!Array.isArray(mem.autoHealLogs)) {
+  mem.autoHealLogs = [];
+}
+if (mem.latestTrends === undefined) {
+  mem.latestTrends = null;
 }
 
 export interface InstallerStorageMeta {
@@ -654,10 +667,14 @@ if (!gStorage.__uawInstallerStorageMap) {
 }
 const installerStorageMap = gStorage.__uawInstallerStorageMap;
 
-const PUBLIC_CACHE_TTL_MS = 30_000;
-let settingsCache: { value: SiteAdminSettings; expiresAt: number } | null = null;
-let faqsCache: { all?: SiteFaqItem[]; published?: SiteFaqItem[]; expiresAt: number } | null = null;
-let localPagesCache: { all?: SeoLocalPage[]; published?: SeoLocalPage[]; expiresAt: number } | null = null;
+const PUBLIC_CACHE_TTL_MS = 60_000;
+const PUBLIC_STALE_TTL_MS = 300_000;
+let settingsCache: { value: SiteAdminSettings; expiresAt: number; staleUntil: number } | null = null;
+let faqsCache: { all?: SiteFaqItem[]; published?: SiteFaqItem[]; expiresAt: number; staleUntil: number } | null = null;
+let localPagesCache: { all?: SeoLocalPage[]; published?: SeoLocalPage[]; expiresAt: number; staleUntil: number } | null = null;
+let settingsInflight: Promise<SiteAdminSettings> | null = null;
+let faqsInflight: Promise<SiteFaqItem[]> | null = null;
+let localPagesInflight: Promise<SeoLocalPage[]> | null = null;
 
 function invalidatePublicSiteCaches() {
   settingsCache = null;
@@ -904,31 +921,64 @@ export const siteSeoStore = {
     return { ready: missingTables.length === 0, missingTables };
   },
 
+  async _refreshSettingsFromDb(): Promise<SiteAdminSettings> {
+    if (settingsInflight) return settingsInflight;
+    settingsInflight = (async () => {
+      const now = Date.now();
+      const admin = getSupabaseAdmin();
+      if (admin) {
+        const { data, error } = await admin
+          .from('site_global_settings')
+          .select('*')
+          .eq('id', 'default')
+          .maybeSingle();
+        if (!error && data) {
+          const parsed = rowToSettings(data);
+          mem.settings = parsed;
+          settingsCache = {
+            value: parsed,
+            expiresAt: now + PUBLIC_CACHE_TTL_MS,
+            staleUntil: now + PUBLIC_STALE_TTL_MS,
+          };
+          return parsed;
+        }
+      }
+      const fallback = {
+        ...mem.settings,
+        renderedCopyright: renderCopyright(mem.settings),
+      };
+      settingsCache = {
+        value: fallback,
+        expiresAt: now + PUBLIC_CACHE_TTL_MS,
+        staleUntil: now + PUBLIC_STALE_TTL_MS,
+      };
+      return fallback;
+    })().finally(() => {
+      settingsInflight = null;
+    });
+    return settingsInflight;
+  },
+
   async getAdminSettings(): Promise<SiteAdminSettings> {
     const now = Date.now();
-    if (settingsCache && settingsCache.expiresAt > now) {
-      return settingsCache.value;
-    }
-    const admin = getSupabaseAdmin();
-    if (admin) {
-      const { data, error } = await admin
-        .from('site_global_settings')
-        .select('*')
-        .eq('id', 'default')
-        .maybeSingle();
-      if (!error && data) {
-        const parsed = rowToSettings(data);
-        mem.settings = parsed;
-        settingsCache = { value: parsed, expiresAt: now + PUBLIC_CACHE_TTL_MS };
-        return parsed;
+    if (settingsCache) {
+      if (settingsCache.expiresAt > now) {
+        return settingsCache.value;
+      }
+      if (settingsCache.staleUntil > now) {
+        void this._refreshSettingsFromDb().catch(() => null);
+        return settingsCache.value;
       }
     }
-    const fallback = {
-      ...mem.settings,
-      renderedCopyright: renderCopyright(mem.settings),
-    };
-    settingsCache = { value: fallback, expiresAt: now + PUBLIC_CACHE_TTL_MS };
-    return fallback;
+    return this._refreshSettingsFromDb();
+  },
+
+  async warmPublicSiteCaches(): Promise<void> {
+    await Promise.all([
+      this.getPublicSettings().catch(() => null),
+      this.listFaqs(true).catch(() => []),
+      this.listLocalPages(true).catch(() => []),
+    ]);
   },
 
   async getPublicSettings(): Promise<SitePublicSettings> {
@@ -1109,62 +1159,85 @@ export const siteSeoStore = {
   },
 
   // --- FAQs ---
+  async _refreshFaqsFromDb(publishedOnly = false): Promise<SiteFaqItem[]> {
+    if (faqsInflight && publishedOnly) return faqsInflight;
+    const run = (async () => {
+      const now = Date.now();
+      const admin = getSupabaseAdmin();
+      if (admin) {
+        let q = admin.from('site_faqs').select('*').order('sort_order', { ascending: true }).order('created_at', { ascending: false });
+        if (publishedOnly) q = q.eq('published', true);
+        const { data, error } = await q;
+        if (!error && data && data.length > 0) {
+          const mapped = data.map(rowToFaq);
+          const isLegacy4Only =
+            mapped.length <= 4 &&
+            mapped.every((f) => /^faq-[1-4]$/.test(f.id) || f.question.includes('Convient-elle autant'));
+          let resolved = isLegacy4Only
+            ? (publishedOnly ? mem.faqs.filter((f) => f.published) : mem.faqs)
+            : mapped;
+          if (!isLegacy4Only) {
+            const existingIds = new Set(resolved.map((f) => f.id));
+            const missingSystemFaqs = mem.faqs.filter(
+              (f) =>
+                (f.id === 'faq-13' || f.id === 'faq-14' || f.id === 'faq-15' || f.id === 'faq-16') &&
+                !existingIds.has(f.id) &&
+                (!publishedOnly || f.published),
+            );
+            if (missingSystemFaqs.length > 0) {
+              resolved = [...resolved, ...missingSystemFaqs];
+            }
+          }
+          faqsCache = {
+            ...(faqsCache || {}),
+            ...(publishedOnly ? { published: resolved } : { all: resolved }),
+            expiresAt: now + PUBLIC_CACHE_TTL_MS,
+            staleUntil: now + PUBLIC_STALE_TTL_MS,
+          };
+          return resolved;
+        }
+        if (!error && data && data.length === 0 && mem.faqs.length > 0) {
+          const resolved = publishedOnly ? mem.faqs.filter((f) => f.published) : mem.faqs;
+          faqsCache = {
+            ...(faqsCache || {}),
+            ...(publishedOnly ? { published: resolved } : { all: resolved }),
+            expiresAt: now + PUBLIC_CACHE_TTL_MS,
+            staleUntil: now + PUBLIC_STALE_TTL_MS,
+          };
+          return resolved;
+        }
+      }
+      const resolved = publishedOnly ? mem.faqs.filter((f) => f.published) : mem.faqs;
+      faqsCache = {
+        ...(faqsCache || {}),
+        ...(publishedOnly ? { published: resolved } : { all: resolved }),
+        expiresAt: now + PUBLIC_CACHE_TTL_MS,
+        staleUntil: now + PUBLIC_STALE_TTL_MS,
+      };
+      return resolved;
+    })();
+    if (publishedOnly) {
+      faqsInflight = run.finally(() => {
+        faqsInflight = null;
+      });
+      return faqsInflight;
+    }
+    return run;
+  },
+
   async listFaqs(publishedOnly = false): Promise<SiteFaqItem[]> {
     const now = Date.now();
-    if (faqsCache && faqsCache.expiresAt > now) {
+    if (faqsCache) {
       const cached = publishedOnly ? faqsCache.published : faqsCache.all;
-      if (cached) return cached;
-    }
-    const admin = getSupabaseAdmin();
-    if (admin) {
-      let q = admin.from('site_faqs').select('*').order('sort_order', { ascending: true }).order('created_at', { ascending: false });
-      if (publishedOnly) q = q.eq('published', true);
-      const { data, error } = await q;
-      if (!error && data && data.length > 0) {
-        const mapped = data.map(rowToFaq);
-        // If DB still only contains the old 4 legacy seed items, serve the upgraded catalog
-        const isLegacy4Only =
-          mapped.length <= 4 &&
-          mapped.every((f) => /^faq-[1-4]$/.test(f.id) || f.question.includes('Convient-elle autant'));
-        let resolved = isLegacy4Only
-          ? (publishedOnly ? mem.faqs.filter((f) => f.published) : mem.faqs)
-          : mapped;
-        if (!isLegacy4Only) {
-          const existingIds = new Set(resolved.map((f) => f.id));
-          const missingSystemFaqs = mem.faqs.filter(
-            (f) =>
-              (f.id === 'faq-13' || f.id === 'faq-14' || f.id === 'faq-15' || f.id === 'faq-16') &&
-              !existingIds.has(f.id) &&
-              (!publishedOnly || f.published),
-          );
-          if (missingSystemFaqs.length > 0) {
-            resolved = [...resolved, ...missingSystemFaqs];
-          }
+      if (cached) {
+        if (faqsCache.expiresAt > now) return cached;
+        if (faqsCache.staleUntil > now) {
+          void this._refreshFaqsFromDb(publishedOnly).catch(() => null);
+          return cached;
         }
-        faqsCache = {
-          ...(faqsCache && faqsCache.expiresAt > now ? faqsCache : {}),
-          ...(publishedOnly ? { published: resolved } : { all: resolved }),
-          expiresAt: now + PUBLIC_CACHE_TTL_MS,
-        };
-        return resolved;
-      }
-      if (!error && data && data.length === 0 && mem.faqs.length > 0) {
-        const resolved = publishedOnly ? mem.faqs.filter((f) => f.published) : mem.faqs;
-        faqsCache = {
-          ...(faqsCache && faqsCache.expiresAt > now ? faqsCache : {}),
-          ...(publishedOnly ? { published: resolved } : { all: resolved }),
-          expiresAt: now + PUBLIC_CACHE_TTL_MS,
-        };
-        return resolved;
       }
     }
-    const resolved = publishedOnly ? mem.faqs.filter((f) => f.published) : mem.faqs;
-    faqsCache = {
-      ...(faqsCache && faqsCache.expiresAt > now ? faqsCache : {}),
-      ...(publishedOnly ? { published: resolved } : { all: resolved }),
-      expiresAt: now + PUBLIC_CACHE_TTL_MS,
-    };
-    return resolved;
+    return this._refreshFaqsFromDb(publishedOnly);
   },
 
   async createFaq(input: {
@@ -1243,34 +1316,57 @@ export const siteSeoStore = {
   },
 
   // --- Local Pages ---
+  async _refreshLocalPagesFromDb(publishedOnly = false): Promise<SeoLocalPage[]> {
+    if (localPagesInflight && publishedOnly) return localPagesInflight;
+    const run = (async () => {
+      const now = Date.now();
+      const admin = getSupabaseAdmin();
+      if (admin) {
+        let q = admin.from('seo_local_pages').select('*').order('created_at', { ascending: false });
+        if (publishedOnly) q = q.eq('published', true);
+        const { data, error } = await q;
+        if (!error && data && data.length > 0) {
+          const mapped = data.map(rowToLocalPage);
+          localPagesCache = {
+            ...(localPagesCache || {}),
+            ...(publishedOnly ? { published: mapped } : { all: mapped }),
+            expiresAt: now + PUBLIC_CACHE_TTL_MS,
+            staleUntil: now + PUBLIC_STALE_TTL_MS,
+          };
+          return mapped;
+        }
+      }
+      const resolved = publishedOnly ? mem.localPages.filter((p) => p.published) : mem.localPages;
+      localPagesCache = {
+        ...(localPagesCache || {}),
+        ...(publishedOnly ? { published: resolved } : { all: resolved }),
+        expiresAt: now + PUBLIC_CACHE_TTL_MS,
+        staleUntil: now + PUBLIC_STALE_TTL_MS,
+      };
+      return resolved;
+    })();
+    if (publishedOnly) {
+      localPagesInflight = run.finally(() => {
+        localPagesInflight = null;
+      });
+      return localPagesInflight;
+    }
+    return run;
+  },
+
   async listLocalPages(publishedOnly = false): Promise<SeoLocalPage[]> {
     const now = Date.now();
-    if (localPagesCache && localPagesCache.expiresAt > now) {
+    if (localPagesCache) {
       const cached = publishedOnly ? localPagesCache.published : localPagesCache.all;
-      if (cached) return cached;
-    }
-    const admin = getSupabaseAdmin();
-    if (admin) {
-      let q = admin.from('seo_local_pages').select('*').order('created_at', { ascending: false });
-      if (publishedOnly) q = q.eq('published', true);
-      const { data, error } = await q;
-      if (!error && data && data.length > 0) {
-        const mapped = data.map(rowToLocalPage);
-        localPagesCache = {
-          ...(localPagesCache && localPagesCache.expiresAt > now ? localPagesCache : {}),
-          ...(publishedOnly ? { published: mapped } : { all: mapped }),
-          expiresAt: now + PUBLIC_CACHE_TTL_MS,
-        };
-        return mapped;
+      if (cached) {
+        if (localPagesCache.expiresAt > now) return cached;
+        if (localPagesCache.staleUntil > now) {
+          void this._refreshLocalPagesFromDb(publishedOnly).catch(() => null);
+          return cached;
+        }
       }
     }
-    const resolved = publishedOnly ? mem.localPages.filter((p) => p.published) : mem.localPages;
-    localPagesCache = {
-      ...(localPagesCache && localPagesCache.expiresAt > now ? localPagesCache : {}),
-      ...(publishedOnly ? { published: resolved } : { all: resolved }),
-      expiresAt: now + PUBLIC_CACHE_TTL_MS,
-    };
-    return resolved;
+    return this._refreshLocalPagesFromDb(publishedOnly);
   },
 
   async getLocalPage(countryCode: string, slug: string): Promise<SeoLocalPage | null> {
@@ -2456,20 +2552,53 @@ export const siteSeoStore = {
     };
   },
 
+  async resetRumTelemetry(): Promise<{ clearedCount: number }> {
+    let clearedCount = 0;
+    for (const ev of mem.analyticsEvents) {
+      if (
+        ev.lcpMs !== null && ev.lcpMs !== undefined ||
+        ev.inpMs !== null && ev.inpMs !== undefined ||
+        ev.clsScore !== null && ev.clsScore !== undefined ||
+        ev.ttfbMs !== null && ev.ttfbMs !== undefined
+      ) {
+        ev.lcpMs = null;
+        ev.inpMs = null;
+        ev.clsScore = null;
+        ev.ttfbMs = null;
+        clearedCount += 1;
+      }
+    }
+    return { clearedCount };
+  },
+
   async getGenuisSearchConsoleReport(): Promise<GenuisSearchConsoleReport> {
     const allEvents = await this._loadAllTelemetryEvents();
     const humanEvents = allEvents.filter((e) => !e.isBot);
     const botEvents = allEvents.filter((e) => e.isBot);
 
-    const lcpList = humanEvents.map((e) => e.lcpMs).filter((v): v is number => typeof v === 'number' && v > 0);
-    const inpList = humanEvents.map((e) => e.inpMs).filter((v): v is number => typeof v === 'number' && v >= 0);
-    const clsList = humanEvents.map((e) => e.clsScore).filter((v): v is number => typeof v === 'number' && v >= 0);
-    const ttfbList = humanEvents.map((e) => e.ttfbMs).filter((v): v is number => typeof v === 'number' && v > 0);
+    // Official Google CrUX alignment: only evaluate public indexable SEO routes over recent 28-day window using p75
+    const cutoff28dMs = Date.now() - 28 * 86_400_000;
+    const isPublicSeoRoute = (p?: string) => {
+      const clean = (p || '/').trim() || '/';
+      return !clean.startsWith('/app') && !clean.startsWith('/auth') && !clean.startsWith('/api');
+    };
+    const publicRumEvents = humanEvents.filter((e) => {
+      if (!isPublicSeoRoute(e.path)) return false;
+      const ts = new Date(e.createdAt).getTime();
+      return !Number.isFinite(ts) || ts >= cutoff28dMs;
+    });
 
-    const avgOrNull = (arr: number[], decimals = 0): number | null => {
+    const lcpList = publicRumEvents.map((e) => e.lcpMs).filter((v): v is number => typeof v === 'number' && v > 0);
+    const inpList = publicRumEvents.map((e) => e.inpMs).filter((v): v is number => typeof v === 'number' && v >= 0);
+    const clsList = publicRumEvents.map((e) => e.clsScore).filter((v): v is number => typeof v === 'number' && v >= 0);
+    const ttfbList = publicRumEvents.map((e) => e.ttfbMs).filter((v): v is number => typeof v === 'number' && v > 0);
+
+    const p75OrNull = (arr: number[], decimals = 0): number | null => {
       if (arr.length === 0) return null;
-      const sum = arr.reduce((a, b) => a + b, 0);
-      return decimals > 0 ? Number((sum / arr.length).toFixed(decimals)) : Math.round(sum / arr.length);
+      const sorted = [...arr].sort((a, b) => a - b);
+      const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * 0.75) - 1));
+      const val = sorted[idx];
+      return decimals > 0 ? Number(val.toFixed(decimals)) : Math.round(val);
     };
 
     // Bot stats
@@ -2609,10 +2738,10 @@ export const siteSeoStore = {
     return {
       rum: {
         sampleCount: Math.max(lcpList.length, inpList.length, clsList.length, ttfbList.length),
-        avgLcpMs: avgOrNull(lcpList),
-        avgInpMs: avgOrNull(inpList),
-        avgClsScore: avgOrNull(clsList, 3),
-        avgTtfbMs: avgOrNull(ttfbList),
+        avgLcpMs: p75OrNull(lcpList),
+        avgInpMs: p75OrNull(inpList),
+        avgClsScore: p75OrNull(clsList, 3),
+        avgTtfbMs: p75OrNull(ttfbList),
       },
       crawlers: {
         totalBotHits: botEvents.length,
@@ -2653,7 +2782,25 @@ export const siteSeoStore = {
     };
   },
 
-  // --- Audit Snapshots ---
+  // --- Audit Snapshots, Self-Healing & Google Trends ---
+  async recordAutoHealEvents(events: SeoAutoHealEvent[]): Promise<void> {
+    if (!events.length) return;
+    mem.autoHealLogs.unshift(...events);
+    if (mem.autoHealLogs.length > 100) mem.autoHealLogs.length = 100;
+  },
+
+  async listAutoHealEvents(): Promise<SeoAutoHealEvent[]> {
+    return mem.autoHealLogs.slice(0, 50);
+  },
+
+  async saveTrendsReport(report: SeoTrendsReport): Promise<void> {
+    mem.latestTrends = report;
+  },
+
+  async getLatestTrendsReport(): Promise<SeoTrendsReport | null> {
+    return mem.latestTrends;
+  },
+
   async saveAuditSnapshot(snapshot: SeoAuditSnapshot): Promise<void> {
     mem.auditSnapshots.unshift(snapshot);
     if (mem.auditSnapshots.length > 20) mem.auditSnapshots.length = 20;
@@ -2686,6 +2833,7 @@ export const siteSeoStore = {
         .limit(1)
         .maybeSingle();
       if (!error && data) {
+        const memMatch = mem.auditSnapshots.find((s) => s.id === data.id) || mem.auditSnapshots[0];
         return {
           id: data.id,
           globalScore: Number(data.global_score),
@@ -2699,6 +2847,11 @@ export const siteSeoStore = {
           heavyMediaCount: Number(data.heavy_media_count || 0),
           decisions: Array.isArray(data.decisions) ? data.decisions : [],
           checks: Array.isArray(data.checks) ? data.checks : [],
+          dynamicChecks: memMatch?.dynamicChecks,
+          autoHealedEvents: memMatch?.autoHealedEvents,
+          pageSpeed: memMatch?.pageSpeed,
+          cruxField: memMatch?.cruxField,
+          allGreenPass: memMatch?.allGreenPass,
           createdAt: data.created_at,
         };
       }
@@ -2855,6 +3008,7 @@ export function buildSiteJsonLd(
   settings: SitePublicSettings | SiteAdminSettings,
   baseUrl: string,
   faqs: SiteFaqItem[],
+  localPage?: SeoLocalPage | null,
 ): Record<string, unknown>[] {
   const cleanBase = baseUrl.replace(/\/+$/, '');
   const sameAs = Object.values(settings.socialLinks || {}).filter(
@@ -2863,6 +3017,7 @@ export function buildSiteJsonLd(
   const org = {
     '@context': 'https://schema.org',
     '@type': 'Organization',
+    '@id': `${cleanBase}/#organization`,
     name: settings.siteName,
     legalName: settings.companyLegalName,
     parentOrganization: {
@@ -2877,13 +3032,21 @@ export function buildSiteJsonLd(
       '@type': 'PostalAddress',
       streetAddress: settings.physicalAddress,
     },
-    ...(settings.logoUrl ? { logo: settings.logoUrl } : {}),
+    ...(settings.logoUrl
+      ? {
+          logo:
+            settings.logoUrl.startsWith('data:') && settings.logoUrl.length > 512
+              ? `${cleanBase}/api/site/media/logo`
+              : settings.logoUrl,
+        }
+      : {}),
     ...(sameAs.length > 0 ? { sameAs } : {}),
   };
 
   const webApp = {
     '@context': 'https://schema.org',
     '@type': 'SoftwareApplication',
+    '@id': `${cleanBase}/#software`,
     name: settings.siteName,
     creator: {
       '@type': 'Organization',
@@ -2897,9 +3060,30 @@ export function buildSiteJsonLd(
     operatingSystem: 'Web, Windows, macOS, Linux, Android, iOS',
     description: settings.seoConfig.metaDescription,
     url: cleanBase,
+    offers: {
+      '@type': 'Offer',
+      price: '0',
+      priceCurrency: 'EUR',
+      availability: 'https://schema.org/InStock',
+    },
   };
 
   const result: Record<string, unknown>[] = [org, webApp];
+  if (localPage) {
+    result.push({
+      '@context': 'https://schema.org',
+      '@type': 'BreadcrumbList',
+      itemListElement: [
+        { '@type': 'ListItem', position: 1, name: settings.siteName, item: `${cleanBase}/` },
+        {
+          '@type': 'ListItem',
+          position: 2,
+          name: `${localPage.countryCode} · ${localPage.serviceFocus}`,
+          item: `${cleanBase}/secteur/${localPage.countryCode.toLowerCase()}/${localPage.slug}`,
+        },
+      ],
+    });
+  }
   const pubFaqs = faqs.filter((f) => f.published);
   if (pubFaqs.length > 0) {
     result.push({

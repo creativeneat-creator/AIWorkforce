@@ -28,6 +28,32 @@ const rumMetrics: RumMetrics = {
   ttfbMs: null,
 };
 
+function isPublicSeoPath(p: string | undefined): boolean {
+  const clean = (p || '/').trim() || '/';
+  return !clean.startsWith('/app') && !clean.startsWith('/auth') && !clean.startsWith('/api');
+}
+
+function getPublicRumSnapshot(path: string | undefined): RumMetrics {
+  if (!isPublicSeoPath(path)) {
+    return { lcpMs: null, clsScore: null, inpMs: null, ttfbMs: null };
+  }
+  return { ...rumMetrics };
+}
+
+function scheduleNonBlocking(fn: () => void) {
+  if (typeof window === 'undefined') {
+    fn();
+    return;
+  }
+  const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number })
+    .requestIdleCallback;
+  if (typeof ric === 'function') {
+    ric(fn, { timeout: 250 });
+  } else {
+    window.setTimeout(fn, 0);
+  }
+}
+
 function getVisitorId(): string {
   try {
     let vid = localStorage.getItem('geniis_vid');
@@ -175,6 +201,28 @@ function sendPayload(payload: Record<string, unknown>, useBeacon = false) {
   }).catch(() => undefined);
 }
 
+let clsSessionValue = 0;
+let clsSessionStart = 0;
+let clsPrevShiftTime = 0;
+let clsMaxSessionValue = 0;
+const interactionDurations = new Map<number, number>();
+
+function resetPageRumWindows() {
+  clsSessionValue = 0;
+  clsSessionStart = 0;
+  clsPrevShiftTime = 0;
+  clsMaxSessionValue = 0;
+  rumMetrics.clsScore = 0;
+  interactionDurations.clear();
+}
+
+function computeP98Inp(): number | null {
+  if (interactionDurations.size === 0) return rumMetrics.inpMs;
+  const sorted = Array.from(interactionDurations.values()).sort((a, b) => b - a);
+  const idx = Math.min(sorted.length - 1, Math.floor(sorted.length * 0.02));
+  return sorted[idx];
+}
+
 function ensureObserversInitialized() {
   if (initialized || typeof window === 'undefined') return;
   initialized = true;
@@ -191,10 +239,11 @@ function ensureObserversInitialized() {
     // unsupported
   }
 
-  // Real RUM Core Web Vitals via PerformanceObserver
+  // Real RUM Core Web Vitals via PerformanceObserver (Google Web Vitals compliant)
   if (typeof PerformanceObserver !== 'undefined') {
     try {
       const lcpObs = new PerformanceObserver((list) => {
+        if (activePage && !isPublicSeoPath(activePage.path)) return;
         const entries = list.getEntries();
         const last = entries[entries.length - 1];
         if (last && Number.isFinite(last.startTime)) {
@@ -207,14 +256,28 @@ function ensureObserversInitialized() {
     }
 
     try {
-      let clsTotal = 0;
+      // Official Google Session Window CLS: max 5s window, max 1s gap between shifts
       const clsObs = new PerformanceObserver((list) => {
+        if (activePage && !isPublicSeoPath(activePage.path)) return;
         for (const entry of list.getEntries() as (PerformanceEntry & { hadRecentInput?: boolean; value?: number })[]) {
-          if (!entry.hadRecentInput && typeof entry.value === 'number') {
-            clsTotal += entry.value;
+          if (!entry.hadRecentInput && typeof entry.value === 'number' && entry.value > 0) {
+            const firstOrGap =
+              clsPrevShiftTime === 0 ||
+              entry.startTime - clsPrevShiftTime > 1000 ||
+              entry.startTime - clsSessionStart > 5000;
+            if (firstOrGap) {
+              clsSessionValue = entry.value;
+              clsSessionStart = entry.startTime;
+            } else {
+              clsSessionValue += entry.value;
+            }
+            clsPrevShiftTime = entry.startTime;
+            if (clsSessionValue > clsMaxSessionValue) {
+              clsMaxSessionValue = clsSessionValue;
+              rumMetrics.clsScore = Number(clsMaxSessionValue.toFixed(3));
+            }
           }
         }
-        rumMetrics.clsScore = Number(clsTotal.toFixed(3));
       });
       clsObs.observe({ type: 'layout-shift', buffered: true });
     } catch {
@@ -222,14 +285,29 @@ function ensureObserversInitialized() {
     }
 
     try {
+      // Official Google INP: discrete user interactions only (interactionId > 0), p98 across interactionIds
       const inpObs = new PerformanceObserver((list) => {
-        for (const entry of list.getEntries() as (PerformanceEntry & { duration?: number })[]) {
-          if (typeof entry.duration === 'number') {
-            rumMetrics.inpMs = Math.max(rumMetrics.inpMs || 0, Math.round(entry.duration));
+        if (activePage && !isPublicSeoPath(activePage.path)) return;
+        for (const entry of list.getEntries() as (PerformanceEntry & {
+          duration?: number;
+          interactionId?: number;
+        })[]) {
+          const interactionId = typeof entry.interactionId === 'number' ? entry.interactionId : 0;
+          if (interactionId > 0 && typeof entry.duration === 'number') {
+            const dur = Math.max(0, Math.round(entry.duration));
+            const prev = interactionDurations.get(interactionId) || 0;
+            if (dur > prev) {
+              interactionDurations.set(interactionId, dur);
+              if (interactionDurations.size > 200) {
+                const oldestKey = interactionDurations.keys().next().value;
+                if (typeof oldestKey === 'number') interactionDurations.delete(oldestKey);
+              }
+            }
+            rumMetrics.inpMs = computeP98Inp();
           }
         }
       });
-      inpObs.observe({ type: 'event', buffered: true });
+      inpObs.observe({ type: 'event', buffered: true, durationThreshold: 16 } as PerformanceObserverInit);
     } catch {
       // unsupported
     }
@@ -251,6 +329,7 @@ function ensureObserversInitialized() {
     const durSec = Math.max(0, Math.round((Date.now() - activePage.enteredAt) / 1000));
     if (durSec <= 0 && activePage.maxScrollDepth === 0) return;
     const depth = Math.max(activePage.maxScrollDepth, computeScrollDepth());
+    const publicVitals = getPublicRumSnapshot(activePage.path);
     sendPayload(
       {
         sessionId: getSessionId(),
@@ -262,10 +341,10 @@ function ensureObserversInitialized() {
         city: activePage.city,
         durationSec: durSec,
         scrollDepth: depth,
-        lcpMs: rumMetrics.lcpMs,
-        clsScore: rumMetrics.clsScore,
-        inpMs: rumMetrics.inpMs,
-        ttfbMs: rumMetrics.ttfbMs,
+        lcpMs: publicVitals.lcpMs,
+        clsScore: publicVitals.clsScore,
+        inpMs: publicVitals.inpMs,
+        ttfbMs: publicVitals.ttfbMs,
       },
       true,
     );
@@ -305,6 +384,7 @@ export function trackSitePageview(input: {
   // Flush exact duration of the previous page before switching
   if (activePage && activePage.path !== input.path) {
     const durSec = Math.max(1, Math.round((Date.now() - activePage.enteredAt) / 1000));
+    const prevVitals = getPublicRumSnapshot(activePage.path);
     sendPayload(
       {
         sessionId: getSessionId(),
@@ -316,13 +396,14 @@ export function trackSitePageview(input: {
         city: activePage.city,
         durationSec: durSec,
         scrollDepth: Math.max(activePage.maxScrollDepth, computeScrollDepth()),
-        lcpMs: rumMetrics.lcpMs,
-        clsScore: rumMetrics.clsScore,
-        inpMs: rumMetrics.inpMs,
-        ttfbMs: rumMetrics.ttfbMs,
+        lcpMs: prevVitals.lcpMs,
+        clsScore: prevVitals.clsScore,
+        inpMs: prevVitals.inpMs,
+        ttfbMs: prevVitals.ttfbMs,
       },
       true,
     );
+    resetPageRumWindows();
   }
 
   const prevPath = activePage?.path && activePage.path !== input.path ? activePage.path : undefined;
@@ -343,27 +424,30 @@ export function trackSitePageview(input: {
     ageRange: input.ageRange || utm.ageRange,
   };
 
-  sendPayload({
-    sessionId: getSessionId(),
-    visitorId: getVisitorId(),
-    eventType: 'pageview',
-    path: input.path,
-    pageTitle: typeof document !== 'undefined' ? document.title : undefined,
-    prevPath,
-    serviceName: input.serviceName,
-    countryCode: cc,
-    city: input.city,
-    ...net,
-    ...utm,
-    targetAudience: input.targetAudience || utm.targetAudience,
-    ageRange: input.ageRange || utm.ageRange,
-    ...client,
-    durationSec: 0,
-    scrollDepth: activePage.maxScrollDepth,
-    lcpMs: rumMetrics.lcpMs,
-    clsScore: rumMetrics.clsScore,
-    inpMs: rumMetrics.inpMs,
-    ttfbMs: rumMetrics.ttfbMs,
+  const pageVitals = getPublicRumSnapshot(input.path);
+  scheduleNonBlocking(() => {
+    sendPayload({
+      sessionId: getSessionId(),
+      visitorId: getVisitorId(),
+      eventType: 'pageview',
+      path: input.path,
+      pageTitle: typeof document !== 'undefined' ? document.title : undefined,
+      prevPath,
+      serviceName: input.serviceName,
+      countryCode: cc,
+      city: input.city,
+      ...net,
+      ...utm,
+      targetAudience: input.targetAudience || utm.targetAudience,
+      ageRange: input.ageRange || utm.ageRange,
+      ...client,
+      durationSec: 0,
+      scrollDepth: activePage?.maxScrollDepth ?? 0,
+      lcpMs: pageVitals.lcpMs,
+      clsScore: pageVitals.clsScore,
+      inpMs: pageVitals.inpMs,
+      ttfbMs: pageVitals.ttfbMs,
+    });
   });
 }
 
@@ -383,29 +467,32 @@ export function trackSiteAction(input: {
   const utm = readUtmAndTarget();
   const client = readScreenAndLang();
   const path = input.path || activePage?.path || (typeof window !== 'undefined' ? window.location.pathname : '/');
+  const actionVitals = getPublicRumSnapshot(path);
 
-  sendPayload({
-    sessionId: getSessionId(),
-    visitorId: getVisitorId(),
-    eventType: input.eventType,
-    actionLabel: input.actionLabel,
-    goalName: input.goalName,
-    path,
-    serviceName: input.serviceName || activePage?.serviceName || 'action',
-    countryCode: input.countryCode || activePage?.countryCode || 'XX',
-    city: activePage?.city,
-    ...net,
-    ...utm,
-    utmTerm: input.utmTerm || utm.utmTerm,
-    targetAudience: input.targetAudience || activePage?.targetAudience || utm.targetAudience,
-    ageRange: input.ageRange || activePage?.ageRange || utm.ageRange,
-    ...client,
-    durationSec: activePage ? Math.max(0, Math.round((Date.now() - activePage.enteredAt) / 1000)) : 0,
-    scrollDepth: activePage ? Math.max(activePage.maxScrollDepth, computeScrollDepth()) : computeScrollDepth(),
-    lcpMs: rumMetrics.lcpMs,
-    clsScore: rumMetrics.clsScore,
-    inpMs: rumMetrics.inpMs,
-    ttfbMs: rumMetrics.ttfbMs,
+  scheduleNonBlocking(() => {
+    sendPayload({
+      sessionId: getSessionId(),
+      visitorId: getVisitorId(),
+      eventType: input.eventType,
+      actionLabel: input.actionLabel,
+      goalName: input.goalName,
+      path,
+      serviceName: input.serviceName || activePage?.serviceName || 'action',
+      countryCode: input.countryCode || activePage?.countryCode || 'XX',
+      city: activePage?.city,
+      ...net,
+      ...utm,
+      utmTerm: input.utmTerm || utm.utmTerm,
+      targetAudience: input.targetAudience || activePage?.targetAudience || utm.targetAudience,
+      ageRange: input.ageRange || activePage?.ageRange || utm.ageRange,
+      ...client,
+      durationSec: activePage ? Math.max(0, Math.round((Date.now() - activePage.enteredAt) / 1000)) : 0,
+      scrollDepth: activePage ? Math.max(activePage.maxScrollDepth, computeScrollDepth()) : computeScrollDepth(),
+      lcpMs: actionVitals.lcpMs,
+      clsScore: actionVitals.clsScore,
+      inpMs: actionVitals.inpMs,
+      ttfbMs: actionVitals.ttfbMs,
+    });
   });
 }
 
@@ -427,27 +514,30 @@ export function trackSiteImpression(input: {
   const utm = readUtmAndTarget();
   const client = readScreenAndLang();
   const path = input.path || activePage?.path || (typeof window !== 'undefined' ? window.location.pathname : '/');
+  const impVitals = getPublicRumSnapshot(path);
 
-  sendPayload({
-    sessionId: getSessionId(),
-    visitorId: getVisitorId(),
-    eventType: 'impression',
-    actionLabel: input.actionLabel,
-    goalName: undefined,
-    path,
-    serviceName: input.serviceName || input.targetKey,
-    countryCode: input.countryCode || activePage?.countryCode || 'XX',
-    city: activePage?.city,
-    ...net,
-    ...utm,
-    targetAudience: activePage?.targetAudience || utm.targetAudience,
-    ageRange: activePage?.ageRange || utm.ageRange,
-    ...client,
-    durationSec: activePage ? Math.max(0, Math.round((Date.now() - activePage.enteredAt) / 1000)) : 0,
-    scrollDepth: activePage ? Math.max(activePage.maxScrollDepth, computeScrollDepth()) : computeScrollDepth(),
-    lcpMs: rumMetrics.lcpMs,
-    clsScore: rumMetrics.clsScore,
-    inpMs: rumMetrics.inpMs,
-    ttfbMs: rumMetrics.ttfbMs,
+  scheduleNonBlocking(() => {
+    sendPayload({
+      sessionId: getSessionId(),
+      visitorId: getVisitorId(),
+      eventType: 'impression',
+      actionLabel: input.actionLabel,
+      goalName: undefined,
+      path,
+      serviceName: input.serviceName || input.targetKey,
+      countryCode: input.countryCode || activePage?.countryCode || 'XX',
+      city: activePage?.city,
+      ...net,
+      ...utm,
+      targetAudience: activePage?.targetAudience || utm.targetAudience,
+      ageRange: activePage?.ageRange || utm.ageRange,
+      ...client,
+      durationSec: activePage ? Math.max(0, Math.round((Date.now() - activePage.enteredAt) / 1000)) : 0,
+      scrollDepth: activePage ? Math.max(activePage.maxScrollDepth, computeScrollDepth()) : computeScrollDepth(),
+      lcpMs: impVitals.lcpMs,
+      clsScore: impVitals.clsScore,
+      inpMs: impVitals.inpMs,
+      ttfbMs: impVitals.ttfbMs,
+    });
   });
 }

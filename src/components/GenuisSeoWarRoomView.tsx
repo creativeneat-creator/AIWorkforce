@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   BarChart3,
   Bot,
   CheckCircle2,
+  Clock,
   Copy,
   Database,
   Download,
@@ -20,10 +22,13 @@ import {
   Search,
   Send,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Trash2,
+  TrendingUp,
   Upload,
   Wifi,
+  Wrench,
   Zap,
 } from 'lucide-react';
 import type {
@@ -31,12 +36,15 @@ import type {
   GenuisAnalyticsReport,
   GenuisSearchConsoleReport,
   SeoAuditSnapshot,
+  SeoAutoHealEvent,
   SeoCompetitorRecord,
   SeoGa4Snapshot,
+  SeoGoogleTrendItem,
   SeoKeywordOpportunity,
   SeoLocalPage,
   SeoPeriodWindow,
   SeoStrategicDecision,
+  SeoTrendsReport,
   SeoWarRoomCheckStatus,
   SiteAdminSettings,
   SiteBehaviorSummary,
@@ -81,6 +89,42 @@ interface OverviewPayload {
     };
   };
   migrationStatus: { ready: boolean; missingTables: string[] };
+  autoHealLogs?: SeoAutoHealEvent[];
+  trendsReport?: SeoTrendsReport | null;
+}
+
+function getGoogleVitalAccent(
+  kind: 'score' | 'lcp' | 'inp' | 'cls' | 'ttfb',
+  val: number | null | undefined,
+  darkBg = true,
+): string {
+  if (val === null || val === undefined || Number.isNaN(val)) {
+    return darkBg ? 'text-slate-300' : 'text-slate-500';
+  }
+  if (kind === 'score') {
+    if (val >= 90) return darkBg ? 'text-emerald-400' : 'text-emerald-600 dark:text-emerald-400';
+    if (val >= 50) return darkBg ? 'text-amber-400' : 'text-amber-600 dark:text-amber-400';
+    return darkBg ? 'text-rose-400' : 'text-rose-600 dark:text-rose-400';
+  }
+  if (kind === 'lcp') {
+    if (val <= 2500) return darkBg ? 'text-emerald-400' : 'text-emerald-600 dark:text-emerald-400';
+    if (val <= 4000) return darkBg ? 'text-amber-400' : 'text-amber-600 dark:text-amber-400';
+    return darkBg ? 'text-rose-400' : 'text-rose-600 dark:text-rose-400';
+  }
+  if (kind === 'inp') {
+    if (val <= 200) return darkBg ? 'text-emerald-400' : 'text-emerald-600 dark:text-emerald-400';
+    if (val <= 500) return darkBg ? 'text-amber-400' : 'text-amber-600 dark:text-amber-400';
+    return darkBg ? 'text-rose-400' : 'text-rose-600 dark:text-rose-400';
+  }
+  if (kind === 'cls') {
+    if (val <= 0.1) return darkBg ? 'text-emerald-400' : 'text-emerald-600 dark:text-emerald-400';
+    if (val <= 0.25) return darkBg ? 'text-amber-400' : 'text-amber-600 dark:text-amber-400';
+    return darkBg ? 'text-rose-400' : 'text-rose-600 dark:text-rose-400';
+  }
+  // ttfb
+  if (val <= 800) return darkBg ? 'text-emerald-400' : 'text-emerald-600 dark:text-emerald-400';
+  if (val <= 1800) return darkBg ? 'text-amber-400' : 'text-amber-600 dark:text-amber-400';
+  return darkBg ? 'text-rose-400' : 'text-rose-600 dark:text-rose-400';
 }
 
 type AdminSeoSubTab = 'analytics' | 'search_console' | 'comparator' | 'war_room';
@@ -197,6 +241,10 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
   const [compName, setCompName] = useState('');
   const [compCountry, setCompCountry] = useState('BJ');
 
+  // Google Trends live state
+  const [trendsReport, setTrendsReport] = useState<SeoTrendsReport | null>(null);
+  const [trendsCountry, setTrendsCountry] = useState<string>('FR');
+
   // Vitals / SSR Modal Preview
   const [showVitalsDrawer, setShowVitalsDrawer] = useState(false);
   const [ssrPreviewPath, setSsrPreviewPath] = useState('/');
@@ -224,6 +272,9 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
       }
       const res = await apiFetch<OverviewPayload>(`/api/admin/genuis-seo/overview?${qs.toString()}`);
       setData(res);
+      if (res.trendsReport) {
+        setTrendsReport(res.trendsReport);
+      }
     } catch (err: any) {
       if (isActionCancelled(err)) return;
       setError(err?.message || 'Impossible de charger Genuis Analytics & SEO War Room.');
@@ -272,10 +323,135 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
         body: JSON.stringify({ organizationId }),
       });
       await loadOverview();
-      setNotice('Audit complet War Room exécuté et scores actualisés.');
+      setNotice('Audit complet PageSpeed + Sondes dynamiques exécuté et scores actualisés.');
     } catch (err: any) {
       if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur lors de l’audit complet.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleAutoHealAll = async () => {
+    setBusyAction('autoheal');
+    setNotice(null);
+    setError(null);
+    try {
+      const res = await apiFetch<{
+        audit: SeoAuditSnapshot;
+        healedEvents: SeoAutoHealEvent[];
+      }>('/api/admin/genuis-seo/auto-heal', {
+        method: 'POST',
+        body: JSON.stringify({ organizationId }),
+      });
+      await loadOverview();
+      onSiteContentChanged?.();
+      const repairedCount = res.healedEvents?.length ?? 0;
+      setNotice(
+        repairedCount > 0
+          ? `${repairedCount} anomalie(s) SEO/technique auto-corrigée(s) · Score global : ${res.audit.globalScore}/100.`
+          : `Système vérifié : aucune anomalie résiduelle (${res.audit.globalScore}/100).`,
+      );
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Erreur lors de l’auto-réparation SEO.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleResetRum = async () => {
+    setBusyAction('reset_rum');
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiFetch<{ clearedCount: number; audit: SeoAuditSnapshot }>(
+        '/api/admin/genuis-seo/reset-rum',
+        {
+          method: 'POST',
+          body: JSON.stringify({ organizationId }),
+        },
+      );
+      await loadOverview();
+      setNotice(
+        `${res.clearedCount} mesure(s) RUM historiques purgées. Les capteurs calculent désormais le p75 sur vos nouvelles visites optimisées.`,
+      );
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Erreur lors de la purge des métriques RUM.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleFetchTrends = async (refresh = true) => {
+    setBusyAction('trends');
+    setError(null);
+    setNotice(null);
+    try {
+      const qs = new URLSearchParams({
+        organizationId,
+        countryCode: trendsCountry,
+        serviceCategory: radarService,
+        refresh: refresh ? '1' : '0',
+      });
+      const res = await apiFetch<{ trendsReport: SeoTrendsReport }>(
+        `/api/admin/genuis-seo/trends?${qs.toString()}`,
+      );
+      setTrendsReport(res.trendsReport);
+      setNotice(
+        `Google Trends actualisé (${res.trendsReport.countryCode}) : ${res.trendsReport.domainItems.length} signal(aux) métier + ${res.trendsReport.countryRisingItems.length} tendance(s) nationale(s).`,
+      );
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Impossible de charger Google Trends.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handlePromoteTrend = async (
+    item: SeoGoogleTrendItem,
+    mode: 'local_page' | 'faq_seo' | 'meta_seo',
+  ) => {
+    setBusyAction(`trend-${item.id}`);
+    setError(null);
+    try {
+      await apiFetch('/api/admin/genuis-seo/trends/promote', {
+        method: 'POST',
+        body: JSON.stringify({
+          organizationId,
+          title: item.title,
+          countryCode: item.countryCode || trendsCountry,
+          serviceCategory: item.sectorMatch || radarService,
+          mode,
+        }),
+      });
+      setTrendsReport((prev) =>
+        prev
+          ? {
+              ...prev,
+              domainItems: prev.domainItems.map((d) =>
+                d.id === item.id ? { ...d, alreadyCovered: true } : d,
+              ),
+              countryRisingItems: prev.countryRisingItems.map((d) =>
+                d.id === item.id ? { ...d, alreadyCovered: true } : d,
+              ),
+            }
+          : prev,
+      );
+      onSiteContentChanged?.();
+      await loadOverview();
+      const modeLabel =
+        mode === 'local_page'
+          ? 'Page locale SEO publiée + Sitemap + IndexNow notifié'
+          : mode === 'faq_seo'
+            ? 'Entrée FAQ structurée JSON-LD publiée + IndexNow notifié'
+            : 'Mot-clé injecté dans Meta SEO & JSON-LD';
+      setNotice(`Tendance « ${item.title} » convertie : ${modeLabel}.`);
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Erreur lors de la transformation de la tendance.');
     } finally {
       setBusyAction(null);
     }
@@ -734,11 +910,21 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
       <section className="rounded-2xl bg-slate-900 text-white p-6 lg:p-7 space-y-5 shadow-xl border border-slate-800">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2.5">
               <Sparkles className="w-5 h-5 text-emerald-400" />
               <h1 className="font-display text-xl lg:text-2xl font-bold tracking-tight">
                 Genuis Analytics, Search Console & SEO War Room
               </h1>
+              {(audit?.allGreenPass ||
+                (scores.globalScore >= 95 &&
+                  scores.techScore >= 95 &&
+                  scores.speedScore >= 90 &&
+                  scores.indexabilityScore >= 95)) && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-[11px] font-bold">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  100% VERT GOOGLE
+                </span>
+              )}
             </div>
             <p className="text-xs text-slate-300">
               Données 100% réelles sans simulation · {analytics.totals.uniqueVisitors} visiteur(s) unique(s) · {analytics.totals.pageviews} vue(s) · {analytics.totals.actions} action(s) · {gscLocal.crawlers.totalBotHits} passage(s) robots · {data.localPages.filter((p) => p.published).length} pages locales
@@ -786,6 +972,16 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
 
             <button
               type="button"
+              onClick={handleAutoHealAll}
+              disabled={busyAction === 'autoheal'}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-emerald-400/50 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 text-xs font-bold transition-colors whitespace-nowrap"
+            >
+              <Wrench className={`w-3.5 h-3.5 ${busyAction === 'autoheal' ? 'animate-spin' : ''}`} />
+              {busyAction === 'autoheal' ? 'Réparation...' : 'Auto-Corriger 100% Vert'}
+            </button>
+
+            <button
+              type="button"
               onClick={handleRunFullAudit}
               disabled={busyAction === 'audit'}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors whitespace-nowrap"
@@ -796,40 +992,71 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
           </div>
         </div>
 
-        {/* 8 Tabular KPI Tiles (Real Audit + Real RUM fallback) */}
+        {/* 8 Tabular KPI Tiles (Google Core Web Vitals Thresholds: Green / Amber / Rose) */}
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
-          {[
-            { label: 'Score Global', value: `${scores.globalScore}/100`, accent: 'text-emerald-400' },
-            { label: 'Technique', value: `${scores.techScore}/100`, accent: 'text-white' },
-            { label: 'Vitesse', value: `${scores.speedScore}/100`, accent: 'text-white' },
-            { label: 'Indexabilité', value: `${scores.indexabilityScore}/100`, accent: 'text-white' },
-            {
-              label: 'LCP réel',
-              value: rum.avgLcpMs ? `${rum.avgLcpMs}ms` : audit?.lcpMs ? `${audit.lcpMs}ms` : '—',
-              accent: 'text-slate-200',
-            },
-            {
-              label: 'INP réel',
-              value: rum.avgInpMs !== null ? `${rum.avgInpMs}ms` : audit?.inpMs ? `${audit.inpMs}ms` : '—',
-              accent: 'text-slate-200',
-            },
-            {
-              label: 'CLS réel',
-              value: rum.avgClsScore !== null ? String(rum.avgClsScore) : audit?.clsScore !== null && audit?.clsScore !== undefined ? String(audit.clsScore) : '—',
-              accent: 'text-white',
-            },
-            {
-              label: 'TTFB réel',
-              value: rum.avgTtfbMs ? `${rum.avgTtfbMs}ms` : audit?.ttfbMs ? `${audit.ttfbMs}ms` : '—',
-              accent: 'text-slate-200',
-            },
-          ].map((tile) => (
+          {(() => {
+            const lcpVal = rum.avgLcpMs ?? audit?.lcpMs ?? null;
+            const inpVal = rum.avgInpMs ?? audit?.inpMs ?? null;
+            const clsVal = rum.avgClsScore ?? audit?.clsScore ?? null;
+            const ttfbVal = rum.avgTtfbMs ?? audit?.ttfbMs ?? null;
+            return [
+              {
+                label: 'Score Global',
+                value: `${scores.globalScore}/100`,
+                hint: 'Cible ≥ 90',
+                accent: getGoogleVitalAccent('score', scores.globalScore, true),
+              },
+              {
+                label: 'Technique',
+                value: `${scores.techScore}/100`,
+                hint: 'Meta · Schema · SSR',
+                accent: getGoogleVitalAccent('score', scores.techScore, true),
+              },
+              {
+                label: 'Vitesse',
+                value: `${scores.speedScore}/100`,
+                hint: 'CWV & Assets',
+                accent: getGoogleVitalAccent('score', scores.speedScore, true),
+              },
+              {
+                label: 'Indexabilité',
+                value: `${scores.indexabilityScore}/100`,
+                hint: 'Sitemap · Robots · llms',
+                accent: getGoogleVitalAccent('score', scores.indexabilityScore, true),
+              },
+              {
+                label: 'LCP réel',
+                value: lcpVal !== null ? `${lcpVal}ms` : '—',
+                hint: 'Vert ≤ 2 500ms',
+                accent: getGoogleVitalAccent('lcp', lcpVal, true),
+              },
+              {
+                label: 'INP réel',
+                value: inpVal !== null ? `${inpVal}ms` : '—',
+                hint: 'Vert ≤ 200ms',
+                accent: getGoogleVitalAccent('inp', inpVal, true),
+              },
+              {
+                label: 'CLS réel',
+                value: clsVal !== null ? String(clsVal) : '—',
+                hint: 'Vert ≤ 0.100',
+                accent: getGoogleVitalAccent('cls', clsVal, true),
+              },
+              {
+                label: 'TTFB réel',
+                value: ttfbVal !== null ? `${ttfbVal}ms` : '—',
+                hint: 'Vert ≤ 800ms',
+                accent: getGoogleVitalAccent('ttfb', ttfbVal, true),
+              },
+            ];
+          })().map((tile) => (
             <div
               key={tile.label}
               className="p-3.5 rounded-xl bg-slate-800/75 border border-slate-700/70 space-y-1"
             >
               <div className="text-[11px] text-slate-400 truncate">{tile.label}</div>
               <div className={`font-mono-tabular text-lg font-bold ${tile.accent}`}>{tile.value}</div>
+              <div className="text-[10px] text-slate-400 truncate">{tile.hint}</div>
             </div>
           ))}
         </div>
@@ -842,7 +1069,11 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
               <button
                 key={t.id}
                 type="button"
-                onClick={() => setActiveSubTab(t.id)}
+                onClick={() => {
+                  React.startTransition(() => {
+                    setActiveSubTab(t.id);
+                  });
+                }}
                 className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
                   active
                     ? 'bg-sky-600 text-white shadow-sm'
@@ -881,13 +1112,25 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
               <Gauge className="w-4 h-4 text-amber-600" />
               Détail Vitals RUM, Engagement & Couverture Indexable
             </div>
-            <button
-              type="button"
-              onClick={() => setShowVitalsDrawer(false)}
-              className="text-xs text-slate-500 hover:text-slate-900 dark:hover:text-slate-100"
-            >
-              Fermer
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleResetRum}
+                disabled={busyAction === 'reset_rum'}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors disabled:opacity-50"
+                title="Purger les métriques RUM collectées avant les optimisations WebP & INP pour recalculer un score p75 neuf"
+              >
+                <Trash2 className="w-3.5 h-3.5 text-amber-500" />
+                <span>Purger anciens RUM</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowVitalsDrawer(false)}
+                className="text-xs text-slate-500 hover:text-slate-900 dark:hover:text-slate-100"
+              >
+                Fermer
+              </button>
+            </div>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
             <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
@@ -1574,33 +1817,38 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
       {/* ==================== TAB 2: GENUIS SEARCH CONSOLE (100% REAL) ==================== */}
       {activeSubTab === 'search_console' && (
         <div className="space-y-6">
-          {/* RUM Core Web Vitals Cards */}
+          {/* RUM Core Web Vitals Cards (Strict Google Thresholds) */}
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
             {[
               {
                 label: 'Échantillons RUM réels',
                 value: String(rum.sampleCount),
-                hint: 'PerformanceObserver navigateur',
+                hint: 'PerformanceObserver session-window',
+                colorClass: 'text-slate-900 dark:text-slate-100',
               },
               {
                 label: 'LCP moyen réel',
                 value: rum.avgLcpMs !== null ? `${rum.avgLcpMs} ms` : '—',
-                hint: 'Cible Google < 2 500 ms',
+                hint: 'Vert Google ≤ 2 500 ms',
+                colorClass: getGoogleVitalAccent('lcp', rum.avgLcpMs, false),
               },
               {
                 label: 'INP moyen réel',
                 value: rum.avgInpMs !== null ? `${rum.avgInpMs} ms` : '—',
-                hint: 'Cible Google < 200 ms',
+                hint: 'Vert Google ≤ 200 ms',
+                colorClass: getGoogleVitalAccent('inp', rum.avgInpMs, false),
               },
               {
                 label: 'CLS réel',
                 value: rum.avgClsScore !== null ? String(rum.avgClsScore) : '—',
-                hint: 'Cible Google < 0.1',
+                hint: 'Vert Google ≤ 0.100',
+                colorClass: getGoogleVitalAccent('cls', rum.avgClsScore, false),
               },
               {
                 label: 'TTFB moyen réel',
                 value: rum.avgTtfbMs !== null ? `${rum.avgTtfbMs} ms` : '—',
-                hint: 'Réponse serveur initiale',
+                hint: 'Vert Google ≤ 800 ms',
+                colorClass: getGoogleVitalAccent('ttfb', rum.avgTtfbMs, false),
               },
             ].map((item) => (
               <div
@@ -1608,13 +1856,235 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
                 className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1"
               >
                 <div className="text-xs text-slate-500 dark:text-slate-400">{item.label}</div>
-                <div className="font-mono-tabular text-xl font-bold text-slate-900 dark:text-slate-100">
+                <div className={`font-mono-tabular text-xl font-bold ${item.colorClass}`}>
                   {item.value}
                 </div>
                 <div className="text-[11px] text-slate-400">{item.hint}</div>
               </div>
             ))}
           </div>
+
+          {/* Google PageSpeed Insights v5 (4 Scores) + Chrome UX Report (CrUX 28j) */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <section className="lg:col-span-6 p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Gauge className="w-4 h-4 text-emerald-600" />
+                  <h2 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
+                    Google PageSpeed Insights (4 Catégories) & Opportunités
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleRunFullAudit}
+                  disabled={busyAction === 'audit'}
+                  className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
+                >
+                  Actualiser PSI
+                </button>
+              </div>
+
+              {audit?.pageSpeed ? (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    {[
+                      { label: 'Performance', val: audit.pageSpeed.categories.performance },
+                      { label: 'SEO', val: audit.pageSpeed.categories.seo },
+                      { label: 'Accessibilité', val: audit.pageSpeed.categories.accessibility },
+                      { label: 'Bonnes prat.', val: audit.pageSpeed.categories.bestPractices },
+                    ].map((cat) => (
+                      <div
+                        key={cat.label}
+                        className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-center space-y-1"
+                      >
+                        <div className="text-[11px] text-slate-500">{cat.label}</div>
+                        <div className={`font-mono-tabular text-lg font-bold ${getGoogleVitalAccent('score', cat.val, false)}`}>
+                          {cat.val !== null ? `${cat.val}/100` : '—'}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Source : <span className="font-mono">{audit.pageSpeed.source}</span> · Stratégie : {audit.pageSpeed.strategy}
+                    {audit.pageSpeed.reason ? ` — ${audit.pageSpeed.reason}` : ''}
+                  </div>
+                  {audit.pageSpeed.opportunities.length > 0 && (
+                    <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                      <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        Pistes d’accélération détectées par Lighthouse :
+                      </div>
+                      {audit.pageSpeed.opportunities.slice(0, 4).map((opp) => (
+                        <div key={opp.id} className="flex items-center justify-between text-xs py-1">
+                          <span className="text-slate-700 dark:text-slate-300 truncate pr-2">{opp.title}</span>
+                          <span className="font-mono-tabular text-amber-600 dark:text-amber-400 shrink-0">
+                            {opp.savingsMs ? `-${opp.savingsMs}ms` : opp.displayValue || 'À optimiser'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="p-5 text-center text-xs text-slate-500 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
+                  Lancez un audit complet pour récupérer les 4 scores Google PageSpeed Insights (Performance, SEO, Accessibilité, Bonnes pratiques).
+                </div>
+              )}
+            </section>
+
+            <section className="lg:col-span-6 p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Wifi className="w-4 h-4 text-sky-600" />
+                  <h2 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
+                    Données Terrain Google (Chrome UX Report · CrUX 28j)
+                  </h2>
+                </div>
+                <span className="text-[11px] font-mono text-slate-500">
+                  {audit?.cruxField?.source || 'local_rum_fallback'}
+                </span>
+              </div>
+
+              {audit?.cruxField ? (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                    {[
+                      { label: 'LCP p75', val: audit.cruxField.lcpP75Ms !== null ? `${audit.cruxField.lcpP75Ms}ms` : '—', cls: getGoogleVitalAccent('lcp', audit.cruxField.lcpP75Ms, false) },
+                      { label: 'INP p75', val: audit.cruxField.inpP75Ms !== null ? `${audit.cruxField.inpP75Ms}ms` : '—', cls: getGoogleVitalAccent('inp', audit.cruxField.inpP75Ms, false) },
+                      { label: 'CLS p75', val: audit.cruxField.clsP75 !== null ? String(audit.cruxField.clsP75) : '—', cls: getGoogleVitalAccent('cls', audit.cruxField.clsP75, false) },
+                      { label: 'FCP p75', val: audit.cruxField.fcpP75Ms !== null ? `${audit.cruxField.fcpP75Ms}ms` : '—', cls: 'text-slate-800 dark:text-slate-200' },
+                      { label: 'TTFB p75', val: audit.cruxField.ttfbP75Ms !== null ? `${audit.cruxField.ttfbP75Ms}ms` : '—', cls: getGoogleVitalAccent('ttfb', audit.cruxField.ttfbP75Ms, false) },
+                    ].map((m) => (
+                      <div key={m.label} className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
+                        <div className="text-[11px] text-slate-500">{m.label}</div>
+                        <div className={`font-mono-tabular text-sm font-bold ${m.cls}`}>{m.val}</div>
+                      </div>
+                    ))}
+                  </div>
+                  {audit.cruxField.goodSharePct && (audit.cruxField.goodSharePct.lcp !== null || audit.cruxField.goodSharePct.inp !== null) && (
+                    <div className="text-xs text-emerald-700 dark:text-emerald-400 font-mono-tabular">
+                      Part d’expériences Vertes Google : LCP {audit.cruxField.goodSharePct.lcp ?? '—'}% · INP {audit.cruxField.goodSharePct.inp ?? '—'}% · CLS {audit.cruxField.goodSharePct.cls ?? '—'}%
+                    </div>
+                  )}
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {audit.cruxField.reason || `Origine analysée : ${audit.cruxField.originUrl || 'locale'}`}
+                  </div>
+                </div>
+              ) : (
+                <div className="p-5 text-center text-xs text-slate-500 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
+                  Les données terrain Chrome CrUX (p75 sur 28 jours) apparaissent ici après l’audit dès que le domaine public possède suffisamment de trafic Chrome (sinon le RUM temps réel fait foi).
+                </div>
+              )}
+            </section>
+          </div>
+
+          {/* Dynamic Technical Audit Probes & Self-Healing Log */}
+          <section className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                  <h2 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
+                    Audit Technique Dynamique & Auto-Réparation Continue des Anomalies
+                  </h2>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Sondes HTTP automatiques (/ , /robots.txt, /sitemap.xml, /llms.txt, pages locales, balises SSR & RUM) + réparation immédiate sans polluer les statistiques Googlebot.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleAutoHealAll}
+                disabled={busyAction === 'autoheal'}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shrink-0"
+              >
+                <Wrench className="w-3.5 h-3.5" />
+                {busyAction === 'autoheal' ? 'Réparation...' : 'Scanner & Auto-Réparer'}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <div className="lg:col-span-7 space-y-2">
+                <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Résultats des sondes live ({audit?.dynamicChecks?.length || 0})
+                </div>
+                {!audit?.dynamicChecks?.length ? (
+                  <div className="p-4 text-xs text-slate-500 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
+                    Cliquez sur « Scanner & Auto-Réparer » pour exécuter les sondes HTTP et techniques en direct.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-64 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-xl px-3">
+                    {audit.dynamicChecks.map((probe) => (
+                      <div key={probe.id} className="py-2.5 flex items-start justify-between gap-3 text-xs">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                            <span className="truncate">{probe.label}</span>
+                            <span className="font-mono text-[10px] text-slate-400">{probe.path}</span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{probe.detail}</div>
+                        </div>
+                        <div className="shrink-0 flex items-center gap-2 font-mono-tabular text-[11px]">
+                          {probe.ttfbMs !== undefined && <span className="text-slate-400">{probe.ttfbMs}ms</span>}
+                          <span
+                            className={`px-2 py-0.5 rounded-md font-bold ${
+                              probe.status === 'pass'
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : probe.status === 'healed'
+                                  ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                                  : probe.status === 'warn'
+                                    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                    : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                            }`}
+                          >
+                            {probe.status === 'pass'
+                              ? 'VERT'
+                              : probe.status === 'healed'
+                                ? 'AUTO-RÉPARÉ'
+                                : probe.status === 'warn'
+                                  ? 'ATTENTION'
+                                  : 'ERREUR'}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="lg:col-span-5 space-y-2">
+                <div className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-emerald-600" />
+                  Journal d’auto-réparation ({(data.autoHealLogs || audit?.autoHealedEvents || []).length})
+                </div>
+                {(data.autoHealLogs || audit?.autoHealedEvents || []).length === 0 ? (
+                  <div className="p-4 text-xs text-slate-500 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
+                    Aucune anomalie n’a nécessité d’auto-réparation récente.
+                  </div>
+                ) : (
+                  <div className="space-y-2 max-h-64 overflow-y-auto">
+                    {(data.autoHealLogs || audit?.autoHealedEvents || []).slice(0, 12).map((ev) => (
+                      <div
+                        key={ev.id}
+                        className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-slate-900 dark:text-slate-100">{ev.title}</span>
+                          <span className="text-[10px] font-mono text-slate-400">
+                            {new Date(ev.createdAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-emerald-700 dark:text-emerald-400">{ev.actionTaken}</div>
+                        {(ev.beforeValue || ev.afterValue) && (
+                          <div className="text-[10px] font-mono text-slate-500 truncate">
+                            {ev.beforeValue || '—'} → {ev.afterValue || '—'}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Left: Crawlers & AI Bots */}
@@ -2244,6 +2714,168 @@ export const GenuisSeoWarRoomView: React.FC<GenuisSeoWarRoomViewProps> = ({
                     </button>
                   </div>
                 ))}
+              </div>
+            )}
+          </section>
+
+          {/* GOOGLE TRENDS LIVE RADAR */}
+          <section className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-5">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <TrendingUp className="w-4 h-4 text-emerald-600" />
+                  <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
+                    Radar Google Trends Temps Réel · Tendances Domaine & Pays
+                  </h2>
+                </div>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  Flux Google Trends officiel (RSS temps réel + signaux en hausse Google Suggest) filtrés pour nos 199+ métiers IA, avec conversion en 1 clic vers Page locale, FAQ JSON-LD ou Meta SEO.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <select
+                  value={trendsCountry}
+                  onChange={(e) => setTrendsCountry(e.target.value)}
+                  className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium"
+                >
+                  {COUNTRIES.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => handleFetchTrends(true)}
+                  disabled={busyAction === 'trends'}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${busyAction === 'trends' ? 'animate-spin' : ''}`} />
+                  {busyAction === 'trends' ? 'Synchronisation...' : 'Actualiser Google Trends'}
+                </button>
+              </div>
+            </div>
+
+            {!trendsReport ? (
+              <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl space-y-2">
+                <div>Cliquez sur « Actualiser Google Trends » pour analyser les requêtes montantes réelles dans le pays cible.</div>
+                {data.autoHealLogs && data.autoHealLogs.length > 0 && (
+                  <div className="text-[11px] text-emerald-700 dark:text-emerald-400">
+                    Dernière auto-réparation technique : {data.autoHealLogs[0].title} ({data.autoHealLogs[0].actionTaken})
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                  <span>
+                    Sources : {trendsReport.sourcesUsed.join(' + ') || 'Google Trends RSS'} · Pays : {trendsReport.countryCode}
+                  </span>
+                  <span>
+                    Mis à jour : {new Date(trendsReport.fetchedAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
+                  </span>
+                </div>
+                {trendsReport.warnings.length > 0 && (
+                  <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-[11px] text-amber-800 dark:text-amber-300 flex items-center gap-2">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{trendsReport.warnings.join(' · ')}</span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                  <div className="lg:col-span-7 space-y-2.5">
+                    <div className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                      Tendances pertinentes pour nos domaines ({trendsReport.domainItems.length})
+                    </div>
+                    {trendsReport.domainItems.map((item) => (
+                      <div
+                        key={item.id}
+                        className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-900 dark:text-slate-100">
+                            <span>{item.title}</span>
+                            <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-mono">
+                              {item.velocityBadge} · {item.relevanceScore}/100
+                            </span>
+                            {item.alreadyCovered && (
+                              <span className="px-2 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 text-[10px]">
+                                Déjà couvert
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {item.sectorMatch} · {item.suggestedAngle}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={busyAction === `trend-${item.id}`}
+                            onClick={() => handlePromoteTrend(item, 'local_page')}
+                            className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold"
+                          >
+                            Page locale
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyAction === `trend-${item.id}`}
+                            onClick={() => handlePromoteTrend(item, 'faq_seo')}
+                            className="px-2.5 py-1 rounded-md bg-slate-900 dark:bg-sky-700 text-white text-[11px] font-semibold"
+                          >
+                            FAQ SEO
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyAction === `trend-${item.id}`}
+                            onClick={() => handlePromoteTrend(item, 'meta_seo')}
+                            className="px-2.5 py-1 rounded-md border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-medium"
+                          >
+                            Meta
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="lg:col-span-5 space-y-2.5">
+                    <div className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                      Buzz national Google Trends ({trendsReport.countryRisingItems.length})
+                    </div>
+                    {trendsReport.countryRisingItems.length === 0 ? (
+                      <div className="p-4 text-xs text-slate-500 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
+                        Aucune tendance nationale brute retournée par le flux RSS pour ce pays à cet instant.
+                      </div>
+                    ) : (
+                      <div className="space-y-2 max-h-80 overflow-y-auto">
+                        {trendsReport.countryRisingItems.map((item) => (
+                          <div
+                            key={item.id}
+                            className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                {item.title}
+                              </div>
+                              <div className="text-[11px] text-slate-500 truncate">
+                                {item.approxTraffic ? `Volume : ${item.approxTraffic} · ` : ''}
+                                {item.relatedArticleTitle || item.sectorMatch}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={busyAction === `trend-${item.id}`}
+                              onClick={() => handlePromoteTrend(item, 'faq_seo')}
+                              className="shrink-0 px-2 py-1 rounded border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 text-[11px] font-semibold"
+                            >
+                              + FAQ
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
             )}
           </section>

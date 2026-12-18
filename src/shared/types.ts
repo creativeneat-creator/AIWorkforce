@@ -1814,6 +1814,103 @@ export interface SeoWarRoomCheckStatus {
   settingsTab: 'identity' | 'seo' | 'analytics' | 'faq' | 'legal';
 }
 
+export interface SeoDynamicProbeCheck {
+  id: string;
+  category: 'technical' | 'speed' | 'indexability' | 'security' | 'media';
+  path: string;
+  label: string;
+  status: 'pass' | 'warn' | 'fail' | 'healed';
+  detail: string;
+  httpStatus?: number;
+  ttfbMs?: number;
+  autoHealed?: boolean;
+}
+
+export interface SeoAutoHealEvent {
+  id: string;
+  anomalyCode: string;
+  severity: 'HIGH' | 'MEDIUM' | 'LOW';
+  title: string;
+  actionTaken: string;
+  beforeValue?: string;
+  afterValue?: string;
+  createdAt: string;
+}
+
+export interface SeoCruxFieldReport {
+  available: boolean;
+  source: 'google_crux_api' | 'pagespeed_loading_experience' | 'local_rum_fallback';
+  reason?: string;
+  originUrl?: string;
+  lcpP75Ms: number | null;
+  inpP75Ms: number | null;
+  clsP75: number | null;
+  ttfbP75Ms: number | null;
+  fcpP75Ms: number | null;
+  goodSharePct?: {
+    lcp: number | null;
+    inp: number | null;
+    cls: number | null;
+  };
+  fetchedAt: string;
+}
+
+export interface SeoPageSpeedOpportunity {
+  id: string;
+  title: string;
+  savingsMs?: number;
+  displayValue?: string;
+  score: number | null;
+}
+
+export interface SeoPageSpeedReport {
+  available: boolean;
+  strategy: 'mobile' | 'desktop';
+  source: 'google_psi_v5' | 'local_benchmark';
+  reason?: string;
+  testedUrl: string;
+  categories: {
+    performance: number | null;
+    seo: number | null;
+    accessibility: number | null;
+    bestPractices: number | null;
+  };
+  labVitals: {
+    lcpMs: number | null;
+    inpMs: number | null;
+    clsScore: number | null;
+    fcpMs: number | null;
+    ttfbMs: number | null;
+    speedIndexMs: number | null;
+  };
+  opportunities: SeoPageSpeedOpportunity[];
+  fetchedAt: string;
+}
+
+export interface SeoGoogleTrendItem {
+  id: string;
+  title: string;
+  countryCode: string;
+  sectorMatch: string;
+  relevanceScore: number;
+  velocityBadge: string;
+  approxTraffic?: string;
+  source: 'google_trends_rss' | 'serpapi_trends' | 'google_suggest_rising';
+  suggestedAngle: string;
+  relatedArticleTitle?: string;
+  publishedAt?: string;
+  alreadyCovered?: boolean;
+}
+
+export interface SeoTrendsReport {
+  countryCode: string;
+  domainItems: SeoGoogleTrendItem[];
+  countryRisingItems: SeoGoogleTrendItem[];
+  sourcesUsed: string[];
+  warnings: string[];
+  fetchedAt: string;
+}
+
 export interface SeoAuditSnapshot {
   id: string;
   globalScore: number;
@@ -1827,6 +1924,11 @@ export interface SeoAuditSnapshot {
   heavyMediaCount: number;
   decisions: SeoStrategicDecision[];
   checks: SeoWarRoomCheckStatus[];
+  dynamicChecks?: SeoDynamicProbeCheck[];
+  autoHealedEvents?: SeoAutoHealEvent[];
+  pageSpeed?: SeoPageSpeedReport | null;
+  cruxField?: SeoCruxFieldReport | null;
+  allGreenPass?: boolean;
   createdAt: string;
 }
 

@@ -640,8 +640,11 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       {/* Left Creative Architectural Showcase */}
       <div className="lg:col-span-6 relative min-h-[280px] lg:min-h-screen bg-slate-900 overflow-hidden flex flex-col justify-between group">
         <img
-          src="/src/assets/images/ai_auth_command_1797196759487.jpg"
+          src="/images/ai_auth_command.webp"
           alt="Poste de commandement souverain privé supervisant les départements IA et la gouvernance globale de l'entreprise"
+          width={1080}
+          height={806}
+          decoding="async"
           referrerPolicy="no-referrer"
           className="absolute inset-0 w-full h-full object-cover animate-auth-drift"
         />
@@ -716,15 +719,18 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           <div className="flex items-center gap-3 pt-2 studio-enter delay-200">
             <div className="flex -space-x-2">
               {[
-                '/src/assets/images/avatar_exec_classic_1797192275768.jpg',
-                '/src/assets/images/avatar_creative_studio_1797192275289.jpg',
-                '/src/assets/images/avatar_global_heritage_1797192277674.jpg',
-                '/src/assets/images/avatar_tutor_pedagogy_1797192276921.jpg',
+                '/images/avatar_exec_classic.webp',
+                '/images/avatar_creative_studio.webp',
+                '/images/avatar_global_heritage.webp',
+                '/images/avatar_tutor_pedagogy.webp',
               ].map((src) => (
                 <img
                   key={src}
                   src={src}
                   alt="Spécialiste métier"
+                  width={36}
+                  height={36}
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   className="w-9 h-9 rounded-full object-cover border-2 border-slate-900 shadow-md transition-transform duration-200 hover:-translate-y-1 hover:scale-110 hover:z-10 animate-holo-float"
                 />

@@ -118,6 +118,8 @@ export const JarvisCopilotWidget: React.FC<JarvisCopilotWidgetProps> = ({
   const [showResumeBanner, setShowResumeBanner] = useState(true);
   const recognitionRef = useRef<any>(null);
   const listEndRef = useRef<HTMLDivElement | null>(null);
+  const wasAuthenticatedRef = useRef<boolean>(false);
+  const autoOpenedUserKeyRef = useRef<string | null>(null);
 
   const [continuity, setContinuity] = useState<JarvisContinuityState>(() =>
     loadJarvisContinuity({
@@ -220,6 +222,126 @@ export const JarvisCopilotWidget: React.FC<JarvisCopilotWidgetProps> = ({
     void submitJarvisQuery(externalPromptRequest.text);
     onConsumeExternalPrompt?.();
   }, [externalPromptRequest?.id]);
+
+  // Personalized welcome greeting & auto-start discussion as soon as user connects
+  useEffect(() => {
+    const isNowConnected = Boolean(context.isAuthenticated && context.appView === 'workspace');
+    if (!context.isAuthenticated) {
+      if (wasAuthenticatedRef.current) {
+        setMessages([]);
+        setOpen(false);
+        autoOpenedUserKeyRef.current = null;
+      }
+      wasAuthenticatedRef.current = false;
+      return;
+    }
+
+    wasAuthenticatedRef.current = true;
+    if (!isNowConnected) return;
+
+    const rawName = (context.userName || '').trim();
+    const emailLocal =
+      context.userEmail && context.userEmail !== 'session@locale.privee'
+        ? context.userEmail.split('@')[0]
+        : '';
+    const formattedEmailName = emailLocal
+      ? emailLocal.charAt(0).toUpperCase() + emailLocal.slice(1)
+      : '';
+    const displayName = rawName || formattedEmailName || 'Utilisateur';
+    const orgSuffix = context.organizationName ? ` sur ${context.organizationName}` : '';
+
+    const greetingByLang: Record<string, { title: string; text: string; chips: JarvisActionChip[] }> = {
+      fr: {
+        title: `Salut ${displayName} !`,
+        text: `Salut ${displayName} ! Ravi de vous retrouver${orgSuffix}. La discussion est ouverte : comment puis-je vous aider à démarrer aujourd’hui ?`,
+        chips: [
+          { id: 'w-desk', label: 'Discuter avec mes agents IA', kind: 'navigate', section: 'agent_desk' },
+          { id: 'w-workforce', label: 'Recruter un agent', kind: 'navigate', section: 'workforce' },
+        ],
+      },
+      en: {
+        title: `Hi ${displayName}!`,
+        text: `Hi ${displayName}! Great to see you${orgSuffix}. Our chat is ready—how can I help you get started today?`,
+        chips: [
+          { id: 'w-desk', label: 'Chat with my AI agents', kind: 'navigate', section: 'agent_desk' },
+          { id: 'w-workforce', label: 'Recruit an agent', kind: 'navigate', section: 'workforce' },
+        ],
+      },
+      es: {
+        title: `¡Hola ${displayName}!`,
+        text: `¡Hola ${displayName}! Qué gusto verte${orgSuffix}. ¿En qué puedo ayudarte para empezar hoy?`,
+        chips: [
+          { id: 'w-desk', label: 'Hablar con mis agentes IA', kind: 'navigate', section: 'agent_desk' },
+          { id: 'w-workforce', label: 'Reclutar un agente', kind: 'navigate', section: 'workforce' },
+        ],
+      },
+      pt: {
+        title: `Olá ${displayName}!`,
+        text: `Olá ${displayName}! Bom ver você${orgSuffix}. Como posso ajudar você a começar hoje?`,
+        chips: [
+          { id: 'w-desk', label: 'Conversar com agentes IA', kind: 'navigate', section: 'agent_desk' },
+          { id: 'w-workforce', label: 'Recrutar um agente', kind: 'navigate', section: 'workforce' },
+        ],
+      },
+      de: {
+        title: `Hallo ${displayName}!`,
+        text: `Hallo ${displayName}! Schön, Sie zu sehen${orgSuffix}. Wie kann ich Ihnen heute zum Start helfen?`,
+        chips: [
+          { id: 'w-desk', label: 'Mit KI-Agenten chatten', kind: 'navigate', section: 'agent_desk' },
+          { id: 'w-workforce', label: 'Agenten einstellen', kind: 'navigate', section: 'workforce' },
+        ],
+      },
+    };
+    const localizedGreeting = greetingByLang[language] || greetingByLang.fr;
+
+    const welcomeEntry: JarvisChatEntry = {
+      id: 'j-welcome-session',
+      sender: 'jarvis',
+      title: localizedGreeting.title,
+      text: localizedGreeting.text,
+      detectedLang: language,
+      chips: localizedGreeting.chips,
+      createdAt: new Date().toISOString(),
+    };
+
+    setMessages((prev) => {
+      if (prev.length === 0) return [welcomeEntry];
+      if (prev.length === 1 && prev[0].id === 'j-welcome-session') {
+        if (prev[0].text === welcomeEntry.text) return prev;
+        return [welcomeEntry];
+      }
+      return prev;
+    });
+
+    const userSessionKey = context.userEmail || context.organizationId || 'connected';
+    let alreadyAutoOpened = autoOpenedUserKeyRef.current === userSessionKey;
+    if (!alreadyAutoOpened) {
+      try {
+        const stored = sessionStorage.getItem('uaw_jarvis_greeted_user');
+        if (stored === userSessionKey) alreadyAutoOpened = true;
+      } catch {
+        // ignore
+      }
+    }
+    if (!alreadyAutoOpened) {
+      autoOpenedUserKeyRef.current = userSessionKey;
+      try {
+        sessionStorage.setItem('uaw_jarvis_greeted_user', userSessionKey);
+      } catch {
+        // ignore
+      }
+      setActiveTab('copilot');
+      setOpen(true);
+    }
+  }, [
+    context.isAuthenticated,
+    context.appView,
+    context.userName,
+    context.userEmail,
+    context.organizationId,
+    context.organizationName,
+    language,
+  ]);
 
   useEffect(() => {
     listEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -805,29 +927,31 @@ export const JarvisCopilotWidget: React.FC<JarvisCopilotWidgetProps> = ({
 
             {activeTab === 'copilot' && (
               <>
-                {messages.length === 0 && (
+                {(messages.length === 0 || (messages.length === 1 && messages[0].id === 'j-welcome-session')) && (
                   <div className="space-y-3 text-xs">
-                    <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 space-y-2">
-                      <p className="text-slate-700 dark:text-slate-200 leading-relaxed">
-                        Je suis Geniis, votre guide plateforme instantané (0 crédit, &lt; 20 ms, sans IA générative, données étanches). Posez votre question par écrit ou en audio dans n’importe quelle langue — vos agents métier gardent leur rôle à part.
-                      </p>
-                      <div className="flex flex-wrap gap-1.5">
-                        {[
-                          'Je veux un agent comptable de 8h à 17h',
-                          'Comment configurer la délégation en absence ?',
-                          'C’est quoi WhatsAds ?',
-                          'Où accorder les accès missions ?',
-                        ].map((sample) => (
-                          <button
-                            key={sample}
-                            type="button"
-                            onClick={() => void submitJarvisQuery(sample)}
-                            className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-sky-500 text-left text-[11px] font-medium text-slate-700 dark:text-slate-200 transition-colors"
-                          >
-                            {sample}
-                          </button>
-                        ))}
+                    {messages.length === 0 && (
+                      <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
+                        <p className="text-slate-700 dark:text-slate-200 leading-relaxed">
+                          Je suis Geniis, votre guide plateforme instantané (0 crédit, &lt; 20 ms, sans IA générative, données étanches). Posez votre question par écrit ou en audio dans n’importe quelle langue — vos agents métier gardent leur rôle à part.
+                        </p>
                       </div>
+                    )}
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        'Je veux un agent comptable de 8h à 17h',
+                        'Comment configurer la délégation en absence ?',
+                        'C’est quoi WhatsAds ?',
+                        'Où accorder les accès missions ?',
+                      ].map((sample) => (
+                        <button
+                          key={sample}
+                          type="button"
+                          onClick={() => void submitJarvisQuery(sample)}
+                          className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-sky-500 text-left text-[11px] font-medium text-slate-700 dark:text-slate-200 transition-colors"
+                        >
+                          {sample}
+                        </button>
+                      ))}
                     </div>
                   </div>
                 )}

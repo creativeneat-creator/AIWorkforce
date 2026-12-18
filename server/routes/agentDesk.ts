@@ -125,10 +125,34 @@ const deskUpload = multer({
 });
 
 function getActor(req: AuthenticatedRequest) {
+  const email = req.authUser?.email || 'session@locale.privee';
+  const rawName = String(
+    req.authUser?.user_metadata?.full_name ||
+      req.authUser?.user_metadata?.name ||
+      req.platformSession?.fullName ||
+      '',
+  ).trim();
   return {
     userId: req.authUser?.id || 'preview-user',
-    email: req.authUser?.email || 'session@locale.privee',
+    email,
+    fullName: rawName,
   };
+}
+
+async function resolveActorDisplayName(req: AuthenticatedRequest): Promise<string> {
+  const actor = getActor(req);
+  if (actor.fullName) return actor.fullName;
+  try {
+    const profile = await authSecurityStore.getUserProfile(actor.userId, actor.email);
+    if (profile?.fullName?.trim()) return profile.fullName.trim();
+  } catch {
+    // non-blocking
+  }
+  if (actor.email && actor.email !== 'session@locale.privee') {
+    const local = actor.email.split('@')[0] || '';
+    if (local) return local.charAt(0).toUpperCase() + local.slice(1);
+  }
+  return '';
 }
 
 async function resolveOrgData(req: AuthenticatedRequest, orgId: string) {
@@ -199,11 +223,14 @@ agentDeskRouter.get('/desk/files/:fileKey/preview', async (req, res) => {
 agentDeskRouter.get('/desk/state', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const orgId = String(req.query.organizationId || '').trim();
-    const boot = await resolveOrgData(req, orgId);
+    const [boot, actorName] = await Promise.all([
+      resolveOrgData(req, orgId),
+      resolveActorDisplayName(req),
+    ]);
     await activateDueScheduledMeetings(orgId, boot.agents).catch(() => undefined);
     await autoResumeDueDeskTasks(orgId, boot.agents).catch(() => undefined);
     const [threads, goals] = await Promise.all([
-      listThreadsForOrganization(orgId, boot.agents),
+      listThreadsForOrganization(orgId, boot.agents, actorName),
       listAllOrganizationGoals(orgId, boot.agents),
     ]);
     res.json({ threads, goals });
@@ -276,14 +303,17 @@ agentDeskRouter.post('/desk/threads/direct', verifySupabaseAuth, async (req: Aut
   try {
     const orgId = String(req.body?.organizationId || '').trim();
     const agentId = String(req.body?.agentId || '').trim();
-    const boot = await resolveOrgData(req, orgId);
+    const [boot, actorName] = await Promise.all([
+      resolveOrgData(req, orgId),
+      resolveActorDisplayName(req),
+    ]);
     const agent = boot.agents.find((a) => a.id === agentId);
     if (!agent) {
       res.status(404).json({ error: 'Employé IA introuvable dans cette organisation.' });
       return;
     }
     const [thread, goals] = await Promise.all([
-      ensureDirectThreadForAgent(orgId, agent),
+      ensureDirectThreadForAgent(orgId, agent, actorName),
       getOrSeedGoalsForAgent(orgId, agent),
     ]);
     res.json({ thread, goals });

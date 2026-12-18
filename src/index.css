@@ -28,6 +28,11 @@
   font-variant-numeric: tabular-nums;
 }
 
+.cv-auto {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 680px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

@@ -1134,17 +1134,38 @@ export async function deleteGoalForAgent(
 
 // ==================== THREADS (DIRECT 1-ON-1 + GROUP MEETINGS) ====================
 
-function buildDirectWelcomeMessage(agent: AgentRecord, mode: AgentInteractionMode): string {
+function buildDirectWelcomeMessage(
+  agent: AgentRecord,
+  mode: AgentInteractionMode,
+  userName?: string,
+): string {
+  const cleanUser = (userName || '').trim();
+  const greeting = cleanUser ? `Salut ${cleanUser} !` : 'Bonjour !';
   if (mode === 'tutor_pedagogical') {
-    return `Bonjour ! Je suis ${agent.name}, votre ${agent.roleTitle}. Envoyez-moi une photo de votre cahier, un PDF de cours ou posez-moi votre question : je vous expliquerai étape par étape jusqu’à ce que tout soit parfaitement compris.`;
+    return `${greeting} Je suis ${agent.name}, votre ${agent.roleTitle}. Envoyez-moi une photo de votre cahier, un PDF de cours ou posez-moi votre question : je vous expliquerai étape par étape jusqu’à ce que tout soit parfaitement compris.`;
   }
   if (mode === 'teacher_assistant') {
-    return `Bonjour ! Je suis ${agent.name} (${agent.roleTitle}). Partagez vos supports de cours, copies ou consignes (Word, PDF, Excel, images) : je prépare vos séances, barèmes et comptes rendus prêts à valider.`;
+    return `${greeting} Je suis ${agent.name} (${agent.roleTitle}). Partagez vos supports de cours, copies ou consignes (Word, PDF, Excel, images) : je prépare vos séances, barèmes et comptes rendus prêts à valider.`;
   }
   if (mode === 'creative_studio') {
-    return `Bonjour ! ${agent.name} à votre disposition (${agent.roleTitle}). Décrivez votre brief créatif ou joignez vos références (images, vidéos, audio, PDF, scripts) : je structure les étapes et vous soumets chaque livrable pour validation.`;
+    return `${greeting} ${agent.name} à votre disposition (${agent.roleTitle}). Décrivez votre brief créatif ou joignez vos références (images, vidéos, audio, PDF, scripts) : je structure les étapes et vous soumets chaque livrable pour validation.`;
   }
-  return `Bonjour ! Je suis ${agent.name}, votre ${agent.roleTitle}. Donnez-moi vos directives, vos pièces jointes (PDF, Word, Excel, PowerPoint, images, audio, vidéo) ou vos objectifs du jour : j’exécute chaque tâche avec méthode, je justifie mes actions et je vous rends compte étape par étape.`;
+  return `${greeting} Je suis ${agent.name}, votre ${agent.roleTitle}. Donnez-moi vos directives, vos pièces jointes (PDF, Word, Excel, PowerPoint, images, audio, vidéo) ou vos objectifs du jour : j’exécute chaque tâche avec méthode, je justifie mes actions et je vous rends compte étape par étape.`;
+}
+
+function personalizeUntouchedWelcomeMessage(
+  thread: DeskChatThread,
+  agent: AgentRecord | undefined,
+  userName?: string,
+): void {
+  const cleanUser = (userName || '').trim();
+  if (!cleanUser || !agent || thread.type !== 'direct' || thread.messages.length !== 1) return;
+  const firstMsg = thread.messages[0];
+  if (!firstMsg || firstMsg.senderType !== 'agent') return;
+  if (firstMsg.content.startsWith(`Salut ${cleanUser}`)) return;
+  if (firstMsg.content.startsWith('Bonjour !') || /^Salut [^!]+ !/.test(firstMsg.content)) {
+    firstMsg.content = buildDirectWelcomeMessage(agent, thread.interactionMode || resolveAgentInteractionMode(agent), cleanUser);
+  }
 }
 
 async function persistThreadMessage(organizationId: string, msg: DeskChatMessage): Promise<void> {
@@ -1246,6 +1267,7 @@ async function hydrateThreadsFromSupabase(organizationId: string): Promise<DeskC
 export async function ensureDirectThreadForAgent(
   organizationId: string,
   agent: AgentRecord,
+  userName?: string,
 ): Promise<DeskChatThread> {
   const mode = resolveAgentInteractionMode(agent);
   const now = new Date().toISOString();
@@ -1258,7 +1280,7 @@ export async function ensureDirectThreadForAgent(
     senderName: agent.name,
     senderRole: agent.roleTitle,
     senderAvatarUrl: agent.avatarConfig?.imageUrl || null,
-    content: buildDirectWelcomeMessage(agent, mode),
+    content: buildDirectWelcomeMessage(agent, mode, userName),
     attachments: [],
     taskIds: [],
     modelUsed: null,
@@ -1288,11 +1310,13 @@ export async function ensureDirectThreadForAgent(
           .order('task_order', { ascending: true }),
       ]);
       await getOrSeedGoalsForAgent(organizationId, agent);
-      return buildThreadFromRow(
+      const thread = buildThreadFromRow(
         { ...existingRow, interaction_mode: existingRow.interaction_mode || mode },
         (msgsRes.data || []).map(mapMessageRow),
         (tasksRes.data || []).map(mapTaskRow),
       );
+      personalizeUntouchedWelcomeMessage(thread, agent, userName);
+      return thread;
     }
 
     if (!error) {
@@ -1340,6 +1364,7 @@ export async function ensureDirectThreadForAgent(
       thread.participantAgentIds.length === 1 &&
       thread.participantAgentIds[0] === agent.id
     ) {
+      personalizeUntouchedWelcomeMessage(thread, agent, userName);
       return thread;
     }
   }
@@ -1875,6 +1900,7 @@ export async function autoResumeDueDeskTasks(
 export async function listThreadsForOrganization(
   organizationId: string,
   agents: AgentRecord[],
+  userName?: string,
 ): Promise<DeskChatThread[]> {
   const dbThreads = await hydrateThreadsFromSupabase(organizationId);
   if (dbThreads !== null) {
@@ -1883,21 +1909,29 @@ export async function listThreadsForOrganization(
     for (const agent of agents) {
       const expectedId = `desk-direct-${agent.id}`;
       if (!existingIds.has(expectedId)) {
-        created.push(await ensureDirectThreadForAgent(organizationId, agent));
+        created.push(await ensureDirectThreadForAgent(organizationId, agent, userName));
       }
     }
     const merged = [...created, ...dbThreads];
+    for (const th of merged) {
+      const ag = agents.find((a) => th.participantAgentIds.includes(a.id));
+      personalizeUntouchedWelcomeMessage(th, ag, userName);
+    }
     merged.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
     return merged;
   }
 
   const store = getDeskStore();
   for (const agent of agents) {
-    await ensureDirectThreadForAgent(organizationId, agent);
+    await ensureDirectThreadForAgent(organizationId, agent, userName);
   }
   const threads = Array.from(store.threads.values()).filter(
     (t) => t.organizationId === organizationId,
   );
+  for (const th of threads) {
+    const ag = agents.find((a) => th.participantAgentIds.includes(a.id));
+    personalizeUntouchedWelcomeMessage(th, ag, userName);
+  }
   threads.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
   return threads;
 }

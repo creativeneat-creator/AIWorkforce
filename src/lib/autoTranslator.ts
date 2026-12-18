@@ -349,13 +349,27 @@ export function useDynamicPageTranslator(language: SupportedLanguage): void {
       }
     };
 
-    // Initial full scan
-    scanSubtree(document.body);
-    if (pendingStrings.size > 0) scheduleFlush();
+    let scanHandle: number | null = null;
+    const queuedMutations: MutationRecord[] = [];
+    const scheduleIdleScan = (cb: () => void): number => {
+      const ric = (window as Window & { requestIdleCallback?: (fn: () => void, opts?: { timeout: number }) => number })
+        .requestIdleCallback;
+      if (typeof ric === 'function') {
+        return ric(cb, { timeout: 120 });
+      }
+      return window.setTimeout(cb, 16);
+    };
+    const cancelIdleScan = (id: number) => {
+      const cic = (window as Window & { cancelIdleCallback?: (handle: number) => void }).cancelIdleCallback;
+      if (typeof cic === 'function') cic(id);
+      else window.clearTimeout(id);
+    };
 
-    const observer = new MutationObserver((mutations) => {
-      if (isApplying || isDisposed) return;
-      for (const m of mutations) {
+    const processQueuedMutations = () => {
+      scanHandle = null;
+      if (isApplying || isDisposed || queuedMutations.length === 0) return;
+      const batch = queuedMutations.splice(0, 30);
+      for (const m of batch) {
         if (m.type === 'characterData' && m.target.nodeType === Node.TEXT_NODE) {
           processTextNode(m.target as Text);
         } else if (m.type === 'childList') {
@@ -364,7 +378,29 @@ export function useDynamicPageTranslator(language: SupportedLanguage): void {
           processElementAttrs(m.target as Element);
         }
       }
+      if (queuedMutations.length > 0 && scanHandle === null) {
+        scanHandle = scheduleIdleScan(processQueuedMutations);
+      }
       if (pendingStrings.size > 0) scheduleFlush();
+    };
+
+    // Initial full scan scheduled after first paint & LCP so initial load stays ultra-fast
+    const initTimer = window.setTimeout(() => {
+      if (isDisposed) return;
+      scanHandle = scheduleIdleScan(() => {
+        scanHandle = null;
+        if (isDisposed) return;
+        scanSubtree(document.body);
+        if (pendingStrings.size > 0) scheduleFlush();
+      });
+    }, 60);
+
+    const observer = new MutationObserver((mutations) => {
+      if (isApplying || isDisposed) return;
+      for (const m of mutations) queuedMutations.push(m);
+      if (scanHandle === null) {
+        scanHandle = scheduleIdleScan(processQueuedMutations);
+      }
     });
 
     observer.observe(document.body, {
@@ -378,6 +414,8 @@ export function useDynamicPageTranslator(language: SupportedLanguage): void {
     return () => {
       isDisposed = true;
       observer.disconnect();
+      window.clearTimeout(initTimer);
+      if (scanHandle !== null) cancelIdleScan(scanHandle);
       if (flushTimer !== null) window.clearTimeout(flushTimer);
     };
   }, [language]);

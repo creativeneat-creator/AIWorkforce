@@ -506,12 +506,12 @@ test('World Avatars Catalog contains over 500 avatars across all continents with
   assert.ok(searchResults.length > 50, 'Search should return African avatars');
 });
 
-test('Supabase All-in-One SQL setup file covers all 78 platform tables and schema notification', async () => {
+test('Supabase All-in-One SQL setup file covers all 94 platform tables and schema notification', async () => {
   const { ALL_PLATFORM_TABLES, getAllInOneSqlScript } = await import(
     '../server/services/databaseSyncService.ts'
   );
 
-  assert.equal(ALL_PLATFORM_TABLES.length, 78, 'Platform tables list must define 78 tables');
+  assert.equal(ALL_PLATFORM_TABLES.length, 94, 'Platform tables list must define 94 tables');
   assert.ok(ALL_PLATFORM_TABLES.includes('job_positions'), 'Must include job_positions');
   assert.ok(ALL_PLATFORM_TABLES.includes('organizations'), 'Must include organizations');
   assert.ok(ALL_PLATFORM_TABLES.includes('agent_intelligence_cache'), 'Must include agent_intelligence_cache');
@@ -1574,6 +1574,100 @@ test('Admin demo passcode gate, fail-closed webhooks, SSRF DNS guard, R2/Desk co
   const endTotal = after.purchasedCredits + after.monthlyIncludedCredits;
   assert.equal(Number((startTotal - endTotal).toFixed(4)), 15);
 });
+
+test('Google Trends RSS parser, Schema.org JSON-LD, SSR LCP hero preload, and Self-Healing Technical Audit Engine', async () => {
+  const {
+    parseGoogleTrendsRssXml,
+    buildWarRoomDecisionsAndChecks,
+    runAutoAuditAndSelfHeal,
+  } = await import('../server/services/genuisSeoLab.ts');
+  const { buildSiteJsonLd } = await import('../server/services/siteSeoStore.ts');
+  const { injectSeoIntoHtml } = await import('../server/services/htmlSeoInjector.ts');
+
+  // 1. Google Trends RSS parser separates domain matches from national buzz & decodes entities
+  const sampleRss = `<?xml version="1.0" encoding="UTF-8"?>
+  <rss xmlns:ht="https://trends.google.com/trending/rss">
+    <channel>
+      <item>
+        <title>Agent IA &amp; Automatisation PME</title>
+        <ht:approx_traffic>20,000+</ht:approx_traffic>
+        <ht:news_item_title>Les PME adoptent l&apos;assistant comptable IA</ht:news_item_title>
+      </item>
+      <item>
+        <title>Finale Coupe Nationale</title>
+        <ht:approx_traffic>100,000+</ht:approx_traffic>
+        <ht:news_item_title>Le stade affiche complet ce dimanche</ht:news_item_title>
+      </item>
+    </channel>
+  </rss>`;
+  const parsedTrends = parseGoogleTrendsRssXml(sampleRss, 'FR', ['agent ia']);
+  assert.equal(parsedTrends.length, 2);
+  const domainTrend = parsedTrends.find((t) => t.title.includes('Agent IA'));
+  const buzzTrend = parsedTrends.find((t) => t.title.includes('Finale'));
+  assert.ok(domainTrend && domainTrend.sectorMatch !== 'Buzz national');
+  assert.ok(domainTrend.relevanceScore >= 85);
+  assert.equal(buzzTrend?.sectorMatch, 'Buzz national');
+
+  // 2. JSON-LD includes Organization @id, SoftwareApplication Offer, FAQPage, and BreadcrumbList for local pages
+  const settingsBefore = await siteSeoStore.getAdminSettings();
+  const faqs = await siteSeoStore.listFaqs(true);
+  const localPages = await siteSeoStore.listLocalPages(true);
+  const jsonLd = buildSiteJsonLd(settingsBefore, 'https://geniis.example.com', faqs, localPages[0] || null);
+  const types = jsonLd.map((node) => node['@type']);
+  assert.ok(types.includes('Organization'));
+  assert.ok(types.includes('SoftwareApplication'));
+  if (localPages.length > 0) {
+    assert.ok(types.includes('BreadcrumbList'));
+  }
+  if (faqs.length > 0) {
+    assert.ok(types.includes('FAQPage'));
+  }
+
+  // 3. SSR HTML injector outputs canonical, hreflang, robots, hero LCP preload & semantic H1 inside #root
+  const minimalTemplate =
+    '<!doctype html><html><head><title>Old</title><meta name="description" content="Old" /><meta property="og:title" content="Old" /><meta property="og:description" content="Old" /></head><body><div id="root"></div></body></html>';
+  const ssrHome = await injectSeoIntoHtml(minimalTemplate, '/', 'https://geniis.example.com');
+  assert.ok(ssrHome.html.includes('<link rel="preload" as="image"'), 'Must preload hero LCP image on /');
+  assert.ok(ssrHome.html.includes('hreflang="fr"'), 'Must inject hreflang tags');
+  assert.ok(ssrHome.html.includes('name="robots"'), 'Must inject robots meta tag');
+  assert.ok(ssrHome.html.includes('window.__GENIIS_INITIAL_SITE__='), 'Must embed zero-CLS SSR bootstrap payload');
+  assert.ok(ssrHome.html.includes('<h1>'), 'Must render semantic SSR <h1> inside #root');
+
+  // 4. Self-Healing Audit detects broken Meta Title & disabled JSON-LD, repairs them, and records events
+  try {
+    await siteSeoStore.saveAdminSettings({
+      seoConfig: {
+        ...settingsBefore.seoConfig,
+        metaTitle: 'Geniis',
+        schemaJsonLdEnabled: false,
+      },
+    });
+    const brokenOverview = buildWarRoomDecisionsAndChecks({
+      settings: await siteSeoStore.getAdminSettings(),
+      faqs,
+      localPages,
+      keywords: await siteSeoStore.listKeywords(),
+      ga4Snapshots: [],
+      behavior: await siteSeoStore.getBehaviorSummary(),
+      rum: { avgLcpMs: null, avgInpMs: null, avgClsScore: null, avgTtfbMs: null },
+    });
+    assert.ok(brokenOverview.scores.techScore < 100, 'Broken SEO config should lower techScore before self-heal');
+
+    const { healedEvents, audit } = await runAutoAuditAndSelfHeal('http://127.0.0.1:1', {
+      autoHeal: true,
+      trigger: 'manual',
+    });
+    assert.ok(healedEvents.some((e) => e.anomalyCode === 'META_TITLE_LENGTH'), 'Must auto-heal short Meta Title');
+    assert.ok(healedEvents.some((e) => e.anomalyCode === 'SCHEMA_JSONLD_OFF'), 'Must auto-heal disabled Schema JSON-LD');
+    assert.equal(audit.techScore, 100, 'techScore must recover to 100/100 after auto-heal');
+    assert.ok((audit.dynamicChecks?.length || 0) >= 5, 'Must include dynamic technical probe entries');
+  } finally {
+    await siteSeoStore.saveAdminSettings({
+      seoConfig: settingsBefore.seoConfig,
+    });
+  }
+});
+
 
 
 

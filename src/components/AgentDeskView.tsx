@@ -113,6 +113,7 @@ interface AgentDeskViewProps {
   currency?: SupportedCurrency;
   organizationId: string;
   organizationName: string;
+  userName?: string | null;
   agents: AgentRecord[];
   schedules: AgentSchedule[];
   isPlatformAdmin?: boolean;
@@ -200,6 +201,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
   currency = 'XOF',
   organizationId,
   organizationName,
+  userName,
   agents,
   schedules,
   isPlatformAdmin = false,
@@ -732,7 +734,27 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
           `/api/desk/absence-mandate?organizationId=${encodeURIComponent(organizationId)}`,
         ).catch(() => ({ mandate: null })),
       ]);
-      const nextThreads = res.threads || [];
+      const cleanName = (userName || '').trim();
+      const nextThreads = (res.threads || []).map((t) => {
+        if (
+          cleanName &&
+          t.type === 'direct' &&
+          t.messages.length === 1 &&
+          t.messages[0]?.senderType === 'agent' &&
+          t.messages[0].content.startsWith('Bonjour !')
+        ) {
+          return {
+            ...t,
+            messages: [
+              {
+                ...t.messages[0],
+                content: t.messages[0].content.replace(/^Bonjour !/, `Salut ${cleanName} !`),
+              },
+            ],
+          };
+        }
+        return t;
+      });
       setThreads(nextThreads);
       setGoals(res.goals || []);
       setCmsConnections(phase46Res.cmsConnections || []);

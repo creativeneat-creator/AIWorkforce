@@ -16,10 +16,13 @@ import {
 import {
   applyKeywordAction,
   buildWarRoomDecisionsAndChecks,
+  createContentFromTrend,
   discoverKeywordsForCountryAndPeriod,
+  fetchGoogleTrendsSignals,
   importKeywordsFromCsv,
   inspectAndSpyCompetitor,
   pingIndexNow,
+  runAutoAuditAndSelfHeal,
   runFullWarRoomAudit,
 } from '../services/genuisSeoLab.ts';
 import { detectBotName, injectSeoIntoHtml } from '../services/htmlSeoInjector.ts';
@@ -176,6 +179,7 @@ sitePublicRouter.get('/robots.txt', async (req: Request, res: Response) => {
     }
 
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
     res.send(body);
   } catch {
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
@@ -208,13 +212,94 @@ sitePublicRouter.get('/sitemap.xml', async (req: Request, res: Response) => {
     }
 
     res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
     res.send(xml);
   } catch (err: any) {
     res.status(500).send(`<!-- Sitemap error: ${err?.message || 'unknown'} -->`);
   }
 });
 
+sitePublicRouter.get('/llms.txt', async (req: Request, res: Response) => {
+  try {
+    const [settings, faqs, localPages] = await Promise.all([
+      siteSeoStore.getPublicSettings(),
+      siteSeoStore.listFaqs(true),
+      siteSeoStore.listLocalPages(true),
+    ]);
+    const baseUrl = getBaseUrlFromReq(req).replace(/\/+$/, '');
+    const lines = [
+      `# ${settings.siteName} (${settings.companyLegalName})`,
+      '',
+      `> ${settings.seoConfig.metaDescription || settings.siteDescription}`,
+      '',
+      '## Plateforme & Pages principales',
+      `- [Accueil](${baseUrl}/): Équipes IA multi-métiers souveraines, catalogue de 199+ métiers et gouvernance humaine.`,
+      `- [À propos](${baseUrl}/a-propos): ${settings.legalTexts.aboutHeadline}`,
+      `- [Mentions légales](${baseUrl}/mentions-legales)`,
+      `- [Confidentialité](${baseUrl}/confidentialite)`,
+      `- [Conditions générales](${baseUrl}/cgu)`,
+      '',
+      '## Déploiements locaux & sectoriels',
+      ...localPages.map(
+        (lp) =>
+          `- [${lp.countryCode} · ${lp.serviceFocus}](${baseUrl}/secteur/${lp.countryCode.toLowerCase()}/${lp.slug}): ${lp.title}`,
+      ),
+      '',
+      '## Questions fréquentes (FAQ)',
+      ...faqs.slice(0, 12).map((f) => `- **${f.question}**: ${f.answer}`),
+      '',
+    ];
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+    res.send(lines.join('\n'));
+  } catch {
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.send('# Geniis · Équipes IA Multi-Métiers Souveraines\n');
+  }
+});
+
 // ==================== PUBLIC SITE ENDPOINTS ====================
+
+siteAndSeoApiRouter.get('/site/media/:slot', async (req: Request, res: Response) => {
+  try {
+    const settings = await siteSeoStore.getPublicSettings();
+    const slot = String(req.params.slot || 'logo').toLowerCase();
+    const raw =
+      slot === 'logo-light'
+        ? settings.logoUrlLight || settings.logoUrl
+        : slot === 'logo-dark'
+          ? settings.logoUrlDark || settings.logoUrl
+          : slot === 'favicon'
+            ? settings.faviconUrl || settings.logoUrl
+            : slot === 'og'
+              ? settings.seoConfig.ogImageUrl && !settings.seoConfig.ogImageUrl.includes('hero_ai_workforce_1797195324115.jpg')
+                ? settings.seoConfig.ogImageUrl
+                : '/images/hero_ai_workforce.webp'
+              : settings.logoUrl;
+
+    if (!raw || typeof raw !== 'string') {
+      res.status(404).end();
+      return;
+    }
+    const trimmed = raw.trim();
+    const dataMatch = trimmed.match(/^data:(image\/[a-z0-9.+-]+)(?:;[^,]*)?;base64,([a-z0-9+/=\s]+)$/i);
+    if (dataMatch) {
+      const mime = dataMatch[1];
+      const buf = Buffer.from(dataMatch[2].replace(/\s+/g, ''), 'base64');
+      res.setHeader('Content-Type', mime);
+      res.setHeader('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400');
+      res.send(buf);
+      return;
+    }
+    if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/')) {
+      res.redirect(302, trimmed);
+      return;
+    }
+    res.status(404).end();
+  } catch {
+    res.status(404).end();
+  }
+});
 
 siteAndSeoApiRouter.get('/site/public-config', async (_req: Request, res: Response) => {
   try {
@@ -225,6 +310,7 @@ siteAndSeoApiRouter.get('/site/public-config', async (_req: Request, res: Respon
       adminPlatformStore.listPlans(false).catch(() => []),
       adminPlatformStore.getEconomyConfig().catch(() => null),
     ]);
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=120');
     res.json({ settings, faqs, localPages, plans, economyConfig });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur chargement configuration publique.' });
@@ -682,6 +768,8 @@ siteAndSeoApiRouter.get('/admin/genuis-seo/overview', verifySupabaseAuth, async 
       searchConsoleReport,
       latestAudit,
       migrationStatus,
+      autoHealLogs,
+      cachedTrends,
     ] = await Promise.all([
       siteSeoStore.getAdminSettings(),
       siteSeoStore.listFaqs(false),
@@ -694,6 +782,8 @@ siteAndSeoApiRouter.get('/admin/genuis-seo/overview', verifySupabaseAuth, async 
       siteSeoStore.getGenuisSearchConsoleReport(),
       siteSeoStore.getLatestAuditSnapshot(),
       siteSeoStore.checkMigrationReady(),
+      siteSeoStore.listAutoHealEvents(),
+      siteSeoStore.getLatestTrendsReport(),
     ]);
 
     const liveWarRoom = buildWarRoomDecisionsAndChecks({
@@ -703,6 +793,7 @@ siteAndSeoApiRouter.get('/admin/genuis-seo/overview', verifySupabaseAuth, async 
       keywords,
       ga4Snapshots,
       behavior,
+      rum: searchConsoleReport.rum,
     });
 
     res.json({
@@ -718,6 +809,8 @@ siteAndSeoApiRouter.get('/admin/genuis-seo/overview', verifySupabaseAuth, async 
       latestAudit,
       liveWarRoom,
       migrationStatus,
+      autoHealLogs,
+      trendsReport: cachedTrends,
     });
   } catch (err: any) {
     res.status(403).json({ error: err?.message || 'Accès Genuis SEO War Room refusé.' });
@@ -778,6 +871,80 @@ siteAndSeoApiRouter.post('/admin/genuis-seo/audit', verifySupabaseAuth, async (r
     res.json({ audit });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || 'Erreur audit complet.' });
+  }
+});
+
+siteAndSeoApiRouter.post('/admin/genuis-seo/auto-heal', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.body?.organizationId || 'preview-org-default');
+    await requireAdmin(req, orgId);
+    const result = await runAutoAuditAndSelfHeal(getBaseUrlFromReq(req), {
+      autoHeal: true,
+      trigger: 'manual',
+    });
+    const autoHealLogs = await siteSeoStore.listAutoHealEvents();
+    res.json({ ...result, autoHealLogs });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur auto-réparation SEO.' });
+  }
+});
+
+siteAndSeoApiRouter.post('/admin/genuis-seo/reset-rum', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.body?.organizationId || 'preview-org-default');
+    await requireAdmin(req, orgId);
+    const cleared = await siteSeoStore.resetRumTelemetry();
+    const audit = await runFullWarRoomAudit(getBaseUrlFromReq(req));
+    res.json({ ...cleared, audit });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur réinitialisation capteurs CWV.' });
+  }
+});
+
+siteAndSeoApiRouter.get('/admin/genuis-seo/trends', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.query.organizationId || 'preview-org-default');
+    await requireAdmin(req, orgId);
+    const countryCode = String(req.query.countryCode || 'FR').toUpperCase();
+    const serviceCategory = String(req.query.serviceCategory || 'Équipes IA & Direction');
+    const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+    const trendsReport = await fetchGoogleTrendsSignals({ countryCode, serviceCategory, forceRefresh });
+    res.json({ trendsReport });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur récupération Google Trends.' });
+  }
+});
+
+siteAndSeoApiRouter.post('/admin/genuis-seo/trends/promote', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const {
+      organizationId = 'preview-org-default',
+      title,
+      countryCode = 'FR',
+      serviceCategory = 'Équipes IA & Direction',
+      mode = 'local_page',
+    } = req.body || {};
+    await requireAdmin(req, String(organizationId));
+    if (!title || typeof title !== 'string') {
+      res.status(400).json({ error: 'Sujet tendance requis.' });
+      return;
+    }
+    const validMode = ['local_page', 'faq_seo', 'meta_seo'].includes(mode) ? mode : 'local_page';
+    const promoted = await createContentFromTrend({
+      title: String(title),
+      countryCode: String(countryCode),
+      serviceCategory: String(serviceCategory),
+      mode: validMode,
+    });
+    const indexNowResult = await pingIndexNow(getBaseUrlFromReq(req)).catch(() => null);
+    const [faqs, localPages, settings] = await Promise.all([
+      siteSeoStore.listFaqs(false),
+      siteSeoStore.listLocalPages(false),
+      siteSeoStore.getAdminSettings(),
+    ]);
+    res.json({ ...promoted, indexNowResult, faqs, localPages, settings });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur transformation tendance.' });
   }
 });
 

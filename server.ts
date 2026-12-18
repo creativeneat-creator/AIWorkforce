@@ -5,6 +5,7 @@ import multer from 'multer';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { createServer as createViteServer } from 'vite';
 import {
@@ -63,6 +64,7 @@ import {
 import { attachLiveVoiceWebSocketServer } from './server/services/liveVoiceEngine.ts';
 import { recordFinanceSplitEntry } from './server/services/adminAiCatalogStore.ts';
 import { detectBotName, injectSeoIntoHtml } from './server/services/htmlSeoInjector.ts';
+import { runAutoAuditAndSelfHeal } from './server/services/genuisSeoLab.ts';
 import { getAppBaseUrl } from './server/services/authSecurityStore.ts';
 import { siteSeoStore } from './server/services/siteSeoStore.ts';
 import {
@@ -274,6 +276,10 @@ app.get('/api/workspace/bootstrap', verifySupabaseAuth, async (req: Authenticate
     const { userId, email } = getActor(req);
     const orgId = typeof req.query.orgId === 'string' ? req.query.orgId : undefined;
     const data = await repository.getBootstrapData(userId, email, orgId);
+    const sessionFullName =
+      String(req.authUser?.user_metadata?.full_name || req.platformSession?.fullName || '').trim() ||
+      data.userFullName ||
+      undefined;
     const planRuntime = data.activeOrganization?.id
       ? await adminPlatformStore.getOrganizationPlanRuntime(data.activeOrganization.id).catch(() => undefined)
       : undefined;
@@ -288,7 +294,7 @@ app.get('/api/workspace/bootstrap', verifySupabaseAuth, async (req: Authenticate
         country: data.activeOrganization.country,
       }).catch(() => undefined);
     }
-    res.json({ ...data, planRuntime });
+    res.json({ ...data, userFullName: sessionFullName, planRuntime });
   } catch (err) {
     console.error('Bootstrap error:', err);
     res.status(500).json({ error: 'Impossible de charger l’espace de travail.' });
@@ -1583,6 +1589,7 @@ function isHtmlPageRequest(req: express.Request): boolean {
     p.startsWith('/assets') ||
     p === '/robots.txt' ||
     p === '/sitemap.xml' ||
+    p === '/llms.txt' ||
     /\.[a-z0-9]{1,8}$/i.test(p)
   ) {
     return false;
@@ -1598,10 +1605,22 @@ function resolveReqBaseUrl(req: express.Request): string {
   return host ? `${proto}://${host}` : getAppBaseUrl();
 }
 
-async function startServer() {
-  const PORT = Number(process.env.PORT) || 3000;
+function resolveListenPort(): number {
+  const portIdx = process.argv.indexOf('--port');
+  if (portIdx !== -1 && process.argv[portIdx + 1]) {
+    const cliPort = Number(process.argv[portIdx + 1]);
+    if (Number.isFinite(cliPort) && cliPort > 0) return cliPort;
+  }
   if (process.env.NODE_ENV !== 'production') {
-    const vite = await createViteServer({
+    return 3000;
+  }
+  return Number(process.env.PORT) || 3000;
+}
+
+async function startServer() {
+  const PORT = resolveListenPort();
+  if (process.env.NODE_ENV !== 'production') {
+    const vitePromise = createViteServer({
       server: {
         middlewareMode: true,
         hmr: false,
@@ -1609,7 +1628,20 @@ async function startServer() {
       },
       appType: 'spa',
     });
+    vitePromise.catch((err) => {
+      console.error('[Vite] Failed to initialize Vite middleware:', err);
+    });
 
+    const publicImagesDir = path.resolve(__dirname, 'public/images');
+    app.use(
+      '/images',
+      express.static(publicImagesDir, {
+        maxAge: '1d',
+        etag: true,
+      }),
+    );
+
+    let cachedDevIndexHtml: { mtimeMs: number; raw: string } | null = null;
     app.use(async (req, res, next) => {
       if (!isHtmlPageRequest(req)) {
         next();
@@ -1617,8 +1649,16 @@ async function startServer() {
       }
       const startMs = Date.now();
       try {
-        const rawHtml = await fs.readFile(path.resolve(__dirname, 'index.html'), 'utf-8');
-        const viteHtml = await vite.transformIndexHtml(req.originalUrl, rawHtml);
+        const vite = await vitePromise;
+        const idxPath = path.resolve(__dirname, 'index.html');
+        const st = await fs.stat(idxPath);
+        if (!cachedDevIndexHtml || cachedDevIndexHtml.mtimeMs !== st.mtimeMs) {
+          cachedDevIndexHtml = {
+            mtimeMs: st.mtimeMs,
+            raw: await fs.readFile(idxPath, 'utf-8'),
+          };
+        }
+        const viteHtml = await vite.transformIndexHtml(req.originalUrl, cachedDevIndexHtml.raw);
         const baseUrl = resolveReqBaseUrl(req);
         const { html } = await injectSeoIntoHtml(viteHtml, req.path, baseUrl);
         const bot = detectBotName(req.headers['user-agent']);
@@ -1635,14 +1675,40 @@ async function startServer() {
             responseMs: Date.now() - startMs,
           });
         }
-        res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(html);
+        const acceptEncoding = String(req.headers['accept-encoding'] || '');
+        if (acceptEncoding.includes('gzip') && Buffer.byteLength(html, 'utf-8') > 1024) {
+          const gz = zlib.gzipSync(html, { level: 6 });
+          res
+            .status(200)
+            .set({
+              'Content-Type': 'text/html; charset=utf-8',
+              'Content-Encoding': 'gzip',
+              Vary: 'Accept-Encoding',
+              'Cache-Control': 'no-cache',
+            })
+            .end(gz);
+        } else {
+          res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }).end(html);
+        }
       } catch (err) {
-        vite.ssrFixStacktrace(err as Error);
+        try {
+          const vite = await vitePromise;
+          vite.ssrFixStacktrace(err as Error);
+        } catch {
+          // ignore
+        }
         next(err);
       }
     });
 
-    app.use(vite.middlewares);
+    app.use(async (req, res, next) => {
+      try {
+        const vite = await vitePromise;
+        vite.middlewares(req, res, next);
+      } catch (err) {
+        next(err);
+      }
+    });
   } else {
     const distPath = path.resolve(__dirname, 'dist');
     app.use(
@@ -1677,22 +1743,51 @@ async function startServer() {
             responseMs: Date.now() - startMs,
           });
         }
-        res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(html);
+        const acceptEncoding = String(req.headers['accept-encoding'] || '');
+        if (acceptEncoding.includes('gzip') && Buffer.byteLength(html, 'utf-8') > 1024) {
+          const gz = zlib.gzipSync(html, { level: 6 });
+          res
+            .status(200)
+            .set({
+              'Content-Type': 'text/html; charset=utf-8',
+              'Content-Encoding': 'gzip',
+              Vary: 'Accept-Encoding',
+              'Cache-Control': 'no-cache',
+            })
+            .end(gz);
+        } else {
+          res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }).end(html);
+        }
       } catch {
         res.sendFile(path.join(distPath, 'index.html'));
       }
     });
   }
 
+  let seoHealTimer: NodeJS.Timeout | null = null;
   const httpServer = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Geniis Platform listening on http://0.0.0.0:${PORT}`);
-    void ensureSupabaseSchemaBootstrapped();
+    void siteSeoStore.warmPublicSiteCaches().catch(() => null);
+    setTimeout(() => {
+      void ensureSupabaseSchemaBootstrapped();
+    }, 2000).unref();
     startWorkforceScheduler(60000);
+
+    // Automatic dynamic SEO technical audit & self-healing cycle
+    const localBase = `http://127.0.0.1:${PORT}`;
+    setTimeout(() => {
+      void runAutoAuditAndSelfHeal(localBase, { trigger: 'scheduler' }).catch(() => null);
+    }, 20000).unref();
+    seoHealTimer = setInterval(() => {
+      void runAutoAuditAndSelfHeal(localBase, { trigger: 'scheduler' }).catch(() => null);
+    }, 15 * 60 * 1000);
+    seoHealTimer.unref();
   });
   attachLiveVoiceWebSocketServer(httpServer);
 
   const gracefulShutdown = (signal: string) => {
     console.log(`[Server] Signal ${signal} reçu, arrêt gracieux en cours...`);
+    if (seoHealTimer) clearInterval(seoHealTimer);
     stopWorkforceScheduler();
     httpServer.close(() => {
       console.log('[Server] Connexions HTTP fermées proprement.');

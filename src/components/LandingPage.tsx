@@ -613,7 +613,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 h-20 sm:h-[88px] flex items-center justify-between gap-4 lg:gap-8">
           <a
             href="#top"
-            className="flex items-center gap-3 font-display font-bold text-lg tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 group"
+            className="flex items-center gap-3 font-display font-bold text-lg tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 min-w-[140px] h-12 group"
           >
             {(() => {
               const mode = siteSettings?.seoConfig?.brandDisplayMode || 'logo_only';
@@ -634,6 +634,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     logoUrlDark={siteSettings?.logoUrlDark || siteSettings?.logoUrl}
                     theme={theme}
                     alt={brandName}
+                    width={180}
+                    height={50}
                     className={`${logoHeightClass} w-auto object-contain transition-transform duration-200 group-hover:scale-[1.02]`}
                   />
                 );
@@ -647,6 +649,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       logoUrlDark={siteSettings?.logoUrlDark || siteSettings?.logoUrl}
                       theme={theme}
                       alt={brandName}
+                      width={140}
+                      height={40}
                       className="h-9 sm:h-10 w-auto max-w-[160px] object-contain"
                     />
                     <span>{brandName}</span>
@@ -924,7 +928,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           data-track-impression="section_metiers"
           data-impression-label="Catalogue Métiers du Monde"
           data-impression-service="workforce"
-          className="max-w-[1240px] mx-auto px-6 py-16 space-y-10"
+          className="cv-auto max-w-[1240px] mx-auto px-6 py-16 space-y-10"
         >
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
             <div className="lg:col-span-6 space-y-3">
@@ -1005,7 +1009,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           data-track-impression="section_univers"
           data-impression-label="Univers & Capacités IA"
           data-impression-service="studios"
-          className="border-y border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+          className="cv-auto border-y border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
         >
           <div className="max-w-[1240px] mx-auto px-6 py-16 space-y-12">
             <div className="max-w-2xl">
@@ -1072,14 +1076,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </div>
                   <div className="grid grid-cols-4 gap-2.5">
                     {[
-                      { src: '/src/assets/images/avatar_africa_executive_1797195324855.jpg', label: 'Afrique', role: 'Direction' },
-                      { src: '/src/assets/images/avatar_asia_engineer_1797195323665.jpg', label: 'Asie', role: 'Ingénierie' },
-                      { src: '/src/assets/images/avatar_americas_director_1797195323988.jpg', label: 'Amériques', role: 'Opérations' },
-                      { src: '/src/assets/images/avatar_europe_strategist_1797195324285.jpg', label: 'Europe', role: 'Gouvernance' },
-                      { src: '/src/assets/images/avatar_global_heritage_1797192277674.jpg', label: 'Global', role: 'Affaires' },
-                      { src: '/src/assets/images/avatar_exec_classic_1797192275768.jpg', label: 'Finance', role: 'Audit' },
-                      { src: '/src/assets/images/avatar_creative_studio_1797192275289.jpg', label: 'Médias', role: 'Studio' },
-                      { src: '/src/assets/images/avatar_tutor_pedagogy_1797192276921.jpg', label: 'Pédagogie', role: 'Socratique' },
+                      { src: '/images/avatar_africa_executive.webp', label: 'Afrique', role: 'Direction' },
+                      { src: '/images/avatar_asia_engineer.webp', label: 'Asie', role: 'Ingénierie' },
+                      { src: '/images/avatar_americas_director.webp', label: 'Amériques', role: 'Opérations' },
+                      { src: '/images/avatar_europe_strategist.webp', label: 'Europe', role: 'Gouvernance' },
+                      { src: '/images/avatar_global_heritage.webp', label: 'Global', role: 'Affaires' },
+                      { src: '/images/avatar_exec_classic.webp', label: 'Finance', role: 'Audit' },
+                      { src: '/images/avatar_creative_studio.webp', label: 'Médias', role: 'Studio' },
+                      { src: '/images/avatar_tutor_pedagogy.webp', label: 'Pédagogie', role: 'Socratique' },
                     ].map((av) => (
                       <div
                         key={av.src}
@@ -1088,6 +1092,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         <img
                           src={av.src}
                           alt={`${av.role} - ${av.label}`}
+                          width={400}
+                          height={400}
                           loading="lazy"
                           decoding="async"
                           referrerPolicy="no-referrer"
@@ -1118,7 +1124,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           data-track-impression="section_securite"
           data-impression-label="Sécurité & Souveraineté"
           data-impression-service="security"
-          className="max-w-[1240px] mx-auto px-6 py-16"
+          className="cv-auto max-w-[1240px] mx-auto px-6 py-16"
         >
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
             <div className="lg:col-span-5">
@@ -1193,7 +1199,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           data-track-impression="section_tarifs"
           data-impression-label="Grille Tarifs & Forfaits"
           data-impression-service="pricing"
-          className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+          className="cv-auto border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
         >
           <div className="max-w-[1240px] mx-auto px-6 py-16">
             <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-10">
@@ -1522,7 +1528,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           data-track-impression="section_applications"
           data-impression-label="Hub Applications PC & Mobile"
           data-impression-service="applications"
-          className="border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/80"
+          className="cv-auto border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/80"
         >
           <div className="max-w-[1240px] mx-auto px-6 py-16 space-y-8">
             <div className="max-w-2xl">
@@ -1552,7 +1558,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           data-track-impression="section_faq"
           data-impression-label="FAQ Interactive"
           data-impression-service="faq"
-          className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+          className="cv-auto border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
         >
           <div className="max-w-[1180px] mx-auto px-6 py-16 space-y-8">
             <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5">
@@ -1719,21 +1725,24 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
         {/* Local Country & Sector Pages Directory */}
         {localPages && localPages.length > 0 && (
-          <section className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70">
+          <section className="cv-auto border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70">
             <div className="max-w-[1240px] mx-auto px-6 py-8">
               <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-3">
                 Déploiements locaux par pays et secteur
               </div>
               <div className="flex flex-wrap gap-2.5">
-                {localPages.slice(0, 8).map((lp) => (
-                  <button
+                {localPages.slice(0, 12).map((lp) => (
+                  <a
                     key={lp.id}
-                    type="button"
-                    onClick={() => onOpenLocalPage?.(lp.countryCode, lp.slug)}
+                    href={`/secteur/${lp.countryCode.toLowerCase()}/${lp.slug}`}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      onOpenLocalPage?.(lp.countryCode, lp.slug);
+                    }}
                     className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 hover:border-sky-600 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors"
                   >
                     {lp.countryCode} · {lp.serviceFocus}
-                  </button>
+                  </a>
                 ))}
               </div>
             </div>
@@ -1741,7 +1750,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         )}
       </main>
 
-      <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+      <footer className="cv-auto border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
         <div className="max-w-[1240px] mx-auto px-6 py-10 space-y-8 text-xs text-slate-500 dark:text-slate-400">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
             <div className="lg:col-span-5 space-y-2.5">
@@ -1848,13 +1857,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     </a>
                   </li>
                   <li>
-                    <button
-                      type="button"
-                      onClick={() => onOpenLegal('about')}
+                    <a
+                      href="/a-propos"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        onOpenLegal('about');
+                      }}
                       className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
                     >
                       À propos
-                    </button>
+                    </a>
                   </li>
                   <li>
                     <button
@@ -1887,31 +1899,40 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </div>
                 <ul className="space-y-2">
                   <li>
-                    <button
-                      type="button"
-                      onClick={() => onOpenLegal('legal')}
+                    <a
+                      href="/mentions-legales"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        onOpenLegal('legal');
+                      }}
                       className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors text-left"
                     >
                       {texts.legalNotice}
-                    </button>
+                    </a>
                   </li>
                   <li>
-                    <button
-                      type="button"
-                      onClick={() => onOpenLegal('privacy')}
+                    <a
+                      href="/confidentialite"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        onOpenLegal('privacy');
+                      }}
                       className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors text-left"
                     >
                       {texts.privacyPolicy}
-                    </button>
+                    </a>
                   </li>
                   <li>
-                    <button
-                      type="button"
-                      onClick={() => onOpenLegal('terms')}
+                    <a
+                      href="/cgu"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        onOpenLegal('terms');
+                      }}
                       className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors text-left"
                     >
                       {texts.termsOfUse}
-                    </button>
+                    </a>
                   </li>
                 </ul>
               </div>

@@ -6,15 +6,18 @@ import {
   CheckCircle2,
   Copy,
   Eye,
+  Flame,
   KeyRound,
   Link2,
   Loader2,
   Lock,
   Megaphone,
+  Package,
   Radar,
   RefreshCw,
   ShieldCheck,
   Sparkles,
+  Swords,
   Target,
   TrendingUp,
   Unlock,
@@ -27,7 +30,9 @@ import {
   type CreditPackSpec,
   type FeexPayGatewayInfo,
   type PaymentGatewayReadiness,
+  type RevenueHunterCompetitorDuel,
   type RevenueHunterEntitlement,
+  type RevenueHunterOrganicAction,
   type RevenueHunterProfile,
   type RevenueLeadOpportunity,
   type SupportedLanguage,
@@ -131,8 +136,39 @@ export const RevenueHunterWhatsAdsView: React.FC<RevenueHunterWhatsAdsViewProps>
   const [competitorsInput, setCompetitorsInput] = useState('');
   const [competitorUrlsInput, setCompetitorUrlsInput] = useState('');
   const [scanTopic, setScanTopic] = useState('');
+  const [companyDifficultiesInput, setCompanyDifficultiesInput] = useState('');
   const [aiMode, setAiMode] = useState<'eco' | 'premium'>('eco');
   const [competitorNotes, setCompetitorNotes] = useState<string | null>(null);
+
+  // Express Zéro Jargon (Particuliers & Commerçants)
+  const [expressNeedInput, setExpressNeedInput] = useState('');
+  const [expressCityInput, setExpressCityInput] = useState('');
+  const [expressResult, setExpressResult] = useState<{
+    title: string;
+    headline: string;
+    bodyText: string;
+    channelType: WhatsAdsChannelType;
+    targetCity: string;
+    freePitch: string;
+    simpleAdvice: string;
+  } | null>(null);
+
+  // Duel Concurrentiel 1-Lien
+  const [duelCompName, setDuelCompName] = useState('');
+  const [duelCompUrl, setDuelCompUrl] = useState('');
+
+  // Stock Dormant -> Cash Flash 48h
+  const [flashStockInput, setFlashStockInput] = useState('');
+  const [flashDiscountInput, setFlashDiscountInput] = useState('-20% pendant 48h ou livraison offerte');
+  const [flashResult, setFlashResult] = useState<{
+    title: string;
+    headline: string;
+    bodyText: string;
+    channelType: WhatsAdsChannelType;
+    targetCity: string;
+    organicPitch: string;
+  } | null>(null);
+  const [wonRevenueDrafts, setWonRevenueDrafts] = useState<Record<string, string>>({});
 
   // Custom agent access request creator
   const [newReqTool, setNewReqTool] = useState('LinkedIn Sales Navigator');
@@ -366,22 +402,24 @@ export const RevenueHunterWhatsAdsView: React.FC<RevenueHunterWhatsAdsViewProps>
     setBusyAction('scan');
     setErrorBanner(null);
     try {
-      const res = await apiFetch<{ leads: RevenueLeadOpportunity[]; competitorNotes: string }>(
-        '/api/revenue-hunter/scan',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            organizationId,
-            focusTopic: scanTopic.trim() || undefined,
-            mode: aiMode,
-          }),
-        },
-      );
+      const res = await apiFetch<{
+        leads: RevenueLeadOpportunity[];
+        competitorNotes: string;
+        organicActions?: RevenueHunterOrganicAction[];
+      }>('/api/revenue-hunter/scan', {
+        method: 'POST',
+        body: JSON.stringify({
+          organizationId,
+          focusTopic: scanTopic.trim() || undefined,
+          companyDifficulties: companyDifficultiesInput.trim() || undefined,
+          mode: aiMode,
+        }),
+      });
       setCompetitorNotes(res.competitorNotes || null);
       emitGlobalToast({
         type: 'success',
         title: 'Scan clients & veille terminé',
-        message: `${res.leads.length} nouvelle(s) opportunité(s) à forte intention détectée(s).`,
+        message: `${res.leads.length} nouvelle(s) opportunité(s) et ${(res.organicActions || []).length} action(s) gratuites 0 FCFA générées.`,
       });
       await loadState();
     } catch (err: any) {
@@ -391,16 +429,177 @@ export const RevenueHunterWhatsAdsView: React.FC<RevenueHunterWhatsAdsViewProps>
     }
   }
 
-  async function handleUpdateLeadStatus(leadId: string, status: RevenueLeadOpportunity['status']) {
+  async function handleUpdateLeadStatus(
+    leadId: string,
+    status: RevenueLeadOpportunity['status'],
+    wonRevenueMinor?: number,
+  ) {
     try {
-      await apiFetch(`/api/revenue-hunter/leads/${encodeURIComponent(leadId)}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ organizationId, status }),
-      });
-      setLeads((prev) => prev.map((l) => (l.id === leadId ? { ...l, status } : l)));
+      const res = await apiFetch<{ lead: RevenueLeadOpportunity }>(
+        `/api/revenue-hunter/leads/${encodeURIComponent(leadId)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ organizationId, status, wonRevenueMinor }),
+        },
+      );
+      setLeads((prev) => prev.map((l) => (l.id === leadId ? res.lead : l)));
+      if (status === 'won') {
+        emitGlobalToast({
+          type: 'success',
+          title: 'Vente enregistrée dans le ROI Cash',
+          message: 'Votre tableau de rentabilité réel a été mis à jour.',
+        });
+      }
     } catch (err: any) {
       setErrorBanner(err?.message || 'Impossible de mettre à jour ce prospect.');
     }
+  }
+
+  async function handleRecordNoAdsPivot() {
+    setBusyAction('pivot-no-ads');
+    setErrorBanner(null);
+    try {
+      const res = await apiFetch<{
+        hunterMessage: string;
+        organicActions: RevenueHunterOrganicAction[];
+      }>('/api/revenue-hunter/objections', {
+        method: 'POST',
+        body: JSON.stringify({
+          organizationId,
+          topic: scanTopic.trim() || 'Campagne publicitaire générale',
+          reason: 'Refus temporaire de budget pub — pivot Plan B gratuit',
+          mode: aiMode,
+        }),
+      });
+      emitGlobalToast({
+        type: 'info',
+        title: 'Plan B Chasseur (0 FCFA) activé',
+        message: res.hunterMessage,
+      });
+      await loadState();
+    } catch (err: any) {
+      setErrorBanner(err?.message || 'Erreur activation Plan B gratuit.');
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleToggleOrganicAction(action: RevenueHunterOrganicAction) {
+    const nextStatus = action.status === 'done' ? 'ready' : 'done';
+    try {
+      const res = await apiFetch<{ organicPlaybook: RevenueHunterOrganicAction[] }>(
+        `/api/revenue-hunter/organic-actions/${encodeURIComponent(action.id)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ organizationId, status: nextStatus }),
+        },
+      );
+      setProfile((prev) => (prev ? { ...prev, organicPlaybook: res.organicPlaybook } : prev));
+    } catch (err: any) {
+      setErrorBanner(err?.message || 'Impossible de mettre à jour cette action.');
+    }
+  }
+
+  async function handleExpressZeroJargon(e: React.FormEvent) {
+    e.preventDefault();
+    if (!expressNeedInput.trim()) return;
+    setBusyAction('express-launch');
+    setErrorBanner(null);
+    try {
+      const res = await apiFetch<{ express: typeof expressResult }>('/api/revenue-hunter/express-launch', {
+        method: 'POST',
+        body: JSON.stringify({
+          organizationId,
+          plainNeed: expressNeedInput.trim(),
+          cityOrArea: expressCityInput.trim() || undefined,
+          mode: aiMode,
+        }),
+      });
+      setExpressResult(res.express);
+      emitGlobalToast({
+        type: 'success',
+        title: 'Offre Express prête !',
+        message: 'Texte gratuit et annonce WhatsAds générés en 1 clic.',
+      });
+    } catch (err: any) {
+      setErrorBanner(err?.message || 'Impossible de générer l’offre express.');
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleRunCompetitorDuel(e: React.FormEvent) {
+    e.preventDefault();
+    if (!duelCompName.trim() && !duelCompUrl.trim()) return;
+    setBusyAction('comp-duel');
+    setErrorBanner(null);
+    try {
+      await apiFetch<{ duel: RevenueHunterCompetitorDuel }>('/api/revenue-hunter/competitor-duel', {
+        method: 'POST',
+        body: JSON.stringify({
+          organizationId,
+          competitorName: duelCompName.trim() || duelCompUrl.trim(),
+          competitorUrl: duelCompUrl.trim() || undefined,
+          mode: aiMode,
+        }),
+      });
+      setDuelCompName('');
+      setDuelCompUrl('');
+      emitGlobalToast({
+        type: 'success',
+        title: 'Duel Concurrentiel prêt',
+        message: 'Failles identifiées et contre-offre WhatsAds générée.',
+      });
+      await loadState();
+    } catch (err: any) {
+      setErrorBanner(err?.message || 'Erreur lors du duel concurrentiel.');
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleGenerateDormantFlash(e: React.FormEvent) {
+    e.preventDefault();
+    if (!flashStockInput.trim()) return;
+    setBusyAction('stock-flash');
+    setErrorBanner(null);
+    try {
+      const res = await apiFetch<{ flash: typeof flashResult }>('/api/revenue-hunter/dormant-stock-flash', {
+        method: 'POST',
+        body: JSON.stringify({
+          organizationId,
+          stockOrSlowOffer: flashStockInput.trim(),
+          discountOrBonus: flashDiscountInput.trim() || undefined,
+          mode: aiMode,
+        }),
+      });
+      setFlashResult(res.flash);
+      emitGlobalToast({
+        type: 'success',
+        title: 'Offre Flash 48h générée',
+        message: 'Prête à transformer votre stock dormant en cash.',
+      });
+    } catch (err: any) {
+      setErrorBanner(err?.message || 'Erreur lors de la création de l’offre flash.');
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  function sendBlueprintToWhatsAdsStudio(bp: {
+    title: string;
+    headline: string;
+    bodyText: string;
+    channelType: WhatsAdsChannelType;
+    targetCity?: string;
+  }) {
+    setChannelType(bp.channelType || 'whatsapp_status');
+    setCampaignTitle(bp.title);
+    setHeadline(bp.headline);
+    setBodyText(bp.bodyText);
+    setProductOrOffer(bp.headline);
+    if (bp.targetCity) setTargetCity(bp.targetCity);
+    setActiveTab('studio_bridge');
   }
 
   async function handleResolvePermission(requestId: string, decision: 'approved' | 'revoked') {
@@ -968,6 +1167,58 @@ export const RevenueHunterWhatsAdsView: React.FC<RevenueHunterWhatsAdsViewProps>
         </div>
       )}
 
+      {/* Preuve de ROI Cash Réel (De la Pub -> Prospect -> Facture encaissée) */}
+      {(() => {
+        const totalSpentMinor = campaigns.reduce((acc, c) => acc + Number(c.spentMinor || 0), 0);
+        const totalClicks = campaigns.reduce((acc, c) => acc + Number(c.clicks || 0), 0);
+        const wonLeads = leads.filter((l) => l.status === 'won');
+        const totalWonMinor = wonLeads.reduce(
+          (acc, l) => acc + Number(l.wonRevenueMinor ?? l.estimatedValueMinor ?? 0),
+          0,
+        );
+        const roiMultiple = totalSpentMinor > 0 && totalWonMinor > 0 ? totalWonMinor / totalSpentMinor : null;
+        return (
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5">
+              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Budget WhatsAds dépensé
+              </div>
+              <div className="mt-1 font-mono-tabular text-base font-bold text-slate-900 dark:text-slate-100">
+                {formatMoneyMinor(totalSpentMinor, whatsadsStatus?.currency || currency)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5">
+              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Clics &amp; Prospects captés
+              </div>
+              <div className="mt-1 font-mono-tabular text-base font-bold text-sky-700 dark:text-sky-400">
+                {totalClicks} clics · {leads.length} opportunités
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5">
+              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Clients gagnés &amp; Cash encaissé
+              </div>
+              <div className="mt-1 font-mono-tabular text-base font-bold text-emerald-700 dark:text-emerald-400">
+                {wonLeads.length} · {formatMoneyMinor(totalWonMinor, whatsadsStatus?.currency || currency)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5">
+              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Multiplicateur ROI réel
+              </div>
+              <div className="mt-1 font-mono-tabular text-base font-bold text-slate-900 dark:text-slate-100">
+                {roiMultiple !== null
+                  ? `x${roiMultiple.toFixed(1)}`
+                  : totalWonMinor > 0
+                    ? '100% Organique (0 pub)'
+                    : 'En attente de ventes'}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Navigation Tabs */}
       <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
         {[
@@ -1002,7 +1253,78 @@ export const RevenueHunterWhatsAdsView: React.FC<RevenueHunterWhatsAdsViewProps>
 
       {/* TAB 1: CHASSEUR DE CLIENTS & VEILLE CONCURRENTIELLE */}
       {activeTab === 'hunter' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="space-y-6">
+          {/* Mode Express Zero Jargon (Particuliers & Commercants) */}
+          <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/20 p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                  Mode Express « Zéro Jargon » (Particuliers, Artisans &amp; Commerçants)
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                  Décrivez en 1 phrase simple ce que vous vendez et votre ville : l’IA prépare votre message gratuit + l’annonce WhatsAds prête à lancer, sans terme technique.
+                </p>
+              </div>
+            </div>
+            <form onSubmit={handleExpressZeroJargon} className="grid grid-cols-1 md:grid-cols-12 gap-2.5 text-xs">
+              <input
+                type="text"
+                value={expressNeedInput}
+                onChange={(e) => setExpressNeedInput(e.target.value)}
+                placeholder="Ex: Je fais des gâteaux d'anniversaire sur mesure / Je coiffe à domicile / Je vends des chaussures..."
+                className="md:col-span-6 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-slate-100"
+              />
+              <input
+                type="text"
+                value={expressCityInput}
+                onChange={(e) => setExpressCityInput(e.target.value)}
+                placeholder="Ville / Quartier (ex: Cotonou, Abidjan...)"
+                className="md:col-span-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-slate-100"
+              />
+              <button
+                type="submit"
+                disabled={busyAction !== null || !expressNeedInput.trim()}
+                className="md:col-span-3 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold"
+              >
+                {busyAction === 'express-launch' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Megaphone className="w-4 h-4" />}
+                <span>Trouver des clients</span>
+              </button>
+            </form>
+            {expressResult && (
+              <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-slate-900 p-4 space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-slate-900 dark:text-slate-100">{expressResult.headline}</span>
+                  <button
+                    type="button"
+                    onClick={() => sendBlueprintToWhatsAdsStudio(expressResult)}
+                    className="px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <Megaphone className="w-3.5 h-3.5" />
+                    <span>Lancer sur WhatsAds</span>
+                  </button>
+                </div>
+                <p className="text-slate-700 dark:text-slate-300">{expressResult.bodyText}</p>
+                <div className="rounded-lg bg-slate-50 dark:bg-slate-950 p-2.5 flex items-center justify-between gap-2 border border-slate-200 dark:border-slate-800">
+                  <span className="text-slate-600 dark:text-slate-300">
+                    <strong>Statut WhatsApp gratuit :</strong> {expressResult.freePitch}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => copyText(expressResult.freePitch, 'Texte gratuit')}
+                    className="text-sky-700 dark:text-sky-400 font-semibold shrink-0 hover:underline"
+                  >
+                    Copier
+                  </button>
+                </div>
+                <p className="text-[11px] text-emerald-700 dark:text-emerald-400">
+                  <strong>Conseil terrain :</strong> {expressResult.simpleAdvice}
+                </p>
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Left: Business DNA & Activation */}
           <div className="lg:col-span-5 space-y-4">
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
@@ -1154,13 +1476,22 @@ export const RevenueHunterWhatsAdsView: React.FC<RevenueHunterWhatsAdsViewProps>
                 </button>
               </div>
 
-              <input
-                type="text"
-                value={scanTopic}
-                onChange={(e) => setScanTopic(e.target.value)}
-                placeholder="Cible du scan (optionnel) : ex. Clients mécontents des délais de livraison, promotions fin de mois..."
-                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
-              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <input
+                  type="text"
+                  value={scanTopic}
+                  onChange={(e) => setScanTopic(e.target.value)}
+                  placeholder="Cible du scan (optionnel) : ex. Clients mécontents, promos..."
+                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                />
+                <input
+                  type="text"
+                  value={companyDifficultiesInput}
+                  onChange={(e) => setCompanyDifficultiesInput(e.target.value)}
+                  placeholder="Difficultés actuelles (ex: stock dormant, baisse ventes, devis sans réponse)"
+                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                />
+              </div>
 
               {competitorNotes && (
                 <div className="rounded-lg border border-sky-200 dark:border-sky-900/60 bg-sky-50/70 dark:bg-sky-950/30 p-3 text-xs text-slate-700 dark:text-slate-300">
@@ -1237,7 +1568,7 @@ export const RevenueHunterWhatsAdsView: React.FC<RevenueHunterWhatsAdsViewProps>
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <select
                             value={lead.status}
                             onChange={(e) =>
@@ -1247,9 +1578,40 @@ export const RevenueHunterWhatsAdsView: React.FC<RevenueHunterWhatsAdsViewProps>
                           >
                             <option value="new">Nouveau</option>
                             <option value="contacted">Contacté</option>
-                            <option value="converted">Client gagné</option>
+                            <option value="whatsads_targeted">Ciblé WhatsAds</option>
+                            <option value="won">Client gagné</option>
                             <option value="dismissed">Écarté</option>
                           </select>
+                          {lead.status === 'won' && (
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="number"
+                                min={0}
+                                value={
+                                  wonRevenueDrafts[lead.id] ??
+                                  String(lead.wonRevenueMinor ?? lead.estimatedValueMinor ?? 0)
+                                }
+                                onChange={(e) =>
+                                  setWonRevenueDrafts((prev) => ({ ...prev, [lead.id]: e.target.value }))
+                                }
+                                className="w-28 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-white dark:bg-slate-900 px-2 py-1 text-xs font-mono-tabular"
+                                placeholder="Cash encaissé"
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateLeadStatus(
+                                    lead.id,
+                                    'won',
+                                    Number(wonRevenueDrafts[lead.id] ?? lead.wonRevenueMinor ?? lead.estimatedValueMinor ?? 0),
+                                  )
+                                }
+                                className="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold"
+                              >
+                                OK
+                              </button>
+                            </div>
+                          )}
                         </div>
                         <button
                           type="button"
@@ -1264,6 +1626,214 @@ export const RevenueHunterWhatsAdsView: React.FC<RevenueHunterWhatsAdsViewProps>
                   ))}
                 </div>
               )}
+            </div>
+          </div>
+          </div>
+
+          {/* Row 2 of Tab 1: Plan B Chasseur Obstiné (0 FCFA) + Duel Concurrentiel + Stock Dormant Flash */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Plan B 0 FCFA & Memoire d'Objections */}
+            <div className="lg:col-span-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h3 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
+                    Chasseur Obstiné · Plan B Gratuit (0 FCFA)
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Même si vous refusez une pub payante, le Chasseur pivote sur des actions 100% gratuites et garde vos conditions de veille actives.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={busyAction !== null}
+                  onClick={handleRecordNoAdsPivot}
+                  className="px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 text-xs font-semibold shrink-0"
+                >
+                  {busyAction === 'pivot-no-ads' ? 'Pivot en cours...' : 'Pas de pub → Plan B 0 FCFA'}
+                </button>
+              </div>
+
+              {(profile?.objections || []).length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    Objections pub mémorisées &amp; conditions de relance
+                  </div>
+                  {(profile?.objections || []).slice(0, 3).map((obj) => (
+                    <div
+                      key={obj.id}
+                      className="rounded-lg border border-amber-200/80 dark:border-amber-900/50 bg-amber-50/40 dark:bg-amber-950/20 px-3 py-2 text-xs"
+                    >
+                      <span className="font-semibold text-slate-900 dark:text-slate-100">{obj.topic}</span> ·{' '}
+                      <span className="text-slate-600 dark:text-slate-400">{obj.reason}</span>
+                      <div className="text-[11px] text-amber-800 dark:text-amber-300 mt-0.5">
+                        Veille : {obj.relanceCondition}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {(profile?.organicPlaybook || []).length === 0 ? (
+                <p className="text-xs text-slate-500 border border-dashed border-slate-200 dark:border-slate-800 rounded-lg p-4 text-center">
+                  Lancez un scan ou cliquez sur « Pas de pub → Plan B 0 FCFA » pour obtenir vos scripts gratuits prêts à envoyer.
+                </p>
+              ) : (
+                <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
+                  {(profile?.organicPlaybook || []).slice(0, 6).map((act) => (
+                    <div
+                      key={act.id}
+                      className={`rounded-lg border p-3 text-xs space-y-1.5 ${
+                        act.status === 'done'
+                          ? 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-emerald-950/20 opacity-80'
+                          : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-900 dark:text-slate-100">{act.title}</span>
+                        <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
+                          {act.channel} · 0 FCFA
+                        </span>
+                      </div>
+                      <p className="text-slate-700 dark:text-slate-300 whitespace-pre-line">{act.actionScript}</p>
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <span className="text-[11px] text-slate-500">{act.expectedImpact}</span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => copyText(act.actionScript, 'Script 0 FCFA')}
+                            className="text-sky-700 dark:text-sky-400 font-semibold hover:underline"
+                          >
+                            Copier
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleOrganicAction(act)}
+                            className="px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-medium"
+                          >
+                            {act.status === 'done' ? 'Fait ✓' : 'Marquer fait'}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Duel Concurrentiel 1-Lien + Stock Dormant Flash */}
+            <div className="lg:col-span-6 space-y-6">
+              {/* Duel Concurrentiel 1-Lien */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
+                <div className="flex items-center gap-2">
+                  <Swords className="w-4 h-4 text-rose-600 dark:text-rose-400" />
+                  <h3 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
+                    Mode Duel Concurrentiel (Contre-Attaque 1-Lien)
+                  </h3>
+                </div>
+                <form onSubmit={handleRunCompetitorDuel} className="grid grid-cols-1 sm:grid-cols-12 gap-2 text-xs">
+                  <input
+                    type="text"
+                    value={duelCompName}
+                    onChange={(e) => setDuelCompName(e.target.value)}
+                    placeholder="Nom du concurrent"
+                    className="sm:col-span-4 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2"
+                  />
+                  <input
+                    type="url"
+                    value={duelCompUrl}
+                    onChange={(e) => setDuelCompUrl(e.target.value)}
+                    placeholder="https://concurrent.com (optionnel)"
+                    className="sm:col-span-5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2"
+                  />
+                  <button
+                    type="submit"
+                    disabled={busyAction !== null || (!duelCompName.trim() && !duelCompUrl.trim())}
+                    className="sm:col-span-3 px-3 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-semibold inline-flex items-center justify-center gap-1"
+                  >
+                    {busyAction === 'comp-duel' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Swords className="w-3.5 h-3.5" />}
+                    <span>Contre-attaquer</span>
+                  </button>
+                </form>
+                {(profile?.competitorDuels || []).slice(0, 2).map((duel) => (
+                  <div
+                    key={duel.id}
+                    className="rounded-lg border border-rose-200/80 dark:border-rose-900/50 bg-rose-50/40 dark:bg-rose-950/20 p-3 text-xs space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-slate-900 dark:text-slate-100">vs {duel.competitorName}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          sendBlueprintToWhatsAdsStudio({
+                            title: `Duel vs ${duel.competitorName}`,
+                            headline: duel.adHeadline,
+                            bodyText: duel.adBody,
+                            channelType: duel.recommendedChannel,
+                          })
+                        }
+                        className="px-2.5 py-1 rounded bg-sky-700 text-white font-semibold inline-flex items-center gap-1"
+                      >
+                        <Megaphone className="w-3 h-3" /> Publier sur WhatsAds
+                      </button>
+                    </div>
+                    <p className="text-slate-700 dark:text-slate-300">
+                      <strong>Failles :</strong> {duel.detectedWeaknesses}
+                    </p>
+                    <p className="text-emerald-800 dark:text-emerald-300">
+                      <strong>Contre-offre :</strong> {duel.counterOffer}
+                    </p>
+                  </div>
+                ))}
+              </div>
+
+              {/* Stock Dormant -> Cash Flash 48h */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
+                <div className="flex items-center gap-2">
+                  <Package className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                  <h3 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
+                    Stock Dormant → Offre Flash 48h (Cash Immédiat)
+                  </h3>
+                </div>
+                <form onSubmit={handleGenerateDormantFlash} className="grid grid-cols-1 sm:grid-cols-12 gap-2 text-xs">
+                  <input
+                    type="text"
+                    value={flashStockInput}
+                    onChange={(e) => setFlashStockInput(e.target.value)}
+                    placeholder="Produit / stock lent ou créneau vide à vendre vite"
+                    className="sm:col-span-5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2"
+                  />
+                  <input
+                    type="text"
+                    value={flashDiscountInput}
+                    onChange={(e) => setFlashDiscountInput(e.target.value)}
+                    placeholder="Bonus / Remise"
+                    className="sm:col-span-4 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2"
+                  />
+                  <button
+                    type="submit"
+                    disabled={busyAction !== null || !flashStockInput.trim()}
+                    className="sm:col-span-3 px-3 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-semibold inline-flex items-center justify-center gap-1"
+                  >
+                    {busyAction === 'stock-flash' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Flame className="w-3.5 h-3.5" />}
+                    <span>Flash 48h</span>
+                  </button>
+                </form>
+                {flashResult && (
+                  <div className="rounded-lg border border-amber-200 dark:border-amber-900/50 bg-amber-50/40 dark:bg-amber-950/20 p-3 text-xs space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-slate-900 dark:text-slate-100">{flashResult.headline}</span>
+                      <button
+                        type="button"
+                        onClick={() => sendBlueprintToWhatsAdsStudio(flashResult)}
+                        className="px-2.5 py-1 rounded bg-sky-700 text-white font-semibold inline-flex items-center gap-1"
+                      >
+                        <Megaphone className="w-3 h-3" /> Booster sur WhatsAds
+                      </button>
+                    </div>
+                    <p className="text-slate-700 dark:text-slate-300">{flashResult.bodyText}</p>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>

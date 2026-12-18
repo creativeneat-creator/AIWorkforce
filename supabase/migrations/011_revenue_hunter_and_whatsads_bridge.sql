@@ -14,10 +14,18 @@ CREATE TABLE IF NOT EXISTS public.revenue_hunter_profiles (
   target_sectors JSONB NOT NULL DEFAULT '[]'::jsonb,
   competitor_names JSONB NOT NULL DEFAULT '[]'::jsonb,
   competitor_urls JSONB NOT NULL DEFAULT '[]'::jsonb,
+  business_pain_points JSONB NOT NULL DEFAULT '[]'::jsonb,
+  objections JSONB NOT NULL DEFAULT '[]'::jsonb,
+  organic_playbook JSONB NOT NULL DEFAULT '[]'::jsonb,
+  competitor_duels JSONB NOT NULL DEFAULT '[]'::jsonb,
   last_scan_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE public.revenue_hunter_profiles ADD COLUMN IF NOT EXISTS business_pain_points JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE public.revenue_hunter_profiles ADD COLUMN IF NOT EXISTS objections JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE public.revenue_hunter_profiles ADD COLUMN IF NOT EXISTS organic_playbook JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE public.revenue_hunter_profiles ADD COLUMN IF NOT EXISTS competitor_duels JSONB NOT NULL DEFAULT '[]'::jsonb;
 CREATE INDEX IF NOT EXISTS idx_rev_hunter_org ON public.revenue_hunter_profiles (organization_id);
 
 CREATE TABLE IF NOT EXISTS public.revenue_lead_opportunities (
@@ -35,8 +43,12 @@ CREATE TABLE IF NOT EXISTS public.revenue_lead_opportunities (
   recommended_pitch TEXT NOT NULL,
   recommended_whatsads_channel TEXT NOT NULL DEFAULT 'whatsapp_status',
   status TEXT NOT NULL DEFAULT 'new',
+  estimated_value_minor BIGINT NOT NULL DEFAULT 0,
+  won_revenue_minor BIGINT NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE public.revenue_lead_opportunities ADD COLUMN IF NOT EXISTS estimated_value_minor BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE public.revenue_lead_opportunities ADD COLUMN IF NOT EXISTS won_revenue_minor BIGINT NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS idx_rev_leads_org ON public.revenue_lead_opportunities (organization_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS public.agent_access_requests (

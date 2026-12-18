@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AgentRecord, NextGenEconomyPolicy, SupportedLanguage } from '../shared/types';
+import { detectInputLanguage, getSpeechBcp47ForLanguage } from '../shared/languageDetector';
 import { apiFetch, getPlatformSessionToken, getSupabaseBrowserClient } from '../lib/supabaseClient';
 import { emitGlobalToast } from '../lib/actionConfirmBus';
 import { formatCurrencyAmount, type SupportedCurrency } from '../lib/localeCurrency';
@@ -235,13 +236,21 @@ export const LiveVoiceCallModal: React.FC<LiveVoiceCallModalProps> = ({
     };
   }, [open]);
 
-  const speakLocallyFree = (text: string) => {
+  const speakLocallyFree = (text: string, spokenLang?: SupportedLanguage) => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window) || !text) return;
     try {
       window.speechSynthesis.cancel();
+      const targetLang = spokenLang || detectInputLanguage(text, language);
+      const bcp47 = getSpeechBcp47ForLanguage(targetLang);
       const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = 'fr-FR';
+      utter.lang = bcp47;
       utter.rate = 1.02;
+      const voices = window.speechSynthesis.getVoices();
+      const langPrefix = bcp47.split('-')[0].toLowerCase();
+      const matched =
+        voices.find((v) => v.lang.toLowerCase() === bcp47.toLowerCase()) ||
+        voices.find((v) => v.lang.toLowerCase().startsWith(langPrefix));
+      if (matched) utter.voice = matched;
       window.speechSynthesis.speak(utter);
     } catch {
       // ignore
@@ -253,10 +262,12 @@ export const LiveVoiceCallModal: React.FC<LiveVoiceCallModalProps> = ({
     if (!clean) return;
     setErrorMsg('');
     setEcoBusy(true);
+    const detected = detectInputLanguage(clean, language);
     setTranscripts((prev) => [...prev.slice(-18), { speaker: 'Vous', text: clean }]);
     try {
       const res = await apiFetch<{
         replyText: string;
+        detectedLanguage?: SupportedLanguage;
         modelDisplayName: string;
         billingMode: string;
         creditsCharged: number;
@@ -266,13 +277,14 @@ export const LiveVoiceCallModal: React.FC<LiveVoiceCallModalProps> = ({
           organizationId,
           agentId: agent?.id,
           transcript: clean,
+          preferredLanguage: detected,
         }),
       });
       setTranscripts((prev) => [
         ...prev.slice(-18),
         { speaker: `${agent?.name || 'Agent'} (${zeroCostLabel} · ${res.modelDisplayName})`, text: res.replyText },
       ]);
-      speakLocallyFree(res.replyText);
+      speakLocallyFree(res.replyText, res.detectedLanguage || detected);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Erreur pendant le tour vocal économique.');
     } finally {
@@ -302,7 +314,7 @@ export const LiveVoiceCallModal: React.FC<LiveVoiceCallModalProps> = ({
 
     setErrorMsg('');
     const rec = new SpeechRec();
-    rec.lang = 'fr-FR';
+    rec.lang = getSpeechBcp47ForLanguage(language);
     rec.interimResults = false;
     rec.maxAlternatives = 1;
     rec.onresult = (event: any) => {

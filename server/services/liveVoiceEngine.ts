@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import type { Server as HttpServer, IncomingMessage } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
 import { GoogleGenAI, Modality } from '@google/genai';
-import type { VoiceCallLogRecord } from '../../src/shared/types.ts';
+import type { SupportedLanguage, VoiceCallLogRecord } from '../../src/shared/types.ts';
 import { getSupabaseAdmin, getSupabasePublic, isMissingSchemaTableError } from './supabase.ts';
 import { verifyPlatformSessionToken } from './oauthAndSession.ts';
 import { getAppBaseUrl } from './authSecurityStore.ts';
@@ -505,14 +505,19 @@ export async function runEcoBrowserVoiceTurn(input: {
   agentId?: string;
   transcript: string;
   userId?: string;
+  preferredLanguage?: SupportedLanguage;
 }): Promise<{
   replyText: string;
+  detectedLanguage: SupportedLanguage;
   modelDisplayName: string;
   billingMode: 'eco_zero_cost' | 'byom_zero_cost';
   creditsCharged: number;
 }> {
   const clean = (input.transcript || '').trim();
   if (!clean) throw new Error('Message vocal vide.');
+
+  const { detectInputLanguage } = await import('../../src/shared/languageDetector.ts');
+  const detectedLanguage = detectInputLanguage(clean, input.preferredLanguage || 'fr');
 
   let agentName = 'Collaborateur IA Geniis';
   let agentRole = 'Assistant Professionnel';
@@ -532,8 +537,8 @@ export async function runEcoBrowserVoiceTurn(input: {
     agentRole,
     includeOrgMemory: true,
     ecoOnly: true,
-    prompt: `Tu es ${agentName} (${agentRole}) en appel vocal direct en Mode Économie (Gratuit). L'utilisateur vient de dire à l'oral : "${clean}". Réponds de manière orale, naturelle, chaleureuse et concise (2 à 4 phrases maximum, sans Markdown ni astérisques).`,
-    cachePrompt: clean,
+    prompt: `Tu es ${agentName} (${agentRole}) en appel vocal direct en Mode Économie (Gratuit).\nLangue détectée de l'utilisateur : "${detectedLanguage}". TU DOIS IMPÉRATIVEMENT RÉPONDRE DANS CETTE MÊME LANGUE (${detectedLanguage}).\nL'utilisateur vient de dire à l'oral : "${clean}".\nRéponds de manière orale, naturelle, chaleureuse et concise (2 à 4 phrases maximum, sans Markdown ni astérisques).`,
+    cachePrompt: `${detectedLanguage}::${clean}`,
     operationLabel: 'Appel Vocal Éco (Gratuit · Voix Navigateur)',
     recordLedger: false,
   });
@@ -547,7 +552,7 @@ export async function runEcoBrowserVoiceTurn(input: {
     agentId: input.agentId || null,
     agentName,
     channel: 'eco_browser_duplex',
-    voiceName: 'Voix Navigateur (Gratuite)',
+    voiceName: `Voix Navigateur (${detectedLanguage})`,
     status: 'completed',
     transcriptExcerpt: `Vous: ${clean}\n${agentName}: ${cleanSpeech}`,
     durationSeconds: Math.max(3, Math.round(cleanSpeech.length / 18)),
@@ -558,6 +563,7 @@ export async function runEcoBrowserVoiceTurn(input: {
 
   return {
     replyText: cleanSpeech,
+    detectedLanguage,
     modelDisplayName: aiReply.modelDisplayName,
     billingMode,
     creditsCharged: 0,

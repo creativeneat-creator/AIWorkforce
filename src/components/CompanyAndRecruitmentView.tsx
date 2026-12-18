@@ -887,6 +887,13 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
         }),
       );
     }
+    if (preselectedRecruitIntent.scheduleStart && preselectedRecruitIntent.scheduleEnd) {
+      setDirectSchedule((prev) => ({
+        ...prev,
+        startTime: preselectedRecruitIntent.scheduleStart!,
+        endTime: preselectedRecruitIntent.scheduleEnd!,
+      }));
+    }
     setNotice(
       `Poste « ${preselectedRecruitIntent.title} » pré-configuré (1 poste = 1 agent). Finalisez son recrutement ci-dessous.`,
     );

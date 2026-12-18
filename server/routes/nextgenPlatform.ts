@@ -366,6 +366,8 @@ nextgenPlatformRouter.post('/nextgen/voice/eco-turn', verifySupabaseAuth, async 
       agentId: typeof req.body?.agentId === 'string' ? req.body.agentId : undefined,
       transcript,
       userId: req.authUser?.id,
+      preferredLanguage:
+        typeof req.body?.preferredLanguage === 'string' ? (req.body.preferredLanguage as any) : undefined,
     });
     res.json(out);
   } catch (err: any) {

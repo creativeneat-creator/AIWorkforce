@@ -103,6 +103,8 @@ export function shouldSkipAutoConfirm(url: string, method: string): boolean {
   const lower = url.toLowerCase();
   if (
     lower.includes('/api/site/track') ||
+    lower.includes('/api/site/translate-batch') ||
+    lower.includes('/api/jarvis/') ||
     lower.includes('/api/auth/validate-email') ||
     lower.includes('/api/auth/session/refresh') ||
     lower.includes('/api/agents/site-autopilot/analyze') ||

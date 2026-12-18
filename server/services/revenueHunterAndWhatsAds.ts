@@ -2,6 +2,9 @@ import crypto from 'node:crypto';
 import {
   buildWhatsAdsUtmUrl,
   type AgentAccessRequest,
+  type RevenueHunterCompetitorDuel,
+  type RevenueHunterObjection,
+  type RevenueHunterOrganicAction,
   type RevenueHunterProfile,
   type RevenueLeadOpportunity,
   type WhatsAdsAutopilotProposal,
@@ -649,6 +652,10 @@ export async function getRevenueHunterState(organizationId: string): Promise<{
             targetSectors: Array.isArray(data.target_sectors) ? data.target_sectors : [],
             competitorNames: Array.isArray(data.competitor_names) ? data.competitor_names : [],
             competitorUrls: Array.isArray(data.competitor_urls) ? data.competitor_urls : [],
+            businessPainPoints: Array.isArray(data.business_pain_points) ? data.business_pain_points : [],
+            objections: Array.isArray(data.objections) ? data.objections : [],
+            organicPlaybook: Array.isArray(data.organic_playbook) ? data.organic_playbook : [],
+            competitorDuels: Array.isArray(data.competitor_duels) ? data.competitor_duels : [],
             lastScanAt: data.last_scan_at ?? null,
             createdAt: String(data.created_at),
             updatedAt: String(data.updated_at),
@@ -680,6 +687,8 @@ export async function getRevenueHunterState(organizationId: string): Promise<{
             recommendedPitch: String(r.recommended_pitch || ''),
             recommendedWhatsAdsChannel: (r.recommended_whatsads_channel || 'whatsapp_status') as WhatsAdsChannelType,
             status: r.status || 'new',
+            estimatedValueMinor: r.estimated_value_minor != null ? Number(r.estimated_value_minor) : null,
+            wonRevenueMinor: r.won_revenue_minor != null ? Number(r.won_revenue_minor) : null,
             createdAt: String(r.created_at),
           }));
           memLeads.set(organizationId, leads);
@@ -1059,15 +1068,42 @@ export async function resolveAgentAccessRequest(input: {
   return updated;
 }
 
+async function saveProfileExtras(organizationId: string, profile: RevenueHunterProfile): Promise<void> {
+  memProfiles.set(organizationId, profile);
+  const admin = getSupabaseAdmin();
+  if (!admin) return;
+  try {
+    await admin
+      .from('revenue_hunter_profiles')
+      .update({
+        business_pain_points: profile.businessPainPoints || [],
+        objections: profile.objections || [],
+        organic_playbook: profile.organicPlaybook || [],
+        competitor_duels: profile.competitorDuels || [],
+        last_scan_at: profile.lastScanAt ?? null,
+        updated_at: profile.updatedAt,
+      })
+      .eq('organization_id', organizationId);
+  } catch {
+    // keep in-memory state if migration columns not applied yet
+  }
+}
+
 export async function runRevenueHunterScan(input: {
   organizationId: string;
   userId: string;
   focusTopic?: string;
+  companyDifficulties?: string;
   mode?: 'eco' | 'premium';
-}): Promise<{ leads: RevenueLeadOpportunity[]; competitorNotes: string }> {
-  const [state, policy] = await Promise.all([
+}): Promise<{
+  leads: RevenueLeadOpportunity[];
+  competitorNotes: string;
+  organicActions: RevenueHunterOrganicAction[];
+}> {
+  const [state, policy, memoryDigest] = await Promise.all([
     getRevenueHunterState(input.organizationId),
     getNextGenEconomyPolicy(input.organizationId),
+    fetchOrganizationMemoryDigest(input.organizationId).catch(() => ''),
   ]);
 
   let profile = state.profile;
@@ -1078,6 +1114,12 @@ export async function runRevenueHunterScan(input: {
       mode: input.mode,
     });
     profile = init.profile;
+  }
+
+  const painList = [...(profile.businessPainPoints || [])];
+  if (input.companyDifficulties?.trim()) {
+    const cleanDiff = input.companyDifficulties.trim().slice(0, 260);
+    if (!painList.includes(cleanDiff)) painList.unshift(cleanDiff);
   }
 
   // Probe public competitor URLs safely (SSRF-protected) when provided
@@ -1100,23 +1142,39 @@ export async function runRevenueHunterScan(input: {
     }
   }
 
+  const activeObjectionsText = (profile.objections || [])
+    .filter((o) => o.status === 'active_pivot')
+    .slice(0, 4)
+    .map((o) => `- Refus pub récent ("${o.topic}") : ${o.reason} | Condition relance : ${o.relanceCondition}`)
+    .join('\n');
+
   const ecoOnly = input.mode === 'eco' ? true : input.mode === 'premium' ? false : policy.isFreePlan;
   const prompt = [
-    `Tu es l'Agent Chasseur de Clients & Veille Concurrentielle.`,
+    `Tu es l'Agent Chasseur de Clients & Veille Concurrentielle ULTRA-REDOUTABLE.`,
+    `Tu analyses simultanément : (1) les difficultés de l'entreprise, (2) les failles des concurrents, (3) les signaux acheteurs chauds sur le terrain et les réseaux.`,
     `Offre entreprise: ${profile.companyOfferSummary}`,
     `Client idéal (ICP): ${profile.idealCustomerProfile}`,
     `Proposition de valeur: ${profile.valueProposition}`,
     `Pays ciblés: ${profile.targetCountries.join(', ')} | Villes: ${profile.targetCities.join(', ')}`,
+    painList.length ? `Difficultés actuelles signalées par l'entreprise:\n- ${painList.slice(0, 4).join('\n- ')}` : '',
     profile.competitorNames.length ? `Concurrents surveillés: ${profile.competitorNames.join(', ')}` : '',
     competitorSnippets.length ? `Signaux web concurrents:\n${competitorSnippets.join('\n')}` : '',
+    activeObjectionsText ? `Objections pub actives (respecter les refus pub et privilégier le Plan B organique sur ces points):\n${activeObjectionsText}` : '',
+    memoryDigest ? `Mémoire entreprise:\n${memoryDigest.slice(0, 700)}` : '',
     input.focusTopic ? `Objectif prioritaire du scan: ${input.focusTopic}` : '',
-    `Génère EXACTEMENT 4 opportunités d'acquisition hautement réalistes et actionnables (mélangeant 'intent_signal', 'competitor_intercept' et 'social_radar') au format JSON STRICT:`,
-    `{ "competitorNotes": "synthèse stratégique de veille en 2 phrases", "opportunities": [ { "sourceType": "intent_signal|competitor_intercept|social_radar", "leadName": "Profil / Segment cible précis", "companyOrHandle": "Canal / Communauté ou Concurrent source", "channel": "WhatsApp Status|TikTok|Facebook|LinkedIn|Google Maps", "country": "BJ", "city": "Cotonou", "intentScore": 89, "needSummary": "Besoin urgent identifié", "competitorWeakness": "Point faible concurrent exploitable", "recommendedPitch": "Message d'approche direct prêt à envoyer", "recommendedWhatsAdsChannel": "whatsapp_status|tiktok|facebook|instagram|telegram|youtube" } ] }`,
+    `Génère au format JSON STRICT :`,
+    `{`,
+    `  "competitorNotes": "diagnostic stratégique ultra-lucide en 2 phrases (difficulté détectée + angle d'attaque concurrentiel)",`,
+    `  "opportunities": [ { "sourceType": "intent_signal|competitor_intercept|social_radar", "leadName": "Profil / Segment cible précis", "companyOrHandle": "Canal / Communauté ou Concurrent source", "channel": "WhatsApp Status|TikTok|Facebook|LinkedIn|Google Maps", "country": "BJ", "city": "Cotonou", "intentScore": 89, "estimatedValueMinor": 45000, "needSummary": "Besoin urgent identifié", "competitorWeakness": "Point faible concurrent exploitable", "recommendedPitch": "Message d'approche direct prêt à envoyer", "recommendedWhatsAdsChannel": "whatsapp_status|tiktok|facebook|instagram|telegram|youtube" } ],`,
+    `  "organicActions": [ { "title": "Action gratuite à 0 FCFA", "channel": "WhatsApp Direct|Groupes Locaux|Relance Anciens Clients|SEO Google Maps", "actionScript": "Script exact prêt à copier et envoyer aujourd'hui", "expectedImpact": "Ex: 3 à 6 clients potentiels sans budget pub" } ]`,
+    `}`,
+    `Génère 4 opportunités + 2 actions organiques 0 FCFA.`,
   ]
     .filter(Boolean)
     .join('\n');
 
   let parsedOpportunities: any[] = [];
+  let parsedOrganic: any[] = [];
   let competitorNotes = '';
 
   try {
@@ -1126,16 +1184,15 @@ export async function runRevenueHunterScan(input: {
       prompt,
       jsonMode: true,
       ecoOnly,
-      operationLabel: 'Revenue Hunter · Prospection & Veille Concurrentielle',
+      operationLabel: 'Revenue Hunter · Diagnostic & Prospection Ultra-Redoutable',
     });
     const parsed = JSON.parse(ai.text || '{}');
     competitorNotes = String(parsed.competitorNotes || '');
-    if (Array.isArray(parsed.opportunities)) {
-      parsedOpportunities = parsed.opportunities;
-    }
+    if (Array.isArray(parsed.opportunities)) parsedOpportunities = parsed.opportunities;
+    if (Array.isArray(parsed.organicActions)) parsedOrganic = parsed.organicActions;
   } catch {
     competitorNotes =
-      'Veille active basée sur votre ADN d’offre : priorité aux requêtes urgentes locales et au ciblage des audiences insatisfaites des délais concurrents.';
+      'Diagnostic Chasseur : captez immédiatement les demandes urgentes locales et les clients frustrés par les délais concurrents, tout en relançant vos contacts dormants à 0 FCFA.';
     parsedOpportunities = [
       {
         sourceType: 'competitor_intercept',
@@ -1145,6 +1202,7 @@ export async function runRevenueHunterScan(input: {
         country: profile.targetCountries[0] || 'BJ',
         city: profile.targetCities[0] || 'Cotonou',
         intentScore: 91,
+        estimatedValueMinor: 50000,
         needSummary: `Prospects cherchant une alternative fiable dans le secteur ${profile.targetSectors[0] || 'services'}.`,
         competitorWeakness: 'Délais de réponse longs et manque de transparence tarifaire.',
         recommendedPitch: `Bonjour ! Nous garantissons ${profile.valueProposition.slice(0, 120)} — réponse immédiate et devis clair aujourd’hui.`,
@@ -1158,10 +1216,25 @@ export async function runRevenueHunterScan(input: {
         country: profile.targetCountries[0] || 'BJ',
         city: profile.targetCities[0] || 'Cotonou',
         intentScore: 86,
+        estimatedValueMinor: 35000,
         needSummary: 'Demande active de prestataires clés en main avec preuve sociale locale.',
         competitorWeakness: 'Offres concurrentes trop rigides pour les PME.',
         recommendedPitch: `Découvrez comment obtenir un résultat rapide sans friction grâce à notre offre dédiée.`,
         recommendedWhatsAdsChannel: 'tiktok',
+      },
+    ];
+    parsedOrganic = [
+      {
+        title: 'Relance directe de 10 anciens prospects/clients WhatsApp (0 FCFA)',
+        channel: 'WhatsApp Direct',
+        actionScript: `Bonjour [Prénom], nous ouvrons 5 créneaux prioritaires cette semaine sur ${profile.companyOfferSummary.slice(0, 80)} avec livraison rapide. Souhaitez-vous que je vous réserve une place ?`,
+        expectedImpact: '2 à 4 réponses chaudes dès aujourd’hui sans budget pub',
+      },
+      {
+        title: 'Post preuve sociale & offre flash dans 3 groupes locaux',
+        channel: 'Facebook Groupes / Statut WhatsApp',
+        actionScript: `Disponible aujourd’hui à ${profile.targetCities[0] || 'votre ville'} : ${profile.valueProposition.slice(0, 110)}. Écrivez "DEVIS" en message privé pour votre tarif immédiat.`,
+        expectedImpact: 'Visibilité organique ciblée 0 FCFA',
       },
     ];
   }
@@ -1197,63 +1270,84 @@ export async function runRevenueHunterScan(input: {
       recommendedPitch: String(item.recommendedPitch || '').slice(0, 500),
       recommendedWhatsAdsChannel: validChannels.includes(chRaw) ? chRaw : 'whatsapp_status',
       status: 'new',
+      estimatedValueMinor: Math.max(0, Math.round(Number(item.estimatedValueMinor || 25000))),
+      wonRevenueMinor: 0,
       createdAt: new Date().toISOString(),
     };
   });
 
+  const nowIso = new Date().toISOString();
+  const organicActions: RevenueHunterOrganicAction[] = parsedOrganic.slice(0, 4).map((item) => ({
+    id: crypto.randomUUID(),
+    title: String(item.title || 'Action prospection directe 0 FCFA').slice(0, 160),
+    channel: String(item.channel || 'WhatsApp Direct').slice(0, 80),
+    actionScript: String(item.actionScript || '').slice(0, 600),
+    expectedImpact: String(item.expectedImpact || 'Acquisition directe sans budget pub').slice(0, 180),
+    status: 'ready',
+    createdAt: nowIso,
+  }));
+
   const existing = memLeads.get(input.organizationId) || [];
   memLeads.set(input.organizationId, [...createdLeads, ...existing].slice(0, 50));
 
-  const nowIso = new Date().toISOString();
-  profile = { ...profile, lastScanAt: nowIso, updatedAt: nowIso };
-  memProfiles.set(input.organizationId, profile);
+  profile = {
+    ...profile,
+    businessPainPoints: painList.slice(0, 8),
+    organicPlaybook: [...organicActions, ...(profile.organicPlaybook || [])].slice(0, 15),
+    lastScanAt: nowIso,
+    updatedAt: nowIso,
+  };
+  await saveProfileExtras(input.organizationId, profile);
 
   const admin = getSupabaseAdmin();
-  if (admin) {
+  if (admin && createdLeads.length > 0) {
     try {
-      await admin
-        .from('revenue_hunter_profiles')
-        .update({ last_scan_at: nowIso, updated_at: nowIso })
-        .eq('organization_id', input.organizationId);
-      if (createdLeads.length > 0) {
-        await admin.from('revenue_lead_opportunities').insert(
-          createdLeads.map((l) => ({
-            id: l.id,
-            organization_id: l.organizationId,
-            source_type: l.sourceType,
-            lead_name: l.leadName,
-            company_or_handle: l.companyOrHandle,
-            channel: l.channel,
-            country: l.country,
-            city: l.city,
-            intent_score: l.intentScore,
-            need_summary: l.needSummary,
-            competitor_weakness: l.competitorWeakness,
-            recommended_pitch: l.recommendedPitch,
-            recommended_whatsads_channel: l.recommendedWhatsAdsChannel,
-            status: l.status,
-            created_at: l.createdAt,
-          })),
-        );
-      }
+      await admin.from('revenue_lead_opportunities').insert(
+        createdLeads.map((l) => ({
+          id: l.id,
+          organization_id: l.organizationId,
+          source_type: l.sourceType,
+          lead_name: l.leadName,
+          company_or_handle: l.companyOrHandle,
+          channel: l.channel,
+          country: l.country,
+          city: l.city,
+          intent_score: l.intentScore,
+          need_summary: l.needSummary,
+          competitor_weakness: l.competitorWeakness,
+          recommended_pitch: l.recommendedPitch,
+          recommended_whatsads_channel: l.recommendedWhatsAdsChannel,
+          status: l.status,
+          estimated_value_minor: l.estimatedValueMinor || 0,
+          won_revenue_minor: l.wonRevenueMinor || 0,
+          created_at: l.createdAt,
+        })),
+      );
     } catch {
       // keep memory store
     }
   }
 
-  return { leads: createdLeads, competitorNotes };
+  return { leads: createdLeads, competitorNotes, organicActions };
 }
 
 export async function updateLeadStatus(
   organizationId: string,
   leadId: string,
   status: RevenueLeadOpportunity['status'],
+  wonRevenueMinor?: number,
 ): Promise<RevenueLeadOpportunity> {
   const state = await getRevenueHunterState(organizationId);
   const list: RevenueLeadOpportunity[] = [...state.leads];
   const idx = list.findIndex((l: RevenueLeadOpportunity) => l.id === leadId);
   if (idx < 0) throw new Error('Opportunité introuvable.');
-  const updated = { ...list[idx], status };
+
+  const resolvedWonRevenue =
+    status === 'won'
+      ? Math.max(0, Math.round(Number(wonRevenueMinor ?? list[idx].wonRevenueMinor ?? list[idx].estimatedValueMinor ?? 0)))
+      : list[idx].wonRevenueMinor ?? 0;
+
+  const updated = { ...list[idx], status, wonRevenueMinor: resolvedWonRevenue };
   list[idx] = updated;
   memLeads.set(organizationId, list);
   const admin = getSupabaseAdmin();
@@ -1261,7 +1355,7 @@ export async function updateLeadStatus(
     try {
       await admin
         .from('revenue_lead_opportunities')
-        .update({ status })
+        .update({ status, won_revenue_minor: resolvedWonRevenue })
         .eq('id', leadId)
         .eq('organization_id', organizationId);
     } catch {
@@ -1269,6 +1363,345 @@ export async function updateLeadStatus(
     }
   }
   return updated;
+}
+
+export async function recordWhatsAdsObjectionAndPivot(input: {
+  organizationId: string;
+  userId: string;
+  topic?: string;
+  reason?: string;
+  mode?: 'eco' | 'premium';
+}): Promise<{
+  objection: RevenueHunterObjection;
+  organicActions: RevenueHunterOrganicAction[];
+  hunterMessage: string;
+}> {
+  const [state, policy] = await Promise.all([
+    getRevenueHunterState(input.organizationId),
+    getNextGenEconomyPolicy(input.organizationId),
+  ]);
+  let profile = state.profile;
+  if (!profile) {
+    const init = await activateAndScanBusinessDna({
+      userId: input.userId,
+      organizationId: input.organizationId,
+      mode: input.mode,
+    });
+    profile = init.profile;
+  }
+
+  const topic = (input.topic || 'Campagne publicitaire WhatsAds').trim().slice(0, 140);
+  const reason = (input.reason || 'Pas de budget publicitaire pour le moment').trim().slice(0, 260);
+  const ecoOnly = input.mode === 'eco' ? true : input.mode === 'premium' ? false : policy.isFreePlan;
+
+  let parsedOrganic: any[] = [];
+  let relanceCondition = 'Dès qu’un concurrent lance une promo ou que 5+ prospects chauds demandent l’offre.';
+  let hunterMessage =
+    'Compris Patron : je mets la publicité payante en pause sur cette proposition, mais je ne m’arrête jamais de chasser. Voici 3 actions gratuites (0 FCFA) prêtes dès maintenant !';
+
+  try {
+    const ai = await generateUnifiedAiTextOrJson({
+      organizationId: input.organizationId,
+      userId: input.userId,
+      prompt: [
+        `Le patron vient de dire NON à la publicité payante sur "${topic}" (Raison : "${reason}").`,
+        `Entreprise : ${profile.companyOfferSummary} | Cible : ${profile.idealCustomerProfile} | Villes : ${profile.targetCities.join(', ')}`,
+        `En tant que Chasseur de Clients implacable, tu RESPECTES son refus sur la pub payante, mais tu bascules IMMEDIATEMENT sur un Plan B 100% GRATUIT (0 FCFA) pour continuer à lui ramener des clients cette semaine.`,
+        `Retourne un JSON STRICT :`,
+        `{ "hunterMessage": "Réponse courte et déterminée (2 phrases)", "relanceCondition": "Condition factuelle précise à surveiller avant de reproposer une micro-pub plus tard", "organicActions": [ { "title": "Action 0 FCFA", "channel": "WhatsApp Direct|Relance Devis|Groupes Locaux|Google Maps/SEO", "actionScript": "Message complet prêt à copier/envoyer", "expectedImpact": "Impact réaliste" } ] }`,
+      ].join('\n'),
+      jsonMode: true,
+      ecoOnly,
+      operationLabel: 'Revenue Hunter · Pivot Plan B 0 FCFA',
+    });
+    const parsed = JSON.parse(ai.text || '{}');
+    if (parsed.hunterMessage) hunterMessage = String(parsed.hunterMessage);
+    if (parsed.relanceCondition) relanceCondition = String(parsed.relanceCondition);
+    if (Array.isArray(parsed.organicActions)) parsedOrganic = parsed.organicActions;
+  } catch {
+    parsedOrganic = [
+      {
+        title: 'Relance WhatsApp 1-à-1 des contacts tièdes (0 FCFA)',
+        channel: 'WhatsApp Direct',
+        actionScript: `Bonjour ! Nous avons une disponibilité immédiate cette semaine pour ${profile.companyOfferSummary.slice(0, 90)}. Voulez-vous un devis rapide aujourd’hui ?`,
+        expectedImpact: '2 à 5 retours rapides sans dépenser 1 FCFA en pub',
+      },
+      {
+        title: 'Message de parrainage clients satisfaits (0 FCFA)',
+        channel: 'WhatsApp / SMS',
+        actionScript: `Merci encore pour votre confiance ! Si vous connaissez un collègue ou proche qui a besoin de ${profile.companyOfferSummary.slice(0, 70)}, transmettez-lui ce message : nous lui offrons un avantage VIP de votre part.`,
+        expectedImpact: '1 à 3 prospects ultra-chauds par recommandation',
+      },
+      {
+        title: 'Publication Statut WhatsApp & Groupes locaux (0 FCFA)',
+        channel: 'Statut WhatsApp & Communautés',
+        actionScript: `Offre du jour (${profile.targetCities[0] || 'local'}) : ${profile.valueProposition.slice(0, 120)}. Répondez "INFO" ici pour recevoir les tarifs en 1 minute.`,
+        expectedImpact: 'Visibilité gratuite auprès de votre réseau existant',
+      },
+    ];
+  }
+
+  const nowIso = new Date().toISOString();
+  const organicActions: RevenueHunterOrganicAction[] = parsedOrganic.slice(0, 3).map((a) => ({
+    id: crypto.randomUUID(),
+    title: String(a.title || 'Action Chasseur 0 FCFA').slice(0, 160),
+    channel: String(a.channel || 'WhatsApp Direct').slice(0, 80),
+    actionScript: String(a.actionScript || '').slice(0, 600),
+    expectedImpact: String(a.expectedImpact || 'Acquisition directe gratuite').slice(0, 180),
+    status: 'ready',
+    createdAt: nowIso,
+  }));
+
+  const objection: RevenueHunterObjection = {
+    id: crypto.randomUUID(),
+    topic,
+    reason,
+    relanceCondition,
+    status: 'active_pivot',
+    organicActionsCount: organicActions.length,
+    createdAt: nowIso,
+  };
+
+  profile = {
+    ...profile,
+    objections: [objection, ...(profile.objections || [])].slice(0, 15),
+    organicPlaybook: [...organicActions, ...(profile.organicPlaybook || [])].slice(0, 20),
+    updatedAt: nowIso,
+  };
+  await saveProfileExtras(input.organizationId, profile);
+
+  return { objection, organicActions, hunterMessage };
+}
+
+export async function toggleOrganicActionStatus(
+  organizationId: string,
+  actionId: string,
+  status: 'ready' | 'done',
+): Promise<RevenueHunterOrganicAction[]> {
+  const state = await getRevenueHunterState(organizationId);
+  if (!state.profile) throw new Error('Activez d’abord l’Agent Chasseur.');
+  const nextList = (state.profile.organicPlaybook || []).map((item) =>
+    item.id === actionId ? { ...item, status } : item,
+  );
+  const updatedProfile: RevenueHunterProfile = {
+    ...state.profile,
+    organicPlaybook: nextList,
+    updatedAt: new Date().toISOString(),
+  };
+  await saveProfileExtras(organizationId, updatedProfile);
+  return nextList;
+}
+
+export async function runCompetitorDuel(input: {
+  organizationId: string;
+  userId: string;
+  competitorName: string;
+  competitorUrl?: string;
+  mode?: 'eco' | 'premium';
+}): Promise<RevenueHunterCompetitorDuel> {
+  const [state, policy] = await Promise.all([
+    getRevenueHunterState(input.organizationId),
+    getNextGenEconomyPolicy(input.organizationId),
+  ]);
+  let profile = state.profile;
+  if (!profile) {
+    const init = await activateAndScanBusinessDna({
+      userId: input.userId,
+      organizationId: input.organizationId,
+      mode: input.mode,
+    });
+    profile = init.profile;
+  }
+
+  let scrapedSnippet = '';
+  if (input.competitorUrl?.trim()) {
+    try {
+      await resolveAndValidateSafeHttpsUrl(input.competitorUrl.trim());
+      const r = await fetch(input.competitorUrl.trim(), {
+        headers: { 'User-Agent': 'GeniisCompetitorDuel/1.0' },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (r.ok) {
+        const html = await r.text();
+        const title = html.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1]?.trim() || '';
+        const desc = html.match(/name=["']description["'][^>]*content=["']([^"']+)["']/i)?.[1]?.trim() || '';
+        scrapedSnippet = `Page analysée (${input.competitorUrl}) : Titre="${title}" | Description="${desc}"`;
+      }
+    } catch {
+      // safe fallback
+    }
+  }
+
+  const ecoOnly = input.mode === 'eco' ? true : input.mode === 'premium' ? false : policy.isFreePlan;
+  let duelPayload: any = {};
+
+  try {
+    const ai = await generateUnifiedAiTextOrJson({
+      organizationId: input.organizationId,
+      userId: input.userId,
+      prompt: [
+        `Tu prépares un DUEL CONCURRENTIEL CHIRURGICAL pour battre "${input.competitorName}".`,
+        `Notre offre : ${profile.companyOfferSummary} | Valeur : ${profile.valueProposition} | Cible : ${profile.idealCustomerProfile}`,
+        scrapedSnippet || `Concurrent ciblé : ${input.competitorName}`,
+        `Génère un JSON STRICT :`,
+        `{ "detectedWeaknesses": "2 faiblesses commerciales ou UX fréquentes de ce concurrent", "counterOffer": "Contre-offre irrésistible qui capture ses clients mécontents sans casser la marge", "adHeadline": "Accroche choc WhatsAds (<70 car.)", "adBody": "Texte d'annonce WhatsAds percutant avec appel à l'action WhatsApp", "recommendedChannel": "whatsapp_status|tiktok|facebook|instagram" }`,
+      ].join('\n'),
+      jsonMode: true,
+      ecoOnly,
+      operationLabel: 'Revenue Hunter · Duel Concurrentiel 1-Lien',
+    });
+    duelPayload = JSON.parse(ai.text || '{}');
+  } catch {
+    duelPayload = {
+      detectedWeaknesses: 'Délais de réponse lents, peu de flexibilité sur les petites commandes et manque d’accompagnement direct.',
+      counterOffer: 'Devis clair en 5 min sur WhatsApp + livraison prioritaire garantie + satisfaction suivie.',
+      adHeadline: `Marre d’attendre ? Passez au service express garanti`,
+      adBody: `Vous cherchez une alternative plus rapide et fiable que ${input.competitorName} ? Écrivez-nous sur WhatsApp pour votre offre immédiate.`,
+      recommendedChannel: 'whatsapp_status',
+    };
+  }
+
+  const validChannels: WhatsAdsChannelType[] = ['whatsapp_status', 'whatsapp_channel', 'tiktok', 'facebook', 'instagram', 'youtube', 'telegram', 'web_partner'];
+  const recCh = String(duelPayload.recommendedChannel || 'whatsapp_status') as WhatsAdsChannelType;
+
+  const duel: RevenueHunterCompetitorDuel = {
+    id: crypto.randomUUID(),
+    competitorName: input.competitorName.trim() || 'Concurrent ciblé',
+    competitorUrl: input.competitorUrl?.trim() || null,
+    detectedWeaknesses: String(duelPayload.detectedWeaknesses || ''),
+    counterOffer: String(duelPayload.counterOffer || ''),
+    adHeadline: String(duelPayload.adHeadline || `Alternative supérieure à ${input.competitorName}`).slice(0, 120),
+    adBody: String(duelPayload.adBody || '').slice(0, 500),
+    recommendedChannel: validChannels.includes(recCh) ? recCh : 'whatsapp_status',
+    createdAt: new Date().toISOString(),
+  };
+
+  profile = {
+    ...profile,
+    competitorDuels: [duel, ...(profile.competitorDuels || [])].slice(0, 10),
+    updatedAt: duel.createdAt,
+  };
+  await saveProfileExtras(input.organizationId, profile);
+  return duel;
+}
+
+export async function generateDormantStockFlash(input: {
+  organizationId: string;
+  userId: string;
+  stockOrSlowOffer: string;
+  discountOrBonus?: string;
+  city?: string;
+  mode?: 'eco' | 'premium';
+}): Promise<{
+  title: string;
+  headline: string;
+  bodyText: string;
+  channelType: WhatsAdsChannelType;
+  targetCity: string;
+  organicPitch: string;
+}> {
+  const [state, policy] = await Promise.all([
+    getRevenueHunterState(input.organizationId),
+    getNextGenEconomyPolicy(input.organizationId),
+  ]);
+  const ecoOnly = input.mode === 'eco' ? true : input.mode === 'premium' ? false : policy.isFreePlan;
+  const city = (input.city || state.profile?.targetCities?.[0] || 'Cotonou').trim();
+  const bonus = (input.discountOrBonus || '-20% pendant 48h ou livraison offerte').trim();
+
+  try {
+    const ai = await generateUnifiedAiTextOrJson({
+      organizationId: input.organizationId,
+      userId: input.userId,
+      prompt: [
+        `Transforme ce stock dormant ou service sous-vendu en OFFRE FLASH 48H rentable pour générer du cash immédiat.`,
+        `Produit / Stock : ${input.stockOrSlowOffer}`,
+        `Avantage / Remise : ${bonus} | Ville : ${city}`,
+        `Retourne un JSON STRICT :`,
+        `{ "title": "Titre interne campagne", "headline": "Accroche choc 48h (<70 car.)", "bodyText": "Texte pub WhatsAds urgent et rassurant avec CTA WhatsApp", "channelType": "whatsapp_status|facebook|tiktok", "organicPitch": "Message gratuit à envoyer aux anciens clients sur WhatsApp" }`,
+      ].join('\n'),
+      jsonMode: true,
+      ecoOnly,
+      operationLabel: 'Revenue Hunter · Stock Dormant -> Cash 48h',
+    });
+    const p = JSON.parse(ai.text || '{}');
+    return {
+      title: String(p.title || `Offre Flash 48h · ${input.stockOrSlowOffer}`).slice(0, 120),
+      headline: String(p.headline || `Déstockage Express 48h : ${bonus}`).slice(0, 100),
+      bodyText: String(p.bodyText || `Profitez de ${input.stockOrSlowOffer} (${bonus}) uniquement pendant 48h à ${city}. Commandez vite sur WhatsApp !`),
+      channelType: (['whatsapp_status', 'facebook', 'tiktok', 'instagram'].includes(p.channelType) ? p.channelType : 'whatsapp_status') as WhatsAdsChannelType,
+      targetCity: city,
+      organicPitch: String(p.organicPitch || `Bonjour ! Offre Flash 48h exceptionnelle sur ${input.stockOrSlowOffer} (${bonus}). Quantité limitée !`),
+    };
+  } catch {
+    return {
+      title: `Offre Flash 48h · ${input.stockOrSlowOffer}`,
+      headline: `Flash 48h à ${city} : ${bonus}`,
+      bodyText: `${input.stockOrSlowOffer} disponible en quantité limitée à ${city} avec ${bonus}. Réservez directement sur WhatsApp !`,
+      channelType: 'whatsapp_status',
+      targetCity: city,
+      organicPitch: `Bonjour ! Offre Flash 48h sur ${input.stockOrSlowOffer} (${bonus}) à ${city}. Répondez "FLASH" pour réserver !`,
+    };
+  }
+}
+
+export async function generateExpressZeroJargonLaunch(input: {
+  organizationId: string;
+  userId: string;
+  plainNeed: string;
+  cityOrArea?: string;
+  mode?: 'eco' | 'premium';
+}): Promise<{
+  title: string;
+  headline: string;
+  bodyText: string;
+  channelType: WhatsAdsChannelType;
+  targetCity: string;
+  freePitch: string;
+  simpleAdvice: string;
+}> {
+  const [state, policy] = await Promise.all([
+    getRevenueHunterState(input.organizationId),
+    getNextGenEconomyPolicy(input.organizationId),
+  ]);
+  const ecoOnly = input.mode === 'eco' ? true : input.mode === 'premium' ? false : policy.isFreePlan;
+  const city = (input.cityOrArea || state.profile?.targetCities?.[0] || 'Votre ville').trim();
+
+  try {
+    const ai = await generateUnifiedAiTextOrJson({
+      organizationId: input.organizationId,
+      userId: input.userId,
+      prompt: [
+        `Un particulier ou commerçant te décrit son activité sans aucun jargon marketing :`,
+        `"${input.plainNeed}" (Zone : ${city})`,
+        `Prépare-lui en langage ULTRA SIMPLE (zéro terme technique comme CPV/CPC/ROI) :`,
+        `JSON STRICT :`,
+        `{ "title": "Nom simple de l'annonce", "headline": "Accroche directe pour attirer des clients (<65 car.)", "bodyText": "Texte chaleureux et convaincant qui donne envie d'écrire sur WhatsApp", "channelType": "whatsapp_status|tiktok|facebook", "freePitch": "Texte gratuit à poster dès aujourd'hui en statut WhatsApp", "simpleAdvice": "1 conseil pratique en 1 phrase simple pour convertir les premiers appels" }`,
+      ].join('\n'),
+      jsonMode: true,
+      ecoOnly,
+      operationLabel: 'Revenue Hunter · Express Zéro Jargon',
+    });
+    const p = JSON.parse(ai.text || '{}');
+    return {
+      title: String(p.title || `Clients Express · ${city}`).slice(0, 100),
+      headline: String(p.headline || `Service disponible aujourd’hui à ${city}`).slice(0, 90),
+      bodyText: String(p.bodyText || `${input.plainNeed} à ${city}. Réponse rapide et devis gratuit sur WhatsApp !`),
+      channelType: (['whatsapp_status', 'tiktok', 'facebook', 'instagram'].includes(p.channelType) ? p.channelType : 'whatsapp_status') as WhatsAdsChannelType,
+      targetCity: city,
+      freePitch: String(p.freePitch || `${input.plainNeed} sur ${city} — écrivez-moi en privé maintenant pour réserver !`),
+      simpleAdvice: String(p.simpleAdvice || 'Ajoutez 1 photo réelle de votre travail ou produit et répondez en moins de 5 minutes sur WhatsApp.'),
+    };
+  } catch {
+    return {
+      title: `Clients Express · ${city}`,
+      headline: `${input.plainNeed.slice(0, 48)} à ${city}`,
+      bodyText: `${input.plainNeed} sur ${city}. Contact direct sur WhatsApp pour commander ou réserver dès aujourd’hui !`,
+      channelType: 'whatsapp_status',
+      targetCity: city,
+      freePitch: `${input.plainNeed} à ${city} — places disponibles cette semaine, écrivez-moi directement !`,
+      simpleAdvice: 'Publiez aussi ce texte dans votre Statut WhatsApp et demandez à 5 proches de le partager.',
+    };
+  }
 }
 
 // ==================== DUAL-STUDIO & WHATSADS CAMPAIGN BRIDGE ====================

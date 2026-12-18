@@ -669,19 +669,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
           <nav className="hidden lg:flex items-center gap-4 xl:gap-6 text-sm font-medium text-slate-600 dark:text-slate-300">
             <a href="#metiers" className="hover:text-sky-600 dark:hover:text-sky-400 transition-colors whitespace-nowrap">
-              Métiers du monde
+              {texts.navProfessions}
             </a>
             <a href="#univers" className="hover:text-sky-600 dark:hover:text-sky-400 transition-colors whitespace-nowrap">
-              Capacités
+              {texts.navCapabilities}
             </a>
             <a href="#securite" className="hover:text-sky-600 dark:hover:text-sky-400 transition-colors whitespace-nowrap">
-              Sécurité
+              {texts.navSecurity}
             </a>
             <a href="#tarifs" className="hover:text-sky-600 dark:hover:text-sky-400 transition-colors whitespace-nowrap">
-              Tarifs
+              {texts.navPricing}
             </a>
             <a href="#applications" className="hover:text-sky-600 dark:hover:text-sky-400 transition-colors whitespace-nowrap">
-              Applications
+              {texts.navApps}
             </a>
           </nav>
 
@@ -783,8 +783,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           data-impression-service="landing"
           className="max-w-[1280px] mx-auto px-4 sm:px-6 py-10 lg:py-16"
         >
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
-            <div className="lg:col-span-6 flex flex-col justify-center">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
+            <div className="lg:col-span-6 flex flex-col">
               <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300 text-xs font-semibold mb-4 w-fit shadow-sm">
                 <span className="flex h-2 w-2 relative">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-sky-400 opacity-75" />
@@ -794,9 +794,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
 
               <h1 className="font-display font-extrabold tracking-tight text-slate-900 dark:text-slate-100 leading-[1.08] text-[clamp(2rem,3.5vw,3.2rem)] text-balance">
-                Remplacez et automatisez vos fonctions par l’IA dans{' '}
+                {texts.heroTitlePrefix}{' '}
                 <span className="bg-gradient-to-r from-sky-600 via-indigo-600 to-cyan-500 bg-clip-text text-transparent">
-                  tous les métiers du monde.
+                  {texts.heroTitleHighlight}
                 </span>
               </h1>
 
@@ -846,38 +846,36 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </button>
                 )}
               </div>
-
-              {/* Required High-Impact Glowing Single-Line Feature Ribbon */}
-              <div className="mt-8 pt-6 border-t border-slate-200 dark:border-slate-800/80">
-                <div className="relative group overflow-hidden rounded-2xl p-[1.5px] bg-gradient-to-r from-sky-400 via-emerald-400 to-indigo-500 shadow-[0_0_25px_rgba(14,165,233,0.35),0_0_45px_rgba(99,102,241,0.2)] animate-glow-pulse w-full max-w-full">
-                  {/* Continuous Luminous Shimmer Sweep Beam (Surbrillance) */}
-                  <div className="absolute inset-0 pointer-events-none z-20 overflow-hidden">
-                    <div className="w-1/2 h-full bg-gradient-to-r from-transparent via-white/45 dark:via-white/30 to-transparent skew-x-[-22deg] animate-shimmer-sweep" />
-                  </div>
-
-                  {/* Inner Content balanced to never clip or overflow on any desktop/mobile width */}
-                  <div className="relative z-10 w-full rounded-[14px] bg-slate-900/90 dark:bg-slate-950/95 backdrop-blur-md px-2.5 sm:px-3 py-2 flex flex-wrap xl:flex-nowrap items-center justify-center sm:justify-between gap-x-1.5 gap-y-1 text-white text-[9.5px] sm:text-[10px] tracking-tight font-semibold select-none">
-                    <span className="inline-flex items-center gap-1 text-sky-300 font-bold shrink-0">
-                      <Building2 className="w-3 h-3 text-sky-400 shrink-0 animate-pulse" />
-                      Entreprises & particuliers
-                    </span>
-                    <span className="hidden sm:inline text-sky-400/80 font-black text-[11px] shrink-0">·</span>
-                    <span className="inline-flex items-center gap-1 text-emerald-300 font-bold shrink-0">
-                      <Lock className="w-3 h-3 text-emerald-400 shrink-0" />
-                      Double authentification & chiffrement
-                    </span>
-                    <span className="hidden sm:inline text-emerald-400/80 font-black text-[11px] shrink-0">·</span>
-                    <span className="inline-flex items-center gap-1 text-indigo-300 font-bold shrink-0">
-                      <ShieldCheck className="w-3 h-3 text-indigo-400 shrink-0" />
-                      Validation humaine obligatoire
-                    </span>
-                  </div>
-                </div>
-              </div>
             </div>
 
-            <div className="lg:col-span-6">
+            <div className="lg:col-span-6 lg:pt-[46px] space-y-4">
               <HeroAnimatedScene />
+
+              {/* Required High-Impact Glowing Single-Line Feature Ribbon placed immediately below hero image */}
+              <div className="relative group overflow-hidden rounded-2xl p-[1.5px] bg-gradient-to-r from-sky-400 via-emerald-400 to-indigo-500 shadow-[0_0_25px_rgba(14,165,233,0.35),0_0_45px_rgba(99,102,241,0.2)] animate-glow-pulse w-full max-w-full">
+                {/* Continuous Luminous Shimmer Sweep Beam (Surbrillance) */}
+                <div className="absolute inset-0 pointer-events-none z-20 overflow-hidden">
+                  <div className="w-1/2 h-full bg-gradient-to-r from-transparent via-white/45 dark:via-white/30 to-transparent skew-x-[-22deg] animate-shimmer-sweep" />
+                </div>
+
+                {/* Inner Content balanced to never clip or overflow on any desktop/mobile width */}
+                <div className="relative z-10 w-full rounded-[14px] bg-slate-900/90 dark:bg-slate-950/95 backdrop-blur-md px-2.5 sm:px-3 py-1.5 sm:py-2 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-1.5 sm:gap-x-2 gap-y-1 text-white text-[8.5px] sm:text-[9.5px] tracking-tight font-semibold select-none">
+                  <span className="inline-flex items-center gap-1 text-sky-300 font-bold shrink-0">
+                    <Building2 className="w-3 h-3 text-sky-400 shrink-0 animate-pulse" />
+                    Entreprises & particuliers
+                  </span>
+                  <span className="hidden sm:inline text-sky-400/80 font-black text-[10px] shrink-0">·</span>
+                  <span className="inline-flex items-center gap-1 text-emerald-300 font-bold shrink-0">
+                    <Lock className="w-3 h-3 text-emerald-400 shrink-0" />
+                    Double authentification & chiffrement
+                  </span>
+                  <span className="hidden sm:inline text-emerald-400/80 font-black text-[10px] shrink-0">·</span>
+                  <span className="inline-flex items-center gap-1 text-indigo-300 font-bold shrink-0">
+                    <ShieldCheck className="w-3 h-3 text-indigo-400 shrink-0" />
+                    Validation humaine obligatoire
+                  </span>
+                </div>
+              </div>
             </div>
           </div>
         </section>

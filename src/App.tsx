@@ -26,6 +26,7 @@ import type {
 import { computeUnlockedRoleCapabilities } from './shared/roleIntelligence';
 import { resolveSponsorCardText } from './shared/planCapabilities';
 import { getUiTexts, isRtlLanguage, type NavSectionId } from './lib/i18n';
+import { useDynamicPageTranslator } from './lib/autoTranslator';
 import {
   detectLocalGeoContext,
   formatCurrencyAmount,
@@ -51,6 +52,12 @@ import { LocaleCurrencySelector } from './components/LocaleCurrencySelector';
 import type { CatalogRecruitIntent } from './components/AgentAndProfessionViews';
 import { AppsDownloadModal, OfflineIndicator, PWAInstallButton } from './components/PWAInstallControls';
 import { SmartBrandLogo } from './components/SmartBrandLogo';
+import { JarvisCopilotWidget, type JarvisPrefillAgentPayload } from './components/JarvisCopilotWidget';
+import {
+  jarvisTracker,
+  purgeAnonymousJarvisSession,
+  type JarvisProactiveTrigger,
+} from './lib/jarvisEventBus';
 
 function lazyWithRetry<T extends ComponentType<any>>(
   loader: () => Promise<{ default: T }>,
@@ -197,6 +204,9 @@ const NextGenPlatformHubView = lazyWithRetry(() =>
 const RevenueHunterWhatsAdsView = lazyWithRetry(() =>
   import('./components/RevenueHunterWhatsAdsView').then((m) => ({ default: m.RevenueHunterWhatsAdsView })),
 );
+const DelegationAndAbsenceView = lazyWithRetry(() =>
+  import('./components/DelegationAndAbsenceView').then((m) => ({ default: m.DelegationAndAbsenceView })),
+);
 
 const LazyViewFallback = () => (
   <div className="min-h-[45vh] flex flex-col items-center justify-center gap-2.5 text-slate-500 dark:text-slate-400">
@@ -323,6 +333,7 @@ export default function App() {
 
   const [selectedOrgId, setSelectedOrgId] = useState<string | undefined>(undefined);
   const [data, setData] = useState<BootstrapPayload | null>(null);
+  const [absenceMandateActive, setAbsenceMandateActive] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -501,6 +512,7 @@ export default function App() {
         successMessage: 'Vous êtes déconnecté en toute sécurité.',
       },
       async () => {
+        purgeAnonymousJarvisSession();
         setPlatformSessionToken(null);
         setPlatformUser(null);
         setPreviewBypassed(false);
@@ -607,6 +619,78 @@ export default function App() {
     root.dir = isRtlLanguage(language) ? 'rtl' : 'ltr';
   }, [language]);
 
+  useDynamicPageTranslator(language);
+
+  const [jarvisProactive, setJarvisProactive] = useState<JarvisProactiveTrigger | null>(null);
+  const [jarvisExternalPrompt, setJarvisExternalPrompt] = useState<{ id: string; text: string } | null>(null);
+  const [jarvisTechError, setJarvisTechError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (error) setJarvisTechError(error);
+  }, [error]);
+
+  useEffect(() => {
+    if (appView === 'workspace') {
+      const trigger = jarvisTracker.recordNavigation(activeSection);
+      if (trigger) setJarvisProactive(trigger);
+    }
+  }, [appView, activeSection]);
+
+  useEffect(() => {
+    let timerId: number | null = null;
+    const resetInactivity = () => {
+      if (timerId) window.clearTimeout(timerId);
+      timerId = window.setTimeout(() => {
+        const trigger = jarvisTracker.buildInactivityTrigger(
+          appView === 'workspace' ? activeSection : undefined,
+          appView,
+          language,
+        );
+        if (trigger) setJarvisProactive(trigger);
+      }, 26_000);
+    };
+    const onGlobalClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      const key =
+        target?.getAttribute?.('data-jarvis-target') ||
+        target?.closest?.('button')?.textContent?.trim()?.slice(0, 32) ||
+        '';
+      if (key) {
+        const trigger = jarvisTracker.recordClick(key);
+        if (trigger) setJarvisProactive(trigger);
+      }
+      resetInactivity();
+    };
+    resetInactivity();
+    window.addEventListener('click', onGlobalClick, true);
+    window.addEventListener('keydown', resetInactivity);
+    return () => {
+      if (timerId) window.clearTimeout(timerId);
+      window.removeEventListener('click', onGlobalClick, true);
+      window.removeEventListener('keydown', resetInactivity);
+    };
+  }, [appView, activeSection, language]);
+
+  const handlePrefillAgentFromJarvis = useCallback((payload: JarvisPrefillAgentPayload) => {
+    const role = payload.roleHint?.trim() || 'Assistant Polyvalent';
+    setPreselectedRecruitIntent({
+      title: role,
+      department: /comptable|finance/i.test(role)
+        ? 'Finance & Comptabilité'
+        : /community|marketing|commercial/i.test(role)
+          ? 'Marketing & Croissance'
+          : /presse|journaliste/i.test(role)
+            ? 'Médias & Presse'
+            : 'Opérations & Direction',
+      responsibilities: [],
+      requiredSoftware: [],
+      requiresHumanEscalation: /comptable|juriste/i.test(role),
+      scheduleStart: payload.scheduleStart,
+      scheduleEnd: payload.scheduleEnd,
+    });
+    setActiveSection('workforce');
+  }, []);
+
   const loadWorkspace = useCallback(async (orgId?: string) => {
     setLoading(true);
     setError(null);
@@ -614,6 +698,13 @@ export default function App() {
       const qs = orgId ? `?orgId=${encodeURIComponent(orgId)}` : '';
       const payload = await apiFetch<BootstrapPayload>(`/api/workspace/bootstrap${qs}`);
       setData(payload);
+      if (payload?.activeOrganization?.id) {
+        apiFetch<{ mandate: { active?: boolean } | null }>(
+          `/api/desk/absence-mandate?organizationId=${encodeURIComponent(payload.activeOrganization.id)}`,
+        )
+          .then((res) => setAbsenceMandateActive(Boolean(res?.mandate?.active)))
+          .catch(() => null);
+      }
     } catch (err: any) {
       const msg = err?.message || 'Erreur de chargement.';
       if (
@@ -785,60 +876,95 @@ export default function App() {
 
   if (appView === 'landing') {
     return (
-      <LandingPage
-        onOpenAuth={(mode) => {
-          setAuthMode(mode);
-          setAppView('auth');
-        }}
-        onOpenLegal={(tab) => handleOpenLegal(tab, 'landing')}
-        onEnterWorkspaceIfAuthenticated={() => setAppView('workspace')}
-        isAuthenticated={Boolean(authUser || platformUser || getPlatformSessionToken())}
-        theme={theme}
-        onToggleTheme={handleToggleTheme}
-        language={language}
-        currency={currency}
-        detectedCountryLabel={geoContext.countryLabel}
-        onChangeLanguage={handleChangeLanguage}
-        onChangeCurrency={handleChangeCurrency}
-        onResetAutoLocale={handleResetAutoLocale}
-        siteSettings={siteSettings}
-        faqs={publicFaqs}
-        localPages={publicLocalPages}
-        plans={publicPlans}
-        economyConfig={publicEconomyConfig}
-        onSelectPlan={handleSelectPlanFromLanding}
-        onOpenLocalPage={handleOpenLocalPage}
-        onSignOut={handleSignOut}
-      />
+      <>
+        <LandingPage
+          onOpenAuth={(mode) => {
+            setAuthMode(mode);
+            setAppView('auth');
+          }}
+          onOpenLegal={(tab) => handleOpenLegal(tab, 'landing')}
+          onEnterWorkspaceIfAuthenticated={() => setAppView('workspace')}
+          isAuthenticated={Boolean(authUser || platformUser || getPlatformSessionToken())}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+          language={language}
+          currency={currency}
+          detectedCountryLabel={geoContext.countryLabel}
+          onChangeLanguage={handleChangeLanguage}
+          onChangeCurrency={handleChangeCurrency}
+          onResetAutoLocale={handleResetAutoLocale}
+          siteSettings={siteSettings}
+          faqs={publicFaqs}
+          localPages={publicLocalPages}
+          plans={publicPlans}
+          economyConfig={publicEconomyConfig}
+          onSelectPlan={handleSelectPlanFromLanding}
+          onOpenLocalPage={handleOpenLocalPage}
+          onSignOut={handleSignOut}
+        />
+        <JarvisCopilotWidget
+          language={language}
+          context={{
+            isAuthenticated: Boolean(authUser || platformUser || getPlatformSessionToken()),
+            appView: 'landing',
+          }}
+          agents={data?.agents || []}
+          proactiveTrigger={jarvisProactive}
+          onDismissProactive={() => setJarvisProactive(null)}
+          onNavigate={(sec) => {
+            if (Boolean(authUser || platformUser || getPlatformSessionToken())) {
+              setActiveSection(sec);
+              setAppView('workspace');
+            } else {
+              setAuthMode('signup');
+              setAppView('auth');
+            }
+          }}
+          onOpenApps={() => setAppsModalOpen(true)}
+        />
+      </>
     );
   }
 
   if (appView === 'auth') {
     return (
-      <AuthGate
-        initialMode={authMode}
-        readiness={publicReadiness}
-        language={language}
-        currency={currency}
-        detectedCountryLabel={geoContext.countryLabel}
-        theme={theme}
-        onChangeLanguage={handleChangeLanguage}
-        onChangeCurrency={handleChangeCurrency}
-        onResetAuto={handleResetAutoLocale}
-        onToggleTheme={handleToggleTheme}
-        onOpenLegal={(tab) => handleOpenLegal(tab, 'auth')}
-        onBackToLanding={() => setAppView('landing')}
-        siteSettings={siteSettings}
-        onSuccessOrPreview={(isPreview, userInfo) => {
-          if (isPreview) setPreviewBypassed(true);
-          if (userInfo) setPlatformUser(userInfo);
-          const redirectedToPlan = consumePendingPlanChoice();
-          if (!redirectedToPlan) {
-            setActiveSection('overview');
-          }
-          setAppView('workspace');
-        }}
-      />
+      <>
+        <AuthGate
+          initialMode={authMode}
+          readiness={publicReadiness}
+          language={language}
+          currency={currency}
+          detectedCountryLabel={geoContext.countryLabel}
+          theme={theme}
+          onChangeLanguage={handleChangeLanguage}
+          onChangeCurrency={handleChangeCurrency}
+          onResetAuto={handleResetAutoLocale}
+          onToggleTheme={handleToggleTheme}
+          onOpenLegal={(tab) => handleOpenLegal(tab, 'auth')}
+          onBackToLanding={() => setAppView('landing')}
+          siteSettings={siteSettings}
+          onSuccessOrPreview={(isPreview, userInfo) => {
+            if (isPreview) setPreviewBypassed(true);
+            if (userInfo) setPlatformUser(userInfo);
+            const redirectedToPlan = consumePendingPlanChoice();
+            if (!redirectedToPlan) {
+              setActiveSection('overview');
+            }
+            setAppView('workspace');
+          }}
+        />
+        <JarvisCopilotWidget
+          language={language}
+          context={{
+            isAuthenticated: false,
+            appView: 'auth',
+          }}
+          agents={[]}
+          proactiveTrigger={jarvisProactive}
+          onDismissProactive={() => setJarvisProactive(null)}
+          onOpenApps={() => setAppsModalOpen(true)}
+        />
+      </>
     );
   }
 
@@ -897,6 +1023,7 @@ export default function App() {
         brandLogoSize={siteSettings?.seoConfig?.brandLogoSize}
         userEmail={platformUser?.email || authUser?.email || null}
         onSignOut={handleSignOut}
+        absenceMandateActive={absenceMandateActive}
       />
 
       <div className="flex-1 min-w-0 flex flex-col pb-20 lg:pb-0">
@@ -971,7 +1098,7 @@ export default function App() {
                 className="max-w-[220px] truncate px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100"
               >
                 {data.organizations.map((org) => (
-                  <option key={org.id} value={org.id}>
+                  <option key={org.id} value={org.id} data-no-translate="true">
                     {org.name}
                   </option>
                 ))}
@@ -1238,6 +1365,22 @@ export default function App() {
                       onClearInitialAgent={() => setDeskTargetAgentId(null)}
                       onNavigate={setActiveSection}
                       onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
+                      onOpenJarvisWithPrompt={(promptText) =>
+                        setJarvisExternalPrompt({ id: `${Date.now()}`, text: promptText })
+                      }
+                    />
+                  )}
+                  {activeSection === 'delegation_absence' && (
+                    <DelegationAndAbsenceView
+                      uiMode={uiMode}
+                      language={language}
+                      currency={currency}
+                      organizationId={data.activeOrganization.id}
+                      organizationName={data.activeOrganization.name}
+                      agents={data.agents}
+                      onNavigate={setActiveSection}
+                      onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
+                      onMandateStatusChange={(active) => setAbsenceMandateActive(active)}
                     />
                   )}
                   {activeSection === 'agent_training' && (
@@ -1572,6 +1715,32 @@ export default function App() {
         appInstallers={siteSettings?.appInstallers}
       />
       <OfflineIndicator />
+      <JarvisCopilotWidget
+        language={language}
+        context={{
+          isAuthenticated: true,
+          appView: 'workspace',
+          section: activeSection,
+          organizationId: data?.activeOrganization?.id,
+          organizationName: data?.activeOrganization?.name,
+          agentsCount: data?.agents?.length || 0,
+          absenceMandateActive,
+          pendingValidationsCount: pendingApprovalsCount,
+          creditsRemaining:
+            Number(data?.wallet?.monthlyIncludedCredits || 0) +
+            Number(data?.wallet?.purchasedCredits || 0),
+        }}
+        agents={data?.agents || []}
+        proactiveTrigger={jarvisProactive}
+        onDismissProactive={() => setJarvisProactive(null)}
+        externalPromptRequest={jarvisExternalPrompt}
+        onConsumeExternalPrompt={() => setJarvisExternalPrompt(null)}
+        recentTechnicalError={jarvisTechError}
+        onClearTechnicalError={() => setJarvisTechError(null)}
+        onNavigate={setActiveSection}
+        onOpenApps={() => setAppsModalOpen(true)}
+        onPrefillAgent={handlePrefillAgentFromJarvis}
+      />
     </div>
   );
 }

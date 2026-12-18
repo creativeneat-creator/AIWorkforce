@@ -9,18 +9,23 @@ import {
   decideWhatsAdsAutopilotProposal,
   disconnectWhatsAdsBridge,
   exchangeWhatsAdsOAuthCode,
+  generateDormantStockFlash,
   generateDualStudioCreative,
+  generateExpressZeroJargonLaunch,
   getRevenueHunterState,
   getWhatsAdsConnectionStatus,
   listWhatsAdsAutopilotProposals,
   markWhatsAdsCampaignSubmittedFromClient,
   prepareWhatsAdsCampaignAndCheckout,
   processWhatsAdsInboundWebhook,
+  recordWhatsAdsObjectionAndPivot,
   resolveAgentAccessRequest,
   retargetWhatsAdsFromSeo,
+  runCompetitorDuel,
   runRevenueHunterScan,
   saveWhatsAdsTokenAndRefreshStatus,
   syncWhatsAdsCampaignStats,
+  toggleOrganicActionStatus,
   updateLeadStatus,
 } from '../services/revenueHunterAndWhatsAds.ts';
 
@@ -182,6 +187,8 @@ revenueHunterWhatsAdsRouter.post('/revenue-hunter/scan', verifySupabaseAuth, asy
       organizationId: orgId,
       userId,
       focusTopic: typeof req.body?.focusTopic === 'string' ? req.body.focusTopic : undefined,
+      companyDifficulties:
+        typeof req.body?.companyDifficulties === 'string' ? req.body.companyDifficulties : undefined,
       mode: req.body?.mode === 'premium' ? 'premium' : req.body?.mode === 'eco' ? 'eco' : undefined,
     });
     res.status(201).json(result);
@@ -194,10 +201,108 @@ revenueHunterWhatsAdsRouter.patch('/revenue-hunter/leads/:leadId', verifySupabas
   try {
     const orgId = String(req.body?.organizationId || '').trim();
     await ensureOrgAccess(req, orgId);
-    const lead = await updateLeadStatus(orgId, String(req.params.leadId), req.body?.status || 'contacted');
+    const wonRev =
+      req.body?.wonRevenueMinor !== undefined && req.body?.wonRevenueMinor !== null
+        ? Number(req.body.wonRevenueMinor)
+        : undefined;
+    const lead = await updateLeadStatus(
+      orgId,
+      String(req.params.leadId),
+      req.body?.status || 'contacted',
+      Number.isFinite(wonRev) ? wonRev : undefined,
+    );
     res.json({ lead });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || 'Erreur mise à jour prospect.' });
+  }
+});
+
+revenueHunterWhatsAdsRouter.post('/revenue-hunter/objections', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.body?.organizationId || '').trim();
+    await ensureOrgAccess(req, orgId);
+    const userId = req.authUser?.id || 'preview-user';
+    const result = await recordWhatsAdsObjectionAndPivot({
+      organizationId: orgId,
+      userId,
+      topic: typeof req.body?.topic === 'string' ? req.body.topic : undefined,
+      reason: typeof req.body?.reason === 'string' ? req.body.reason : undefined,
+      mode: req.body?.mode === 'premium' ? 'premium' : req.body?.mode === 'eco' ? 'eco' : undefined,
+    });
+    res.status(201).json(result);
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur enregistrement objection & Plan B.' });
+  }
+});
+
+revenueHunterWhatsAdsRouter.patch(
+  '/revenue-hunter/organic-actions/:actionId',
+  verifySupabaseAuth,
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const orgId = String(req.body?.organizationId || '').trim();
+      await ensureOrgAccess(req, orgId);
+      const status = req.body?.status === 'done' ? 'done' : 'ready';
+      const organicPlaybook = await toggleOrganicActionStatus(orgId, String(req.params.actionId), status);
+      res.json({ organicPlaybook });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Erreur mise à jour action organique.' });
+    }
+  },
+);
+
+revenueHunterWhatsAdsRouter.post('/revenue-hunter/competitor-duel', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.body?.organizationId || '').trim();
+    await ensureOrgAccess(req, orgId);
+    const userId = req.authUser?.id || 'preview-user';
+    const duel = await runCompetitorDuel({
+      organizationId: orgId,
+      userId,
+      competitorName: String(req.body?.competitorName || 'Concurrent').trim(),
+      competitorUrl: typeof req.body?.competitorUrl === 'string' ? req.body.competitorUrl : undefined,
+      mode: req.body?.mode === 'premium' ? 'premium' : req.body?.mode === 'eco' ? 'eco' : undefined,
+    });
+    res.status(201).json({ duel });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur duel concurrentiel.' });
+  }
+});
+
+revenueHunterWhatsAdsRouter.post('/revenue-hunter/dormant-stock-flash', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.body?.organizationId || '').trim();
+    await ensureOrgAccess(req, orgId);
+    const userId = req.authUser?.id || 'preview-user';
+    const flash = await generateDormantStockFlash({
+      organizationId: orgId,
+      userId,
+      stockOrSlowOffer: String(req.body?.stockOrSlowOffer || '').trim(),
+      discountOrBonus: typeof req.body?.discountOrBonus === 'string' ? req.body.discountOrBonus : undefined,
+      city: typeof req.body?.city === 'string' ? req.body.city : undefined,
+      mode: req.body?.mode === 'premium' ? 'premium' : req.body?.mode === 'eco' ? 'eco' : undefined,
+    });
+    res.status(201).json({ flash });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur génération offre flash stock.' });
+  }
+});
+
+revenueHunterWhatsAdsRouter.post('/revenue-hunter/express-launch', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.body?.organizationId || '').trim();
+    await ensureOrgAccess(req, orgId);
+    const userId = req.authUser?.id || 'preview-user';
+    const express = await generateExpressZeroJargonLaunch({
+      organizationId: orgId,
+      userId,
+      plainNeed: String(req.body?.plainNeed || '').trim(),
+      cityOrArea: typeof req.body?.cityOrArea === 'string' ? req.body.cityOrArea : undefined,
+      mode: req.body?.mode === 'premium' ? 'premium' : req.body?.mode === 'eco' ? 'eco' : undefined,
+    });
+    res.status(201).json({ express });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur mode express zéro jargon.' });
   }
 });
 

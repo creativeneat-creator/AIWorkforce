@@ -51,6 +51,13 @@ import {
   listGlobalTier1Rules,
 } from '../services/grandRagAndCacheService.ts';
 import { generateUnifiedAiTextOrJson } from '../services/unifiedAiBrain.ts';
+import {
+  DEFAULT_ABSENCE_ACCESS_MODULES,
+  getAbsenceIntendanceReport,
+  getOrgAbsenceMandate,
+  revokeOrExpireOrgAbsenceMandate,
+  saveOrgAbsenceMandate,
+} from '../services/absenceDelegationService.ts';
 
 function formatIcsDateUtc(isoOrDate: Date | string): string {
   const d = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate;
@@ -1209,6 +1216,96 @@ agentDeskRouter.post('/desk/grand-rag/simulate', verifySupabaseAuth, async (req:
     });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || 'Erreur lors de la simulation.' });
+  }
+});
+
+// ==================== WORKSPACE ABSENCE & DELEGATION MANDATES ====================
+agentDeskRouter.get('/desk/absence-mandate', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.query.organizationId || '').trim();
+    if (!orgId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    const includeInactive = req.query.includeInactive === 'true';
+    const mandate = await getOrgAbsenceMandate(orgId, includeInactive);
+    res.json({
+      mandate,
+      defaultAccessModules: DEFAULT_ABSENCE_ACCESS_MODULES,
+    });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur lecture mandat d’absence.' });
+  }
+});
+
+agentDeskRouter.get('/desk/absence-mandate/report', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.query.organizationId || '').trim();
+    if (!orgId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    const [mandate, report] = await Promise.all([
+      getOrgAbsenceMandate(orgId, true),
+      getAbsenceIntendanceReport(orgId),
+    ]);
+    res.json({
+      mandate,
+      report,
+      defaultAccessModules: DEFAULT_ABSENCE_ACCESS_MODULES,
+    });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur lecture rapport d’intendance.' });
+  }
+});
+
+agentDeskRouter.post('/desk/absence-mandate', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.body?.organizationId || '').trim();
+    if (!orgId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    const orgData = await resolveOrgData(req, orgId);
+    const { mandate, syncStats } = await saveOrgAbsenceMandate({
+      organizationId: orgId,
+      userId: getActor(req).userId,
+      agents: orgData.agents,
+      targetScope: req.body?.targetScope,
+      agentId: req.body?.agentId,
+      selectedAgentIds: req.body?.selectedAgentIds,
+      delegationType: req.body?.delegationType,
+      supervisorAgentId: req.body?.supervisorAgentId,
+      deviceScope: req.body?.deviceScope,
+      syncDevices: req.body?.syncDevices,
+      cmsAutopilotMode: req.body?.cmsAutopilotMode,
+      grantedAccessModules: req.body?.grantedAccessModules,
+      allowVaultUploadAndExport: req.body?.allowVaultUploadAndExport,
+      allowWhatsAdsSpend: req.body?.allowWhatsAdsSpend,
+      blackoutRedLines: req.body?.blackoutRedLines,
+      durationMinutes: req.body?.durationMinutes,
+      durationLabel: req.body?.durationLabel,
+      maxBudgetMinor: req.body?.maxBudgetMinor,
+      reason: req.body?.reason,
+    });
+
+    res.json({ success: true, mandate, syncStats });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur enregistrement mandat d’absence.' });
+  }
+});
+
+agentDeskRouter.post('/desk/absence-mandate/revoke', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.body?.organizationId || '').trim();
+    if (!orgId) {
+      res.status(400).json({ error: 'organizationId requis.' });
+      return;
+    }
+    await revokeOrExpireOrgAbsenceMandate(orgId, getActor(req).userId, false);
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur révocation mandat d’absence.' });
   }
 });
 

@@ -896,6 +896,8 @@ export interface CatalogRecruitIntent {
   requiredSoftware: string[];
   requiresHumanEscalation: boolean;
   hierarchyTier?: number;
+  scheduleStart?: string;
+  scheduleEnd?: string;
 }
 
 interface UnifiedProfessionCard {

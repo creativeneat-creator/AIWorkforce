@@ -23,15 +23,26 @@ import {
   runFullWarRoomAudit,
 } from '../services/genuisSeoLab.ts';
 import { detectBotName, injectSeoIntoHtml } from '../services/htmlSeoInjector.ts';
-import type {
-  AnalyticsPeriodWindow,
-  AppInstallerEntry,
-  AppInstallerPlatform,
-  SeoPeriodWindow,
+import {
+  SUPPORTED_LANGUAGES,
+  type AnalyticsPeriodWindow,
+  type AppInstallerEntry,
+  type AppInstallerPlatform,
+  type SeoPeriodWindow,
+  type SupportedLanguage,
 } from '../../src/shared/types.ts';
 import { adminPlatformStore } from '../services/adminPlatformStore.ts';
 import { createSignedReadUrlR2, isR2Configured, sanitizeObjectFilename, uploadBufferToR2 } from '../services/r2.ts';
 import { buildDesktopInstallerPayload } from './deviceAutopilot.ts';
+import { getUiTranslationCacheStats, translateUiBatch } from '../services/uiTranslatorService.ts';
+import {
+  addCustomAdminRagDoc,
+  getPrivateJarvisContinuity,
+  getRagKnowledgeStats,
+  savePrivateJarvisContinuity,
+  searchPublicJarvisRag,
+  syncWhatsAdsKnowledge,
+} from '../services/jarvisDeterministicService.ts';
 
 export const sitePublicRouter = express.Router();
 export const siteAndSeoApiRouter = express.Router();
@@ -218,6 +229,21 @@ siteAndSeoApiRouter.get('/site/public-config', async (_req: Request, res: Respon
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur chargement configuration publique.' });
   }
+});
+
+siteAndSeoApiRouter.post('/site/translate-batch', async (req: Request, res: Response) => {
+  try {
+    const targetLanguage = String(req.body?.targetLanguage || 'fr').trim();
+    const texts = Array.isArray(req.body?.texts) ? req.body.texts : [];
+    const result = await translateUiBatch(targetLanguage, texts);
+    res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur traduction dynamique.' });
+  }
+});
+
+siteAndSeoApiRouter.get('/site/translate-status', (_req: Request, res: Response) => {
+  res.json({ active: true, cachedCounts: getUiTranslationCacheStats() });
 });
 
 siteAndSeoApiRouter.get('/site/installers/:platform/download', async (req: Request, res: Response) => {
@@ -953,3 +979,99 @@ siteAndSeoApiRouter.post('/admin/genuis-seo/ssr-preview', verifySupabaseAuth, as
     res.status(400).json({ error: err?.message || 'Erreur test SSR.' });
   }
 });
+
+// ==================== DETERMINISTIC JARVIS COPILOT (0% LLM, ZERO-LEAK ISOLATION) ====================
+
+siteAndSeoApiRouter.post('/jarvis/public-rag', async (req: Request, res: Response) => {
+  try {
+    const query = typeof req.body?.query === 'string' ? req.body.query.trim().slice(0, 320) : '';
+    const rawLang = String(req.body?.targetLanguage || 'fr').trim() as SupportedLanguage;
+    const targetLanguage: SupportedLanguage = SUPPORTED_LANGUAGES.includes(rawLang) ? rawLang : 'fr';
+    if (!query) {
+      res.json({ results: [], source: 'public_inverted_index' });
+      return;
+    }
+    const result = await searchPublicJarvisRag(query, targetLanguage);
+    res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur RAG public Jarvis.' });
+  }
+});
+
+siteAndSeoApiRouter.get('/jarvis/continuity', verifySupabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const actorUserId = getActorId(req);
+    const organizationId = String(req.query.organizationId || 'preview-org-default').trim();
+    if (!req.isPreviewSession && req.authUser && organizationId && organizationId !== 'preview-org-default') {
+      await repository.assertOrganizationAccess(req.authUser.id, organizationId);
+    }
+    const continuity = await getPrivateJarvisContinuity(actorUserId, organizationId);
+    res.json({ continuity });
+  } catch (err: any) {
+    res.status(403).json({ error: err?.message || 'Accès continuité Jarvis refusé.' });
+  }
+});
+
+siteAndSeoApiRouter.post('/jarvis/continuity', verifySupabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const actorUserId = getActorId(req);
+    const body = req.body || {};
+    const organizationId = String(body.organizationId || 'preview-org-default').trim();
+    if (!req.isPreviewSession && req.authUser && organizationId && organizationId !== 'preview-org-default') {
+      await repository.assertOrganizationAccess(req.authUser.id, organizationId);
+    }
+    const continuity = await savePrivateJarvisContinuity(actorUserId, organizationId, {
+      lastSection: typeof body.lastSection === 'string' ? body.lastSection.slice(0, 64) : undefined,
+      lastStepLabel: typeof body.lastStepLabel === 'string' ? body.lastStepLabel.slice(0, 120) : undefined,
+      draftAgentRole: typeof body.draftAgentRole === 'string' ? body.draftAgentRole.slice(0, 90) : undefined,
+      fluencyScore: typeof body.fluencyScore === 'number' ? body.fluencyScore : undefined,
+      preferredVoiceEnabled:
+        typeof body.preferredVoiceEnabled === 'boolean' ? body.preferredVoiceEnabled : undefined,
+      customMacros: Array.isArray(body.customMacros) ? body.customMacros : undefined,
+    });
+    res.json({ continuity });
+  } catch (err: any) {
+    res.status(403).json({ error: err?.message || 'Sauvegarde continuité Jarvis refusée.' });
+  }
+});
+
+siteAndSeoApiRouter.post('/jarvis/sync-whatsads', async (_req: Request, res: Response) => {
+  try {
+    const updated = await syncWhatsAdsKnowledge();
+    res.json({ success: true, whatsads: updated });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur synchronisation WhatsAds.' });
+  }
+});
+
+siteAndSeoApiRouter.get('/jarvis/admin-stats', async (_req: Request, res: Response) => {
+  try {
+    const stats = await getRagKnowledgeStats();
+    res.json(stats);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur statistiques RAG Geniis.' });
+  }
+});
+
+siteAndSeoApiRouter.post('/jarvis/admin-doc', verifySupabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const body = req.body || {};
+    const title = String(body.title || '').trim();
+    const excerpt = String(body.excerpt || '').trim();
+    if (!title || !excerpt) {
+      res.status(400).json({ error: 'Le titre et l’extrait sont obligatoires.' });
+      return;
+    }
+    const doc = await addCustomAdminRagDoc({
+      title,
+      excerpt,
+      category: typeof body.category === 'string' ? body.category.trim() : 'admin_custom',
+      nodeId: typeof body.nodeId === 'string' ? body.nodeId.trim() : 'site_settings',
+    });
+    res.json({ success: true, doc });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur ajout document RAG.' });
+  }
+});
+
+

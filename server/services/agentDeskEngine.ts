@@ -3,6 +3,7 @@ import zlib from 'node:zlib';
 import ExcelJS from 'exceljs';
 import { Type } from '@google/genai';
 import type {
+  AgentChatJarvisCommandState,
   AgentInteractionMode,
   AgentRecord,
   AgentSchedule,
@@ -23,11 +24,16 @@ import type {
   SupportedLanguage,
   WorkHorizon,
 } from '../../src/shared/types.ts';
+import { detectInputLanguage } from '../../src/shared/languageDetector.ts';
 import { getSupabaseAdmin, isMissingSchemaTableError } from './supabase.ts';
 import { storeDeskBinaryFile } from './deskFileStorage.ts';
 import { phase46Repo } from './repositoryPhase46.ts';
 import { executeCmsAction, rollbackCmsAction } from './cmsAndRuntime.ts';
 import { generateUnifiedAiTextOrJson, parseJsonSafely } from './unifiedAiBrain.ts';
+import {
+  getRevenueHunterState,
+  recordWhatsAdsObjectionAndPivot,
+} from './revenueHunterAndWhatsAds.ts';
 import { embedFreeTierWatermark, inspectDeskTurnAntiAbuse } from './antiAbuseEngine.ts';
 import {
   buildDeliverableArtifact,
@@ -52,6 +58,8 @@ import {
   generatePedagogicalSvgWithAi,
   HD_IMAGE_CREDIT_COST,
 } from './smartDelegationEngine.ts';
+import { buildActiveAbsencePromptDirectives } from './absenceDelegationService.ts';
+import { tryHandleAgentChatJarvisCommand } from './agentChatJarvisCommand.ts';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -524,13 +532,21 @@ function buildMessageAttachmentsForDb(msg: DeskChatMessage): DeskChatAttachment[
     .filter((a) => a.filename !== MSG_META_FILENAME)
     .map(sanitizeAttachmentForDb);
   const files = (msg.deliverableFiles || []).map(compactDeliverableFileForDb);
-  if (files.length > 0 || msg.linkPrompt || msg.smartDelegation) {
+  if (
+    files.length > 0 ||
+    msg.linkPrompt ||
+    msg.smartDelegation ||
+    msg.detectedLanguage ||
+    msg.jarvisActionExecution
+  ) {
     try {
       const encoded = Buffer.from(
         JSON.stringify({
           deliverableFiles: files.length > 0 ? files : undefined,
           linkPrompt: msg.linkPrompt || undefined,
           smartDelegation: msg.smartDelegation || undefined,
+          detectedLanguage: msg.detectedLanguage || undefined,
+          jarvisActionExecution: msg.jarvisActionExecution || undefined,
         }),
         'utf8',
       ).toString('base64');
@@ -554,6 +570,8 @@ function mapMessageRow(r: any): DeskChatMessage {
   let deliverableFiles: DeskDeliverableFile[] | undefined;
   let linkPrompt: DeskLinkPrompt | null | undefined;
   let smartDelegation: DeskSmartDelegationInfo | null | undefined;
+  let detectedLanguage: SupportedLanguage | undefined;
+  let jarvisActionExecution: DeskChatMessage['jarvisActionExecution'];
   const visibleAttachments: DeskChatAttachment[] = [];
   for (const att of rawList) {
     if (att && att.filename === MSG_META_FILENAME && att.extractedSummary) {
@@ -562,6 +580,8 @@ function mapMessageRow(r: any): DeskChatMessage {
         if (Array.isArray(meta.deliverableFiles)) deliverableFiles = meta.deliverableFiles;
         if (meta.linkPrompt) linkPrompt = meta.linkPrompt;
         if (meta.smartDelegation) smartDelegation = meta.smartDelegation;
+        if (meta.detectedLanguage) detectedLanguage = meta.detectedLanguage;
+        if (meta.jarvisActionExecution) jarvisActionExecution = meta.jarvisActionExecution;
       } catch {
         // ignore corrupt meta marker
       }
@@ -582,6 +602,8 @@ function mapMessageRow(r: any): DeskChatMessage {
     deliverableFiles,
     linkPrompt: linkPrompt ?? null,
     smartDelegation: smartDelegation ?? null,
+    detectedLanguage,
+    jarvisActionExecution: jarvisActionExecution ?? null,
     taskIds: Array.isArray(r.task_ids) ? r.task_ids : [],
     modelUsed: r.model_used || null,
     createdAt: r.created_at,
@@ -686,6 +708,7 @@ interface SerializedThreadMeta {
   meetingDecisions?: string[];
   reportReaderAgentIds?: string[];
   meetingMinutesFiles?: DeskDeliverableFile[];
+  pendingJarvisCommand?: AgentChatJarvisCommandState | null;
 }
 
 function serializeThreadTopicWithMeta(topic: string, meta?: SerializedThreadMeta | null): string {
@@ -746,11 +769,45 @@ function buildThreadFromRow(
     meetingDecisions: meta.meetingDecisions ?? [],
     reportReaderAgentIds: meta.reportReaderAgentIds ?? [],
     meetingMinutesFiles: meta.meetingMinutesFiles ?? [],
+    pendingJarvisCommand: meta.pendingJarvisCommand ?? null,
     messages,
     tasks,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+async function persistThreadPendingJarvisCommand(
+  organizationId: string,
+  thread: DeskChatThread,
+  nextPending: AgentChatJarvisCommandState | null,
+): Promise<void> {
+  thread.pendingJarvisCommand = nextPending;
+  const nowIso = new Date().toISOString();
+  thread.updatedAt = nowIso;
+  if (canUseSupabaseDesk(organizationId)) {
+    const admin = getSupabaseAdmin()!;
+    const meta: SerializedThreadMeta = {
+      scheduledAt: thread.scheduledAt ?? null,
+      meetingStatus: thread.meetingStatus ?? null,
+      agendaItems: thread.agendaItems,
+      meetingStartedAt: thread.meetingStartedAt ?? null,
+      meetingClosedAt: thread.meetingClosedAt ?? null,
+      meetingSummary: thread.meetingSummary ?? null,
+      meetingDecisions: thread.meetingDecisions,
+      reportReaderAgentIds: thread.reportReaderAgentIds,
+      meetingMinutesFiles: thread.meetingMinutesFiles,
+      pendingJarvisCommand: nextPending,
+    };
+    await admin
+      .from('agent_desk_threads')
+      .update({
+        topic: serializeThreadTopicWithMeta(thread.topic || '', meta),
+        updated_at: nowIso,
+      })
+      .eq('organization_id', organizationId)
+      .eq('id', thread.id);
+  }
 }
 
 function mapTaskRow(r: any): DeskTaskStep {
@@ -2315,6 +2372,8 @@ export async function runAgentDeskMessageTurn(input: {
   }
 
   const now = new Date().toISOString();
+  const trimmedUserMsg = input.userMessage.trim();
+  const detectedInputLang = detectInputLanguage(trimmedUserMsg, input.language || 'fr');
   const userMsgId = `msg-${crypto.randomUUID().slice(0, 8)}`;
   const userMsg: DeskChatMessage = {
     id: userMsgId,
@@ -2324,8 +2383,9 @@ export async function runAgentDeskMessageTurn(input: {
     senderName: thread.interactionMode === 'tutor_pedagogical' ? 'Élève / Parent' : 'Direction (Patron)',
     senderRole: thread.interactionMode === 'tutor_pedagogical' ? 'Apprenant' : 'Patron',
     senderAvatarUrl: null,
-    content: input.userMessage.trim(),
+    content: trimmedUserMsg,
     attachments: uploads.map((u) => sanitizeAttachmentForDb(u.attachment)),
+    detectedLanguage: detectedInputLang,
     taskIds: [],
     modelUsed: null,
     createdAt: now,
@@ -2334,7 +2394,6 @@ export async function runAgentDeskMessageTurn(input: {
   await persistThreadMessage(organizationId, userMsg);
 
   // Record substantial boss directives in persistent enterprise memory
-  const trimmedUserMsg = input.userMessage.trim();
   if (trimmedUserMsg.length > 18 && !/^(merci|ok|d'accord|parfait|super)[.! ]*$/i.test(trimmedUserMsg)) {
     await recordEnterpriseMemoryEntry({
       organizationId,
@@ -2362,6 +2421,53 @@ export async function runAgentDeskMessageTurn(input: {
       createdTasks: [],
       updatedThread: closed.thread,
     };
+  }
+
+  // Deterministic Operational Jarvis Bridge inside Agent/Manager Chat (0 LLM tokens, 0 credits)
+  const jarvisCmd = await tryHandleAgentChatJarvisCommand({
+    organizationId,
+    userId: input.userId || 'system',
+    thread,
+    agents,
+    primaryAgent: participants[0],
+    userMessage: trimmedUserMsg,
+    preferredLanguage: detectedInputLang,
+  });
+
+  if (jarvisCmd.handled) {
+    const cmdNow = new Date().toISOString();
+    const lead = participants[0];
+    const cmdReplyMsg: DeskChatMessage = {
+      id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+      threadId: thread.id,
+      senderType: 'agent',
+      senderAgentId: lead.id,
+      senderName: lead.name,
+      senderRole: lead.roleTitle,
+      senderAvatarUrl: lead.avatarConfig?.imageUrl || null,
+      content: jarvisCmd.agentReplyText || '',
+      attachments: [],
+      deliverableFiles: [],
+      detectedLanguage: jarvisCmd.detectedLang,
+      jarvisActionExecution: jarvisCmd.actionExecution || null,
+      taskIds: [],
+      modelUsed: 'Jarvis Operational Bridge (0 cr.)',
+      createdAt: cmdNow,
+    };
+    thread.messages.push(cmdReplyMsg);
+    await persistThreadMessage(organizationId, cmdReplyMsg);
+    await persistThreadPendingJarvisCommand(organizationId, thread, jarvisCmd.nextPendingCommand);
+    return {
+      userMsg,
+      agentMessages: [cmdReplyMsg],
+      createdTasks: [],
+      updatedThread: thread,
+      cacheHit: true,
+    };
+  }
+
+  if (thread.pendingJarvisCommand && jarvisCmd.nextPendingCommand === null) {
+    await persistThreadPendingJarvisCommand(organizationId, thread, null);
   }
 
   // Credit guard: NEVER penalize the agent when user's credit wallet is exhausted
@@ -2800,22 +2906,77 @@ export async function runAgentDeskMessageTurn(input: {
   const participantsContext = participantContexts.join('\n\n');
   const attachmentParts = uploads.flatMap((u) => u.geminiParts);
 
+  const hasCommercialHunterParticipant =
+    thread.interactionMode !== 'tutor_pedagogical' &&
+    thread.interactionMode !== 'teacher_assistant' &&
+    thread.interactionMode !== 'specialist_regulated' &&
+    participants.some((p) =>
+      /\b(chasseur|revenue hunter|commercial|vente|marketing|growth|community|communication|publicit|business)/i.test(
+        `${p.professionId || ''} ${p.roleTitle} ${p.department}`,
+      ),
+    );
+
+  let hunterDirectives = '';
+  if (hasCommercialHunterParticipant) {
+    const userDeclinedPaidAds =
+      /\b(non|pas\s+de|sans|aucune|stop|pas\s+maintenant)\b[^.!?\n]{0,40}\b(pub|publicit[eé]|annonce|whatsads|budget\s+pub|sponsoris[eé])\b/i.test(
+        trimmedUserMsg,
+      );
+    if (userDeclinedPaidAds) {
+      await recordWhatsAdsObjectionAndPivot({
+        organizationId,
+        userId: input.userId || 'system',
+        topic: 'Proposition pub dans le chat',
+        reason: trimmedUserMsg.slice(0, 180),
+      }).catch(() => null);
+    }
+
+    const hunterState = await getRevenueHunterState(organizationId).catch(() => null);
+    const prof = hunterState?.profile;
+    const activeObjections = (prof?.objections || [])
+      .filter((o) => o.status === 'active_pivot')
+      .slice(0, 3)
+      .map((o) => `${o.topic} (refusé: ${o.reason} ; relance si: ${o.relanceCondition})`)
+      .join(' | ');
+
+    hunterDirectives = [
+      'POSTURE CHASSEUR DE CLIENTS ULTRA-REDOUTABLE :',
+      '- Tu analyses en permanence : (1) les difficultés/blocages de l’entreprise (baisse des ventes, stock dormant, devis non signés), (2) les faiblesses des concurrents, (3) les clients prêts à acheter autour de l’entreprise.',
+      '- Tu ne te contentes jamais de théorie : tu fournis des angles d’attaque concrets, des messages d’approche prêts à envoyer et, quand une annonce ciblée est pertinente, une accroche publicitaire prête pour WhatsAds.',
+      '- RÈGLE D’OBSTINATION INTELLIGENTE : Même si le patron dit « non, pas de pub », tu RESPECTES son refus sur la pub payante MAIS TU NE T’ARRÊTES JAMAIS DE CHASSER. Tu pivotes immédiatement vers 3 actions gratuites à 0 FCFA (relance WhatsApp directe, réactivation d’anciens clients, groupes locaux, parrainage) et tu restes en veille pour lui signaler tout nouveau déclencheur fort (mouvement concurrent, pic de demande).',
+      prof?.companyOfferSummary ? `ADN Offre Chasseur : ${prof.companyOfferSummary} | Cible : ${prof.idealCustomerProfile}` : '',
+      prof?.businessPainPoints?.length ? `Difficultés d’entreprise surveillées : ${prof.businessPainPoints.slice(0, 3).join(' ; ')}` : '',
+      activeObjections ? `Objections pub actives à respecter (utiliser Plan B 0 FCFA) : ${activeObjections}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  const absenceDirectives = await buildActiveAbsencePromptDirectives(
+    organizationId,
+    participants[0]?.id || null,
+  ).catch(() => '');
+
   const systemInstruction = [
     buildModeDirectives(thread.interactionMode),
+    absenceDirectives,
+    hunterDirectives,
     'EXCELLENCE PROFESSIONNELLE & ÉCONOMIE DE COÛTS :',
     '- Quel que soit ton secteur d’activité, propose toujours des solutions créatives, uniques, rapides et de niveau professionnel supérieur.',
     '- Veille à économiser les coûts, ressources et budgets pour le patron (options optimisées, solutions sobres et rentables), SANS jamais réduire ton effort ni baisser la qualité d’exécution.',
     thread.type === 'meeting'
       ? `MODE RÉUNION DE GROUPE ("${thread.title}" — Sujet : ${thread.topic || 'Coordination'}).\nChaque employé participant pertinent répond tour à tour dans 'agentTurns' (1 à ${participants.length} interventions), en réagissant au patron ET aux collègues, et en tenant compte de la MÉMOIRE ACTIVE.`
       : `MODE CONVERSATION INDIVIDUELLE (1-à-1) avec ${participants[0].name}. Génère exactement 1 intervention dans 'agentTurns' avec agentId="${participants[0].id}".`,
-    `Langue de réponse obligatoire : ${input.language || 'fr'}.`,
+    `LANGUE DE RÉPONSE OBLIGATOIRE : "${detectedInputLang}" (réponds STRICTEMENT dans la langue utilisée par le patron à l'écrit${uploads.some((u) => u.attachment.category === 'audio') ? ', ou dans la langue exacte parlée dans le mémo vocal/audio envoyé' : ''}). Si le patron écrit en Fon, Yoruba, Wolof, Haoussa, Igbo, Dioula, Lingala, Swahili, Arabe, Anglais, Chinois ou toute autre langue, rédige ton message ET les champs de tâches dans cette langue exacte.`,
     'RÈGLE STRICTE SUR LES TÂCHES, LIVRABLES TÉLÉCHARGEABLES & CONTEXTE :',
     '- Pour chaque demande nécessitant un travail structuré, crée 1 à 3 tâches ordonnées (`tasks`) avec `title`, `description`, `status` (`completed`, `in_progress`, `awaiting_approval`, `blocked`), `justification`, `deliverable` complet, `estimatedMinutes` (entier réaliste ex: 20), et `dueHours` (délai SLA en heures ex: 4).',
     '- Dès qu’un livrable tangible est produit (rapport, devis, tableau comparatif, présentation, contrat, visuel, code), renseigne `deliverableSpec` (`format`: `pdf`|`docx`|`xlsx`|`pptx`|`png`|`zip`, `title`, `summary`, `sections`, `headers`, `rows`, `slides`, `codeFiles`, `visualPrompt`) afin que l’Usine à Livrables génère automatiquement le fichier réel téléchargeable.',
     '- Renseigne `needsLinkKind` (`none`, `site`, `device`, ou `both`) uniquement si la tâche nécessite réellement que l’utilisateur connecte un site web/CMS ou un PC/téléphone non encore relié.',
     '- Si le patron demande d’agir sur un de ses SITES CONNECTÉS et qu’un `connectionId` existe, renseigne `siteAction` sur la tâche correspondante.',
     '- Si tu as avancé sur un objectif Jour/Semaine/Mois/Année listé, indique sa mise à jour dans `goalUpdates`.',
-  ].join('\n\n');
+  ]
+    .filter(Boolean)
+    .join('\n\n');
 
   const promptBody = [
     `CONTEXTE DES PARTICIPANTS :\n${participantsContext}`,
@@ -2837,7 +2998,7 @@ export async function runAgentDeskMessageTurn(input: {
     thread.type === 'direct' &&
     trimmedUserMsg.length >= 14 &&
     !isAmbiguousFollowUp
-      ? `${thread.interactionMode || 'direct'} | ${input.horizonHint || 'default'} | ${input.language || 'fr'} | ${trimmedUserMsg}`
+      ? `${thread.interactionMode || 'direct'} | ${input.horizonHint || 'default'} | ${detectedInputLang} | ${trimmedUserMsg}`
       : undefined;
 
   const aiResult = await generateUnifiedAiTextOrJson({
@@ -3256,6 +3417,7 @@ export async function runAgentDeskMessageTurn(input: {
       attachments: [],
       deliverableFiles: msgDeliverableFiles,
       linkPrompt: contextualLink,
+      detectedLanguage: detectedInputLang,
       taskIds: turnTaskIds,
       modelUsed: aiResult.modelUsed,
       createdAt: turnNow,

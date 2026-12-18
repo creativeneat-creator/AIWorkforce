@@ -30,6 +30,7 @@ import {
   Loader2,
   Mail,
   Maximize2,
+  Megaphone,
   MessageCircle,
   MessagesSquare,
   Mic,
@@ -39,6 +40,7 @@ import {
   Pause,
   PauseCircle,
   PhoneCall,
+  Plane,
   Play,
   Plus,
   Presentation,
@@ -68,6 +70,9 @@ import { AgentGrandRagModal } from './AgentGrandRagModal';
 import { LiveVoiceCallModal } from './LiveVoiceCallModal';
 import { PhoneStepUpModal } from './PhoneStepUpModal';
 import { SmartDelegationCard } from './SmartDelegationCard';
+import { WhatsAdsChatBoostModal, type WhatsAdsBoostPrefill } from './WhatsAdsChatBoostModal';
+import { AgentDeskAbsenceModal } from './AgentDeskAbsenceModal';
+import { AgentDeskOnboardingGuide } from './AgentDeskOnboardingGuide';
 import type {
   AgentInteractionMode,
   AgentRecord,
@@ -77,6 +82,7 @@ import type {
   CompanionDevice,
   DeskAttachmentCategory,
   DeskChatAttachment,
+  DeskChatMessage,
   DeskChatThread,
   DeskDeliverableFile,
   DeskDeliverablePreviewPayload,
@@ -85,6 +91,7 @@ import type {
   OmnichannelChannel,
   OmnichannelDispatchResult,
   OmnichannelMessageRecord,
+  OrgAbsenceDelegationMandate,
   SupportedLanguage,
   UiMode,
   WorkHorizon,
@@ -93,6 +100,12 @@ import type { NavSectionId } from '../lib/i18n';
 import { formatCurrencyAmount, type SupportedCurrency } from '../lib/localeCurrency';
 import { apiFetch, downloadAuthenticatedBinary, isActionCancelled } from '../lib/supabaseClient';
 import { confirmAndRunAction } from '../lib/actionConfirmBus';
+import {
+  shouldShowWhatsAdsBoostInHeader,
+  shouldShowWhatsAdsBoostOnMessage,
+} from '../lib/whatsadsContextDetector';
+import { detectInputLanguage, getSpeechBcp47ForLanguage } from '../shared/languageDetector';
+import { analyzePromptEfficiency } from '../lib/jarvisEngine';
 
 interface AgentDeskViewProps {
   uiMode: UiMode;
@@ -107,6 +120,7 @@ interface AgentDeskViewProps {
   onClearInitialAgent?: () => void;
   onNavigate?: (section: NavSectionId) => void;
   onRefreshWorkspace?: () => Promise<void>;
+  onOpenJarvisWithPrompt?: (prompt: string) => void;
 }
 
 const HORIZON_LABELS: Record<WorkHorizon, string> = {
@@ -193,6 +207,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
   onClearInitialAgent,
   onNavigate,
   onRefreshWorkspace,
+  onOpenJarvisWithPrompt,
 }) => {
   const [threads, setThreads] = useState<DeskChatThread[]>([]);
   const [goals, setGoals] = useState<AgentWorkGoal[]>([]);
@@ -237,6 +252,10 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
   const [phoneStepUpOpen, setPhoneStepUpOpen] = useState(false);
   const [phoneStepUpReason, setPhoneStepUpReason] = useState<string | null>(null);
   const [liveVoiceOpen, setLiveVoiceOpen] = useState(false);
+  const [whatsAdsBoostOpen, setWhatsAdsBoostOpen] = useState(false);
+  const [whatsAdsBoostPrefill, setWhatsAdsBoostPrefill] = useState<WhatsAdsBoostPrefill | null>(null);
+  const [absenceModalOpen, setAbsenceModalOpen] = useState(false);
+  const [orgAbsenceMandate, setOrgAbsenceMandate] = useState<OrgAbsenceDelegationMandate | null>(null);
   const [economyPolicy, setEconomyPolicy] = useState<NextGenEconomyPolicy | null>(null);
   const [showEconomyPopover, setShowEconomyPopover] = useState(false);
   const [delegationBusyMsgId, setDelegationBusyMsgId] = useState<string | null>(null);
@@ -468,8 +487,8 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
     setAiSynthesizingId(null);
   };
 
-  // Speak agent message
-  const playAgentMessage = async (msgId: string, text: string) => {
+  // Speak agent message strictly in the detected / matched language
+  const playAgentMessage = async (msgId: string, text: string, msgLang?: SupportedLanguage) => {
     if (activeSpeechMsgId === msgId) {
       stopAgentSpeech();
       return;
@@ -490,6 +509,9 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
       return;
     }
 
+    const effectiveLang = detectInputLanguage(cleanText, msgLang || language);
+    const targetBcp47 = getSpeechBcp47ForLanguage(effectiveLang);
+
     if (agentAudioMode === 'ai_neural') {
       try {
         setAiSynthesizingId(msgId);
@@ -500,6 +522,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
             organizationId,
             text: cleanText.slice(0, 1500),
             voice: 'Puck',
+            language: effectiveLang,
           }),
         });
         setAiSynthesizingId(null);
@@ -524,15 +547,18 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
       }
     }
 
-    // Free Browser SpeechSynthesis
+    // Free Browser SpeechSynthesis (0 credit) matched to detected language
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       const utterance = new SpeechSynthesisUtterance(cleanText);
-      utterance.lang = 'fr-FR';
+      utterance.lang = targetBcp47;
       utterance.rate = speechPlaybackRate;
 
       const voices = window.speechSynthesis.getVoices();
-      const frVoice = voices.find((v) => v.lang.startsWith('fr') || v.name.includes('French'));
-      if (frVoice) utterance.voice = frVoice;
+      const shortCode = targetBcp47.split('-')[0].toLowerCase();
+      const matchedVoice =
+        voices.find((v) => v.lang.toLowerCase() === targetBcp47.toLowerCase()) ||
+        voices.find((v) => v.lang.toLowerCase().startsWith(shortCode));
+      if (matchedVoice) utterance.voice = matchedVoice;
 
       utterance.onend = () => {
         setActiveSpeechMsgId(null);
@@ -681,7 +707,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
     setLoading(true);
     setError(null);
     try {
-      const [res, phase46Res, omniRes] = await Promise.all([
+      const [res, phase46Res, omniRes, absenceRes] = await Promise.all([
         apiFetch<{ threads: DeskChatThread[]; goals: AgentWorkGoal[] }>(
           `/api/desk/state?organizationId=${encodeURIComponent(organizationId)}`,
         ),
@@ -702,6 +728,9 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
             emailReady: false,
           }),
         ),
+        apiFetch<{ mandate?: OrgAbsenceDelegationMandate | null }>(
+          `/api/desk/absence-mandate?organizationId=${encodeURIComponent(organizationId)}`,
+        ).catch(() => ({ mandate: null })),
       ]);
       const nextThreads = res.threads || [];
       setThreads(nextThreads);
@@ -711,6 +740,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
       setOmniInbox(omniRes.records || []);
       setOmniWhatsappReady(Boolean(omniRes.whatsappReady));
       setOmniEmailReady(Boolean(omniRes.emailReady));
+      setOrgAbsenceMandate(absenceRes?.mandate || null);
 
       if (preferredAgentId) {
         const directMatch = nextThreads.find(
@@ -1080,25 +1110,32 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
     setPendingFiles((prev) => [...prev, ...next].slice(0, 8));
   }
 
-  async function handleSendMessage(e?: React.FormEvent) {
+  const promptShield = useMemo(
+    () => analyzePromptEfficiency(draftText, language),
+    [draftText, language],
+  );
+
+  async function handleSendMessage(e?: React.FormEvent, overrideText?: string) {
     e?.preventDefault();
     if (!activeThread || sending) return;
 
-    const filesToSend = [...pendingFiles];
-    if (recordedAudioFile && !filesToSend.includes(recordedAudioFile)) {
+    const effectiveText = overrideText !== undefined ? overrideText.trim() : draftText.trim();
+    const filesToSend = overrideText !== undefined ? [] : [...pendingFiles];
+    if (overrideText === undefined && recordedAudioFile && !filesToSend.includes(recordedAudioFile)) {
       filesToSend.push(recordedAudioFile);
     }
 
-    if (!draftText.trim() && filesToSend.length === 0) return;
+    if (!effectiveText && filesToSend.length === 0) return;
 
     setSending(true);
     setError(null);
     setNotice(null);
     try {
+      const detectedLang = effectiveText ? detectInputLanguage(effectiveText, language) : language;
       const formData = new FormData();
       formData.append('organizationId', organizationId);
-      formData.append('content', draftText.trim());
-      formData.append('language', language);
+      formData.append('content', effectiveText);
+      formData.append('language', detectedLang);
       if (horizonHint) formData.append('horizonHint', horizonHint);
       for (const file of filesToSend) {
         formData.append('files', file);
@@ -1116,20 +1153,54 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
         prev.map((t) => (t.id === res.thread.id ? res.thread : t)),
       );
       if (Array.isArray(res.goals)) setGoals(res.goals);
-      setDraftText('');
-      setPendingFiles([]);
-      setHorizonHint('');
-      setRecordedAudioBlob(null);
-      setRecordedAudioUrl(null);
-      setRecordedAudioFile(null);
-      setRecordingSeconds(0);
+      if (overrideText === undefined) {
+        setDraftText('');
+        setPendingFiles([]);
+        setHorizonHint('');
+        setRecordedAudioBlob(null);
+        setRecordedAudioUrl(null);
+        setRecordedAudioFile(null);
+        setRecordingSeconds(0);
+      }
 
-      // Auto-speak agent response when voice is enabled
+      // Auto-speak agent response when voice is enabled + execute chained Jarvis command UI actions
       const lastMsg = res.thread?.messages?.[res.thread.messages.length - 1];
       if (lastMsg && lastMsg.senderType === 'agent' && agentAudioMode !== 'off') {
         setTimeout(() => {
-          void playAgentMessage(lastMsg.id, lastMsg.content);
+          void playAgentMessage(lastMsg.id, lastMsg.content, lastMsg.detectedLanguage);
         }, 300);
+      }
+
+      const execInfo = lastMsg?.jarvisActionExecution;
+      if (execInfo?.status === 'executed') {
+        setNotice(
+          execInfo.actionType === 'disable_absence'
+            ? 'Mode absence désactivé et synchronisé sur toute la plateforme.'
+            : 'Mode absence activé et synchronisé sur toute la plateforme.',
+        );
+        void onRefreshWorkspace?.();
+        void loadDeskState();
+
+        const actions = execInfo.clientActions || [];
+        for (const act of actions) {
+          if (act.kind === 'open_whatsads') {
+            if (onNavigate) {
+              setTimeout(() => onNavigate('revenue_hunter'), 450);
+            } else {
+              setWhatsAdsBoostPrefill({
+                bodyText: lastMsg?.content || '',
+                mediaUrl: null,
+                agentName: primaryAgent?.name || null,
+                agentRole: primaryAgent?.roleTitle || null,
+              });
+              setWhatsAdsBoostOpen(true);
+            }
+          } else if (act.kind === 'open_section' && act.section && onNavigate) {
+            setTimeout(() => onNavigate(act.section!), 450);
+          } else if (act.kind === 'open_absence_modal') {
+            setTimeout(() => setAbsenceModalOpen(true), 350);
+          }
+        }
       }
     } catch (err: any) {
       if (err && isActionCancelled(err)) return;
@@ -2333,6 +2404,38 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1.5 ml-auto shrink-0">
+                      {/* Booster avec WhatsAds : uniquement si contexte commercial, pub ou média créé (jamais Répétiteur) */}
+                      {shouldShowWhatsAdsBoostInHeader(activeThread, primaryAgent, draftText) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const latestAgentMsg = [...(activeThread?.messages || [])]
+                              .reverse()
+                              .find((m) => m.senderType === 'agent' && (m.content || '').trim().length > 0);
+                            const msgImg =
+                              latestAgentMsg?.deliverableFiles?.find((f) => f.previewKind === 'image')?.previewUrl ||
+                              latestAgentMsg?.attachments?.find((a) => a.category === 'image')?.fileUrl ||
+                              latestAgentMsg?.attachments?.find((a) => a.category === 'image')?.previewDataUrl ||
+                              null;
+                            setWhatsAdsBoostPrefill({
+                              bodyText: draftText.trim() || latestAgentMsg?.content || '',
+                              mediaUrl: msgImg,
+                              agentName: primaryAgent?.name || latestAgentMsg?.senderName || null,
+                              agentRole: primaryAgent?.roleTitle || latestAgentMsg?.senderRole || null,
+                            });
+                            setWhatsAdsBoostOpen(true);
+                          }}
+                          aria-label="Booster avec WhatsAds"
+                          title="Transformer cette discussion ou ce visuel en publicité sponsorisée WhatsAds (Statut WhatsApp, TikTok, Instagram...)"
+                          className="p-2 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-all duration-200 active:scale-95 shrink-0 inline-flex items-center gap-1.5"
+                        >
+                          <Megaphone className="w-4 h-4" />
+                          <span className="hidden md:inline text-[11px] font-semibold">
+                            Booster WhatsAds
+                          </span>
+                        </button>
+                      )}
+
                       {/* Live Full-Duplex Voice & Phone Call Button */}
                       <button
                         type="button"
@@ -2460,6 +2563,32 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                           </div>
                         )}
                       </div>
+
+                      {/* Mandat d’Absence & Délégation (Voyage / Réunion / Pleins Pouvoirs) */}
+                      <button
+                        type="button"
+                        onClick={() => setAbsenceModalOpen(true)}
+                        aria-label="Mandat d’Absence & Délégation"
+                        title={
+                          orgAbsenceMandate?.active
+                            ? `Mode Absence ACTIF (${orgAbsenceMandate.durationLabel}) jusqu'au ${new Date(orgAbsenceMandate.expiresAt).toLocaleTimeString('fr-FR')} · Cliquer pour modifier ou révoquer`
+                            : 'Configurer un Mandat d’Absence & Délégation (Voyage, Réunion, Pleins pouvoirs)'
+                        }
+                        className={`p-2 rounded-lg border transition-all duration-200 active:scale-95 shrink-0 inline-flex items-center gap-1.5 ${
+                          orgAbsenceMandate?.active
+                            ? 'border-amber-400 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 ring-2 ring-amber-400/40 font-bold shadow-2xs'
+                            : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <Plane
+                          className={`w-4 h-4 ${
+                            orgAbsenceMandate?.active ? 'text-amber-600 animate-pulse' : 'text-amber-500'
+                          }`}
+                        />
+                        <span className="hidden md:inline text-[11px] font-semibold">
+                          {orgAbsenceMandate?.active ? 'Absence Active' : 'Mode Absence'}
+                        </span>
+                      </button>
                     </div>
                   </div>
 
@@ -2629,12 +2758,70 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                   </div>
                 )}
 
+                {/* Active Workspace Absence & Delegation Mandate Pinned Banner */}
+                {orgAbsenceMandate?.active && (
+                  <div className="mx-4 mt-2 px-3.5 py-2.5 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50/95 dark:bg-amber-950/50 flex flex-wrap items-center justify-between gap-2 text-xs shadow-xs studio-enter">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="flex h-2.5 w-2.5 relative">
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
+                        <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-500" />
+                      </span>
+                      <span className="font-bold text-amber-900 dark:text-amber-200">
+                        ✈️ Mandat d’Absence actif ({orgAbsenceMandate.durationLabel})
+                      </span>
+                      <span className="text-amber-700 dark:text-amber-300">
+                        · Fin : {new Date(orgAbsenceMandate.expiresAt).toLocaleString('fr-FR')}
+                      </span>
+                      <span className="hidden sm:inline text-amber-800 dark:text-amber-300 font-medium">
+                        ·{' '}
+                        {orgAbsenceMandate.delegationType === 'supervisor_agent'
+                          ? `Validation déléguée à ${orgAbsenceMandate.supervisorAgentName || 'Superviseur'}`
+                          : orgAbsenceMandate.delegationType === 'hybrid_risk'
+                            ? 'Mode Hybride Équilibré'
+                            : '⚡ Pleins pouvoirs Autopilot 5/5'}
+                        {' · '}
+                        {(orgAbsenceMandate.grantedAccessModules || []).filter((m) => m.enabled).length} accès ouverts
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {onNavigate && (
+                        <button
+                          type="button"
+                          onClick={() => onNavigate('delegation_absence')}
+                          className="px-2.5 py-1 rounded-lg border border-amber-400 dark:border-amber-700 bg-white/80 dark:bg-slate-900/70 hover:bg-white text-amber-900 dark:text-amber-200 font-semibold text-[11px] transition-colors"
+                        >
+                          Centre Complet & Accès →
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setAbsenceModalOpen(true)}
+                        className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold text-[11px] transition-colors"
+                      >
+                        Gérer / Révoquer
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {/* Chat Messages Stream */}
                 <div
                   className={`flex-1 overflow-y-auto space-y-4 ${
                     chatExpanded ? 'p-4 sm:px-8 sm:py-5' : 'p-4'
                   }`}
                 >
+                  {/* Interactive Onboarding Guide & Quick Starter Checklist for this specific agent */}
+                  {primaryAgent && activeThread.type !== 'meeting' && (
+                    <AgentDeskOnboardingGuide
+                      agent={primaryAgent}
+                      onTriggerQuickAction={(prompt) => {
+                        setDraftText(prompt);
+                      }}
+                      onOpenVaultUpload={() => {
+                        fileInputRef.current?.click();
+                      }}
+                    />
+                  )}
                   {activeThread.messages.map((msg) => {
                     const isUser = msg.senderType === 'user';
                     const isSystem = msg.senderType === 'system';
@@ -2715,7 +2902,9 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                               <div className="flex items-center gap-2">
                                 <button
                                   type="button"
-                                  onClick={() => void playAgentMessage(msg.id, msg.content)}
+                                  onClick={() =>
+                                    void playAgentMessage(msg.id, msg.content, msg.detectedLanguage)
+                                  }
                                   className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 transition-all ${
                                     activeSpeechMsgId === msg.id
                                       ? 'border-emerald-500 bg-emerald-600 text-white shadow-xs'
@@ -2749,6 +2938,29 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                                 <span className="text-[10px] text-slate-400 font-medium">
                                   {agentAudioMode === 'ai_neural' ? 'Voix Studio IA' : 'Voix Gratuite'}
                                 </span>
+
+                                {shouldShowWhatsAdsBoostOnMessage(msg, activeThread, primaryAgent) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const imgFile = msg.deliverableFiles?.find((f) => f.previewKind === 'image');
+                                      const imgAtt = msg.attachments?.find((a) => a.category === 'image');
+                                      const msgImg = imgFile?.previewUrl || imgAtt?.fileUrl || imgAtt?.previewDataUrl || null;
+                                      setWhatsAdsBoostPrefill({
+                                        bodyText: msg.content,
+                                        mediaUrl: msgImg,
+                                        agentName: msg.senderName || primaryAgent?.name || null,
+                                        agentRole: msg.senderRole || primaryAgent?.roleTitle || null,
+                                      });
+                                      setWhatsAdsBoostOpen(true);
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/80 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors"
+                                    title="Lancer cette annonce ou ce visuel en publicité sur WhatsAds"
+                                  >
+                                    <Megaphone className="w-3.5 h-3.5" />
+                                    Booster sur WhatsAds
+                                  </button>
+                                )}
                               </div>
 
                               <div className="flex items-center gap-1 text-[10px] text-slate-500">
@@ -2771,6 +2983,46 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                                   </button>
                                 ))}
                               </div>
+                            </div>
+                          )}
+
+                          {/* Agent Operational Command Quick-Reply & Sync Bar */}
+                          {!isUser && msg.jarvisActionExecution && (
+                            <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/80 space-y-2 text-xs">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                  {msg.jarvisActionExecution.status === 'executed'
+                                    ? 'Mandat appliqué & synchronisé (0 crédit)'
+                                    : msg.jarvisActionExecution.status === 'needs_info'
+                                      ? 'Précision requise pour exécuter (0 crédit)'
+                                      : 'Commande annulée'}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setAbsenceModalOpen(true)}
+                                  className="text-[11px] font-semibold text-sky-700 dark:text-sky-400 hover:underline"
+                                >
+                                  Réglages absence
+                                </button>
+                              </div>
+                              {msg.jarvisActionExecution.status === 'needs_info' &&
+                                Array.isArray(msg.jarvisActionExecution.quickReplies) &&
+                                msg.jarvisActionExecution.quickReplies.length > 0 && (
+                                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                    {msg.jarvisActionExecution.quickReplies.map((qr) => (
+                                      <button
+                                        key={qr}
+                                        type="button"
+                                        disabled={sending}
+                                        onClick={() => void handleSendMessage(undefined, qr)}
+                                        className="px-2.5 py-1 rounded-lg border border-sky-300 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/40 hover:bg-sky-100 dark:hover:bg-sky-900/60 text-sky-900 dark:text-sky-100 font-medium transition-colors"
+                                      >
+                                        {qr}
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
                             </div>
                           )}
 
@@ -3263,24 +3515,76 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                       </div>
                     </div>
                   ) : (
-                    <div className="flex flex-col sm:flex-row gap-2">
-                      <textarea
-                        rows={2}
-                        value={draftText}
-                        onChange={(e) => setDraftText(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && !e.shiftKey) {
-                            e.preventDefault();
-                            void handleSendMessage();
+                    <div className="flex flex-col gap-2">
+                      {(promptShield.isPlatformQuestion || promptShield.missingElements.length > 0) && (
+                        <div className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/80 text-xs flex flex-wrap items-center justify-between gap-2">
+                          {promptShield.isPlatformQuestion ? (
+                            <>
+                              <div className="flex items-center gap-2 text-slate-700 dark:text-slate-200 min-w-0 flex-1">
+                                <Sparkles className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                                <span className="truncate">{promptShield.platformQuestionReason}</span>
+                              </div>
+                              {onOpenJarvisWithPrompt && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const q = draftText.trim();
+                                    setDraftText('');
+                                    onOpenJarvisWithPrompt(q);
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-sky-700 hover:bg-sky-800 text-white font-semibold shrink-0 transition-colors"
+                                >
+                                  Demander à Geniis (0 cr.)
+                                </button>
+                              )}
+                            </>
+                          ) : (
+                            <>
+                              <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
+                                <span className="font-semibold tabular-nums text-sky-700 dark:text-sky-400">
+                                  Précision {promptShield.scorePercent}%
+                                </span>
+                                <span className="hidden sm:inline text-slate-500 dark:text-slate-400">
+                                  · {promptShield.estimatedSavingsTip}
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {promptShield.missingElements.map((item) => (
+                                  <button
+                                    key={item.key}
+                                    type="button"
+                                    onClick={() =>
+                                      setDraftText((prev) => `${prev.trim()}${item.insertSnippet}`)
+                                    }
+                                    className="px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-sky-500 text-[11px] font-medium text-slate-700 dark:text-slate-200 transition-colors"
+                                  >
+                                    + {item.label}
+                                  </button>
+                                ))}
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      )}
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <textarea
+                          rows={2}
+                          value={draftText}
+                          onChange={(e) => setDraftText(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && !e.shiftKey) {
+                              e.preventDefault();
+                              void handleSendMessage();
+                            }
+                          }}
+                          placeholder={
+                            activeThread.interactionMode === 'tutor_pedagogical'
+                              ? 'Posez votre question, instruction vocale ou glissez votre cahier/PDF...'
+                              : 'Donnez une directive précise, un ordre (« passe en mode absence jusqu’à vendredi et ouvre WhatsAds ») ou glissez vos fichiers...'
                           }
-                        }}
-                        placeholder={
-                          activeThread.interactionMode === 'tutor_pedagogical'
-                            ? 'Posez votre question, instruction vocale ou glissez votre cahier/PDF...'
-                            : 'Donnez une directive précise, instruction vocale (Rec) ou glissez vos fichiers...'
-                        }
-                        className="flex-1 px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 resize-none focus:outline-2 focus:outline-sky-600"
-                      />
+                          className="flex-1 px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 resize-none focus:outline-2 focus:outline-sky-600"
+                        />
+                      </div>
                     </div>
                   )}
 
@@ -5238,6 +5542,60 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
         agent={primaryAgent}
         currency={currency}
         language={language}
+      />
+
+      <WhatsAdsChatBoostModal
+        isOpen={whatsAdsBoostOpen}
+        onClose={() => setWhatsAdsBoostOpen(false)}
+        organizationId={organizationId}
+        organizationName={organizationName}
+        prefill={whatsAdsBoostPrefill}
+        onOpenFullHub={onNavigate ? () => onNavigate('revenue_hunter') : undefined}
+        onCampaignSubmitted={(campaign) => {
+          setNotice(
+            `Annonce WhatsAds « ${campaign.title} » lancée sur ${campaign.channelType}. Suivi temps réel actif dans Chasseur Clients & WhatsAds.`,
+          );
+        }}
+      />
+
+      <AgentDeskAbsenceModal
+        isOpen={absenceModalOpen}
+        onClose={() => setAbsenceModalOpen(false)}
+        activeAgent={primaryAgent}
+        allAgents={agents}
+        organizationId={organizationId}
+        currency={currency || 'XOF'}
+        language={language}
+        currentMandate={orgAbsenceMandate}
+        onOpenFullCenter={
+          onNavigate
+            ? () => {
+                setAbsenceModalOpen(false);
+                onNavigate('delegation_absence');
+              }
+            : undefined
+        }
+        onSaveMandate={async (mandateData) => {
+          const res = await apiFetch<{ success: boolean; mandate: OrgAbsenceDelegationMandate }>(
+            '/api/desk/absence-mandate',
+            {
+              method: 'POST',
+              body: JSON.stringify({ organizationId, ...mandateData }),
+            },
+          );
+          setOrgAbsenceMandate(res?.mandate || null);
+          setNotice(`Mandat d’absence & accès synchronisé (${mandateData.durationLabel}).`);
+          await loadDeskState(primaryAgent?.id || null);
+        }}
+        onRevokeMandate={async () => {
+          await apiFetch('/api/desk/absence-mandate/revoke', {
+            method: 'POST',
+            body: JSON.stringify({ organizationId }),
+          });
+          setOrgAbsenceMandate(null);
+          setNotice('Mandat d’absence révoqué. Contrôle humain standard rétabli.');
+          await loadDeskState(primaryAgent?.id || null);
+        }}
       />
     </div>
   );

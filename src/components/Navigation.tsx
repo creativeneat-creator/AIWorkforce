@@ -19,6 +19,7 @@ import {
   LogOut,
   MessagesSquare,
   Palette,
+  Plane,
   Play,
   PlugZap,
   Settings,
@@ -57,6 +58,7 @@ interface NavigationProps {
   brandLogoSize?: 'compact' | 'standard' | 'large';
   userEmail?: string | null;
   onSignOut?: () => void;
+  absenceMandateActive?: boolean;
 }
 
 interface NavItemSpec {
@@ -72,6 +74,7 @@ const CORE_GROUPS: { groupKey: NavGroupKey; items: NavItemSpec[] }[] = [
     items: [
       { id: 'overview', icon: LayoutDashboard },
       { id: 'agent_desk', icon: MessagesSquare },
+      { id: 'delegation_absence', icon: Plane },
       { id: 'agent_training', icon: Sparkles },
       { id: 'missions', icon: Play },
       { id: 'control', icon: Activity },
@@ -122,6 +125,7 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
   brandLogoSize = 'standard',
   userEmail,
   onSignOut,
+  absenceMandateActive = false,
 }) => {
   const texts = getUiTexts(language, uiMode);
   const caps = computeUnlockedRoleCapabilities(agents, isPlatformAdmin);
@@ -164,6 +168,7 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
       <button
         key={item.id}
         type="button"
+        data-jarvis-target={`nav-${item.id}`}
         onClick={() => {
           onSelectDepartment?.(null);
           onSelect(item.id);
@@ -185,6 +190,12 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
         {!collapsed && item.id === 'missions' && pendingApprovalsCount > 0 && (
           <span className="font-mono-tabular text-xs font-semibold text-amber-700 dark:text-amber-400">
             {pendingApprovalsCount}
+          </span>
+        )}
+        {!collapsed && item.id === 'delegation_absence' && absenceMandateActive && (
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300 text-[9px] font-bold shrink-0">
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+            ACTIF
           </span>
         )}
       </button>
@@ -342,7 +353,7 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
         {!collapsed && (
           <div className="px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 space-y-1">
             {userEmail && (
-              <div className="text-[11px] font-semibold text-slate-800 dark:text-slate-200 truncate">
+              <div data-no-translate="true" className="text-[11px] font-semibold text-slate-800 dark:text-slate-200 truncate">
                 {userEmail}
               </div>
             )}

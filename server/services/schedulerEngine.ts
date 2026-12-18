@@ -274,6 +274,16 @@ export async function runSchedulerTick(): Promise<{
     const proactiveProcessed = await processDueProactiveJobs(6).catch(() => 0);
     missionsEvaluated += proactiveProcessed;
 
+    // 4. Auto-expire workspace absence & delegation mandates whose duration has elapsed
+    try {
+      const { checkAndExpireOrgAbsenceMandates } = await import('./absenceDelegationService.ts');
+      const orgAbsenceExpired = await checkAndExpireOrgAbsenceMandates();
+      delegationsExpired += orgAbsenceExpired;
+      state.delegationsExpiredCount += orgAbsenceExpired;
+    } catch {
+      // non-blocking
+    }
+
     state.lastError = null;
     return { delegationsExpired, briefingsDispatched, missionsEvaluated };
   } catch (err: any) {

@@ -59,9 +59,143 @@ export interface DetectedGeoContext {
   countryLabel: string;
   continent: string;
   language: SupportedLanguage;
+  localLanguages: SupportedLanguage[];
   currency: SupportedCurrency;
   timezone: string;
   detectionSource: 'timezone_and_browser';
+}
+
+export const COUNTRY_LANGUAGE_PACKS: Record<string, SupportedLanguage[]> = {
+  BJ: ['fr', 'yo', 'fon', 'en', 'ha'],
+  SN: ['fr', 'wo', 'ff', 'en', 'ar'],
+  CI: ['fr', 'ak', 'ee', 'en'],
+  TG: ['fr', 'ee', 'yo', 'en'],
+  BF: ['fr', 'ff', 'ha', 'en'],
+  ML: ['fr', 'ff', 'ar', 'en'],
+  NE: ['fr', 'ha', 'ff', 'ar', 'en'],
+  GW: ['pt', 'fr', 'ff', 'en'],
+  CM: ['fr', 'en', 'ff', 'ha'],
+  GA: ['fr', 'en', 'ln', 'es'],
+  CG: ['fr', 'ln', 'sw', 'en'],
+  CD: ['fr', 'ln', 'sw', 'en'],
+  NG: ['en', 'yo', 'ha', 'ig'],
+  GH: ['en', 'ak', 'ee', 'ha', 'fr'],
+  KE: ['sw', 'en', 'om', 'ar'],
+  TZ: ['sw', 'en', 'rw', 'ar'],
+  RW: ['rw', 'fr', 'en', 'sw'],
+  UG: ['en', 'lg', 'sw', 'rw'],
+  ET: ['am', 'om', 'en', 'ar'],
+  SO: ['so', 'ar', 'en', 'sw'],
+  MG: ['mg', 'fr', 'en', 'sw'],
+  MA: ['ar', 'fr', 'ber', 'es', 'en'],
+  TN: ['ar', 'fr', 'ber', 'it', 'en'],
+  DZ: ['ar', 'fr', 'ber', 'en'],
+  EG: ['ar', 'en', 'fr', 'de'],
+  ZA: ['en', 'zu', 'xh', 'af'],
+  FR: ['fr', 'en', 'es', 'de', 'it', 'ar'],
+  BE: ['fr', 'nl', 'de', 'en'],
+  CH: ['fr', 'de', 'it', 'en'],
+  GB: ['en', 'fr', 'es', 'pl', 'hi'],
+  ES: ['es', 'en', 'fr', 'pt'],
+  PT: ['pt', 'es', 'en', 'fr'],
+  DE: ['de', 'en', 'tr', 'fr', 'pl'],
+  IT: ['it', 'en', 'fr', 'de', 'ro'],
+  NL: ['nl', 'en', 'de', 'fr'],
+  PL: ['pl', 'en', 'uk', 'de'],
+  RO: ['ro', 'en', 'fr', 'it'],
+  GR: ['el', 'en', 'de', 'fr'],
+  TR: ['tr', 'en', 'ar', 'de'],
+  RU: ['ru', 'en', 'uk', 'zh'],
+  UA: ['uk', 'ru', 'pl', 'en'],
+  US: ['en', 'es', 'fr', 'zh'],
+  CA: ['en', 'fr', 'es', 'zh'],
+  BR: ['pt', 'es', 'en', 'fr'],
+  MX: ['es', 'en', 'fr', 'pt'],
+  CO: ['es', 'en', 'pt', 'fr'],
+  AR: ['es', 'en', 'it', 'pt'],
+  AE: ['ar', 'en', 'hi', 'ur', 'fa'],
+  SA: ['ar', 'en', 'ur', 'id'],
+  IL: ['he', 'ar', 'en', 'ru'],
+  IR: ['fa', 'ar', 'en', 'tr'],
+  CN: ['zh', 'en', 'ja', 'ko'],
+  HK: ['zh', 'en', 'ja', 'ko'],
+  JP: ['ja', 'en', 'zh', 'ko'],
+  KR: ['ko', 'en', 'ja', 'zh'],
+  IN: ['hi', 'en', 'bn', 'ta', 'te', 'ur'],
+  BD: ['bn', 'en', 'hi', 'ur'],
+  PK: ['ur', 'en', 'ar', 'hi'],
+  ID: ['id', 'ms', 'en', 'zh'],
+  MY: ['ms', 'en', 'zh', 'ta'],
+  TH: ['th', 'en', 'zh', 'ms'],
+  VN: ['vi', 'en', 'fr', 'zh'],
+  PH: ['tl', 'en', 'es', 'zh'],
+  AU: ['en', 'zh', 'hi', 'vi'],
+  NZ: ['en', 'zh', 'hi', 'fr'],
+};
+
+const COUNTRY_LABEL_TO_CODE: Record<string, string> = {
+  benin: 'BJ',
+  bénin: 'BJ',
+  senegal: 'SN',
+  sénégal: 'SN',
+  'cote d’ivoire': 'CI',
+  "cote d'ivoire": 'CI',
+  'côte d’ivoire': 'CI',
+  togo: 'TG',
+  'burkina faso': 'BF',
+  mali: 'ML',
+  niger: 'NE',
+  cameroun: 'CM',
+  gabon: 'GA',
+  congo: 'CG',
+  'rd congo': 'CD',
+  nigeria: 'NG',
+  ghana: 'GH',
+  kenya: 'KE',
+  tanzanie: 'TZ',
+  maroc: 'MA',
+  tunisie: 'TN',
+  algérie: 'DZ',
+  algerie: 'DZ',
+  égypte: 'EG',
+  egypte: 'EG',
+  'afrique du sud': 'ZA',
+  france: 'FR',
+  belgique: 'BE',
+  suisse: 'CH',
+  'royaume-uni': 'GB',
+  espagne: 'ES',
+  portugal: 'PT',
+  allemagne: 'DE',
+  italie: 'IT',
+  'états-unis': 'US',
+  'etats-unis': 'US',
+  canada: 'CA',
+  'canada (québec)': 'CA',
+  brésil: 'BR',
+  bresil: 'BR',
+  mexique: 'MX',
+  colombie: 'CO',
+  argentine: 'AR',
+  'émirats arabes unis': 'AE',
+  'arabie saoudite': 'SA',
+  chine: 'CN',
+  'hong kong': 'HK',
+  japon: 'JP',
+  inde: 'IN',
+  indonésie: 'ID',
+  indonesie: 'ID',
+  australie: 'AU',
+  'nouvelle-zélande': 'NZ',
+};
+
+export function getCountryLanguagePack(countryCodeOrLabel?: string | null): SupportedLanguage[] {
+  const raw = (countryCodeOrLabel || '').trim();
+  const upper = raw.toUpperCase();
+  if (COUNTRY_LANGUAGE_PACKS[upper]) return COUNTRY_LANGUAGE_PACKS[upper];
+  const byLabel = COUNTRY_LABEL_TO_CODE[raw.toLowerCase()];
+  if (byLabel && COUNTRY_LANGUAGE_PACKS[byLabel]) return COUNTRY_LANGUAGE_PACKS[byLabel];
+  return ['fr', 'en', 'es', 'ar'];
 }
 
 interface ZoneRule {
@@ -164,7 +298,11 @@ const COUNTRY_FALLBACK_RULES: Record<string, ZoneRule> = {
 };
 
 const SUPPORTED_LANG_SET = new Set<SupportedLanguage>([
-  'fr', 'en', 'es', 'pt', 'de', 'it', 'ar', 'sw', 'yo', 'wo', 'zh', 'ja', 'hi', 'id',
+  'fr', 'en', 'es', 'pt', 'de', 'it', 'nl', 'ar', 'ber', 'he', 'fa', 'tr',
+  'sw', 'yo', 'wo', 'fon', 'ee', 'ff', 'ha', 'ig', 'ln', 'rw', 'lg', 'mg',
+  'am', 'om', 'so', 'ny', 'sn', 'zu', 'xh', 'af', 'ak', 'zh', 'ja', 'ko',
+  'hi', 'bn', 'ta', 'te', 'ur', 'id', 'ms', 'vi', 'th', 'tl', 'ru', 'pl',
+  'uk', 'ro', 'el',
 ]);
 
 /**
@@ -210,6 +348,7 @@ export function detectLocalGeoContext(): DetectedGeoContext {
       countryLabel: 'Bénin',
       continent: 'Afrique',
       language: 'fr',
+      localLanguages: getCountryLanguagePack('BJ'),
       currency: 'XOF',
       timezone: timezone || 'Africa/Porto-Novo',
       detectionSource: 'timezone_and_browser',
@@ -224,6 +363,7 @@ export function detectLocalGeoContext(): DetectedGeoContext {
       countryLabel: 'Bénin',
       continent: 'Afrique',
       language: 'fr',
+      localLanguages: getCountryLanguagePack('BJ'),
       currency: 'XOF',
       timezone: timezone || 'Africa/Cotonou',
       detectionSource: 'timezone_and_browser',
@@ -239,6 +379,7 @@ export function detectLocalGeoContext(): DetectedGeoContext {
         countryLabel: 'Bénin',
         continent: 'Afrique',
         language: 'fr',
+        localLanguages: getCountryLanguagePack('BJ'),
         currency: 'XOF',
         timezone,
         detectionSource: 'timezone_and_browser',
@@ -250,6 +391,7 @@ export function detectLocalGeoContext(): DetectedGeoContext {
       countryLabel: tzRule.countryLabel,
       continent: tzRule.continent,
       language: preferredLang,
+      localLanguages: getCountryLanguagePack(tzRule.countryCode),
       currency: tzRule.currency,
       timezone,
       detectionSource: 'timezone_and_browser',
@@ -265,6 +407,7 @@ export function detectLocalGeoContext(): DetectedGeoContext {
         countryLabel: 'Bénin',
         continent: 'Afrique',
         language: 'fr',
+        localLanguages: getCountryLanguagePack('BJ'),
         currency: 'XOF',
         timezone: timezone || 'Africa/Cotonou',
         detectionSource: 'timezone_and_browser',
@@ -275,6 +418,7 @@ export function detectLocalGeoContext(): DetectedGeoContext {
       countryLabel: 'Afrique',
       continent: 'Afrique',
       language: SUPPORTED_LANG_SET.has(langCandidate) ? langCandidate : 'fr',
+      localLanguages: getCountryLanguagePack('BJ'),
       currency: 'XOF',
       timezone: timezone || 'Africa/Cotonou',
       detectionSource: 'timezone_and_browser',
@@ -287,6 +431,7 @@ export function detectLocalGeoContext(): DetectedGeoContext {
     return {
       ...rule,
       language: SUPPORTED_LANG_SET.has(langCandidate) ? langCandidate : rule.language,
+      localLanguages: getCountryLanguagePack(rule.countryCode),
       timezone: timezone || 'Europe/Paris',
       detectionSource: 'timezone_and_browser',
     };
@@ -299,6 +444,7 @@ export function detectLocalGeoContext(): DetectedGeoContext {
       countryLabel: 'Amériques',
       continent: 'Amériques',
       language: SUPPORTED_LANG_SET.has(langCandidate) ? langCandidate : 'en',
+      localLanguages: getCountryLanguagePack('US'),
       currency: 'USD',
       timezone,
       detectionSource: 'timezone_and_browser',
@@ -310,6 +456,7 @@ export function detectLocalGeoContext(): DetectedGeoContext {
       countryLabel: 'Asie',
       continent: 'Asie',
       language: SUPPORTED_LANG_SET.has(langCandidate) ? langCandidate : 'en',
+      localLanguages: getCountryLanguagePack('IN'),
       currency: 'USD',
       timezone,
       detectionSource: 'timezone_and_browser',
@@ -321,6 +468,7 @@ export function detectLocalGeoContext(): DetectedGeoContext {
       countryLabel: 'Océanie',
       continent: 'Océanie',
       language: SUPPORTED_LANG_SET.has(langCandidate) ? langCandidate : 'en',
+      localLanguages: getCountryLanguagePack('AU'),
       currency: 'AUD',
       timezone,
       detectionSource: 'timezone_and_browser',
@@ -332,6 +480,7 @@ export function detectLocalGeoContext(): DetectedGeoContext {
     countryLabel: 'Bénin',
     continent: 'Afrique',
     language: 'fr',
+    localLanguages: getCountryLanguagePack('BJ'),
     currency: 'XOF',
     timezone: timezone || 'Africa/Cotonou',
     detectionSource: 'timezone_and_browser',
@@ -363,24 +512,8 @@ export function formatCurrencyAmount(
 ): string {
   const converted = convertEurToCurrency(amountEur, currency, exactXof);
   const spec = CURRENCY_CATALOG[currency] || CURRENCY_CATALOG.EUR;
-  const localeMap: Record<SupportedLanguage, string> = {
-    fr: 'fr-FR',
-    en: 'en-US',
-    es: 'es-ES',
-    pt: 'pt-PT',
-    de: 'de-DE',
-    it: 'it-IT',
-    ar: 'ar-EG',
-    sw: 'sw-KE',
-    yo: 'yo-NG',
-    wo: 'fr-SN',
-    zh: 'zh-CN',
-    ja: 'ja-JP',
-    hi: 'hi-IN',
-    id: 'id-ID',
-  };
 
-  const formattedNum = converted.toLocaleString(localeMap[language] || 'fr-FR');
+  const formattedNum = converted.toLocaleString(LOCALE_MAP[language] || 'fr-FR');
   if (currency === 'XOF' || currency === 'XAF') {
     return `${formattedNum} FCFA`;
   }
@@ -390,21 +523,58 @@ export function formatCurrencyAmount(
   return `${spec.symbol}${formattedNum}`;
 }
 
-const LOCALE_MAP: Record<SupportedLanguage, string> = {
+const LOCALE_MAP: Partial<Record<SupportedLanguage, string>> = {
   fr: 'fr-FR',
   en: 'en-US',
   es: 'es-ES',
   pt: 'pt-PT',
   de: 'de-DE',
   it: 'it-IT',
+  nl: 'nl-NL',
   ar: 'ar-EG',
+  ber: 'fr-MA',
+  he: 'he-IL',
+  fa: 'fa-IR',
+  tr: 'tr-TR',
   sw: 'sw-KE',
   yo: 'yo-NG',
   wo: 'fr-SN',
+  fon: 'fr-BJ',
+  ee: 'fr-TG',
+  ff: 'fr-SN',
+  ha: 'ha-NG',
+  ig: 'ig-NG',
+  ln: 'fr-CD',
+  rw: 'rw-RW',
+  lg: 'en-UG',
+  mg: 'mg-MG',
+  am: 'am-ET',
+  om: 'om-ET',
+  so: 'so-SO',
+  ny: 'ny-MW',
+  sn: 'sn-ZW',
+  zu: 'zu-ZA',
+  xh: 'xh-ZA',
+  af: 'af-ZA',
+  ak: 'ak-GH',
   zh: 'zh-CN',
   ja: 'ja-JP',
+  ko: 'ko-KR',
   hi: 'hi-IN',
+  bn: 'bn-BD',
+  ta: 'ta-IN',
+  te: 'te-IN',
+  ur: 'ur-PK',
   id: 'id-ID',
+  ms: 'ms-MY',
+  vi: 'vi-VN',
+  th: 'th-TH',
+  tl: 'fil-PH',
+  ru: 'ru-RU',
+  pl: 'pl-PL',
+  uk: 'uk-UA',
+  ro: 'ro-RO',
+  el: 'el-GR',
 };
 
 export function formatMicroCurrencyAmount(

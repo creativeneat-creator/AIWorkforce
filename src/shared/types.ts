@@ -5,14 +5,51 @@ export type SupportedLanguage =
   | 'pt'
   | 'de'
   | 'it'
+  | 'nl'
   | 'ar'
+  | 'ber'
+  | 'he'
+  | 'fa'
+  | 'tr'
   | 'sw'
   | 'yo'
   | 'wo'
+  | 'fon'
+  | 'ee'
+  | 'ff'
+  | 'ha'
+  | 'ig'
+  | 'ln'
+  | 'rw'
+  | 'lg'
+  | 'mg'
+  | 'am'
+  | 'om'
+  | 'so'
+  | 'ny'
+  | 'sn'
+  | 'zu'
+  | 'xh'
+  | 'af'
+  | 'ak'
   | 'zh'
   | 'ja'
+  | 'ko'
   | 'hi'
-  | 'id';
+  | 'bn'
+  | 'ta'
+  | 'te'
+  | 'ur'
+  | 'id'
+  | 'ms'
+  | 'vi'
+  | 'th'
+  | 'tl'
+  | 'ru'
+  | 'pl'
+  | 'uk'
+  | 'ro'
+  | 'el';
 
 export const SUPPORTED_LANGUAGES: SupportedLanguage[] = [
   'fr',
@@ -21,14 +58,51 @@ export const SUPPORTED_LANGUAGES: SupportedLanguage[] = [
   'pt',
   'de',
   'it',
+  'nl',
   'ar',
+  'ber',
+  'he',
+  'fa',
+  'tr',
   'sw',
   'yo',
   'wo',
+  'fon',
+  'ee',
+  'ff',
+  'ha',
+  'ig',
+  'ln',
+  'rw',
+  'lg',
+  'mg',
+  'am',
+  'om',
+  'so',
+  'ny',
+  'sn',
+  'zu',
+  'xh',
+  'af',
+  'ak',
   'zh',
   'ja',
+  'ko',
   'hi',
+  'bn',
+  'ta',
+  'te',
+  'ur',
   'id',
+  'ms',
+  'vi',
+  'th',
+  'tl',
+  'ru',
+  'pl',
+  'uk',
+  'ro',
+  'el',
 ];
 export type UiMode = 'simple' | 'expert';
 export type ThemeMode = 'light' | 'dark';
@@ -71,6 +145,7 @@ export type PlanTier = 'free' | 'starter' | 'pro' | 'business' | 'business_plus'
 export type NavSectionId =
   | 'overview'
   | 'agent_desk'
+  | 'delegation_absence'
   | 'agent_training'
   | 'workforce'
   | 'team'
@@ -1041,6 +1116,88 @@ export interface DeviceDelegationMandate {
   emergencyFreezeKey: string;
   revokedAt?: string | null;
   reason?: string | null;
+}
+
+export type AbsenceAccessDomain =
+  | 'cms_websites'
+  | 'social_publishing'
+  | 'whatsads_campaigns'
+  | 'messaging_crm'
+  | 'pc_mobile_software'
+  | 'vault_documents'
+  | 'seo_dev_patches'
+  | 'proactive_missions';
+
+export type AbsenceAccessLevel = 'read_only' | 'draft_and_prepare' | 'full_execute';
+
+export interface AbsenceMissionAccessGrant {
+  domain: AbsenceAccessDomain;
+  label: string;
+  description: string;
+  enabled: boolean;
+  level: AbsenceAccessLevel;
+  riskCap: RiskClass;
+  linkedResourceIds?: string[];
+  examples?: string[];
+}
+
+export type AbsenceRedLineKey =
+  | 'no_account_deletion'
+  | 'no_password_change'
+  | 'no_bulk_client_export'
+  | 'no_irreversible_bank_wire';
+
+export interface OrgAbsenceDelegationMandate {
+  id: string;
+  organizationId: string;
+  active: boolean;
+  targetScope: 'single_agent' | 'selected_agents' | 'all_agents';
+  agentId?: string | null;
+  agentName?: string | null;
+  selectedAgentIds?: string[];
+  delegationType: 'supervisor_agent' | 'full_autopilot' | 'hybrid_risk';
+  supervisorAgentId?: string | null;
+  supervisorAgentName?: string | null;
+  deviceScope?: 'none' | 'selected_apps' | 'full_workspace';
+  syncDevices?: boolean;
+  cmsAutopilotMode?: 'keep' | 'semi_autonomous' | 'autopilot';
+  grantedAccessModules?: AbsenceMissionAccessGrant[];
+  allowVaultUploadAndExport?: boolean;
+  allowWhatsAdsSpend?: boolean;
+  blackoutRedLines?: AbsenceRedLineKey[];
+  durationLabel: string;
+  durationMinutes: number;
+  startsAt: string;
+  expiresAt: string;
+  maxBudgetMinor: number;
+  reason: string;
+  emergencyFreezeKey: string;
+  grantedByUserId?: string | null;
+  revokedAt?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface AbsenceIntendanceReport {
+  mandateId: string | null;
+  periodStart: string;
+  periodEnd: string;
+  actionsCount: number;
+  approvedByDelegationCount: number;
+  softwareActionsCount: number;
+  missionsCompletedCount: number;
+  campaignsPreparedCount: number;
+  estimatedCreditsUsed: number;
+  syncedDevicesCount: number;
+  syncedConnectorsCount: number;
+  recentEvents: Array<{
+    id: string;
+    action: string;
+    actorId: string;
+    riskClass: RiskClass;
+    decision: string;
+    createdAt: string;
+    summary: string;
+  }>;
 }
 
 export interface DeviceTimelineEntry {
@@ -2300,6 +2457,32 @@ export interface DeskSmartDelegationInfo {
   confirmationQuestion?: string;
 }
 
+export interface AgentChatJarvisClientAction {
+  kind: 'open_section' | 'open_whatsads' | 'open_absence_modal';
+  section?: NavSectionId;
+  agentId?: string;
+  label?: string;
+}
+
+export interface AgentChatJarvisCommandState {
+  commandId: string;
+  intent: 'enable_absence' | 'disable_absence' | 'configure_delegation';
+  targetScope: 'single_agent' | 'all_agents';
+  targetAgentId?: string | null;
+  targetAgentName?: string | null;
+  delegationType?: 'supervisor_agent' | 'full_autopilot' | 'hybrid_risk' | null;
+  supervisorAgentId?: string | null;
+  supervisorAgentName?: string | null;
+  durationMinutes?: number | null;
+  durationLabel?: string | null;
+  endDateIso?: string | null;
+  reason?: string | null;
+  followupActions?: AgentChatJarvisClientAction[];
+  missingSlots: Array<'target_agent' | 'duration' | 'delegation_mode' | 'supervisor_agent'>;
+  language: SupportedLanguage;
+  createdAt: string;
+}
+
 export interface DeskChatMessage {
   id: string;
   threadId: string;
@@ -2309,10 +2492,20 @@ export interface DeskChatMessage {
   senderRole?: string | null;
   senderAvatarUrl?: string | null;
   content: string;
+  detectedLanguage?: SupportedLanguage;
   attachments: DeskChatAttachment[];
   deliverableFiles?: DeskDeliverableFile[];
   linkPrompt?: DeskLinkPrompt | null;
   smartDelegation?: DeskSmartDelegationInfo | null;
+  jarvisActionExecution?: {
+    status: 'needs_info' | 'executed' | 'cancelled';
+    actionType: string;
+    summary: string;
+    targetAgentId?: string | null;
+    targetAgentName?: string | null;
+    clientActions?: AgentChatJarvisClientAction[];
+    quickReplies?: string[];
+  } | null;
   taskIds: string[];
   modelUsed?: string | null;
   createdAt: string;
@@ -2335,6 +2528,7 @@ export interface DeskChatThread {
   meetingDecisions?: string[];
   reportReaderAgentIds?: string[];
   meetingMinutesFiles?: DeskDeliverableFile[];
+  pendingJarvisCommand?: AgentChatJarvisCommandState | null;
   messages: DeskChatMessage[];
   tasks: DeskTaskStep[];
   createdAt: string;
@@ -3330,6 +3524,38 @@ export type WhatsAdsChannelType =
   | 'telegram'
   | 'web_partner';
 
+export interface RevenueHunterObjection {
+  id: string;
+  topic: string;
+  reason: string;
+  relanceCondition: string;
+  status: 'active_pivot' | 'ready_to_repropose' | 'resolved';
+  organicActionsCount: number;
+  createdAt: string;
+}
+
+export interface RevenueHunterOrganicAction {
+  id: string;
+  title: string;
+  channel: string;
+  actionScript: string;
+  expectedImpact: string;
+  status: 'ready' | 'done';
+  createdAt: string;
+}
+
+export interface RevenueHunterCompetitorDuel {
+  id: string;
+  competitorName: string;
+  competitorUrl?: string | null;
+  detectedWeaknesses: string;
+  counterOffer: string;
+  adHeadline: string;
+  adBody: string;
+  recommendedChannel: WhatsAdsChannelType;
+  createdAt: string;
+}
+
 export interface RevenueHunterProfile {
   id: string;
   organizationId: string;
@@ -3344,6 +3570,10 @@ export interface RevenueHunterProfile {
   targetSectors: string[];
   competitorNames: string[];
   competitorUrls: string[];
+  businessPainPoints?: string[];
+  objections?: RevenueHunterObjection[];
+  organicPlaybook?: RevenueHunterOrganicAction[];
+  competitorDuels?: RevenueHunterCompetitorDuel[];
   lastScanAt?: string | null;
   createdAt: string;
   updatedAt: string;
@@ -3364,6 +3594,8 @@ export interface RevenueLeadOpportunity {
   recommendedPitch: string;
   recommendedWhatsAdsChannel: WhatsAdsChannelType;
   status: 'new' | 'contacted' | 'whatsads_targeted' | 'won' | 'dismissed';
+  estimatedValueMinor?: number | null;
+  wonRevenueMinor?: number | null;
   createdAt: string;
 }
 

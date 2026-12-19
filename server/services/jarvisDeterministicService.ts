@@ -442,6 +442,35 @@ export const PUBLIC_JARVIS_RAG_DOCS: PublicRagDoc[] = [
       'Configurez les mentions légales, la charte graphique, le logo avec détourage intelligent, et supervisez la mémoire RAG du copilote Geniis. L’administrateur peut visualiser l’état de synchronisation de WhatsAds et enrichir la base de connaissances à tout moment.',
     keywords: ['parametres', 'site', 'logo', 'detourage', 'marque', 'mentions legales', 'rag', 'administration', 'supervision'],
   },
+
+  // --- 15. HAUTE COUTURE 3D, BEAUTÉ, MANNEQUINAT & ÉCONOMIE COTONOU ---
+  {
+    id: 'rag-fashion-couture-3d',
+    nodeId: 'fashion_couture_3d',
+    category: 'studios',
+    title: 'Atelier Mode 3D : Catalogue 10 800+, Détourage Pagne, Sculpture 3D & Patron SVG',
+    excerpt:
+      'Dans l’Atelier Mode 3D (accessible dans le chat via « Outils » ⋮ ou dans « Studios Créatifs »), importez la photo d’un pagne/tissu : les bordures blanches ou fonds indésirables sont automatiquement détectés et rognés, et un éditeur manuel permet d’exclure logos, textes ou mains avec raccord sans couture. Explorez le Catalogue 10 800+ modèles (20 cultures, classiques du monde et créations inédites + générateur de Fusion 2 cultures), sculptez gratuitement en 3D (épaules, buste, taille, hanches, bas/évasement, longueur, plis, asymétrie, col, ceinture à 0 crédit), retouchez par directive IA, et exportez la capture 3D PNG + le patron plat SVG.',
+    keywords: ['pagne', 'wax', 'kanvo', 'kente', 'kita', 'bazin', 'bogolan', 'couture', 'couturier', 'styliste', 'mode', 'modele 3d', 'mannequin 3d', 'patron', 'metrage', 'robe', 'boubou', 'agbada', 'caftan', 'watermark', '10000', '10800', 'catalogue', 'bordure', 'recadrer', 'sculpture', 'hanches', 'evaser', 'fusion'],
+  },
+  {
+    id: 'rag-beauty-modeling',
+    nodeId: 'beauty_modeling',
+    category: 'studios',
+    title: 'Esthétique, Coiffure, Visagisme & Mannequinat (CompCard PNG)',
+    excerpt:
+      'L’Atelier inclut deux outils 100 % gratuits (0 crédit) : « Coiffure & Visagisme » (coiffures pour tresses, knotless, locks, cheveux 4C, maquillage selon la carnation, onglerie, routine climat tropical et message WhatsApp client) et « Mannequinat & CompCard » (création et export PNG de cartes de casting professionnelles avec portrait, mensurations et droits à l’image).',
+    keywords: ['coiffure', 'tresses', 'knotless', 'locks', 'barbier', 'esthetique', 'maquillage', 'onglerie', 'visagisme', 'mannequin', 'casting', 'compcard', 'podium', 'beaute'],
+  },
+  {
+    id: 'rag-fashion-economy-tiers',
+    nodeId: 'fashion_economy_tiers',
+    category: 'billing',
+    title: 'Cascade Économique Atelier (0 / 0,5 / 2 cr.) · Carte bancaire & Mobile Money',
+    excerpt:
+      'Accessible à Cotonou comme à l’international et pour la diaspora : Palier 0 gratuit (0 cr.) pour le catalogue 10 800+, la sculpture 3D locale, le détourage pagne, le métrage, le patron SVG, le visagisme et la CompCard ; Palier 1 (0,5 cr.) pour un aperçu/retouche IA léger ; Palier 2 (2 cr., confirmation explicite obligatoire) pour un rendu Studio HD sans filigrane. Les Micro-packs Atelier (500 FCFA / 5 cr., 1 000 FCFA / 12 cr., 2 500 FCFA / 35 cr., convertis en FCFA / EUR / USD) ouvrent le paiement réel FeexPay v2 avec choix libre entre Carte bancaire (Visa, Mastercard), Mobile Money (MTN MoMo, Moov Money, Celtiis Cash, Wave, Orange Money), Virement bancaire et Crypto.',
+    keywords: ['cotonou', 'economie', 'micro pack', 'fcfa', 'eur', 'usd', 'carte bancaire', 'visa', 'mastercard', 'feexpay', 'mobile money', 'mtn', 'moov', 'celtiis', 'wave', 'orange', 'virement', 'crypto', 'palier 0', 'palier 1', 'palier 2', '0.5 credit', 'cache textile'],
+  },
 ];
 
 function normalizeRagText(s: string): string {

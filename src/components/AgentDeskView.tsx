@@ -36,6 +36,7 @@ import {
   Mic,
   MicOff,
   Minimize2,
+  MoreVertical,
   Paperclip,
   Pause,
   PauseCircle,
@@ -47,6 +48,7 @@ import {
   Radio,
   RotateCcw,
   Scale,
+  Scissors,
   Search,
   Send,
   ShieldAlert,
@@ -73,6 +75,7 @@ import { SmartDelegationCard } from './SmartDelegationCard';
 import { WhatsAdsChatBoostModal, type WhatsAdsBoostPrefill } from './WhatsAdsChatBoostModal';
 import { AgentDeskAbsenceModal } from './AgentDeskAbsenceModal';
 import { AgentDeskOnboardingGuide } from './AgentDeskOnboardingGuide';
+import { FashionAtelierStudioView, type FashionAtelierTab } from './FashionAtelierStudioView';
 import type {
   AgentInteractionMode,
   AgentRecord,
@@ -290,11 +293,31 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
     }
   });
   const [showVoiceMenu, setShowVoiceMenu] = useState(false);
+  const [showChatToolsMenu, setShowChatToolsMenu] = useState(false);
+  const chatToolsMenuRef = useRef<HTMLDivElement | null>(null);
   const [activeSpeechMsgId, setActiveSpeechMsgId] = useState<string | null>(null);
   const [speechPlaybackRate, setSpeechPlaybackRate] = useState<number>(1);
   const [aiSynthesizingId, setAiSynthesizingId] = useState<string | null>(null);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const audioElementRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    if (!showChatToolsMenu) return;
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (chatToolsMenuRef.current && !chatToolsMenuRef.current.contains(event.target as Node)) {
+        setShowChatToolsMenu(false);
+      }
+    };
+    const handleEsc = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setShowChatToolsMenu(false);
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [showChatToolsMenu]);
 
   // Format seconds to MM:SS
   const formatRecordingTime = (secs: number) => {
@@ -672,6 +695,9 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
   const [deviceAutopilotOpen, setDeviceAutopilotOpen] = useState(false);
   const [deviceAutopilotAgentId, setDeviceAutopilotAgentId] = useState<string | null>(null);
   const [grandRagModalOpen, setGrandRagModalOpen] = useState(false);
+  const [fashionAtelierOpen, setFashionAtelierOpen] = useState(false);
+  const [fashionAtelierTab, setFashionAtelierTab] = useState<FashionAtelierTab>('styliste_3d');
+  const [onboardingGuideReopenSeq, setOnboardingGuideReopenSeq] = useState(0);
   const [cmsConnections, setCmsConnections] = useState<CmsConnection[]>([]);
   const [linkedDevices, setLinkedDevices] = useState<CompanionDevice[]>([]);
 
@@ -834,7 +860,9 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
         sealModalOpen ||
         siteAutopilotOpen ||
         deviceAutopilotOpen ||
-        grandRagModalOpen
+        grandRagModalOpen ||
+        fashionAtelierOpen ||
+        showChatToolsMenu
       ) {
         return;
       }
@@ -857,6 +885,8 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
     siteAutopilotOpen,
     deviceAutopilotOpen,
     grandRagModalOpen,
+    fashionAtelierOpen,
+    showChatToolsMenu,
   ]);
 
   const activeThread = useMemo(
@@ -1894,6 +1924,18 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
+            onClick={() => {
+              setFashionAtelierTab('styliste_3d');
+              setFashionAtelierOpen(true);
+            }}
+            className="px-3.5 py-2 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-900 dark:text-amber-200 text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs whitespace-nowrap shrink-0 transition"
+            title="Ouvrir l’Atelier Mode 3D, Pagne, Métrage SVG, Coiffure/Visagisme et CompCard directement dans le chat"
+          >
+            <Scissors className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+            Atelier Mode 3D & Beauté
+          </button>
+          <button
+            type="button"
             onClick={() => setGrandRagModalOpen(true)}
             className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm whitespace-nowrap shrink-0 transition"
             title="Gérer les directives du patron, clauses de l'entreprise, livrables de référence et cache d'intelligence"
@@ -2425,192 +2467,253 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                       )}
                     </div>
 
-                    <div className="flex items-center gap-1.5 ml-auto shrink-0">
-                      {/* Booster avec WhatsAds : uniquement si contexte commercial, pub ou média créé (jamais Répétiteur) */}
-                      {shouldShowWhatsAdsBoostInHeader(activeThread, primaryAgent, draftText) && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const latestAgentMsg = [...(activeThread?.messages || [])]
-                              .reverse()
-                              .find((m) => m.senderType === 'agent' && (m.content || '').trim().length > 0);
-                            const msgImg =
-                              latestAgentMsg?.deliverableFiles?.find((f) => f.previewKind === 'image')?.previewUrl ||
-                              latestAgentMsg?.attachments?.find((a) => a.category === 'image')?.fileUrl ||
-                              latestAgentMsg?.attachments?.find((a) => a.category === 'image')?.previewDataUrl ||
-                              null;
-                            setWhatsAdsBoostPrefill({
-                              bodyText: draftText.trim() || latestAgentMsg?.content || '',
-                              mediaUrl: msgImg,
-                              agentName: primaryAgent?.name || latestAgentMsg?.senderName || null,
-                              agentRole: primaryAgent?.roleTitle || latestAgentMsg?.senderRole || null,
-                            });
-                            setWhatsAdsBoostOpen(true);
-                          }}
-                          aria-label="Booster avec WhatsAds"
-                          title="Transformer cette discussion ou ce visuel en publicité sponsorisée WhatsAds (Statut WhatsApp, TikTok, Instagram...)"
-                          className="p-2 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-all duration-200 active:scale-95 shrink-0 inline-flex items-center gap-1.5"
-                        >
-                          <Megaphone className="w-4 h-4" />
-                          <span className="hidden md:inline text-[11px] font-semibold">
-                            Booster WhatsAds
-                          </span>
-                        </button>
-                      )}
-
-                      {/* Live Full-Duplex Voice & Phone Call Button */}
+                    <div className="flex items-center gap-1.5 ml-auto shrink-0 relative" ref={chatToolsMenuRef}>
                       <button
                         type="button"
-                        onClick={() => setLiveVoiceOpen(true)}
-                        aria-label="Appel vocal duplex en direct ou téléphone"
-                        title={
-                          economyPolicy && !economyPolicy.liveVoiceGeminiAllowed
-                            ? `Appel vocal en Mode Économie (${formatCurrencyAmount(0, currency || 'XOF', language)} · Voix Navigateur) ou téléphone`
-                            : 'Démarrer un appel audio Full-Duplex (<400ms) ou un appel téléphonique sortant'
-                        }
-                        className="p-2 rounded-lg border border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/50 transition-all duration-200 active:scale-95 shrink-0 inline-flex items-center gap-1.5"
+                        onClick={() => {
+                          setShowEconomyPopover(false);
+                          setShowVoiceMenu(false);
+                          setShowChatToolsMenu((prev) => !prev);
+                        }}
+                        aria-haspopup="menu"
+                        aria-expanded={showChatToolsMenu}
+                        aria-label="Outils du chat"
+                        title="Ouvrir le menu des outils du chat (Mode 3D, WhatsAds, Appel Live, Voix, Absence)"
+                        className={`px-2.5 py-1.5 rounded-lg border transition-all duration-150 shrink-0 inline-flex items-center gap-1.5 text-[11px] font-semibold ${
+                          showChatToolsMenu
+                            ? 'border-sky-600 bg-sky-50 dark:bg-sky-950/50 text-sky-800 dark:text-sky-200 shadow-2xs'
+                            : orgAbsenceMandate?.active
+                              ? 'border-amber-400 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200'
+                              : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
                       >
-                        <PhoneCall className="w-4 h-4" />
-                        <span className="hidden md:inline text-[11px] font-semibold">
-                          Appel Live
-                        </span>
+                        <MoreVertical className="w-4 h-4 shrink-0" />
+                        <span>Outils</span>
+                        {orgAbsenceMandate?.active && (
+                          <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" aria-hidden="true" />
+                        )}
                       </button>
 
-                      {/* Agent Voice Dropdown / Switch */}
-                      <div className="relative">
-                        <button
-                          type="button"
-                          onClick={() => setShowVoiceMenu((prev) => !prev)}
-                          aria-label="Voix et réponses audio de l'agent"
-                          title={`Voix de l'agent : ${
-                            agentAudioMode === 'off'
-                              ? 'Désactivée (Texte seul)'
-                              : agentAudioMode === 'ai_neural'
-                              ? 'Voix Studio IA HD (~0.2 crédit / rép.)'
-                              : 'Gratuite Navigateur (0 crédit)'
-                          }`}
-                          className={`p-2 rounded-lg border transition-all duration-200 active:scale-95 shrink-0 inline-flex items-center gap-1.5 ${
-                            agentAudioMode === 'off'
-                              ? 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200'
-                              : agentAudioMode === 'ai_neural'
-                              ? 'border-purple-500 bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 shadow-2xs'
-                              : 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 shadow-2xs'
-                          }`}
+                      {showChatToolsMenu && (
+                        <div
+                          role="menu"
+                          className="absolute right-0 top-full mt-1.5 w-72 max-w-[calc(100vw-2rem)] p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl z-50 text-xs space-y-1 studio-enter"
                         >
-                          {agentAudioMode === 'off' ? (
-                            <VolumeX className="w-4 h-4" />
-                          ) : agentAudioMode === 'ai_neural' ? (
-                            <Sparkles className="w-4 h-4 text-purple-600 dark:text-purple-400" />
-                          ) : (
-                            <Volume2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                          )}
-                          <span className="hidden sm:inline text-[11px] font-semibold">
-                            {agentAudioMode === 'off'
-                              ? 'Voix off'
-                              : agentAudioMode === 'ai_neural'
-                              ? 'Voix IA'
-                              : 'Voix active'}
-                          </span>
-                        </button>
-
-                        {showVoiceMenu && (
-                          <div className="absolute right-0 top-full mt-1.5 w-68 p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl z-50 text-xs space-y-1 studio-enter">
-                            <div className="px-2 py-1 text-[11px] font-semibold text-slate-500 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                              <span>Voix & Réponses Audio Agent</span>
-                              <button
-                                type="button"
-                                onClick={() => setShowVoiceMenu(false)}
-                                className="text-slate-400 hover:text-slate-600"
-                              >
-                                ✕
-                              </button>
-                            </div>
-
+                          <div className="px-2.5 py-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                            <span>Outils du chat</span>
                             <button
                               type="button"
-                              onClick={() => handleSelectAudioMode('off')}
-                              className={`w-full px-2.5 py-2 rounded-lg flex items-center justify-between text-left transition-colors ${
+                              onClick={() => setShowChatToolsMenu(false)}
+                              aria-label="Fermer le menu Outils"
+                              className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          {/* Atelier Mode 3D, Pagne & Beauté */}
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setShowChatToolsMenu(false);
+                              setFashionAtelierTab('styliste_3d');
+                              setFashionAtelierOpen(true);
+                            }}
+                            className="w-full px-2.5 py-2 rounded-lg flex items-center gap-2.5 text-left hover:bg-amber-50 dark:hover:bg-amber-950/40 text-slate-800 dark:text-slate-100 transition-colors"
+                          >
+                            <Scissors className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                            <div className="min-w-0">
+                              <div className="font-semibold">Atelier Mode 3D & Beauté</div>
+                              <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                Pagne 3D, patron SVG, visagisme · Palier 0 gratuit
+                              </div>
+                            </div>
+                          </button>
+
+                          {/* Guide interactif de prise de poste */}
+                          {primaryAgent && activeThread.type !== 'meeting' && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setShowChatToolsMenu(false);
+                                setOnboardingGuideReopenSeq((s) => s + 1);
+                                setTimeout(() => {
+                                  chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+                                }, 80);
+                              }}
+                              className="w-full px-2.5 py-2 rounded-lg flex items-center gap-2.5 text-left hover:bg-sky-50 dark:hover:bg-sky-950/40 text-slate-800 dark:text-slate-100 transition-colors"
+                            >
+                              <Sparkles className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+                              <div className="min-w-0">
+                                <div className="font-semibold">Guide interactif</div>
+                                <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                  Être guidé pas à pas par {primaryAgent.name}
+                                </div>
+                              </div>
+                            </button>
+                          )}
+
+                          {/* Booster avec WhatsAds */}
+                          {shouldShowWhatsAdsBoostInHeader(activeThread, primaryAgent, draftText) && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setShowChatToolsMenu(false);
+                                const latestAgentMsg = [...(activeThread?.messages || [])]
+                                  .reverse()
+                                  .find((m) => m.senderType === 'agent' && (m.content || '').trim().length > 0);
+                                const msgImg =
+                                  latestAgentMsg?.deliverableFiles?.find((f) => f.previewKind === 'image')?.previewUrl ||
+                                  latestAgentMsg?.attachments?.find((a) => a.category === 'image')?.fileUrl ||
+                                  latestAgentMsg?.attachments?.find((a) => a.category === 'image')?.previewDataUrl ||
+                                  null;
+                                setWhatsAdsBoostPrefill({
+                                  bodyText: draftText.trim() || latestAgentMsg?.content || '',
+                                  mediaUrl: msgImg,
+                                  agentName: primaryAgent?.name || latestAgentMsg?.senderName || null,
+                                  agentRole: primaryAgent?.roleTitle || latestAgentMsg?.senderRole || null,
+                                });
+                                setWhatsAdsBoostOpen(true);
+                              }}
+                              className="w-full px-2.5 py-2 rounded-lg flex items-center gap-2.5 text-left hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-slate-800 dark:text-slate-100 transition-colors"
+                            >
+                              <Megaphone className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                              <div className="min-w-0">
+                                <div className="font-semibold">Booster avec WhatsAds</div>
+                                <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                  Diffuser sur Statut WhatsApp, TikTok, Instagram
+                                </div>
+                              </div>
+                            </button>
+                          )}
+
+                          {/* Appel Live / Téléphone */}
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setShowChatToolsMenu(false);
+                              setLiveVoiceOpen(true);
+                            }}
+                            className="w-full px-2.5 py-2 rounded-lg flex items-center gap-2.5 text-left hover:bg-sky-50 dark:hover:bg-sky-950/40 text-slate-800 dark:text-slate-100 transition-colors"
+                          >
+                            <PhoneCall className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+                            <div className="min-w-0">
+                              <div className="font-semibold">Appel Live & Téléphone</div>
+                              <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                {economyPolicy && !economyPolicy.liveVoiceGeminiAllowed
+                                  ? `Mode Économie (${formatCurrencyAmount(0, currency || 'XOF', language)}) ou téléphone`
+                                  : 'Audio direct duplex ou appel sortant'}
+                              </div>
+                            </div>
+                          </button>
+
+                          {/* Mandat d'Absence & Délégation */}
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setShowChatToolsMenu(false);
+                              setAbsenceModalOpen(true);
+                            }}
+                            className={`w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 text-left transition-colors ${
+                              orgAbsenceMandate?.active
+                                ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200'
+                                : 'hover:bg-amber-50/70 dark:hover:bg-amber-950/30 text-slate-800 dark:text-slate-100'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <Plane
+                                className={`w-4 h-4 shrink-0 ${
+                                  orgAbsenceMandate?.active ? 'text-amber-600 animate-pulse' : 'text-amber-500'
+                                }`}
+                              />
+                              <span className="min-w-0 block">
+                                <span className="font-semibold block">
+                                  {orgAbsenceMandate?.active ? 'Mode Absence (Actif)' : 'Mode Absence'}
+                                </span>
+                                <span className="text-[10px] text-slate-500 dark:text-slate-400 truncate block">
+                                  Délégation, voyage ou réunion
+                                </span>
+                              </span>
+                            </span>
+                            {orgAbsenceMandate?.active && (
+                              <span className="text-[10px] font-bold text-amber-700 dark:text-amber-300 shrink-0">
+                                ON
+                              </span>
+                            )}
+                          </button>
+
+                          {/* Voix & Réponses Audio Agent */}
+                          <div className="pt-1.5 mt-1 border-t border-slate-100 dark:border-slate-800 space-y-0.5">
+                            <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                              Voix de l’agent
+                            </div>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                handleSelectAudioMode('off');
+                                setShowChatToolsMenu(false);
+                              }}
+                              className={`w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between text-left transition-colors ${
                                 agentAudioMode === 'off'
                                   ? 'bg-slate-100 dark:bg-slate-800 font-semibold text-slate-900 dark:text-slate-100'
                                   : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60'
                               }`}
                             >
                               <span className="flex items-center gap-2">
-                                <VolumeX className="w-4 h-4 text-slate-400" />
-                                <div>
-                                  <div>Désactivé</div>
-                                  <div className="text-[10px] text-slate-400 font-normal">Réponses textuelles seules</div>
-                                </div>
+                                <VolumeX className="w-3.5 h-3.5 text-slate-400" />
+                                <span>Désactivé (texte seul)</span>
                               </span>
                               {agentAudioMode === 'off' && <Check className="w-3.5 h-3.5 text-slate-600" />}
                             </button>
 
                             <button
                               type="button"
-                              onClick={() => handleSelectAudioMode('free_browser')}
-                              className={`w-full px-2.5 py-2 rounded-lg flex items-center justify-between text-left transition-colors ${
+                              role="menuitem"
+                              onClick={() => {
+                                handleSelectAudioMode('free_browser');
+                                setShowChatToolsMenu(false);
+                              }}
+                              className={`w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between text-left transition-colors ${
                                 agentAudioMode === 'free_browser'
                                   ? 'bg-emerald-50 dark:bg-emerald-950/50 font-semibold text-emerald-800 dark:text-emerald-200'
                                   : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60'
                               }`}
                             >
                               <span className="flex items-center gap-2">
-                                <Volume2 className="w-4 h-4 text-emerald-600" />
-                                <div>
-                                  <div>Voix Gratuite (Navigateur)</div>
-                                  <div className="text-[10px] text-emerald-600/80 dark:text-emerald-400 font-normal">100% gratuit · 0 crédit débité</div>
-                                </div>
+                                <Volume2 className="w-3.5 h-3.5 text-emerald-600" />
+                                <span>Voix Gratuite (0 cr.)</span>
                               </span>
                               {agentAudioMode === 'free_browser' && <Check className="w-3.5 h-3.5 text-emerald-600" />}
                             </button>
 
                             <button
                               type="button"
-                              onClick={() => handleSelectAudioMode('ai_neural')}
-                              className={`w-full px-2.5 py-2 rounded-lg flex items-center justify-between text-left transition-colors ${
+                              role="menuitem"
+                              onClick={() => {
+                                handleSelectAudioMode('ai_neural');
+                                setShowChatToolsMenu(false);
+                              }}
+                              className={`w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between text-left transition-colors ${
                                 agentAudioMode === 'ai_neural'
                                   ? 'bg-purple-50 dark:bg-purple-950/50 font-semibold text-purple-800 dark:text-purple-200'
                                   : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60'
                               }`}
                             >
                               <span className="flex items-center gap-2">
-                                <Sparkles className="w-4 h-4 text-purple-600" />
-                                <div>
-                                  <div>Voix Studio IA (Gemini)</div>
-                                  <div className="text-[10px] text-purple-600/80 dark:text-purple-400 font-normal">Synthèse humaine · ~0.2 crédit / rép.</div>
-                                </div>
+                                <Sparkles className="w-3.5 h-3.5 text-purple-600" />
+                                <span>Voix Studio IA (~0.2 cr.)</span>
                               </span>
                               {agentAudioMode === 'ai_neural' && <Check className="w-3.5 h-3.5 text-purple-600" />}
                             </button>
                           </div>
-                        )}
-                      </div>
-
-                      {/* Mandat d’Absence & Délégation (Voyage / Réunion / Pleins Pouvoirs) */}
-                      <button
-                        type="button"
-                        onClick={() => setAbsenceModalOpen(true)}
-                        aria-label="Mandat d’Absence & Délégation"
-                        title={
-                          orgAbsenceMandate?.active
-                            ? `Mode Absence ACTIF (${orgAbsenceMandate.durationLabel}) jusqu'au ${new Date(orgAbsenceMandate.expiresAt).toLocaleTimeString('fr-FR')} · Cliquer pour modifier ou révoquer`
-                            : 'Configurer un Mandat d’Absence & Délégation (Voyage, Réunion, Pleins pouvoirs)'
-                        }
-                        className={`p-2 rounded-lg border transition-all duration-200 active:scale-95 shrink-0 inline-flex items-center gap-1.5 ${
-                          orgAbsenceMandate?.active
-                            ? 'border-amber-400 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 ring-2 ring-amber-400/40 font-bold shadow-2xs'
-                            : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                        }`}
-                      >
-                        <Plane
-                          className={`w-4 h-4 ${
-                            orgAbsenceMandate?.active ? 'text-amber-600 animate-pulse' : 'text-amber-500'
-                          }`}
-                        />
-                        <span className="hidden md:inline text-[11px] font-semibold">
-                          {orgAbsenceMandate?.active ? 'Absence Active' : 'Mode Absence'}
-                        </span>
-                      </button>
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -2688,6 +2791,18 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                         >
                           <Globe className="w-3.5 h-3.5" />
                           Connexions & Omnicanal ({threadLinkedSites.length + threadLinkedDevices.length})
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFashionAtelierTab('styliste_3d');
+                            setFashionAtelierOpen(true);
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                        >
+                          <Scissors className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                          Atelier Mode 3D & Beauté
                         </button>
                       </div>
 
@@ -2832,18 +2947,6 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                     chatExpanded ? 'p-4 sm:px-8 sm:py-5' : 'p-4'
                   }`}
                 >
-                  {/* Interactive Onboarding Guide & Quick Starter Checklist for this specific agent */}
-                  {primaryAgent && activeThread.type !== 'meeting' && (
-                    <AgentDeskOnboardingGuide
-                      agent={primaryAgent}
-                      onTriggerQuickAction={(prompt) => {
-                        setDraftText(prompt);
-                      }}
-                      onOpenVaultUpload={() => {
-                        fileInputRef.current?.click();
-                      }}
-                    />
-                  )}
                   {activeThread.messages.map((msg) => {
                     const isUser = msg.senderType === 'user';
                     const isSystem = msg.senderType === 'system';
@@ -3110,6 +3213,10 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                                 void handleResolveCodeDelegation(msg.id, decision)
                               }
                               onOpenUpgradeOrCredits={() => onNavigate?.('payments')}
+                              onOpenFashionAtelier={(tab) => {
+                                setFashionAtelierTab(tab || 'styliste_3d');
+                                setFashionAtelierOpen(true);
+                              }}
                             />
                           )}
 
@@ -3370,6 +3477,24 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                         <div className="h-full w-1/3 bg-sky-600 dark:bg-sky-400 animate-shimmer-sweep rounded-full" />
                       </div>
                     </div>
+                  )}
+
+                  {/* Interactive conversational onboarding prompt inside the chat stream */}
+                  {primaryAgent && activeThread.type !== 'meeting' && !sending && (
+                    <AgentDeskOnboardingGuide
+                      agent={primaryAgent}
+                      reopenSignal={onboardingGuideReopenSeq}
+                      onTriggerQuickAction={(prompt) => {
+                        setDraftText(prompt);
+                      }}
+                      onOpenVaultUpload={() => {
+                        fileInputRef.current?.click();
+                      }}
+                      onOpenFashionAtelier={(tab) => {
+                        setFashionAtelierTab(tab);
+                        setFashionAtelierOpen(true);
+                      }}
+                    />
                   )}
 
                   <div ref={chatEndRef} />
@@ -5543,6 +5668,60 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
           onClose={() => setGrandRagModalOpen(false)}
           onNotice={(msg) => setNotice(msg)}
         />
+      )}
+
+      {/* Embedded Atelier Mode 3D, Pagne & Beauté directly inside Chat */}
+      {fashionAtelierOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-2 sm:p-4"
+          onClick={() => setFashionAtelierOpen(false)}
+        >
+          <div
+            className="w-full max-w-6xl max-h-[92vh] rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Scissors className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" />
+                <div className="min-w-0">
+                  <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 truncate">
+                    Atelier Mode 3D, Pagne & Beauté
+                  </h2>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    Intégré au chat · Palier 0 gratuit (3D + SVG + devis + visagisme + CompCard)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFashionAtelierOpen(false)}
+                aria-label="Fermer l’Atelier Mode 3D"
+                className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="overflow-y-auto p-4 sm:p-6">
+              <FashionAtelierStudioView
+                organizationId={organizationId}
+                uiMode={uiMode}
+                language={language}
+                agents={agents}
+                currency={currency === 'EUR' || currency === 'USD' ? currency : 'XOF'}
+                initialTab={fashionAtelierTab}
+                embeddedInChat
+                onShareToChat={(text) => {
+                  setDraftText(text);
+                  setFashionAtelierOpen(false);
+                  setNotice('Proposition Atelier insérée dans votre message de chat.');
+                }}
+                onRefreshWorkspace={
+                  onRefreshWorkspace ? async () => { await onRefreshWorkspace(); } : undefined
+                }
+              />
+            </div>
+          </div>
+        </div>
       )}
 
       <PhoneStepUpModal

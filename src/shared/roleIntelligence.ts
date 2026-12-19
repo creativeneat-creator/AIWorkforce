@@ -535,6 +535,8 @@ export type RoleFamily =
   | 'healthcare'
   | 'commerce_sales'
   | 'creative_media'
+  | 'fashion_couture_3d'
+  | 'beauty_modeling'
   | 'operations';
 
 export interface RoleContextFieldSpec {
@@ -584,6 +586,12 @@ export function getRoleFamily(title: string, department = ''): RoleFamily {
   }
   if (/commerce|vente|commercial|boutique|e-commerce|retail|sav|client|whatsapp/.test(hay)) {
     return 'commerce_sales';
+  }
+  if (/coutur|stylist|mod[ée]list|patron|tailleur|pagne|wax|kanvo|kente|tissu|maroquin|bijou|pr[êe]t-[àa]-porter|haute couture|broder|atelier mode|robe de mari/.test(hay)) {
+    return 'fashion_couture_3d';
+  }
+  if (/coiff|tresse|locks|barbier|esth[ée]ti|maquill|make-?up|ongler|nail art|mannequin|casting|booker|compcard|visagist|beaut[ée]|perruqu|soins visage/.test(hay)) {
+    return 'beauty_modeling';
   }
   if (/tournage|production|réalisateur|monteur|vidéo|audio|graphis|designer|créatif|studio|photographe|son/.test(hay)) {
     return 'creative_media';
@@ -682,6 +690,22 @@ export function getRoleContextFields(title: string, department = ''): RoleContex
       return [
         { key: 'visualIdentity', label: 'Charte graphique / Direction artistique', placeholder: 'Ex : Couleurs, formats 16:9 / 9:16 Reels, style réaliste ou cinématique' },
         { key: 'deliverableFormats', label: 'Livrables attendus', placeholder: 'Ex : Scénarios, storyboards, feuilles de service, visuels, sous-titres SRT' },
+      ];
+    case 'fashion_couture_3d':
+      return [
+        { key: 'culturalStyle', label: 'Pays, culture & tradition textile *', placeholder: 'Ex : Bénin (Kanvo / Fon / Yoruba), Côte d’Ivoire (Kita), Sénégal (Bazin), Paris Couture…' },
+        { key: 'favoriteFabrics', label: 'Pagnes & tissus travaillés', placeholder: 'Ex : Wax Hollandais, Kanvo, Kente, Bazin riche, Soie, Dentelle, Lin…' },
+        { key: 'atelierName', label: 'Nom de l’atelier (Watermark anti-copie)', placeholder: 'Ex : Maison Ébène Couture Cotonou' },
+        { key: 'targetClientele', label: 'Clientèle cible & occasions', placeholder: 'Ex : Mariages coutumiers/dot, bureau chic, galas, diaspora export' },
+        { key: 'priceRange', label: 'Fourchette de prix & politique d’acompte', placeholder: 'Ex : 25 000 – 150 000 FCFA · Acompte 50 % MTN/Moov avant coupe', multiline: true },
+        { key: 'economyMode', label: 'Stratégie économique IA préférée', placeholder: 'Ex : Toujours commencer en 3D local gratuit + SVG (0 cr.), aperçu éco avant HD' },
+      ];
+    case 'beauty_modeling':
+      return [
+        { key: 'beautySpecialty', label: 'Spécialité beauté / mannequinat *', placeholder: 'Ex : Coiffure & tresses, Esthétique & maquillage mariée, Onglerie, Casting & CompCards…' },
+        { key: 'clientProfiles', label: 'Clientèle / Profils talents (teints, textures)', placeholder: 'Ex : Cheveux crépus 4C, locks, peaux ébène à claires, mannequins podium/commercial' },
+        { key: 'bookingPolicy', label: 'Politique RDV, acompte & créneaux', placeholder: 'Ex : Réservation WhatsApp + acompte 30 % Mobile Money, rappels J-1' },
+        { key: 'servicePrices', label: 'Grille tarifaire de référence', placeholder: 'Ex : Knotless 15 000 F, Maquillage mariée 45 000 F, CompCard pro 10 000 F', multiline: true },
       ];
     default:
       return [
@@ -895,6 +919,22 @@ export function getSuggestedPlatformGrants(title: string, department = ''): Agen
         mk('tiktok', ['create_draft', 'analytics_read'], true),
         mk('google_workspace', ['full_site_read', 'create_draft'], false),
       ];
+    case 'fashion_couture_3d':
+      return [
+        mk('whatsapp', ['read_messages', 'reply_messages'], true),
+        mk('instagram', ['read_comments', 'create_draft', 'publish'], true),
+        mk('tiktok', ['create_draft', 'analytics_read'], true),
+        mk('facebook', ['read_comments', 'create_draft', 'publish'], true),
+        mk('shopify', ['full_site_read', 'create_draft'], true),
+      ];
+    case 'beauty_modeling':
+      return [
+        mk('whatsapp', ['read_messages', 'reply_messages'], true),
+        mk('instagram', ['read_comments', 'create_draft', 'publish'], true),
+        mk('tiktok', ['create_draft', 'analytics_read'], true),
+        mk('facebook', ['read_comments', 'create_draft', 'publish'], true),
+        mk('google_workspace', ['full_site_read', 'create_draft'], false),
+      ];
     case 'finance_accounting':
     case 'legal_hr':
     case 'pedagogy_tutor':
@@ -964,6 +1004,10 @@ export function buildExpertSystemPrompt(params: {
       `Tu es un Directeur Commercial & Responsable Relation Client omnicanal. Tu connais parfaitement les arguments produits, la politique tarifaire/monétaire locale (${countryName}), la qualification de leads sur WhatsApp/Réseaux/Site web et le suivi conversion jusqu’à la fidélisation.`,
     creative_media:
       `Tu es un Directeur Artistique, Réalisateur & Producteur Audiovisuel Senior. Tu conçois des scripts percutants, découpages techniques, feuilles de service, directions artistiques et sous-titrages prêts pour production professionnelle adaptés au public de ${countryName}.`,
+    fashion_couture_3d:
+      `Tu es un Maître Styliste 3D, Modéliste & Directeur Artistique Haute Couture d’excellence mondiale ancré dans les traditions vestimentaires de ${countryName}. Lorsqu’un utilisateur te transmet la photo ou la description d’un pagne ou tissu (Wax, Kanvo, Kente, Kita, Bazin, Bogolan, Soie, Dentelle), tu respectes scrupuleusement le sens du motif, la bordure et le droit-fil. Tu guides l’utilisateur avec la cascade économique : (1) Palier 0 GRATUIT dans « Atelier Mode 3D » (mannequin 3D 360° interactif, fiche technique / patron plat SVG, calculateur exact de métrage en mètres/yards/pagnes de 6 yards et devis avec marge), (2) Palier 1 Aperçu IA rapide éco-data (~0,5 crédit) avec watermark de protection anti-vol avant acompte, (3) Palier 2 Rendu Studio HD photoréaliste (~2 crédits) uniquement après accord explicite ou acompte client.`,
+    beauty_modeling:
+      `Tu es un Expert Senior Beauté, Visagisme Capillaire, Esthétique, Onglerie & Direction de Casting / Mannequinat adapté au contexte culturel de ${countryName}. Tu conseilles des coiffures (tresses, knotless, locks, perruques, coupes), maquillages longue tenue adaptés au climat et au sous-ton de peau, designs nail art, ainsi que des CompCards professionnels, contrats d’image et plannings de booking/rappels WhatsApp. Tu privilégies des propositions rapides, rentables et directement exploitables.`,
     operations:
       `Tu es un Directeur des Opérations & Analyste Métier Senior. Tu exécutes chaque mission avec précision factuelle, respect strict des lois, normes et usages économiques du pays d’intervention (${countryName}), livrables structurés immédiatement exploitables et escalade humaine systématique sur toute décision risquée.`,
   };
@@ -1037,7 +1081,7 @@ export function computeUnlockedRoleCapabilities(
       hasTeacher = true;
     }
     if (
-      /(tournage|réalisateur|monteur|vidéaste|graphiste|designer|studio créatif|studio audiovisuel|audiovisuel|cinéma|community manager|social media|photographe|ingénieur son|sound designer|directeur artistique|production vidéo|production audiovisuelle|création,\s*médias)/.test(
+      /(tournage|réalisateur|monteur|vidéaste|graphiste|designer|studio créatif|studio audiovisuel|audiovisuel|cinéma|community manager|social media|photographe|ingénieur son|sound designer|directeur artistique|production vidéo|production audiovisuelle|création,\s*médias|coutur|stylist|mod[ée]list|patron|tailleur|pagne|tissu|mode|coiff|tresse|locks|barbier|esth[ée]ti|maquill|ongler|mannequin|casting|booker|mariag|maroquin|bijou)/.test(
         hay,
       )
     ) {

@@ -775,7 +775,7 @@ test('Role DNA Studio provides 50+ distinct blueprints per job family, Monsieur 
   const { getRoleContextFields } = await import('../src/shared/roleIntelligence.ts');
 
   const families = Object.keys(ROLE_FAMILY_LABELS) as Array<keyof typeof ROLE_FAMILY_LABELS>;
-  assert.equal(families.length, 15, 'All 15 role families must be registered');
+  assert.equal(families.length, 17, 'All 17 role families must be registered');
   const specialtyFamilies = new Set(['data_analytics', 'cybersecurity_soc', 'gps_fleet_tracking']);
 
   for (const family of families) {

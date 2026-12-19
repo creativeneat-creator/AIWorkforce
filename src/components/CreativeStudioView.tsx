@@ -15,6 +15,7 @@ import {
   Palette,
   Play,
   Presentation,
+  Scissors,
   Sparkles,
   Volume2,
 } from 'lucide-react';
@@ -28,6 +29,7 @@ import type {
 } from '../shared/types';
 import { apiFetch, downloadAuthenticatedBinary, isActionCancelled } from '../lib/supabaseClient';
 import { confirmAndRunAction } from '../lib/actionConfirmBus';
+import { FashionAtelierStudioView, type FashionAtelierTab } from './FashionAtelierStudioView';
 
 interface CreativeStudioProps {
   uiMode: UiMode;
@@ -63,9 +65,34 @@ export const CreativeStudioView: React.FC<CreativeStudioProps> = ({
   agents,
   onRefreshWorkspace,
 }) => {
+  const hasFashionAgent = useMemo(
+    () =>
+      agents.some((a) =>
+        /(coutur|stylis|mode|pagne|coiff|tress|esth[ée]t|maquill|ongl|mannequin|casting|beaut[ée]|barbier)/i.test(
+          `${a.roleTitle} ${a.department}`,
+        ),
+      ),
+    [agents],
+  );
+  const [studioMode, setStudioMode] = useState<'fashion_atelier' | 'production'>(() =>
+    hasFashionAgent ? 'fashion_atelier' : 'production',
+  );
+  const [fashionInitialTab, setFashionInitialTab] = useState<FashionAtelierTab>('styliste_3d');
   const [artifacts, setArtifacts] = useState<CreativeArtifact[]>([]);
   const [modality, setModality] = useState<CreativeModality>('video_storyboard');
   const [agentId, setAgentId] = useState(agents[0]?.id || '');
+
+  useEffect(() => {
+    const handler = (ev: Event) => {
+      const custom = ev as CustomEvent<{ tab?: FashionAtelierTab }>;
+      setStudioMode('fashion_atelier');
+      if (custom.detail?.tab) {
+        setFashionInitialTab(custom.detail.tab);
+      }
+    };
+    window.addEventListener('geniis:open-fashion-tab', handler);
+    return () => window.removeEventListener('geniis:open-fashion-tab', handler);
+  }, []);
   const [title, setTitle] = useState('');
   const [brandTone, setBrandTone] = useState('Sobre, institutionnel, haute lisibilité');
   const [brief, setBrief] = useState('');
@@ -255,7 +282,46 @@ export const CreativeStudioView: React.FC<CreativeStudioProps> = ({
   }
 
   return (
-    <div className="space-y-8 studio-enter">
+    <div className="space-y-6 studio-enter">
+      {/* Top Studio Switcher */}
+      <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/80 w-fit">
+        <button
+          type="button"
+          onClick={() => setStudioMode('fashion_atelier')}
+          className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-2 ${
+            studioMode === 'fashion_atelier'
+              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs border border-slate-200/80 dark:border-slate-700'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+          }`}
+        >
+          <Scissors className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+          Atelier Mode 3D, Pagne & Beauté
+        </button>
+        <button
+          type="button"
+          onClick={() => setStudioMode('production')}
+          className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-2 ${
+            studioMode === 'production'
+              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs border border-slate-200/80 dark:border-slate-700'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+          }`}
+        >
+          <Clapperboard className="w-3.5 h-3.5 text-sky-700 dark:text-sky-400" />
+          Studios Créatifs & Production
+        </button>
+      </div>
+
+      {studioMode === 'fashion_atelier' ? (
+        <FashionAtelierStudioView
+          organizationId={organizationId}
+          uiMode={uiMode}
+          language={language}
+          agents={agents}
+          initialTab={fashionInitialTab}
+          onRefreshWorkspace={onRefreshWorkspace}
+        />
+      ) : (
+        <div className="space-y-8">
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
         <div>
           <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
@@ -553,6 +619,8 @@ export const CreativeStudioView: React.FC<CreativeStudioProps> = ({
           )}
         </div>
       </div>
+        </div>
+      )}
     </div>
   );
 };

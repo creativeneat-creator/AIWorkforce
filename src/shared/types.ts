@@ -2557,6 +2557,8 @@ export interface DeskSmartDelegationInfo {
   theoryOnlyChosen?: boolean;
   insufficientCreditsNotice?: string;
   confirmationQuestion?: string;
+  openFashionAtelier?: boolean;
+  fashionAtelierTab?: 'styliste_3d' | 'catalogue_10k' | 'metrage_patron' | 'visagisme' | 'compcard';
 }
 
 export interface AgentChatJarvisClientAction {

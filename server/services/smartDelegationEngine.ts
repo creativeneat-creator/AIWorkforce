@@ -23,6 +23,8 @@ export type SmartDelegationRouteDecision =
       kind: 'svg_pedagogical';
       title: string;
       creditCostHd: number;
+      openFashionAtelier?: boolean;
+      fashionAtelierTab?: 'styliste_3d' | 'catalogue_10k' | 'metrage_patron' | 'visagisme' | 'compcard';
     }
   | {
       action: 'paid_auto_delegate_image';
@@ -169,6 +171,35 @@ export function isGraphicDesignAgent(
   );
 }
 
+export function isFashionOrBeautyAgent(
+  agent?: Pick<AgentRecord, 'roleTitle' | 'department' | 'professionId'> | null,
+): boolean {
+  if (!agent) return false;
+  const hay = `${agent.roleTitle || ''} ${agent.department || ''} ${agent.professionId || ''}`.toLowerCase();
+  return /(coutur|stylis|mod[ée]lis|pagne|atelier\s*(mode|couture)|coiff|tress|locks|barbier|esth[ée]t|maquill|ongl|visagis|mannequin|casting|beauté|beaute)/i.test(
+    hay,
+  );
+}
+
+export function detectFashionAtelierTabHint(
+  message: string,
+): 'styliste_3d' | 'catalogue_10k' | 'metrage_patron' | 'visagisme' | 'compcard' {
+  const lower = (message || '').toLowerCase();
+  if (/(compcard|comp\s*card|casting|mannequin|mensuration|book\s*photo|podium)/i.test(lower)) {
+    return 'compcard';
+  }
+  if (/(coiff|tress|knotless|locks|barbier|visagis|maquill|ongl|manucure|carnation|peau)/i.test(lower)) {
+    return 'visagisme';
+  }
+  if (/(m[ée]trage|combien\s+de\s+(pagnes?|m[èe]tres?|yards?)|patron\s+plat|devis\s+couture|mercerie|doublure)/i.test(lower)) {
+    return 'metrage_patron';
+  }
+  if (/(catalogue|10\s*000|10\s*800|collection|inspiration|id[ée]es?\s+de\s+mod[èe]le|in[ée]dit|fusion\s+de\s+culture|biblioth[èe]que)/i.test(lower)) {
+    return 'catalogue_10k';
+  }
+  return 'styliste_3d';
+}
+
 function buildCompactTitle(message: string, fallback: string): string {
   const clean = (message || '').replace(/\s+/g, ' ').trim();
   if (!clean) return fallback;
@@ -206,14 +237,25 @@ export function detectSmartDelegationIntent(input: {
     /\b(analyse|corrige|lis|explique)\s+(cette|la|mon)\s+(photo|image|capture)\b/i.test(raw) &&
     !/\b(cr[ée]e|g[ée]n[èe]re|dessine|illustre|sch[ée]ma)\b/i.test(raw);
 
-  if (wantsVisualCreation && !isOnlyAnalyzingUpload) {
-    const title = buildCompactTitle(raw, 'Illustration & Schéma IA');
-    if (input.isFreePlan) {
+  const wantsFashionCreation =
+    /(?:pagne|wax|kanvo|kente|kita|bazin|bogolan|agbada|boubou|caftan|robe\s+sir[èe]ne|patron\s+plat|m[ée]trage\s+tissu|mod[èe]le\s+3d|mannequin\s+3d|compcard|comp\s*card|visagisme)/i.test(
+      raw,
+    ) ||
+    (isFashionOrBeautyAgent(input.agent) &&
+      /\b(cr[ée]e|g[ée]n[èe]re|dessine|propose|mod[èe]le|robe|tenue|ensemble|coiffure|tresses|maquillage|patron|devis)\b/i.test(
+        raw,
+      ));
+
+  if ((wantsVisualCreation || wantsFashionCreation) && !isOnlyAnalyzingUpload) {
+    const title = buildCompactTitle(raw, wantsFashionCreation ? 'Création Mode 3D & Fiche Atelier' : 'Illustration & Schéma IA');
+    if (input.isFreePlan || wantsFashionCreation) {
       return {
         action: 'free_svg_with_hd_option',
         kind: 'svg_pedagogical',
         title,
         creditCostHd: HD_IMAGE_CREDIT_COST,
+        openFashionAtelier: wantsFashionCreation || isFashionOrBeautyAgent(input.agent),
+        fashionAtelierTab: wantsFashionCreation ? detectFashionAtelierTabHint(raw) : undefined,
       };
     }
     return {

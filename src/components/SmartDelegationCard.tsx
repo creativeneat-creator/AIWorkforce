@@ -6,6 +6,7 @@ import {
   Download,
   Loader2,
   Palette,
+  Scissors,
   Sparkles,
   Zap,
 } from 'lucide-react';
@@ -18,6 +19,7 @@ interface SmartDelegationCardProps {
   onGenerateHdImage?: () => void;
   onResolveCodeDelegation?: (decision: 'execute_code' | 'theory_only') => void;
   onOpenUpgradeOrCredits?: () => void;
+  onOpenFashionAtelier?: (tab?: 'styliste_3d' | 'catalogue_10k' | 'metrage_patron' | 'visagisme' | 'compcard') => void;
 }
 
 export const SmartDelegationCard: React.FC<SmartDelegationCardProps> = ({
@@ -27,6 +29,7 @@ export const SmartDelegationCard: React.FC<SmartDelegationCardProps> = ({
   onGenerateHdImage,
   onResolveCodeDelegation,
   onOpenUpgradeOrCredits,
+  onOpenFashionAtelier,
 }) => {
   const svgDataUrl = smartDelegation.svgMarkup
     ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(smartDelegation.svgMarkup)}`
@@ -206,6 +209,22 @@ export const SmartDelegationCard: React.FC<SmartDelegationCardProps> = ({
           {smartDelegation.theoryOnlyChosen
             ? 'Explication théorique choisie · 0 crédit supplémentaire'
             : `Exécuté par ${smartDelegation.delegatedAgentName || 'Pôle Ingénierie IA'} · ${smartDelegation.creditCost ?? 1} crédit`}
+        </div>
+      )}
+      {/* Direct shortcut to 3D Fashion & Beauty Atelier */}
+      {smartDelegation.openFashionAtelier && onOpenFashionAtelier && (
+        <div className="rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/25 p-3 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-slate-800 dark:text-slate-200 font-medium">
+            Manipulez votre pagne en 3D à 360°, calculez le métrage (0 cr.) ou exportez le patron SVG.
+          </span>
+          <button
+            type="button"
+            onClick={() => onOpenFashionAtelier(smartDelegation.fashionAtelierTab || 'styliste_3d')}
+            className="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-amber-500 text-white dark:text-slate-950 font-semibold inline-flex items-center gap-1.5 shrink-0"
+          >
+            <Scissors className="w-3.5 h-3.5" />
+            Ouvrir Atelier Mode 3D & Pagne
+          </button>
         </div>
       )}
     </div>

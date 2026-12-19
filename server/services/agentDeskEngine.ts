@@ -2722,6 +2722,8 @@ export async function runAgentDeskMessageTurn(input: {
         svgMarkup: svgOut.svgMarkup,
         hdAvailable: true,
         hdRequested: false,
+        openFashionAtelier: smartDecision.openFashionAtelier,
+        fashionAtelierTab: smartDecision.fashionAtelierTab,
       },
       taskIds: [],
       modelUsed: svgOut.modelUsed,

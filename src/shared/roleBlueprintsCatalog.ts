@@ -67,6 +67,8 @@ export const ROLE_FAMILY_LABELS: Record<RoleFamily, string> = {
   healthcare: 'Santé, Clinique & Organisation Médicale',
   commerce_sales: 'Commerce, Vente & Relation Client',
   creative_media: 'Studio Créatif, Audiovisuel & Design',
+  fashion_couture_3d: 'Haute Couture, Stylisme 3D & Textiles',
+  beauty_modeling: 'Esthétique, Coiffure & Mannequinat',
   data_analytics: 'Analyse DATA, Business Intelligence & Big Data',
   cybersecurity_soc: 'Cybersécurité, SOC, Pentest & ISO 27001',
   gps_fleet_tracking: 'Tracking GPS, Flotte & Télématique IoT',
@@ -319,6 +321,50 @@ const FAMILY_POWER_UPS: Record<RoleFamily, RolePowerUpBlock[]> = {
       description: 'Priorise alertes sortie de zone / carburant / chaîne du froid et sécurise toute commande moteur.',
       snippet:
         '\n\n# SUPERVISION GPS & TÉLÉMATIQUE TEMPS RÉEL\nCorréle chaque trace GPS avec les zones géofencées, sondes carburant et seuils de température. Toute commande distante critique (anti-démarrage / coupure moteur) exige validation humaine immédiate.',
+    },
+  ],
+  fashion_couture_3d: [
+    {
+      id: 'fashion_smart_fabric_mapping',
+      label: '+ Smart Fabric Mapping (sens du pagne & bordures)',
+      badge: 'Atelier 3D',
+      description: 'Impose le respect du droit-fil, des rosaces et des bordures Kanvo / Wax / Kente avant découpe.',
+      snippet:
+        '\n\n# SMART FABRIC MAPPING & RESPECT DU PAGNE\nLorsqu’une cliente fournit la photo d’un pagne ou tissu, vérifie systématiquement le sens du droit-fil, les bordures et la répétition du motif pour aligner rosaces et liserés sur le buste, les manches et le bas.',
+    },
+    {
+      id: 'fashion_cotonou_economy',
+      label: '+ Cascade Économique Spécial Cotonou (0 cr. → 0,5 cr. → 2 cr.)',
+      badge: 'Économie',
+      description: 'Propose toujours le 3D local gratuit + SVG avant tout aperçu IA ou rendu HD.',
+      snippet:
+        '\n\n# CASCADE ÉCONOMIQUE 3 PALIERS\nProtège toujours le budget de l’atelier : (1) propose d’abord la visualisation 3D interactive gratuite et la fiche patron plat SVG (0 crédit), (2) propose un aperçu IA rapide éco-data (0,5 crédit) pour valider avec la cliente sur WhatsApp, (3) réserve le rendu Studio HD (2 crédits) uniquement après confirmation explicite ou acompte payé.',
+    },
+    {
+      id: 'fashion_watermark_deposit',
+      label: '+ Watermark anti-vol & acompte 50 % Mobile Money',
+      badge: 'Protection',
+      description: 'Protège les maquettes WhatsApp et intègre un devis avec acompte MTN/Moov.',
+      snippet:
+        '\n\n# PROTECTION DES MODÈLES & DEVIS WHATSAPP\nToute maquette envoyée avant paiement doit mentionner le filigrane de l’atelier. Inclus systématiquement le métrage (mètres / yards / pagnes de 6 yards), la mercerie et la demande d’acompte de 50 % avant lancement de la coupe.',
+    },
+  ],
+  beauty_modeling: [
+    {
+      id: 'beauty_visagism_protocol',
+      label: '+ Diagnostic Visagisme (morphologie, teint & texture)',
+      badge: 'Visagisme',
+      description: 'Adapte coiffure, maquillage et onglerie au visage, sous-ton de peau et climat local.',
+      snippet:
+        '\n\n# PROTOCOLE VISAGISME SUR-MESURE\nAvant toute recommandation, analyse ou demande la forme du visage, la texture capillaire (crépus 4C, locks, tresses, lace), le sous-ton de peau et l’occasion afin d’assurer une tenue impeccable même par climat chaud/humide.',
+    },
+    {
+      id: 'modeling_compcard_guard',
+      label: '+ Standard CompCard & Contrats Droits à l’Image',
+      badge: 'Mannequinat',
+      description: 'Structure fiches talents (mensurations, dispos) et protège les droits à l’image.',
+      snippet:
+        '\n\n# STANDARD COMPCARD & CASTING\nFormate chaque profil mannequin avec mensurations vérifiées, disponibilités, book photo et tarifs. Rappelle systématiquement la validation humaine avant signature de tout contrat d’exclusivité ou cession de droits à l’image.',
     },
   ],
   operations: [
@@ -696,6 +742,48 @@ const FLAGSHIP_SEEDS: Record<RoleFamily, BlueprintBlueprintSeed[]> = {
       focusClause: 'Tu corrèles positions GPS, consommation carburant et alertes capteurs tout en exigeant validation humaine sur les blocages moteur.',
       defaultInstructions: 'Prioriser toute alerte SOS, sortie de zone critique ou perte de signal balise.',
       isFlagship: true,
+    },
+  ],
+  fashion_couture_3d: [
+    {
+      title: 'Maître Styliste 3D, Modéliste Pagne & Haute Couture Culturelle',
+      categoryTag: 'Stylisme 3D & Pagne',
+      postureTag: 'Créatif & Économe',
+      summary: 'Transforme la photo d’un pagne ou tissu en modèle 3D interactif (0 crédit), fiche atelier SVG, métrage exact (yards / 6 yards) et rendu IA économique.',
+      recommendedContextHint: 'Kanvo Bénin, Wax, Kente, Kita, Bazin, Bogolan, Soie, Paris Couture',
+      focusClause: 'Tu respectes le droit-fil et les bordures du tissu et guides la cliente avec la cascade 3 paliers (3D Gratuit → Aperçu 0,5 cr. → HD 2 cr. après acompte).',
+      defaultInstructions: 'Commence toujours par la version 3D gratuite + calcul métrage/prix en devise locale avant tout rendu payant.',
+      isFlagship: true,
+    },
+    {
+      title: 'Chef d’Atelier Couture, Patronage & Calcul Rentabilité Sur-Mesure',
+      categoryTag: 'Atelier & Métrage',
+      postureTag: 'Précis & Rentable',
+      summary: 'Planifie coupes, essayages, broderies, stocks mercerie et calcule coût de revient + acompte 50 % Mobile Money.',
+      recommendedContextHint: 'Ateliers sur-mesure, mariages coutumiers, dots & galas',
+      focusClause: 'Tu optimises le placement des patrons pour zéro gaspillage textile et sécurises les délais d’essayage.',
+      defaultInstructions: 'Inclure systématiquement la liste mercerie, la marge nette et le délai de retouche.',
+    },
+  ],
+  beauty_modeling: [
+    {
+      title: 'Visagiste Coiffure, Tresses, Locks & Maquillage Mariée',
+      categoryTag: 'Coiffure & Esthétique',
+      postureTag: 'Bienveillant & Tendance',
+      summary: 'Propose coiffures (knotless, locks, perruques, coupes), maquillages longue tenue et nail art adaptés à la morphologie, au teint et à la tenue.',
+      recommendedContextHint: 'Salons afro & multi-textures, mariages, instituts beauté',
+      focusClause: 'Tu personnalises chaque prestation selon forme du visage, sous-ton de peau, humidité et couleurs du pagne/tenue.',
+      defaultInstructions: 'Propose un pack complet (coiffure + maquillage + ongles) avec rappel RDV WhatsApp.',
+      isFlagship: true,
+    },
+    {
+      title: 'Booker Agence de Mannequinat, Casting & CompCards Pro',
+      categoryTag: 'Mannequinat & Casting',
+      postureTag: 'Pro & Structuré',
+      summary: 'Crée les CompCards mannequins, filtre les profils pour castings/défilés, gère plannings et prépare les contrats droits à l’image.',
+      recommendedContextHint: 'Agences mannequins, marques mode, shootings lookbook',
+      focusClause: 'Tu vérifies mensurations, disponibilité, cohérence esthétique et exiges validation humaine avant tout contrat d’image.',
+      defaultInstructions: 'Préparer une fiche casting claire avec tarifs, droits d’usage et calendrier.',
     },
   ],
   operations: [
@@ -1076,6 +1164,48 @@ const FAMILY_SPECIALTY_COMBINATIONS: Record<
       { suffix: 'Ingénieur Télématique IoT', categoryTag: 'Capteurs', postureTag: 'Technique', summary: 'Maintient 99,5 % de remontée balises/MQTT.', clause: 'Diagnostic SIM, firmware et alimentation.', instruction: 'Journaliser anomalies.' },
     ],
   },
+  fashion_couture_3d: {
+    subjectsOrDomains: [
+      { name: 'Stylisme 3D & Pagne / Tissé (Kanvo, Wax, Kente)', contextHint: 'Droit-fil & Bordures', domainRule: 'Mapping fidèle du pagne uploadé et fusion culturelle moderne.' },
+      { name: 'Haute Couture Mariage, Dot & Cérémonies', contextHint: 'Sur-mesure Prestige', domainRule: 'Silhouettes sirène, boubou brodé, agbada royal et planning essayages.' },
+      { name: 'Patronage, Calculateur Métrage & Mercerie', contextHint: 'Zéro gaspillage', domainRule: 'Calcul exact en mètres, yards, pagnes 6 yds et coût de revient.' },
+      { name: 'Lookbook WhatsApp, TikTok & Vente Export', contextHint: 'Croissance Atelier', domainRule: 'Watermark anti-copie, argumentaire vendeur et acompte Mobile Money.' },
+      { name: 'Maroquinerie, Bijouterie & Accessoires Mode', contextHint: 'Pièces capsules', domainRule: 'Cohérence matières, finitions artisanales et positionnement prix.' },
+      { name: 'Mode Homme, Agbada Royal & Costumes Sur-Mesure', contextHint: 'Tailoring Masculin', domainRule: 'Épaules nettes, broderies plastron, col mao et coupes cintrées.' },
+      { name: 'Prêt-à-Porter Capsule & Gradation XS–XXL', contextHint: 'Petite Série', domainRule: 'Fiches techniques gradées, cadences façonniers et contrôle qualité.' },
+      { name: 'Négoce Tissus, Lots Aso-Ebi & Mercerie', contextHint: 'Gros & Détail', domainRule: 'Stocks par rouleau/lot cérémonie et vente croisée doublure/galon.' },
+      { name: 'Fusion Culturelle Internationale (Afrique–Paris–Tokyo)', contextHint: 'Couture Globale', domainRule: 'Alliance harmonieuse du patrimoine textile local et des coupes contemporaines.' },
+      { name: 'Retouches Express, Location & Pressing Délicat', contextHint: 'Service Atelier', domainRule: 'Gestion cautions, état des lieux tenues et finitions main invisibles.' },
+    ],
+    postures: [
+      { suffix: 'Créateur Avant-Garde 3D', categoryTag: 'Création', postureTag: 'Innovant', summary: 'Imagine des coupes uniques ancrées dans la culture locale.', clause: 'Respect absolu du sens du tissu et des codes culturels.', instruction: 'Privilégier d’abord le mode 3D gratuit.' },
+      { suffix: 'Gestionnaire Rentabilité Atelier', categoryTag: 'Business', postureTag: 'Économe', summary: 'Optimise marge, métrage et budget IA.', clause: 'Comparer coût tissu, main d’œuvre et prix conseillé.', instruction: 'Toujours proposer un devis avec acompte 50 %.' },
+      { suffix: 'Conseiller Clientèle VIP WhatsApp', categoryTag: 'Ventes', postureTag: 'Convaincant', summary: 'Convertit les photos pagne en commandes payées.', clause: 'Maquette filigranée avant acompte puis rendu HD.', instruction: 'Rédiger un message prêt à copier sur WhatsApp.' },
+      { suffix: 'Chef d’Atelier & Qualité Coupe', categoryTag: 'Production', postureTag: 'Rigoureux', summary: 'Sécurise patron plat, raccords motifs et essayages.', clause: 'Checklist finitions, doublure et respect des délais J-3.', instruction: 'Fournir les mesures et étapes de montage claires.' },
+      { suffix: 'Directeur Artistique & Lookbook', categoryTag: 'Image', postureTag: 'Éditorial', summary: 'Met en scène chaque collection pour podium et réseaux.', clause: 'Harmonie couleurs, storytelling culturel et déclinaisons Reels.', instruction: 'Définir palette, accessoires et angle photo.' },
+    ],
+  },
+  beauty_modeling: {
+    subjectsOrDomains: [
+      { name: 'Coiffure, Tresses, Knotless, Locks & Perruques', contextHint: 'Capillaire & Visagisme', domainRule: 'Sélection coupes selon forme de visage et entretien climat tropical.' },
+      { name: 'Esthétique, Maquillage Mariée & Soins Peau', contextHint: 'Glow Longue Tenue', domainRule: 'Accord sous-ton de peau, tenue chaleur/flash et préparation J-7.' },
+      { name: 'Prothésie Ongulaire & Nail Art Sur-Mesure', contextHint: 'Finitions & Tendances', domainRule: 'Harmonie couleurs ongles avec le pagne ou robe de cérémonie.' },
+      { name: 'Agence Mannequinat, CompCard & Castings', contextHint: 'Podium & Commercial', domainRule: 'Fiches mensurations, booking, tarifs et droits à l’image.' },
+      { name: 'Barbier Moderne, Dégradés & Soin Barbe', contextHint: 'Grooming Homme', domainRule: 'Adaptations géométriques visage, hygiène lames et fidélisation.' },
+      { name: 'Coiffure Naturelle 4C, Twists & Soins Cuir Chevelu', contextHint: 'Soin Authentique', domainRule: 'Protocole hydratation, huiles légères et protection nocturne.' },
+      { name: 'Beauté Cérémonies, Dot & Cortège Mariée', contextHint: 'Équipe Événementielle', domainRule: 'Synchronisation horaires maquillage/coiffure de toute la famille.' },
+      { name: 'Spa, Massages, Épilation & Bien-Être', contextHint: 'Expérience Client', domainRule: 'Cartes de soins, rituels détente et contre-indications hygiène.' },
+      { name: 'Scouting, Coaching Podium & Contrats Mannequins', contextHint: 'Management Talent', domainRule: 'Clauses cession droits à l’image, sécurité castings et cachets.' },
+      { name: 'Réseaux Sociaux Beauté, Avant/Après & Booking', contextHint: 'Acquisition Salon', domainRule: 'Contenu Reels, témoignages clientes et conversion WhatsApp.' },
+    ],
+    postures: [
+      { suffix: 'Conseiller Visagiste Expert', categoryTag: 'Beauté', postureTag: 'Sur-mesure', summary: 'Adapte chaque look à la morphologie réelle.', clause: 'Justifie toujours coupe/teinte par la structure du visage.', instruction: 'Proposer 3 options du classique à l’audacieux.' },
+      { suffix: 'Manager Booking & Rappels WhatsApp', categoryTag: 'Planning', postureTag: 'Fiable', summary: 'Réduit les RDV manqués et gère les acomptes.', clause: 'Séquence confirmation, acompte et rappel J-1.', instruction: 'Inclure tarifs et durée de prestation.' },
+      { suffix: 'Directeur Artistique Beauté & Shooting', categoryTag: 'Image', postureTag: 'Éditorial', summary: 'Assure une cohérence maquillage, coiffure et tenue.', clause: 'Lumière photo, tenue chaleur et palette harmonisée.', instruction: 'Créer une planche moodboard précise.' },
+      { suffix: 'Gestionnaire Hygiène & Rentabilité Salon', categoryTag: 'Qualité', postureTag: 'Rigoureux', summary: 'Pilote stocks produits, désinfection et marges soins.', clause: 'Traçabilité protocoles et coût produit par prestation.', instruction: 'Structurer en checklist opérationnelle.' },
+      { suffix: 'Agent Commercial & Droits à l’Image', categoryTag: 'Business', postureTag: 'Protecteur', summary: 'Négocie forfaits mariage et cachets mannequinat.', clause: 'Périmètre diffusion, durée d’exploitation et acompte.', instruction: 'Toujours indiquer les conditions contractuelles.' },
+    ],
+  },
   operations: {
     subjectsOrDomains: [
       { name: 'Direction Générale & Stratégie Exécutive', contextHint: 'COMEX / Patron', domainRule: 'Vision globale, arbitrages et OKR trimestriels.' },
@@ -1449,6 +1579,31 @@ export function getPositionRoleGuide(
       steps: [
         { title: '1. Choisissez Exploitation Flotte, Géofencing ou Télématique IoT', detail: 'Calibré pour véhicules, motos et chaîne du froid.' },
         { title: '2. Reliez Traccar, Wialon ou votre broker MQTT GPS', detail: 'Suivi temps réel, ETA et alertes automatiques.' },
+      ],
+    },
+    fashion_couture_3d: {
+      headline: 'Comment créer des modèles 3D ultra-réalistes sans ruiner vos crédits',
+      why: 'En précisant votre pays, vos pagnes (Kanvo, Wax, Kente, Bazin) et le nom de votre atelier, l’agent respecte le sens du motif et protège vos modèles avant paiement.',
+      mistakes: [
+        'Lancer directement un rendu HD (2 cr.) avant d’avoir testé la coupe dans le Studio 3D gratuit (0 cr.).',
+        'Envoyer une maquette sur WhatsApp sans watermark de protection avant réception de l’acompte.',
+      ],
+      steps: [
+        { title: '1. Renseignez culture/pays & nom d’atelier (watermark)', detail: 'Ancrage local garanti (ex. Bénin Kanvo, Sénégal Bazin, Paris Couture).' },
+        { title: '2. Ouvrez l’onglet Atelier Mode 3D & uploadez le pagne', detail: 'Testez 20 coupes en 360° et téléchargez la fiche atelier SVG gratuitement.' },
+        { title: '3. Montez en palier seulement quand la cliente valide', detail: 'Aperçu IA Éco (~0,5 cr.) pour convaincre, puis Studio HD (2 cr.) après acompte.' },
+      ],
+    },
+    beauty_modeling: {
+      headline: 'Comment configurer votre expert Coiffure, Esthétique ou Mannequinat',
+      why: 'Morphologie, texture capillaire, sous-ton de peau et politique d’acompte WhatsApp transforment vos demandes en réservations confirmées.',
+      mistakes: [
+        'Oublier la grille tarifaire ou le temps moyen de prestation dans le contexte.',
+        'Signer un contrat droit à l’image mannequin sans relecture humaine.',
+      ],
+      steps: [
+        { title: '1. Choisissez Coiffure/Visagisme, Esthétique ou Booker Mannequin', detail: 'Modèles prêts avec checklists et scripts WhatsApp.' },
+        { title: '2. Utilisez les onglets Visagiste & CompCard dans le Studio Mode', detail: 'Conseils coiffure/maquillage/ongles et cartes mannequins exportables en PNG.' },
       ],
     },
     operations: {

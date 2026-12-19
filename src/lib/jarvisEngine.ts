@@ -817,6 +817,118 @@ export const JARVIS_KNOWLEDGE_GRAPH: JarvisKnowledgeNode[] = [
       { id: 'open-settings', label: 'Ouvrir les Paramètres', kind: 'navigate', section: 'settings' },
     ],
   },
+  {
+    id: 'fashion_couture_3d',
+    category: 'studios',
+    title: 'Atelier Mode 3D, Pagne → Modèle & Patron Plat SVG',
+    titleEn: '3D Fashion Atelier, Fabric Photo Mapping & Flat Pattern SVG',
+    summary:
+      'Importez une photo de pagne ou tissu (recadrage automatique des bordures blanches et exclusion manuelle de zones indésirables avec raccord sans couture), explorez plus de 10 800 modèles (classiques du monde, 20 pays et créations inédites Geniis avec générateur de fusion 2 cultures), sculptez en 3D à 360° (épaules, buste, taille, hanches, bas, longueur, plis, asymétrie, col, ceinture à 0 crédit), retouchez par directive IA, ajoutez un filigrane anti-copie et téléchargez le patron plat SVG gratuitement.',
+    summaryEn:
+      'Upload a fabric/pagne photo with automatic border trimming and manual exclusion editor, explore 10,800+ world & avant-garde models across 20 cultures, sculpt silhouettes live in 3D at 0 credits, refine with AI directives, calculate yardage, and export SVG flat patterns free.',
+    steps: [
+      'Ouvrez directement l’Atelier Mode 3D depuis le chat (menu « Outils » ⋮ dans l’entête de discussion ou bouton « Atelier Mode 3D & Beauté »).',
+      'Importez votre photo de pagne : les bordures blanches/fonds sont rognés automatiquement. Cliquez sur « Recadrer / Exclure des zones manuellement » pour retirer un logo, une main ou un texte.',
+      'Parcourez l’onglet « Catalogue 10 800+ » (classiques du monde, créations inédites et Fusion 2 cultures) puis cliquez « Essayer en 3D ».',
+      'Ajustez librement le modèle en 3D à 0 crédit (épaules, buste, taille, hanches, bas/évasement, longueur, plis, asymétrie, col, ceinture) ou demandez une retouche IA (0,5 cr. Éco / 2 cr. HD).',
+    ],
+    stepsEn: [
+      'Open the 3D Fashion Atelier from the chat header "Outils" menu or Creative Studios.',
+      'Upload your fabric photo: borders are auto-trimmed; use the manual crop/exclude modal to erase unwanted marks.',
+      'Browse the 10,800+ model catalog or invent a 2-culture fusion model, then test it in 3D.',
+      'Sculpt silhouette proportions in 3D at 0 credits or trigger iterative AI refinements.',
+    ],
+    prerequisites: ['Organisation active (Palier 0 100 % local sans clé API)'],
+    commonErrors: [
+      { symptom: 'Une bordure blanche ou du texte apparaît sur le mannequin 3D', fix: 'Cliquez sur « Recadrer / Exclure des zones manuellement » sous la photo importée pour rogner les bords et masquer les logos avec raccord sans couture.' },
+      { symptom: 'Comment modifier le bas, la taille ou les hanches sans payer ?', fix: 'Utilisez le panneau « Sculpture 3D & Ajustements (0 cr.) » : toutes les déformations en temps réel sont gratuites.' },
+    ],
+    keywords: [
+      'pagne', 'wax', 'kanvo', 'kente', 'kita', 'bazin', 'bogolan', 'couture', 'couturier', 'styliste',
+      'mode', 'haute couture', 'modele 3d', 'mannequin 3d', 'patron', 'metrage', 'robe', 'boubou',
+      'agbada', 'caftan', 'kimono', 'mariage', 'dot', 'watermark', 'filigrane', 'tissu', 'fashion', '3d dress',
+      '10000', '10800', 'catalogue', 'recadrer', 'bordure', 'sculpture', 'hanches', 'evaser', 'fusion',
+    ],
+    synonyms: ['tailleur', 'modeliste', 'drape', 'atelier couture', 'yard', 'pagnes 6 yards', 'robe sirene', 'retouche robe', 'supprimer bordure tissu'],
+    spotlightSelector: '[data-jarvis-target="nav-creative"]',
+    defaultSection: 'creative',
+    actionChips: [
+      { id: 'open-fashion-3d', label: 'Ouvrir Atelier Mode 3D', kind: 'navigate', section: 'creative' },
+      { id: 'open-desk-fashion', label: 'Parler au Styliste IA', kind: 'navigate', section: 'agent_desk' },
+    ],
+  },
+  {
+    id: 'beauty_modeling',
+    category: 'studios',
+    title: 'Esthétique, Coiffure, Visagisme & Mannequinat (CompCard)',
+    titleEn: 'Beauty, Hair, Visagism & Modeling (CompCard Studio)',
+    summary:
+      'Générez un diagnostic visagisme complet à 0 crédit (coiffures adaptées aux tresses, knotless, locks, cheveux naturels 4C ; maquillage selon la carnation ; onglerie ; routine climat tropical ; pitch WhatsApp) et créez des CompCards de mannequins prêtes pour casting en PNG.',
+    summaryEn:
+      'Generate a free visagism plan (hairstyles, skin-tone makeup, nail art, tropical care, WhatsApp pitch) and export casting-ready editorial model CompCards as PNG at 0 credits.',
+    steps: [
+      'Ouvrez « Studios Créatifs » > « Atelier Mode 3D, Pagne & Beauté ».',
+      'Pour la beauté : sélectionnez « Coiffure & Visagisme », choisissez la forme du visage, le type de cheveux, la carnation et les couleurs de la tenue.',
+      'Pour le mannequinat : sélectionnez « Mannequinat & CompCard », importez le portrait photo, renseignez taille, mensurations et droits à l’image, puis téléchargez la CompCard PNG (0 cr.).',
+    ],
+    stepsEn: [
+      'Open "Creative Studios" > "3D Fashion Atelier".',
+      'Use "Coiffure & Visagisme" for face shape, hair texture, skin tone, and occasion plans.',
+      'Use "Mannequinat & CompCard" to upload a portrait and export a PNG CompCard for free.',
+    ],
+    prerequisites: ['Aucun crédit requis (100 % local)'],
+    commonErrors: [
+      { symptom: 'Le diagnostic ne propose pas de tarif', fix: 'Une fourchette indicative en FCFA (forfait mariée ou studio) est incluse automatiquement dans chaque plan visagisme.' },
+    ],
+    keywords: [
+      'coiffure', 'tresses', 'knotless', 'locks', 'barbier', 'esthetique', 'maquillage', 'onglerie',
+      'manucure', 'visagisme', 'carnation', 'mannequin', 'mannequinat', 'casting', 'compcard', 'podium',
+      'salon beaute', 'hair', 'beauty', 'modeling',
+    ],
+    synonyms: ['coiffeuse', 'estheticienne', 'make up', 'nails', 'agence mannequin', 'book photo', 'perruque', 'lace'],
+    spotlightSelector: '[data-jarvis-target="nav-creative"]',
+    defaultSection: 'creative',
+    actionChips: [
+      { id: 'open-beauty-studio', label: 'Ouvrir Visagisme & CompCard', kind: 'navigate', section: 'creative' },
+      { id: 'open-workforce-beauty', label: 'Recruter un agent Beauté/Mode', kind: 'navigate', section: 'workforce' },
+    ],
+  },
+  {
+    id: 'fashion_economy_tiers',
+    category: 'billing',
+    title: 'Cascade Économique Atelier (0 / 0,5 / 2 cr.) · Carte bancaire & Mobile Money',
+    titleEn: 'Low-Cost 3-Tier Fashion Economy · Card & Mobile Money Micro-Packs',
+    summary:
+      'Accessible à Cotonou comme à l’international et pour la diaspora : travaillez en illimité à 0 crédit (Palier 0 : 3D, sculpture, catalogue 10 800+, métrage, patron SVG, visagisme, CompCard), passez au Palier 1 (0,5 cr.) pour un aperçu/retouche IA légère, et réservez le Palier 2 (2 cr., confirmation explicite) aux rendus Studio HD. Micro-packs payables librement par Carte bancaire (Visa, Mastercard), Mobile Money (MTN MoMo, Moov Money, Celtiis Cash, Wave, Orange Money), Virement ou Crypto via FeexPay v2, en FCFA, EUR ou USD.',
+    summaryEn:
+      'Accessible in Cotonou and worldwide: unlimited Tier 0 (0 credits), Tier 1 Economy AI preview/refine (0.5 credit), and Tier 2 Studio HD (2 credits). Pay micro-packs via Card (Visa/Mastercard), Mobile Money, Bank transfer, or Crypto in XOF/EUR/USD.',
+    steps: [
+      'Commencez toujours au Palier 0 (0 crédit) pour valider le pagne, la coupe, la sculpture 3D et le devis.',
+      'Cliquez sur n’importe quel Micro-pack Atelier (500 / 1 000 / 2 500 FCFA, converti en EUR/USD) pour ouvrir le paiement réel.',
+      'Choisissez librement entre Carte bancaire (Visa, Mastercard), Mobile Money (MTN, Moov, Celtiis, Wave, Orange), Virement ou Crypto.',
+    ],
+    stepsEn: [
+      'Start at Tier 0 (0 credits) to validate fabric, cut, 3D sculpt, and quote.',
+      'Click any micro-pack card to open the real payment modal in XOF, EUR, or USD.',
+      'Choose freely between Card, Mobile Money, Bank transfer, or Crypto.',
+    ],
+    prerequisites: ['Aucun abonnement obligatoire pour le Palier 0'],
+    commonErrors: [
+      { symptom: 'Je suis à Cotonou mais je préfère payer par carte bancaire', fix: 'Cliquez sur une carte Micro-pack Atelier : l’écran de paiement réel FeexPay v2 propose Carte bancaire (Visa/Mastercard) et Mobile Money (MTN, Moov, Celtiis, Wave, Orange).' },
+    ],
+    keywords: [
+      'cotonou', 'economie', 'pas cher', 'micro pack', 'fcfa', 'eur', 'usd', 'carte bancaire', 'visa', 'mastercard',
+      'mobile money', 'feexpay', 'wave', 'mtn', 'moov', 'celtiis', 'orange money', 'virement', 'crypto',
+      'palier 0', 'palier 1', 'palier 2', '0.5 credit', 'cache textile',
+    ],
+    synonyms: ['budget couturier', 'prix couture ia', 'mode eco', 'payer par carte', 'diaspora paiement', 'acompte client'],
+    spotlightSelector: '[data-jarvis-target="nav-creative"]',
+    defaultSection: 'creative',
+    actionChips: [
+      { id: 'open-eco-fashion', label: 'Essayer le Palier 0 Gratuit', kind: 'navigate', section: 'creative' },
+      { id: 'open-payments-eco', label: 'Voir Crédits & Recharges', kind: 'navigate', section: 'payments' },
+    ],
+  },
 ];
 
 function normalizeText(raw: string): string {

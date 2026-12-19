@@ -51,7 +51,11 @@ export function matchWorldAvatarForRole(
       ((haystack.includes('développeur') || haystack.includes('cloud') || haystack.includes('ingénieur')) &&
         (roleLower.includes('développeur') || roleLower.includes('ingénieur') || roleLower.includes('architecte'))) ||
       ((haystack.includes('santé') || haystack.includes('médec') || haystack.includes('pharma')) &&
-        (roleLower.includes('health') || roleLower.includes('bio') || roleLower.includes('médec')))
+        (roleLower.includes('health') || roleLower.includes('bio') || roleLower.includes('médec'))) ||
+      ((haystack.includes('coutur') || haystack.includes('stylist') || haystack.includes('mode') || haystack.includes('pagne') || haystack.includes('tissu') || haystack.includes('bijou')) &&
+        (roleLower.includes('fashion') || roleLower.includes('design') || roleLower.includes('creative') || roleLower.includes('artisan') || roleLower.includes('mode'))) ||
+      ((haystack.includes('coiff') || haystack.includes('esthét') || haystack.includes('maquill') || haystack.includes('ongl') || haystack.includes('mannequin') || haystack.includes('casting')) &&
+        (roleLower.includes('visual') || roleLower.includes('creative') || roleLower.includes('brand') || roleLower.includes('design')))
     );
   });
 
@@ -4303,6 +4307,822 @@ export const WORLD_COMPANY_CATEGORIES: CompanyCategoryTemplate[] = [
             title: 'Tableau comparatif itinéraires prévus vs tracés GPS réels & ETA',
             objective: 'Consolider les retards d’étape, temps d’attente quai et score d’éco-conduite.',
             triggerType: 'recurring',
+            riskClass: 'A',
+          },
+        ],
+      }),
+    ],
+  },
+  {
+    id: 'haute-couture-3d',
+    name: 'Maison de Haute Couture, Stylisme & Modélisme 3D',
+    sectorBadge: 'Couture 3D, Pagnes & Sur-Mesure',
+    iconName: 'Sparkles',
+    description:
+      'Transformation de photos de pagnes/tissus (Kanvo, Wax, Kente, Bazin, Soie) en modèles 3D interactifs, fiches atelier SVG, patronage, broderie et commandes VIP export.',
+    defaultTimezone: 'Africa/Porto-Novo',
+    accentColor: '#DB2777',
+    positions: [
+      pos({
+        id: 'hc3d-styliste',
+        title: 'Styliste 3D & Modéliste Pagne / Haute Couture IA',
+        department: 'Studios Créatifs, Web & Ingénierie',
+        hierarchyTier: 1,
+        requiresHumanEscalation: false,
+        requiredSoftware: ['Atelier Mode 3D Geniis', 'Illustrator', 'Figma'],
+        responsibilities: [
+          'Convertir une photo de pagne ou tissu en modèle 3D 360° respectant le sens du droit-fil et les bordures',
+          'Créer des coupes modernes ancrées dans la culture du pays choisi (Bénin, Côte d’Ivoire, Sénégal, Paris, Japon…)',
+          'Piloter la cascade économique : 3D gratuit (0 cr.) → Aperçu IA éco (0,5 cr.) → Rendu Studio HD (2 cr. après acompte)',
+        ],
+        performanceObjectives: [
+          'Proposer 3 variantes créatives par cliente en moins de 5 minutes',
+          'Protéger 100 % des maquettes WhatsApp par watermark avant acompte',
+        ],
+        kpiTargets: [
+          { label: 'Conversion maquette → commande', target: '≥ 45 %' },
+          { label: 'Économie crédits atelier', target: '-65 %' },
+        ],
+        suggestedAvatarId: 'avatar-sn-06',
+        initialMissions: [
+          {
+            title: 'Collection capsule 3D à partir des pagnes phares de l’atelier',
+            objective: 'Préparer 3 silhouettes 3D gratuites, leur fiche technique SVG et un argumentaire WhatsApp.',
+            triggerType: 'one_off',
+            riskClass: 'A',
+          },
+        ],
+      }),
+      pos({
+        id: 'hc3d-patronier',
+        title: 'Patronier, Calculateur Métrage & Chef d’Atelier Couture',
+        department: 'Industrie, Production & Maintenance',
+        hierarchyTier: 2,
+        requiresHumanEscalation: false,
+        requiredSoftware: ['Atelier Mode 3D Geniis', 'Excel', 'Notion Workspace'],
+        responsibilities: [
+          'Calculer le métrage exact (mètres, yards, pagnes de 6 yards) et la mercerie sans gaspillage',
+          'Organiser les coupes, essayages, broderies et retouches avant chaque cérémonie',
+          'Valider le coût de revient, la marge atelier et le montant de l’acompte (50 %)',
+        ],
+        performanceObjectives: [
+          'Zéro retard sur les mariages, dots et fêtes saisonnières',
+          'Taux de retouche après 1er essayage inférieur à 5 %',
+        ],
+        kpiTargets: [
+          { label: 'Respect dates essayage', target: '100 %' },
+          { label: 'Écart métrage prévu/réel', target: '< 5 %' },
+        ],
+        suggestedAvatarId: 'avatar-bj-08',
+        initialMissions: [
+          {
+            title: 'Fiche de coupe, liste mercerie & calcul rentabilité par modèle',
+            objective: 'Établir le barème standard métrage / coût de fabrication / prix conseillé en FCFA et EUR.',
+            triggerType: 'recurring',
+            riskClass: 'A',
+          },
+        ],
+      }),
+      pos({
+        id: 'hc3d-vip-whatsapp',
+        title: 'Conseiller Clientèle VIP, Devis WhatsApp & Export Diaspora',
+        department: 'Ventes, Commercial & Business Development',
+        hierarchyTier: 3,
+        requiresHumanEscalation: true,
+        requiredSoftware: ['WhatsApp Business', 'Instagram', 'TikTok'],
+        responsibilities: [
+          'Envoyer les aperçus filigranés sur WhatsApp avec devis PDF et lien d’acompte Mobile Money',
+          'Assister les clientes de la diaspora sur la prise de mesures à distance en vidéo',
+          'Publier les modèles validés en statuts WhatsApp, Reels Instagram et TikTok',
+        ],
+        performanceObjectives: [
+          'Temps de réponse moyen aux demandes WhatsApp < 30 min',
+          'Taux d’acompte encaissé avant coupe = 100 %',
+        ],
+        kpiTargets: [
+          { label: 'Conversion devis WhatsApp', target: '≥ 40 %' },
+          { label: 'Satisfaction livraison', target: '≥ 97 %' },
+        ],
+        suggestedAvatarId: 'avatar-ng-06',
+        initialMissions: [
+          {
+            title: 'Tunnel WhatsApp de la photo pagne jusqu’à l’acompte Mobile Money',
+            objective: 'Rédiger les scripts de réponse rapide, relances et confirmation de prise de mesures.',
+            triggerType: 'one_off',
+            riskClass: 'C',
+          },
+        ],
+      }),
+    ],
+  },
+  {
+    id: 'coiffure-tresses-barbier',
+    name: 'Salon de Coiffure, Tresses, Locks & Barbier',
+    sectorBadge: 'Visagisme Capillaire & Réservations',
+    iconName: 'Scissors',
+    description:
+      'Diagnostic visagisme morphologie/textures, catalogues tresses/knotless/locks/perruques/barbe, gestion des RDV WhatsApp et communication avant/après.',
+    defaultTimezone: 'Africa/Porto-Novo',
+    accentColor: '#9333EA',
+    positions: [
+      pos({
+        id: 'coif-visagiste',
+        title: 'Visagiste & Styliste Capillaire IA (Tresses, Locks & Coupes)',
+        department: 'Studios Créatifs, Web & Ingénierie',
+        hierarchyTier: 1,
+        requiresHumanEscalation: false,
+        requiredSoftware: ['Atelier Mode 3D Geniis', 'Instagram', 'WhatsApp Business'],
+        responsibilities: [
+          'Recommander tresses, knotless, cornrows, locks, perruques lace ou dégradés homme selon la forme du visage',
+          'Composer des routines d’entretien cuir chevelu adaptées au climat chaud et humide',
+          'Proposer des packs coiffure harmonisés aux tenues de mariage et événements',
+        ],
+        performanceObjectives: [
+          'Taux de satisfaction style recommandé ≥ 96 %',
+          'Panier moyen augmenté grâce aux soins associés',
+        ],
+        kpiTargets: [
+          { label: 'Clients fidélisés 60j', target: '≥ 68 %' },
+          { label: 'Panier moyen soins', target: '+22 %' },
+        ],
+        suggestedAvatarId: 'avatar-ci-04',
+        initialMissions: [
+          {
+            title: 'Catalogue visagisme par morphologie & grille tarifaire salon',
+            objective: 'Structurer les styles phares (durée, entretien, prix conseillé) pour répondre vite aux clientes.',
+            triggerType: 'one_off',
+            riskClass: 'A',
+          },
+        ],
+      }),
+      pos({
+        id: 'coif-rdv-whatsapp',
+        title: 'Gestionnaire RDV, Rappels WhatsApp & Fidélisation Salon',
+        department: 'Ventes, Commercial & Business Development',
+        hierarchyTier: 2,
+        requiresHumanEscalation: true,
+        requiredSoftware: ['WhatsApp Business', 'Google Agenda', 'Excel'],
+        responsibilities: [
+          'Planifier les créneaux coiffeurs/barbiers et encaisser les acomptes de réservation',
+          'Envoyer les rappels automatiques J-1 et relances retwist / soin toutes les 4 semaines',
+          'Gérer les listes d’attente avant fêtes (Noël, Tabaski, week-ends mariage)',
+        ],
+        performanceObjectives: [
+          'Réduire les rendez-vous manqués (no-show) de 60 %',
+          'Taux de remplissage week-end ≥ 92 %',
+        ],
+        kpiTargets: [
+          { label: 'Baisse no-show', target: '-60 %' },
+          { label: 'Remplissage agenda', target: '≥ 92 %' },
+        ],
+        suggestedAvatarId: 'avatar-bj-04',
+        initialMissions: [
+          {
+            title: 'Séquence messages WhatsApp confirmation, acompte & rappel J-1',
+            objective: 'Préparer les modèles chaleureux et clairs pour bloquer les créneaux sans friction.',
+            triggerType: 'recurring',
+            riskClass: 'C',
+          },
+        ],
+      }),
+      pos({
+        id: 'coif-cm',
+        title: 'Community Manager Beauté Avant/Après & Reels TikTok',
+        department: 'Marketing, Marque & Genuis SEO',
+        hierarchyTier: 3,
+        requiresHumanEscalation: true,
+        requiredSoftware: ['TikTok', 'Instagram', 'Canva'],
+        responsibilities: [
+          'Rédiger les scripts Reels/TikTok de transformations capillaires et astuces entretien',
+          'Transformer chaque belle prestation en statut WhatsApp vendeur avec bouton réservation',
+          'Répondre aux commentaires tarifaires et qualifier les demandes mariées',
+        ],
+        performanceObjectives: [
+          'Publier 4 contenus engageants par semaine',
+          'Générer au moins 25 réservations mensuelles via réseaux',
+        ],
+        kpiTargets: [
+          { label: 'RDV via réseaux / mois', target: '≥ 25' },
+          { label: 'Taux d’engagement', target: '≥ 6 %' },
+        ],
+        suggestedAvatarId: 'avatar-sn-02',
+        initialMissions: [
+          {
+            title: 'Calendrier éditorial 30 jours Salon (tresses, soins & barbier)',
+            objective: 'Préparer idées vidéo courtes, accroches et appels à réservation WhatsApp.',
+            triggerType: 'one_off',
+            riskClass: 'B',
+          },
+        ],
+      }),
+    ],
+  },
+  {
+    id: 'esthetique-maquillage-onglerie',
+    name: 'Institut d’Esthétique, Soins, Maquillage & Onglerie',
+    sectorBadge: 'Glow Mariées, Soins & Nail Art',
+    iconName: 'Heart',
+    description:
+      'Diagnostics peau et sous-tons, maquillage mariée longue tenue climat tropical, nail art assorti au pagne, suivi des stocks cosmétiques et réservations.',
+    defaultTimezone: 'Africa/Porto-Novo',
+    accentColor: '#E11D48',
+    positions: [
+      pos({
+        id: 'est-makeup',
+        title: 'Make-up Artist & Visagiste Mariées / Cérémonies',
+        department: 'Studios Créatifs, Web & Ingénierie',
+        hierarchyTier: 1,
+        requiresHumanEscalation: false,
+        requiredSoftware: ['Atelier Mode 3D Geniis', 'Instagram', 'WhatsApp Business'],
+        responsibilities: [
+          'Concevoir des looks maquillage lumineux résistants à la chaleur, à l’humidité et au flash',
+          'Harmoniser fards, lèvres et teint avec le pagne ou la robe de cérémonie',
+          'Préparer le rétroplanning beauté mariée + demoiselles d’honneur',
+        ],
+        performanceObjectives: [
+          'Tenue maquillage vérifiée ≥ 12h sans oxydation',
+          'Conversion ≥ 50 % des essais en forfaits mariage',
+        ],
+        kpiTargets: [
+          { label: 'Satisfaction mariées', target: '≥ 98 %' },
+          { label: 'Conversion essais', target: '≥ 50 %' },
+        ],
+        suggestedAvatarId: 'avatar-cm-06',
+        initialMissions: [
+          {
+            title: 'Guide préparation peau J-14 & palettes par sous-ton de peau',
+            objective: 'Créer la fiche beauté complète à remettre aux futures mariées dès la réservation.',
+            triggerType: 'one_off',
+            riskClass: 'A',
+          },
+        ],
+      }),
+      pos({
+        id: 'est-onglerie',
+        title: 'Prothésiste Ongulaire & Designer Nail Art',
+        department: 'Studios Créatifs, Web & Ingénierie',
+        hierarchyTier: 2,
+        requiresHumanEscalation: false,
+        requiredSoftware: ['Atelier Mode 3D Geniis', 'Pinterest', 'WhatsApp Business'],
+        responsibilities: [
+          'Proposer formes (amande, ballerine, carrée) et décors nail art assortis aux tenues',
+          'Planifier les durées de pose, déposes et remplissages mensuels',
+          'Documenter les protocoles d’hygiène et stérilisation cabine',
+        ],
+        performanceObjectives: [
+          'Taux de tenue gel/capsule ≥ 3 semaines',
+          'Respect strict des normes d’hygiène à 100 %',
+        ],
+        kpiTargets: [
+          { label: 'Taux re-booking 3 sem.', target: '≥ 72 %' },
+          { label: 'Conformité hygiène', target: '100 %' },
+        ],
+        suggestedAvatarId: 'avatar-sn-04',
+        initialMissions: [
+          {
+            title: 'Menu nail art événementiel & protocole hygiène cabine',
+            objective: 'Structurer les formules nude, french, chrome et mariée avec tarifs et temps de pose.',
+            triggerType: 'one_off',
+            riskClass: 'A',
+          },
+        ],
+      }),
+      pos({
+        id: 'est-stocks',
+        title: 'Responsable Stocks Cosmétiques, Soins & Planning Cabines',
+        department: 'Achats, Logistique & Supply Chain',
+        hierarchyTier: 3,
+        requiresHumanEscalation: false,
+        requiredSoftware: ['Excel', 'Notion Workspace', 'WhatsApp Business'],
+        responsibilities: [
+          'Suivre les dates de péremption, ruptures produits et réassorts fournisseurs',
+          'Optimiser l’occupation des cabines soins/maquillage/onglerie',
+          'Calculer la marge nette par prestation (produits consommés inclus)',
+        ],
+        performanceObjectives: [
+          'Zéro rupture sur les teintes phares en haute saison',
+          'Réduction des pertes péremption de 40 %',
+        ],
+        kpiTargets: [
+          { label: 'Disponibilité stock clé', target: '≥ 98 %' },
+          { label: 'Taux occupation cabines', target: '≥ 85 %' },
+        ],
+        suggestedAvatarId: 'avatar-bj-05',
+        initialMissions: [
+          {
+            title: 'Tableau rentabilité par prestation & alertes réassort cabine',
+            objective: 'Lister consommables critiques, seuils d’alerte et coûts unitaires par soin.',
+            triggerType: 'recurring',
+            riskClass: 'A',
+          },
+        ],
+      }),
+    ],
+  },
+  {
+    id: 'agence-mannequinat',
+    name: 'Agence de Mannequinat, Casting & Direction d’Image',
+    sectorBadge: 'CompCards, Castings & Défilés',
+    iconName: 'Camera',
+    description:
+      'Détection et gestion de talents, création instantanée de CompCards professionnels, planification castings/défilés et protection juridique des droits à l’image.',
+    defaultTimezone: 'Africa/Abidjan',
+    accentColor: '#0284C7',
+    positions: [
+      pos({
+        id: 'mod-booker',
+        title: 'Booker Mannequins & Manager CompCards Pro',
+        department: 'Ventes, Commercial & Business Development',
+        hierarchyTier: 1,
+        requiresHumanEscalation: false,
+        requiredSoftware: ['Atelier Mode 3D Geniis', 'Notion Workspace', 'WhatsApp Business'],
+        responsibilities: [
+          'Générer des CompCards haute lisibilité (mensurations, photos, dispos, tarifs) pour marques et stylistes',
+          'Présenter des shortlists ciblées pour campagnes pub, lookbooks mode et défilés',
+          'Suivre les disponibilités, options confirmées et facturation prestations',
+        ],
+        performanceObjectives: [
+          'Livrer une shortlist casting qualifiée en moins de 2 heures',
+          'Taux de confirmation booking ≥ 38 %',
+        ],
+        kpiTargets: [
+          { label: 'Délai shortlist client', target: '< 2h' },
+          { label: 'Taux booking validé', target: '≥ 38 %' },
+        ],
+        suggestedAvatarId: 'avatar-ci-08',
+        initialMissions: [
+          {
+            title: 'Modèle de CompCard agence & fiche de qualification casting',
+            objective: 'Standardiser la présentation des profils podium, commercial, beauté et mains/bijoux.',
+            triggerType: 'one_off',
+            riskClass: 'A',
+          },
+        ],
+      }),
+      pos({
+        id: 'mod-da',
+        title: 'Directeur Artistique Shooting, Défilés & Lookbooks',
+        department: 'Studios Créatifs, Web & Ingénierie',
+        hierarchyTier: 2,
+        requiresHumanEscalation: false,
+        requiredSoftware: ['Figma', 'Canva', 'Atelier Mode 3D Geniis'],
+        responsibilities: [
+          'Concevoir les moodboards, plans lumière, ordre de passage défilé et feuilles de service',
+          'Coordonner photographes, stylistes, coiffeurs et maquilleurs sur le plateau',
+          'Garantir la cohérence éditoriale de la campagne de la marque cliente',
+        ],
+        performanceObjectives: [
+          'Respect du timing shooting et budget régie à ± 3 %',
+          'Validation client 1er passage ≥ 90 %',
+        ],
+        kpiTargets: [
+          { label: 'Respect timing plateau', target: '≥ 95 %' },
+          { label: 'Validation DA', target: '≥ 90 %' },
+        ],
+        suggestedAvatarId: 'avatar-fr-03',
+        initialMissions: [
+          {
+            title: 'Feuille de service complète shooting lookbook mode',
+            objective: 'Planifier call-times, looks, équipes beauté/photo et checklist matériel.',
+            triggerType: 'one_off',
+            riskClass: 'A',
+          },
+        ],
+      }),
+      pos({
+        id: 'mod-juriste',
+        title: 'Juriste Contrats Talents & Droits à l’Image',
+        department: 'Juridique, Fiscalité & Conformité Réglementaire',
+        hierarchyTier: 3,
+        requiresHumanEscalation: true,
+        requiredSoftware: ['DocuSign', 'Coffre Chiffré Genuis Vault', 'Google Workspace'],
+        responsibilities: [
+          'Préparer les contrats de cession de droits à l’image (durée, supports, territoires, exclusivité)',
+          'Vérifier les autorisations parentales obligatoires pour tout mineur',
+          'Assurer le suivi des commissions agence et paiements cachets',
+        ],
+        performanceObjectives: [
+          '100 % des shootings couverts par un contrat signé avant la prise de vue',
+          'Zéro litige sur la durée d’exploitation des images',
+        ],
+        kpiTargets: [
+          { label: 'Couverture contractuelle', target: '100 %' },
+          { label: 'Conformité juridique', target: '100 %' },
+        ],
+        suggestedAvatarId: 'avatar-sn-07',
+        initialMissions: [
+          {
+            title: 'Trame contrat cession de droits à l’image & fiche accord',
+            objective: 'Préparer une base contractuelle claire à faire valider par un conseil habilité.',
+            triggerType: 'one_off',
+            riskClass: 'D',
+          },
+        ],
+      }),
+    ],
+  },
+  {
+    id: 'mariage-ceremonies',
+    name: 'Maison de Mariage, Cérémonies & Location de Tenues',
+    sectorBadge: 'Dots, Robes, Caftans & Location',
+    iconName: 'Crown',
+    description:
+      'Coordination tenues traditionnelles (dot, mariage coutumier/civil), location robes/costumes/accessoires, suivi cautions, essayages et échéances.',
+    defaultTimezone: 'Africa/Porto-Novo',
+    accentColor: '#CA8A04',
+    positions: [
+      pos({
+        id: 'mar-stylist',
+        title: 'Wedding Stylist & Coordinateur Tenues Dot / Cérémonie',
+        department: 'Studios Créatifs, Web & Ingénierie',
+        hierarchyTier: 1,
+        requiresHumanEscalation: false,
+        requiredSoftware: ['Atelier Mode 3D Geniis', 'WhatsApp Business', 'Notion Workspace'],
+        responsibilities: [
+          'Orchestrer la palette couleur des familles (pagnes Aso-Ebi, Kanvo, Kita, Bazin)',
+          'Coordonner robes mariée, agbada/costume marié, cortège et demoiselles d’honneur',
+          'Préparer le rétroplanning essayages de J-90 au jour J',
+        ],
+        performanceObjectives: [
+          'Zéro retard d’essayage ou de livraison sur chaque mariage',
+          'Recommandation client bouche-à-oreille ≥ 80 %',
+        ],
+        kpiTargets: [
+          { label: 'Livraison J-3 tenue', target: '100 %' },
+          { label: 'Satisfaction couple', target: '≥ 98 %' },
+        ],
+        suggestedAvatarId: 'avatar-ng-04',
+        initialMissions: [
+          {
+            title: 'Rétroplanning J-90 tenues mariage coutumier & civil',
+            objective: 'Lister choix pagnes, commandes, essayages, retouches et coordinations famille.',
+            triggerType: 'one_off',
+            riskClass: 'A',
+          },
+        ],
+      }),
+      pos({
+        id: 'mar-location',
+        title: 'Gestionnaire Location Tenues, Cautions & Pressing',
+        department: 'Achats, Logistique & Supply Chain',
+        hierarchyTier: 2,
+        requiresHumanEscalation: true,
+        requiredSoftware: ['Excel', 'WhatsApp Business', 'Coffre Chiffré Genuis Vault'],
+        responsibilities: [
+          'Suivre les fiches état avant/après, cautions et dates de retour des tenues louées',
+          'Planifier nettoyage pressing délicat et réparations perles/fermetures',
+          'Éviter toute double réservation sur les pièces fortes',
+        ],
+        performanceObjectives: [
+          'Taux de retour dans les délais ≥ 97 %',
+          'Zéro conflit de disponibilité sur une même date',
+        ],
+        kpiTargets: [
+          { label: 'Retours conformes', target: '≥ 97 %' },
+          { label: 'Double booking', target: '0' },
+        ],
+        suggestedAvatarId: 'avatar-bj-06',
+        initialMissions: [
+          {
+            title: 'Checklist état des lieux location & conditions de caution',
+            objective: 'Protéger chaque robe et accessoire lors des sorties week-end et retours.',
+            triggerType: 'one_off',
+            riskClass: 'C',
+          },
+        ],
+      }),
+      pos({
+        id: 'mar-whatsapp',
+        title: 'Chargé Relation Couples, Devis & Acomptes WhatsApp',
+        department: 'Ventes, Commercial & Business Development',
+        hierarchyTier: 2,
+        requiresHumanEscalation: false,
+        requiredSoftware: ['WhatsApp Business', 'Calendrier Rendez-Vous', 'Excel'],
+        responsibilities: [
+          'Envoyer les devis détaillés avec échéancier acompte 50 % et solde J-7',
+          'Planifier les rendez-vous essayage et rappels automatiques de paiement',
+          'Protéger les maquettes partagées avec filigrane atelier',
+        ],
+        performanceObjectives: [
+          'Taux de confirmation d’essayage ≥ 85 %',
+          'Réponse client WhatsApp < 15 minutes',
+        ],
+        kpiTargets: [
+          { label: 'Essayages confirmés', target: '≥ 85 %' },
+          { label: 'Acomptes encaissés à temps', target: '100 %' },
+        ],
+        suggestedAvatarId: 'avatar-ci-04',
+        initialMissions: [
+          {
+            title: 'Modèles messages devis mariage, acompte & rappel essayage',
+            objective: 'Fluidifier les échanges WhatsApp de la prise de contact au jour J.',
+            triggerType: 'one_off',
+            riskClass: 'A',
+          },
+        ],
+      }),
+    ],
+  },
+  {
+    id: 'negoce-tissus-pagnes',
+    name: 'Boutique de Tissus, Pagnes, Wax & Mercerie (Gros & Détail)',
+    sectorBadge: 'Wax, Kanvo, Kente, Bazin & Mercerie',
+    iconName: 'Layers',
+    description:
+      'Conseil d’associations de pagnes et couleurs, suivi des stocks par yards/rouleaux/lots cérémonie, vente WhatsApp gros/détail et expédition diaspora.',
+    defaultTimezone: 'Africa/Porto-Novo',
+    accentColor: '#EA580C',
+    positions: [
+      pos({
+        id: 'tis-conseiller',
+        title: 'Conseiller Associations Pagnes, Couleurs & Modèles 3D',
+        department: 'Studios Créatifs, Web & Ingénierie',
+        hierarchyTier: 1,
+        requiresHumanEscalation: false,
+        requiredSoftware: ['Atelier Mode 3D Geniis', 'WhatsApp Business', 'Instagram'],
+        responsibilities: [
+          'Montrer en direct au client ce que donne son pagne sur un mannequin 3D gratuit pour déclencher l’achat',
+          'Suggérer les meilleures combinaisons (pagne + satin/dentelle/bazin) selon l’événement',
+          'Calculer le nombre exact de pagnes (2, 3 ou 6 yards) à vendre sans erreur',
+        ],
+        performanceObjectives: [
+          'Augmenter le panier moyen via la vente croisée doublure/mercerie',
+          'Réduire les retours pour manque de métrage',
+        ],
+        kpiTargets: [
+          { label: 'Conversion essai 3D → achat', target: '≥ 42 %' },
+          { label: 'Vente croisée mercerie', target: '+30 %' },
+        ],
+        suggestedAvatarId: 'avatar-bj-03',
+        initialMissions: [
+          {
+            title: 'Pack recommandations mariage & calcul rapide yards par tenue',
+            objective: 'Préparer les associations couleurs tendances et la table rapide de vente en boutique.',
+            triggerType: 'one_off',
+            riskClass: 'A',
+          },
+        ],
+      }),
+      pos({
+        id: 'tis-stock',
+        title: 'Gestionnaire Stocks Rouleaux, Commandes Gros & Export Diaspora',
+        department: 'Achats, Logistique & Supply Chain',
+        hierarchyTier: 2,
+        requiresHumanEscalation: true,
+        requiredSoftware: ['Excel', 'WhatsApp Business', 'DHL / FedEx Tracking'],
+        responsibilities: [
+          'Suivre les stocks restants par motif/référence, lots uniformes mariage et mercerie',
+          'Gérer les commandes gros pour revendeurs et couturiers partenaires',
+          'Organiser les expéditions suivies vers Europe, Amérique et Afrique centrale',
+        ],
+        performanceObjectives: [
+          'Fiabilité stock ≥ 99 % sur les lots cérémonies',
+          'Préparation colis expédition < 24h',
+        ],
+        kpiTargets: [
+          { label: 'Fiabilité inventaire', target: '≥ 99 %' },
+          { label: 'Délai expédition', target: '< 24h' },
+        ],
+        suggestedAvatarId: 'avatar-tg-02',
+        initialMissions: [
+          {
+            title: 'Inventaire structuré par type de tissu & alertes fin de lot',
+            objective: 'Séparer lots complets mariage des coupes détail pour éviter les ruptures en dot.',
+            triggerType: 'recurring',
+            riskClass: 'C',
+          },
+        ],
+      }),
+      pos({
+        id: 'tis-cm',
+        title: 'Community Manager Nouveautés Pagnes & Catalogues WhatsApp',
+        department: 'Marketing, Marque & Genuis SEO',
+        hierarchyTier: 2,
+        requiresHumanEscalation: false,
+        requiredSoftware: ['WhatsApp Business', 'Instagram', 'TikTok'],
+        responsibilities: [
+          'Publier les arrivages Kanvo, Wax, Kita et Bazin avec suggestions de coupes 3D',
+          'Animer les statuts WhatsApp pour écouler rapidement les éditions limitées',
+          'Répondre aux demandes de prix au mètre, au yard ou par lot de 6 yards',
+        ],
+        performanceObjectives: [
+          'Publication de 5 nouveautés tissus par semaine',
+          'Taux de clic statut WhatsApp → commande ≥ 18 %',
+        ],
+        kpiTargets: [
+          { label: 'Nouveautés publiées / sem.', target: '5' },
+          { label: 'Commandes via statuts', target: '+35 %' },
+        ],
+        suggestedAvatarId: 'avatar-bj-05',
+        initialMissions: [
+          {
+            title: 'Catalogue hebdomadaire WhatsApp arrivages tissus & idées tenues',
+            objective: 'Présenter chaque motif avec prix au pagne 6 yds et association recommandée.',
+            triggerType: 'recurring',
+            riskClass: 'A',
+          },
+        ],
+      }),
+    ],
+  },
+  {
+    id: 'maroquinerie-bijouterie',
+    name: 'Maroquinerie, Bijouterie & Accessoires de Mode Artisanale',
+    sectorBadge: 'Sacs, Sandales, Bijoux & Finitions',
+    iconName: 'Gem',
+    description:
+      'Conception de capsules sacs/chaussures/bijoux assortis aux collections couture, suivi fabrication artisanale, contrôle qualité et vente boutique/en ligne.',
+    defaultTimezone: 'Africa/Dakar',
+    accentColor: '#B45309',
+    positions: [
+      pos({
+        id: 'acc-designer',
+        title: 'Designer Accessoires, Maroquinerie & Bijoux Capsules',
+        department: 'Studios Créatifs, Web & Ingénierie',
+        hierarchyTier: 1,
+        requiresHumanEscalation: false,
+        requiredSoftware: ['Atelier Mode 3D Geniis', 'Figma', 'Canva'],
+        responsibilities: [
+          'Imaginer sacs, pochettes wax/cuir, sandales et bijoux coordonnés aux tenues',
+          'Définir les matières, fermoirs, dorures et nomenclatures prix de revient',
+          'Construire les planches de présentation collection pour revendeurs',
+        ],
+        performanceObjectives: [
+          'Sortie d’une capsule coordonnée par saison',
+          'Marge brute cible ≥ 55 %',
+        ],
+        kpiTargets: [
+          { label: 'Marge brute moyenne', target: '≥ 55 %' },
+          { label: 'Adoption revendeurs', target: '≥ 80 %' },
+        ],
+        suggestedAvatarId: 'avatar-sn-05',
+        initialMissions: [
+          {
+            title: 'Planche capsule sacs & bijoux assortis aux pagnes phares',
+            objective: 'Détailler 6 pièces fortes avec matières, coûts cibles et argumentaire vente.',
+            triggerType: 'one_off',
+            riskClass: 'A',
+          },
+        ],
+      }),
+      pos({
+        id: 'acc-qualite',
+        title: 'Contrôleur Qualité Finitions & Boutique E-Commerce',
+        department: 'Ventes, Commercial & Business Development',
+        hierarchyTier: 2,
+        requiresHumanEscalation: false,
+        requiredSoftware: ['Shopify', 'WhatsApp Business', 'Excel'],
+        responsibilities: [
+          'Vérifier coutures cuir, placage dorure, packaging cadeau et certificats d’entretien',
+          'Mettre en ligne les fiches produits avec conseils d’entretien',
+          'Suivre avis clients et demandes de personnalisation',
+        ],
+        performanceObjectives: [
+          'Taux de défaut après expédition < 1 %',
+          'Note satisfaction client ≥ 4,8 / 5',
+        ],
+        kpiTargets: [
+          { label: 'Défauts post-envoi', target: '< 1 %' },
+          { label: 'Note clients', target: '≥ 4,8/5' },
+        ],
+        suggestedAvatarId: 'avatar-ci-06',
+        initialMissions: [
+          {
+            title: 'Checklist contrôle qualité & carte entretien client',
+            objective: 'Standardiser le contrôle avant emballage et prolonger la durée de vie des pièces.',
+            triggerType: 'recurring',
+            riskClass: 'A',
+          },
+        ],
+      }),
+      pos({
+        id: 'acc-appro',
+        title: 'Approvisionneur Artisans, Cuirs, Perles & Coûts de Revient',
+        department: 'Achats, Logistique & Supply Chain',
+        hierarchyTier: 2,
+        requiresHumanEscalation: true,
+        requiredSoftware: ['Excel', 'WhatsApp Business', 'Notion Workspace'],
+        responsibilities: [
+          'Négocier cuirs, tissus doublures, perles, fermoirs et emballages cadeaux',
+          'Calculer précisément le coût de revient unitaire de chaque accessoire',
+          'Coordonner les délais avec les ateliers de maroquinerie et bijouterie',
+        ],
+        performanceObjectives: [
+          'Zéro rupture de composant clé sur les meilleures ventes',
+          'Réduction du coût matière de 8 % sur commandes groupées',
+        ],
+        kpiTargets: [
+          { label: 'Ruptures composants', target: '0' },
+          { label: 'Respect délais artisans', target: '≥ 95 %' },
+        ],
+        suggestedAvatarId: 'avatar-sn-02',
+        initialMissions: [
+          {
+            title: 'Tableau coûts de revient & stock sécurité composants',
+            objective: 'Sécuriser la rentabilité et les délais des prochaines séries capsules.',
+            triggerType: 'recurring',
+            riskClass: 'C',
+          },
+        ],
+      }),
+    ],
+  },
+  {
+    id: 'pret-a-porter-digital',
+    name: 'Prêt-à-Porter & Marque de Mode Digitale',
+    sectorBadge: 'Collections, E-Commerce & Lookbooks',
+    iconName: 'ShoppingBag',
+    description:
+      'Lancement de collections capsules prêtes à porter, gestion tailles/stocks, shooting lookbook digital, fiches e-commerce et campagnes WhatsApp/Instagram.',
+    defaultTimezone: 'Europe/Paris',
+    accentColor: '#0F766E',
+    positions: [
+      pos({
+        id: 'pap-chef-produit',
+        title: 'Chef de Produit Mode & Plan Collection Capsule',
+        department: 'Direction & Gouvernance Générale',
+        hierarchyTier: 1,
+        requiresHumanEscalation: false,
+        requiredSoftware: ['Atelier Mode 3D Geniis', 'Excel', 'Notion Workspace'],
+        responsibilities: [
+          'Définir la structure de collection (tailles XS–XXL, quantités, prix psychologiques)',
+          'Arbitrer les coûts de production et seuils de rentabilité avant lancement',
+          'Analyser les meilleures ventes et réassorts prioritaires',
+        ],
+        performanceObjectives: [
+          'Écoulement ≥ 75 % de la collection dans les 60 jours',
+          'Zéro surstock critique en fin de saison',
+        ],
+        kpiTargets: [
+          { label: 'Taux sell-through 60j', target: '≥ 75 %' },
+          { label: 'Marge nette collection', target: '≥ 38 %' },
+        ],
+        suggestedAvatarId: 'avatar-fr-05',
+        initialMissions: [
+          {
+            title: 'Matrice assortiment capsule, prix & prévisionnel trésorerie',
+            objective: 'Structurer quantités par taille, coût fabrication et objectifs ventes.',
+            triggerType: 'one_off',
+            riskClass: 'A',
+          },
+        ],
+      }),
+      pos({
+        id: 'pap-ecommerce',
+        title: 'Responsable Lookbook Digital, E-Commerce & Acquisition',
+        department: 'Marketing, Marque & Genuis SEO',
+        hierarchyTier: 2,
+        requiresHumanEscalation: true,
+        requiredSoftware: ['Shopify', 'Instagram', 'TikTok'],
+        responsibilities: [
+          'Créer fiches produits persuasives, guides de tailles et descriptions matières',
+          'Préparer campagnes de précommande WhatsApp / Reels / Meta Ads',
+          'Réduire les retours taille grâce aux guides mensurations précis',
+        ],
+        performanceObjectives: [
+          'Taux de conversion boutique ≥ 3,2 %',
+          'Baisse des retours taille de 25 %',
+        ],
+        kpiTargets: [
+          { label: 'Conversion boutique', target: '≥ 3,2 %' },
+          { label: 'Baisse retours taille', target: '-25 %' },
+        ],
+        suggestedAvatarId: 'avatar-cm-02',
+        initialMissions: [
+          {
+            title: 'Kit lancement précommande (fiches produits + Reels + WhatsApp)',
+            objective: 'Préparer une séquence de lancement sur 7 jours avant mise en stock.',
+            triggerType: 'one_off',
+            riskClass: 'C',
+          },
+        ],
+      }),
+      pos({
+        id: 'pap-production',
+        title: 'Coordinateur Atelier Production, Tailles & Contrôle Qualité',
+        department: 'Achats, Logistique & Supply Chain',
+        hierarchyTier: 2,
+        requiresHumanEscalation: false,
+        requiredSoftware: ['Excel', 'Atelier Mode 3D Geniis', 'WhatsApp Business'],
+        responsibilities: [
+          'Distribuer les fiches techniques SVG et gradations XS–XXL aux façonniers partenaires',
+          'Suivre les cadences de coupe, montage, repassage vapeur et étiquetage',
+          'Valider la conformité finitions avant expédition client',
+        ],
+        performanceObjectives: [
+          'Taux de conformité lots produits ≥ 98 %',
+          'Respect du calendrier de livraison usine/atelier',
+        ],
+        kpiTargets: [
+          { label: 'Conformité qualité', target: '≥ 98 %' },
+          { label: 'Lots livrés à l’heure', target: '≥ 95 %' },
+        ],
+        suggestedAvatarId: 'avatar-fr-03',
+        initialMissions: [
+          {
+            title: 'Fiche gradation XS–XXL & grille contrôle finition lot',
+            objective: 'Fiabiliser la production en petite série avec zéro surprise sur les tailles.',
+            triggerType: 'one_off',
             riskClass: 'A',
           },
         ],

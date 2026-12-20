@@ -154,6 +154,7 @@ export type NavSectionId =
   | 'tutor'
   | 'teacher'
   | 'creative'
+  | 'vertical_studio'
   | 'seo_studio'
   | 'dev_studio'
   | 'runtime'

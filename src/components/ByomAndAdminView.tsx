@@ -498,10 +498,10 @@ export const HelpAndSupportView: React.FC<{
 
   useEffect(() => {
     if (category === 'profession' && catalogJobTitles.length === 0) {
-      import('../shared/worldWorkforceCatalog')
+      import('../shared/unifiedWorkforceCatalog')
         .then((mod) => {
           setCatalogJobTitles(
-            (mod.WORLD_JOB_POSITIONS || []).map((p) => ({
+            (mod.UNIFIED_JOB_POSITIONS || []).map((p) => ({
               title: p.title,
               department: p.department,
             })),

@@ -3,14 +3,18 @@ import {
   Activity,
   BookOpen,
   BriefcaseBusiness,
+  Building2,
   ChevronLeft,
   ChevronRight,
+  Clapperboard,
   Code2,
   Cpu,
   CreditCard,
   FolderArchive,
   Globe2,
   GraduationCap,
+  Hammer,
+  HeartPulse,
   HelpCircle,
   Laptop,
   Layers,
@@ -18,6 +22,7 @@ import {
   Lock,
   LogOut,
   MessagesSquare,
+  Package,
   Palette,
   Plane,
   Play,
@@ -27,11 +32,14 @@ import {
   ShieldCheck,
   Sparkles,
   Target,
+  Trees,
   Users,
   Workflow,
+  Wrench,
 } from 'lucide-react';
 import type { AgentRecord, OrganizationPlanRuntime, SupportedLanguage, ThemeMode, UiMode } from '../shared/types';
 import { computeUnlockedRoleCapabilities } from '../shared/roleIntelligence';
+import { DEFAULT_STUDIO_PRICING_MATRIX, type StudioDomainId } from '../shared/verticalStudios';
 import { getUiTexts, type NavSectionId } from '../lib/i18n';
 import { SmartBrandLogo } from './SmartBrandLogo';
 
@@ -48,6 +56,8 @@ interface NavigationProps {
   agents?: AgentRecord[];
   activeDepartmentFilter?: string | null;
   onSelectDepartment?: (department: string | null) => void;
+  activeVerticalDomain?: StudioDomainId | null;
+  onSelectVerticalDomain?: (domain: StudioDomainId) => void;
   planRuntime?: OrganizationPlanRuntime | null;
   siteName?: string;
   logoUrl?: string;
@@ -115,6 +125,8 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
   agents = [],
   activeDepartmentFilter = null,
   onSelectDepartment,
+  activeVerticalDomain = null,
+  onSelectVerticalDomain,
   planRuntime = null,
   siteName,
   logoUrl,
@@ -136,7 +148,9 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
     if (sectionId === 'storage') return !ent.vaultEnabled;
     if (sectionId === 'network') return !ent.sharedNetworkEnabled;
     if (sectionId === 'tutor' || sectionId === 'teacher') return !ent.tutorEducationEnabled;
-    if (sectionId === 'creative' || sectionId === 'dev_studio') return !ent.studioCreationEnabled;
+    if (sectionId === 'creative' || sectionId === 'dev_studio' || sectionId === 'vertical_studio') {
+      return !ent.studioCreationEnabled;
+    }
     if (sectionId === 'seo_studio') return !ent.seoAuditEnabled;
     if (sectionId === 'byom') {
       return !ent.byomAllowed && !planRuntime?.economyConfig?.allowFreeTierUserKeyOrLocal;
@@ -152,8 +166,24 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
     ...(caps.canDevStudio ? [{ id: 'dev_studio' as const, icon: Code2 }] : []),
   ];
 
+  const unlockedVerticalDomains = caps.unlockedVerticalDomains.filter((d) => d !== 'fashion');
+
+  const VERTICAL_DOMAIN_ICONS: Record<StudioDomainId, React.ComponentType<{ className?: string }>> = {
+    fashion: Palette,
+    btp_painting: Building2,
+    repair_universal: Wrench,
+    medical_health: HeartPulse,
+    carpentry_metal: Hammer,
+    jewelry_crafts: Sparkles,
+    packaging_print: Package,
+    landscape_staging: Trees,
+    cinema_events_pastry: Clapperboard,
+  };
+
   const hasDynamicRolesOrStudios =
-    unlockedSpecialtyStudios.length > 0 || caps.activeDepartments.length > 0;
+    unlockedSpecialtyStudios.length > 0 ||
+    unlockedVerticalDomains.length > 0 ||
+    caps.activeDepartments.length > 0;
 
   const visibleEcosystemItems = ECOSYSTEM_ITEMS;
 
@@ -283,6 +313,44 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
             )}
             <div className="space-y-0.5">
               {unlockedSpecialtyStudios.map(renderNavButton)}
+              {unlockedVerticalDomains.map((domain) => {
+                const VIcon = VERTICAL_DOMAIN_ICONS[domain] || Layers;
+                const studioMeta = DEFAULT_STUDIO_PRICING_MATRIX.studios[domain];
+                const label = studioMeta?.shortLabel || domain;
+                const isDomainActive =
+                  activeSection === 'vertical_studio' && activeVerticalDomain === domain;
+                const locked = isLockedByPlan('vertical_studio');
+                return (
+                  <button
+                    key={`vertical-${domain}`}
+                    type="button"
+                    data-jarvis-target={`nav-vertical-${domain}`}
+                    onClick={() => {
+                      onSelectDepartment?.(null);
+                      onSelectVerticalDomain?.(domain);
+                      onSelect('vertical_studio');
+                    }}
+                    title={collapsed ? (locked ? `${label} (Forfait)` : studioMeta?.label || label) : studioMeta?.label}
+                    className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-sky-600 ${
+                      isDomainActive
+                        ? 'bg-sky-50/90 text-sky-900 dark:bg-sky-950/70 dark:text-sky-200 font-semibold shadow-xs ring-1 ring-sky-200/70 dark:ring-sky-800/60'
+                        : locked
+                          ? 'text-slate-400 dark:text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800/60'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-slate-100'
+                    }`}
+                  >
+                    <VIcon
+                      className={`w-4 h-4 shrink-0 ${
+                        isDomainActive ? 'text-sky-600 dark:text-sky-400' : ''
+                      }`}
+                    />
+                    {!collapsed && <span className="truncate flex-1 text-left">{label}</span>}
+                    {!collapsed && locked && (
+                      <Lock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                    )}
+                  </button>
+                );
+              })}
               {caps.activeDepartments.map((dept) => {
                 const isDeptActive =
                   activeSection === 'workforce' && activeDepartmentFilter === dept.department;

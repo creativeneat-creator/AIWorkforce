@@ -86,12 +86,11 @@ import type {
 } from '../shared/types';
 import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
 import { formatCurrencyAmount, type SupportedCurrency } from '../lib/localeCurrency';
+import { WORLD_DEPARTMENTS, type WorldJobPositionTemplate } from '../shared/worldWorkforceCatalog';
 import {
-  WORLD_DEPARTMENTS,
-  WORLD_JOB_POSITIONS,
-  findJobPositionsByQuery,
-  type WorldJobPositionTemplate,
-} from '../shared/worldWorkforceCatalog';
+  UNIFIED_JOB_POSITIONS as WORLD_JOB_POSITIONS,
+  findUnifiedJobPositionsByQuery as findJobPositionsByQuery,
+} from '../shared/unifiedWorkforceCatalog';
 import {
   WORLD_COMPANY_CATEGORIES,
   DEFAULT_WORK_SCHEDULE,
@@ -527,15 +526,29 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
   }
 
   const filteredCategories = useMemo(() => {
-    const q = categorySearch.trim().toLowerCase();
+    const norm = (val: string) =>
+      (val || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[,;/\\|.+()&'"’\-_]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    const q = norm(categorySearch);
     if (!q) return WORLD_COMPANY_CATEGORIES;
-    return WORLD_COMPANY_CATEGORIES.filter(
-      (cat) =>
-        cat.name.toLowerCase().includes(q) ||
-        cat.sectorBadge.toLowerCase().includes(q) ||
-        cat.description.toLowerCase().includes(q) ||
-        cat.positions.some((p) => p.title.toLowerCase().includes(q)),
-    );
+    const tokens = q.split(/\s+/).filter(Boolean);
+    return WORLD_COMPANY_CATEGORIES.filter((cat) => {
+      const hay = norm(
+        `${cat.name} ${cat.sectorBadge} ${cat.description} ${cat.positions.map((p) => p.title).join(' ')}`,
+      );
+      return tokens.some((tok) => hay.includes(tok));
+    });
+  }, [categorySearch]);
+
+  const matchingDirectPositionsFromCategorySearch = useMemo(() => {
+    const q = categorySearch.trim();
+    if (q.length < 2) return [];
+    return findJobPositionsByQuery(q).slice(0, 8);
   }, [categorySearch]);
 
   function openCompanyCategory(cat: CompanyCategoryTemplate) {
@@ -849,6 +862,27 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
     setSelectedTemplate(tmpl);
     setShowTitleSuggestions(false);
     setShowCatalogModal(false);
+  }
+
+  function recruitDraftIndividually(draft: DraftPositionItem) {
+    closeCompanyModal();
+    setEntryMode('direct');
+    setDirectTitle(draft.title);
+    setDirectDept(draft.department);
+    setDirectTier(draft.hierarchyTier || 2);
+    setDirectEscalation(Boolean(draft.requiresHumanEscalation));
+    setDirectResponsibilitiesText(draft.responsibilities.join('\n'));
+    setDirectObjectivesText(draft.performanceObjectives.join('\n'));
+    setDirectAvatarId(draft.avatarId);
+    setDirectAvatarMode(draft.avatarMode || avatarMode);
+    setDirectAgentName(draft.agentName);
+    setDirectSchedule({ ...draft.schedule });
+    setDirectMissions([...draft.initialMissions]);
+    setDirectRoleProfile({ ...draft.roleProfile });
+    setShowTitleSuggestions(false);
+    setNotice(
+      `Poste individuel « ${draft.title} » chargé depuis le modèle d’entreprise : ajustez et recrutez-le seul ci-dessous.`,
+    );
   }
 
   useEffect(() => {
@@ -1321,7 +1355,7 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
             className="px-3.5 py-2 text-xs font-semibold rounded-xl border border-sky-700/40 dark:border-sky-600/40 text-sky-800 dark:text-sky-300 hover:bg-sky-50 dark:hover:bg-sky-950/40 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
           >
             {runningScenario ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
-            Démo Agence Comm
+            Modèle Agence Comm
           </button>
         </div>
       </div>
@@ -1457,17 +1491,70 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
                   Cliquez sur une catégorie (BTP, Agence Comm, Studio Tournage, École & Répétiteur, Clinique, Finance, Usine…) pour lister immédiatement tous ses postes, attributions, objectifs KPI, horaires et avatars.
                 </p>
               </div>
-              <div className="relative w-full md:w-72">
+              <div className="relative w-full md:w-80">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
                 <input
                   type="text"
                   value={categorySearch}
                   onChange={(e) => setCategorySearch(e.target.value)}
-                  placeholder="Filtrer (BTP, Santé, Tournage, Banque...)"
-                  className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  placeholder="Rechercher entreprise ou poste (Peintre, Carreleur, Maçon, BTP...)"
+                  className="w-full pl-9 pr-8 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                 />
+                {categorySearch && (
+                  <button
+                    type="button"
+                    onClick={() => setCategorySearch('')}
+                    aria-label="Effacer la recherche"
+                    className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             </div>
+
+            {matchingDirectPositionsFromCategorySearch.length > 0 && (
+              <div className="p-3.5 rounded-xl border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/50 dark:bg-emerald-950/20 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-semibold text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
+                    <UserPlus className="w-3.5 h-3.5" />
+                    Postes individuels correspondants à « {categorySearch.trim()} » ({matchingDirectPositionsFromCategorySearch.length})
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEntryMode('direct');
+                      setDirectTitle(categorySearch.trim());
+                      setDirectDept('');
+                      setShowTitleSuggestions(true);
+                    }}
+                    className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:underline cursor-pointer"
+                  >
+                    Voir tout dans « Créer un poste directement » →
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                  {matchingDirectPositionsFromCategorySearch.map((tmpl) => (
+                    <button
+                      key={tmpl.id}
+                      type="button"
+                      onClick={() => {
+                        setEntryMode('direct');
+                        applyDirectTemplate(tmpl);
+                      }}
+                      className="text-left p-2.5 rounded-lg border border-emerald-200/80 dark:border-emerald-800/60 bg-white dark:bg-slate-900 hover:border-emerald-500 transition-colors cursor-pointer"
+                    >
+                      <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 line-clamp-1">
+                        {tmpl.title}
+                      </div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                        {tmpl.department}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
               {filteredCategories.map((cat) => {
@@ -1726,7 +1813,16 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-2 shrink-0 self-end lg:self-center">
+                          <div className="flex flex-wrap items-center gap-2 shrink-0 self-end lg:self-center">
+                            <button
+                              type="button"
+                              onClick={() => recruitDraftIndividually(draft)}
+                              title="Extraire et recruter uniquement ce poste individuellement"
+                              className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 hover:bg-sky-100 dark:hover:bg-sky-900/40 text-sky-800 dark:text-sky-200 inline-flex items-center gap-1"
+                            >
+                              <UserPlus className="w-3.5 h-3.5" />
+                              Poste seul
+                            </button>
                             <button
                               type="button"
                               onClick={() =>
@@ -2185,7 +2281,7 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
                 Créer un poste directement (déploie Poste + Agent + Avatar + Horaires + Missions)
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Pas besoin de créer d’abord une entreprise : choisissez parmi 192+ postes préexistants ou saisissez votre propre rôle.
+                Pas besoin de créer d’abord une entreprise : choisissez parmi {WORLD_JOB_POSITIONS.length}+ postes préexistants (artisanat, BTP, santé, studios 3D, gestion…) ou saisissez votre propre rôle.
               </p>
             </div>
             <button
@@ -2201,10 +2297,13 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
           <div className="flex flex-wrap gap-1.5 text-xs">
             <span className="text-slate-400 dark:text-slate-500 py-1">Accès rapides :</span>
             {[
-              { label: 'Conducteur de Travaux BTP', title: 'Conducteur de Travaux Principal' },
+              { label: 'Peintre Carreleur', title: 'Peintre Carreleur & Revêtements Mur/Sol' },
+              { label: 'Menuisier / Cuisiniste 3D', title: 'Menuisier Bois, Ébéniste & Agenceur Sur-Mesure 3D' },
+              { label: 'Mécanicien Auto/Moto', title: 'Mécanicien Automobile Toutes Générations (Thermique, Hybride & EV)' },
+              { label: 'Bijoutier Joaillier 3D', title: 'Bijoutier Joaillier, Orfèvre & Sertisseur 3D' },
+              { label: 'Coiffeur Visagiste 3D', title: 'Coiffeur Visagiste, Tresseur, Locks & Barbier 3D' },
               { label: 'Comptable Général', title: 'Comptable Général & Fiscaliste' },
               { label: 'Répétiteur pédagogique', title: 'Répétiteur avec explication pédagogique des cours' },
-              { label: 'Équipe de tournage & prod', title: 'Équipe de tournage et de production' },
               { label: 'Responsable SEO', title: 'Responsable SEO & Analyste Mots-Clés Mondial' },
             ].map((chip) => {
               const tmpl = WORLD_JOB_POSITIONS.find((p) => p.title === chip.title);
@@ -2234,52 +2333,70 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
                   <div className="relative">
                     <input
                       type="text"
-                      list={titleDataListId}
                       value={directTitle}
                       onChange={(e) => handleDirectTitleInputChange(e.target.value)}
                       onFocus={() => setShowTitleSuggestions(true)}
-                      placeholder="Ex. : Conducteur de travaux, Comptable..."
-                      className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 pr-8"
+                      placeholder="Ex. : Peintre, Carreleur, Maçon, Mécanicien, Conducteur..."
+                      className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 pr-12"
                     />
+                    {directTitle && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDirectTitle('');
+                          setSelectedTemplate(null);
+                          setShowTitleSuggestions(false);
+                        }}
+                        aria-label="Effacer l’intitulé"
+                        className="absolute right-7 top-2.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                     <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-2.5 pointer-events-none" />
                   </div>
-                  <datalist id={titleDataListId}>
-                    {WORLD_JOB_POSITIONS.map((p) => (
-                      <option key={p.id} value={p.title}>
-                        {p.department}
-                      </option>
-                    ))}
-                  </datalist>
 
-                  {showTitleSuggestions && directTitle.trim().length > 1 && (
-                    <div className="absolute left-0 right-0 z-20 mt-1 max-h-48 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg text-xs divide-y divide-slate-100 dark:divide-slate-800">
-                      {findJobPositionsByQuery(directTitle, directDept || undefined)
-                        .slice(0, 6)
-                        .map((tmpl) => (
+                  {showTitleSuggestions && directTitle.trim().length >= 1 && (() => {
+                    const matches = findJobPositionsByQuery(
+                      directTitle,
+                      undefined,
+                      directDept || undefined,
+                    ).slice(0, 12);
+                    return (
+                      <div className="absolute left-0 right-0 z-30 mt-1 max-h-64 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl text-xs divide-y divide-slate-100 dark:divide-slate-800">
+                        {matches.length === 0 ? (
+                          <div className="px-3 py-2.5 text-slate-500">
+                            Aucun modèle prédéfini pour « {directTitle.trim()} » — vous pouvez créer ce poste sur mesure ci-dessous.
+                          </div>
+                        ) : (
+                          matches.map((tmpl) => (
+                            <button
+                              key={tmpl.id}
+                              type="button"
+                              onClick={() => applyDirectTemplate(tmpl)}
+                              className="w-full px-3 py-2 text-left hover:bg-sky-50 dark:hover:bg-slate-800 flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">{tmpl.title}</div>
+                                <div className="text-[10px] text-slate-500 truncate">{tmpl.department} · {tmpl.domain}</div>
+                              </div>
+                              <span className="text-[10px] font-mono-tabular text-slate-500 shrink-0">Niv. {tmpl.hierarchyTier}</span>
+                            </button>
+                          ))
+                        )}
+                        <div className="px-3 py-1.5 flex justify-between items-center bg-slate-50 dark:bg-slate-950">
+                          <span className="text-[10px] text-slate-400">{matches.length} résultat(s)</span>
                           <button
-                            key={tmpl.id}
                             type="button"
-                            onClick={() => applyDirectTemplate(tmpl)}
-                            className="w-full px-3 py-2 text-left hover:bg-sky-50 dark:hover:bg-slate-800 flex items-center justify-between"
+                            onClick={() => setShowTitleSuggestions(false)}
+                            className="text-sky-700 dark:text-sky-400 text-[11px]"
                           >
-                            <div>
-                              <div className="font-semibold text-slate-900 dark:text-slate-100">{tmpl.title}</div>
-                              <div className="text-[10px] text-slate-500">{tmpl.department}</div>
-                            </div>
-                            <span className="text-[10px] font-mono-tabular text-slate-500">Niv. {tmpl.hierarchyTier}</span>
+                            Fermer
                           </button>
-                        ))}
-                      <div className="px-3 py-1.5 flex justify-end bg-slate-50 dark:bg-slate-950">
-                        <button
-                          type="button"
-                          onClick={() => setShowTitleSuggestions(false)}
-                          className="text-sky-700 dark:text-sky-400 text-[11px]"
-                        >
-                          Fermer
-                        </button>
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    );
+                  })()}
                 </div>
 
                 <div>
@@ -3398,7 +3515,7 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
                 >
                   Tous ({WORLD_JOB_POSITIONS.length})
                 </button>
-                {WORLD_DEPARTMENTS.slice(0, 10).map((d) => (
+                {WORLD_DEPARTMENTS.map((d) => (
                   <button
                     key={d.id}
                     type="button"

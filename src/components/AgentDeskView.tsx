@@ -74,8 +74,125 @@ import { PhoneStepUpModal } from './PhoneStepUpModal';
 import { SmartDelegationCard } from './SmartDelegationCard';
 import { WhatsAdsChatBoostModal, type WhatsAdsBoostPrefill } from './WhatsAdsChatBoostModal';
 import { AgentDeskAbsenceModal } from './AgentDeskAbsenceModal';
-import { AgentDeskOnboardingGuide } from './AgentDeskOnboardingGuide';
+import { isGuideDismissed } from './AgentDeskOnboardingGuide';
 import { FashionAtelierStudioView, type FashionAtelierTab } from './FashionAtelierStudioView';
+import { VerticalArsenalStudioView } from './VerticalArsenalStudioView';
+import type { Universal3DWorkbenchDomain } from './StudioUniversal3DWorkbench';
+import {
+  getStudioDomainsForParticipants,
+  type StudioDomainId,
+} from '../shared/verticalStudios';
+import { Box, Gem, Hammer, HeartPulse, PaintBucket, Trees, Wrench } from 'lucide-react';
+
+const LazyStudioUniversal3DWorkbench = React.lazy(() =>
+  import('./StudioUniversal3DWorkbench').then((m) => ({ default: m.StudioUniversal3DWorkbench })),
+);
+
+type NonFashionStudioDomain = Exclude<StudioDomainId, 'fashion'>;
+
+const STUDIO_DOMAIN_META: Record<
+  StudioDomainId,
+  {
+    label: string;
+    shortLabel: string;
+    desc: string;
+    btnClass: string;
+    menuHover: string;
+    icon: React.ComponentType<{ className?: string }>;
+    iconClass: string;
+  }
+> = {
+  fashion: {
+    label: 'Atelier Mode 3D & Beauté',
+    shortLabel: 'Mode 3D',
+    desc: 'Pagne 3D, patron SVG, visagisme · Palier 0 gratuit',
+    btnClass:
+      'border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-900 dark:text-amber-200',
+    menuHover: 'hover:bg-amber-50 dark:hover:bg-amber-950/40',
+    icon: Scissors,
+    iconClass: 'text-amber-600 dark:text-amber-400',
+  },
+  btp_painting: {
+    label: 'Studio BTP, Architecture 3D & Peinture',
+    shortLabel: 'BTP & Peinture',
+    desc: 'Plans 2D↔3D, carrelage 3D, quantitatif ciment/fers · 0 cr.',
+    btnClass:
+      'border-sky-300 dark:border-sky-700 bg-sky-50 dark:bg-sky-950/40 hover:bg-sky-100 dark:hover:bg-sky-900/50 text-sky-900 dark:text-sky-200',
+    menuHover: 'hover:bg-sky-50 dark:hover:bg-sky-950/40',
+    icon: PaintBucket,
+    iconClass: 'text-sky-600 dark:text-sky-400',
+  },
+  repair_universal: {
+    label: 'Atelier Dépannage & Diag 3D',
+    shortLabel: 'Dépannage',
+    desc: 'Jumeau 3D éclaté, OBD, froid/clim, solaire, plomberie · 0 cr.',
+    btnClass:
+      'border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-emerald-900 dark:text-emerald-200',
+    menuHover: 'hover:bg-emerald-50 dark:hover:bg-emerald-950/40',
+    icon: Wrench,
+    iconClass: 'text-emerald-600 dark:text-emerald-400',
+  },
+  medical_health: {
+    label: 'Cabinet Santé, Dentaire & Optique 3D',
+    shortLabel: 'Santé 3D',
+    desc: 'Anatomie/Dentaire/Optique 3D, IMC, planning SVG · 0 cr.',
+    btnClass:
+      'border-rose-300 dark:border-rose-700 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-900 dark:text-rose-200',
+    menuHover: 'hover:bg-rose-50 dark:hover:bg-rose-950/40',
+    icon: HeartPulse,
+    iconClass: 'text-rose-600 dark:text-rose-400',
+  },
+  carpentry_metal: {
+    label: 'Studio Menuiserie, Cuisiniste & Ferronnerie 3D',
+    shortLabel: 'Menuiserie 3D',
+    desc: 'Armoire, cuisine, portail 3D, éclaté & feuille de débit · 0 cr.',
+    btnClass:
+      'border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-950 dark:text-amber-200',
+    menuHover: 'hover:bg-amber-50 dark:hover:bg-amber-950/40',
+    icon: Hammer,
+    iconClass: 'text-amber-700 dark:text-amber-400',
+  },
+  jewelry_crafts: {
+    label: 'Établi Joaillerie & Maroquinerie 3D',
+    shortLabel: 'Joaillerie 3D',
+    desc: 'Bague/collier/sac PBR 360°, calcul grammes & patron · 0 cr.',
+    btnClass:
+      'border-yellow-400 dark:border-yellow-700 bg-yellow-50 dark:bg-yellow-950/40 hover:bg-yellow-100 dark:hover:bg-yellow-900/50 text-yellow-950 dark:text-yellow-200',
+    menuHover: 'hover:bg-yellow-50 dark:hover:bg-yellow-950/40',
+    icon: Gem,
+    iconClass: 'text-yellow-600 dark:text-yellow-400',
+  },
+  packaging_print: {
+    label: 'Studio Mockup Packaging 3D & Enseignes',
+    shortLabel: 'Packaging 3D',
+    desc: 'Boîte/flacon/enseigne 3D, plaquage logo & dieline SVG · 0 cr.',
+    btnClass:
+      'border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-indigo-950 dark:text-indigo-200',
+    menuHover: 'hover:bg-indigo-50 dark:hover:bg-indigo-950/40',
+    icon: Box,
+    iconClass: 'text-indigo-600 dark:text-indigo-400',
+  },
+  landscape_staging: {
+    label: 'Studio Paysage, Piscine & Home Staging 3D',
+    shortLabel: 'Paysage 3D',
+    desc: 'Jardin/piscine 3D, home staging avant/après & devis · 0 cr.',
+    btnClass:
+      'border-emerald-400 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-emerald-950 dark:text-emerald-200',
+    menuHover: 'hover:bg-emerald-50 dark:hover:bg-emerald-950/40',
+    icon: Trees,
+    iconClass: 'text-emerald-600 dark:text-emerald-400',
+  },
+  cinema_events_pastry: {
+    label: 'Studio Scéno, Ciné & Cake Design 3D',
+    shortLabel: 'Scéno & Cake 3D',
+    desc: 'Plateau truss/caméra 3D, gâteau multi-étages 3D · 0 cr.',
+    btnClass:
+      'border-fuchsia-300 dark:border-fuchsia-700 bg-fuchsia-50 dark:bg-fuchsia-950/40 hover:bg-fuchsia-100 dark:hover:bg-fuchsia-900/50 text-fuchsia-950 dark:text-fuchsia-200',
+    menuHover: 'hover:bg-fuchsia-50 dark:hover:bg-fuchsia-950/40',
+    icon: Sparkles,
+    iconClass: 'text-fuchsia-600 dark:text-fuchsia-400',
+  },
+};
 import type {
   AgentInteractionMode,
   AgentRecord,
@@ -697,7 +814,8 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
   const [grandRagModalOpen, setGrandRagModalOpen] = useState(false);
   const [fashionAtelierOpen, setFashionAtelierOpen] = useState(false);
   const [fashionAtelierTab, setFashionAtelierTab] = useState<FashionAtelierTab>('styliste_3d');
-  const [onboardingGuideReopenSeq, setOnboardingGuideReopenSeq] = useState(0);
+  const [verticalStudioDomain, setVerticalStudioDomain] = useState<NonFashionStudioDomain | null>(null);
+  const promptedGuideAgentIdsRef = useRef<Set<string>>(new Set());
   const [cmsConnections, setCmsConnections] = useState<CmsConnection[]>([]);
   const [linkedDevices, setLinkedDevices] = useState<CompanionDevice[]>([]);
 
@@ -900,6 +1018,68 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
   }, [agents, activeThread]);
 
   const primaryAgent = activeParticipants[0] || agents[0] || null;
+
+  const activeThreadStudioDomains = useMemo<StudioDomainId[]>(() => {
+    if (activeThread?.type === 'meeting' && activeParticipants.length > 0) {
+      return getStudioDomainsForParticipants(activeParticipants);
+    }
+    return primaryAgent ? getStudioDomainsForParticipants([primaryAgent]) : [];
+  }, [activeThread?.type, activeParticipants, primaryAgent]);
+
+  const primaryStudioDomain = activeThreadStudioDomains[0] || null;
+
+  const openStudioForDomain = (domain: StudioDomainId) => {
+    if (domain === 'fashion') {
+      setFashionAtelierTab('styliste_3d');
+      setFashionAtelierOpen(true);
+    } else {
+      setVerticalStudioDomain(domain);
+    }
+  };
+
+  // Automatically offer the interactive step-by-step guide inside the integrated Geniis chat (never in the agent chat)
+  useEffect(() => {
+    if (!primaryAgent || activeThread?.type === 'meeting') return;
+    if (promptedGuideAgentIdsRef.current.has(primaryAgent.id)) return;
+    if (isGuideDismissed(primaryAgent.id)) return;
+    promptedGuideAgentIdsRef.current.add(primaryAgent.id);
+    const timer = window.setTimeout(() => {
+      window.dispatchEvent(
+        new CustomEvent('geniis:open-agent-guide', {
+          detail: { agent: primaryAgent, forceReopen: false },
+        }),
+      );
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [primaryAgent?.id, activeThread?.type]);
+
+  // Receive actions triggered from the interactive guide inside Geniis Copilot
+  useEffect(() => {
+    const onGuideAction = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{
+          type: 'prompt' | 'open_vault' | 'open_fashion' | 'open_studio';
+          prompt?: string;
+          tab?: FashionAtelierTab;
+          domain?: Exclude<StudioDomainId, 'fashion'>;
+        }>
+      ).detail;
+      if (!detail) return;
+      if (detail.type === 'prompt' && detail.prompt) {
+        setDraftText(detail.prompt);
+      } else if (detail.type === 'open_vault') {
+        fileInputRef.current?.click();
+      } else if (detail.type === 'open_fashion') {
+        setFashionAtelierTab(detail.tab || 'styliste_3d');
+        setFashionAtelierOpen(true);
+      } else if (detail.type === 'open_studio' && detail.domain) {
+        setVerticalStudioDomain(detail.domain);
+      }
+    };
+    window.addEventListener('geniis:apply-agent-guide-action', onGuideAction as EventListener);
+    return () =>
+      window.removeEventListener('geniis:apply-agent-guide-action', onGuideAction as EventListener);
+  }, []);
 
   const threadLinkedSites = useMemo(() => {
     if (!activeThread) return [];
@@ -1922,18 +2102,21 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              setFashionAtelierTab('styliste_3d');
-              setFashionAtelierOpen(true);
-            }}
-            className="px-3.5 py-2 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-900 dark:text-amber-200 text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs whitespace-nowrap shrink-0 transition"
-            title="Ouvrir l’Atelier Mode 3D, Pagne, Métrage SVG, Coiffure/Visagisme et CompCard directement dans le chat"
-          >
-            <Scissors className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-            Atelier Mode 3D & Beauté
-          </button>
+          {primaryStudioDomain && (() => {
+            const meta = STUDIO_DOMAIN_META[primaryStudioDomain];
+            const IconComp = meta.icon;
+            return (
+              <button
+                type="button"
+                onClick={() => openStudioForDomain(primaryStudioDomain)}
+                className={`px-3.5 py-2 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs whitespace-nowrap shrink-0 transition ${meta.btnClass}`}
+                title="Ouvrir l’atelier 3D spécialisé adapté à ce poste directement dans le chat"
+              >
+                <IconComp className={`w-4 h-4 ${meta.iconClass}`} />
+                {meta.label}
+              </button>
+            );
+          })()}
           <button
             type="button"
             onClick={() => setGrandRagModalOpen(true)}
@@ -2511,37 +2694,44 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                             </button>
                           </div>
 
-                          {/* Atelier Mode 3D, Pagne & Beauté */}
-                          <button
-                            type="button"
-                            role="menuitem"
-                            onClick={() => {
-                              setShowChatToolsMenu(false);
-                              setFashionAtelierTab('styliste_3d');
-                              setFashionAtelierOpen(true);
-                            }}
-                            className="w-full px-2.5 py-2 rounded-lg flex items-center gap-2.5 text-left hover:bg-amber-50 dark:hover:bg-amber-950/40 text-slate-800 dark:text-slate-100 transition-colors"
-                          >
-                            <Scissors className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-                            <div className="min-w-0">
-                              <div className="font-semibold">Atelier Mode 3D & Beauté</div>
-                              <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                                Pagne 3D, patron SVG, visagisme · Palier 0 gratuit
-                              </div>
-                            </div>
-                          </button>
+                          {/* Ateliers 3D spécialisés affichés strictement selon le poste actif */}
+                          {activeThreadStudioDomains.map((domainId) => {
+                            const meta = STUDIO_DOMAIN_META[domainId];
+                            const IconComp = meta.icon;
+                            return (
+                              <button
+                                key={domainId}
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setShowChatToolsMenu(false);
+                                  openStudioForDomain(domainId);
+                                }}
+                                className={`w-full px-2.5 py-2 rounded-lg flex items-center gap-2.5 text-left ${meta.menuHover} text-slate-800 dark:text-slate-100 transition-colors`}
+                              >
+                                <IconComp className={`w-4 h-4 ${meta.iconClass} shrink-0`} />
+                                <div className="min-w-0">
+                                  <div className="font-semibold">{meta.label}</div>
+                                  <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                    {meta.desc}
+                                  </div>
+                                </div>
+                              </button>
+                            );
+                          })}
 
-                          {/* Guide interactif de prise de poste */}
+                          {/* Guide interactif de prise de poste (ouvre le chat système Geniis) */}
                           {primaryAgent && activeThread.type !== 'meeting' && (
                             <button
                               type="button"
                               role="menuitem"
                               onClick={() => {
                                 setShowChatToolsMenu(false);
-                                setOnboardingGuideReopenSeq((s) => s + 1);
-                                setTimeout(() => {
-                                  chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-                                }, 80);
+                                window.dispatchEvent(
+                                  new CustomEvent('geniis:open-agent-guide', {
+                                    detail: { agent: primaryAgent, forceReopen: true },
+                                  }),
+                                );
                               }}
                               className="w-full px-2.5 py-2 rounded-lg flex items-center gap-2.5 text-left hover:bg-sky-50 dark:hover:bg-sky-950/40 text-slate-800 dark:text-slate-100 transition-colors"
                             >
@@ -2549,7 +2739,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                               <div className="min-w-0">
                                 <div className="font-semibold">Guide interactif</div>
                                 <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                                  Être guidé pas à pas par {primaryAgent.name}
+                                  Ouvrir le guide Geniis pour {primaryAgent.name} · 0 cr.
                                 </div>
                               </div>
                             </button>
@@ -2793,17 +2983,20 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                           Connexions & Omnicanal ({threadLinkedSites.length + threadLinkedDevices.length})
                         </button>
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setFashionAtelierTab('styliste_3d');
-                            setFashionAtelierOpen(true);
-                          }}
-                          className="px-2.5 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
-                        >
-                          <Scissors className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                          Atelier Mode 3D & Beauté
-                        </button>
+                        {primaryStudioDomain && (() => {
+                          const meta = STUDIO_DOMAIN_META[primaryStudioDomain];
+                          const IconComp = meta.icon;
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => openStudioForDomain(primaryStudioDomain)}
+                              className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap ${meta.btnClass}`}
+                            >
+                              <IconComp className={`w-3.5 h-3.5 ${meta.iconClass}`} />
+                              {meta.label}
+                            </button>
+                          );
+                        })()}
                       </div>
 
                       <button
@@ -3477,24 +3670,6 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                         <div className="h-full w-1/3 bg-sky-600 dark:bg-sky-400 animate-shimmer-sweep rounded-full" />
                       </div>
                     </div>
-                  )}
-
-                  {/* Interactive conversational onboarding prompt inside the chat stream */}
-                  {primaryAgent && activeThread.type !== 'meeting' && !sending && (
-                    <AgentDeskOnboardingGuide
-                      agent={primaryAgent}
-                      reopenSignal={onboardingGuideReopenSeq}
-                      onTriggerQuickAction={(prompt) => {
-                        setDraftText(prompt);
-                      }}
-                      onOpenVaultUpload={() => {
-                        fileInputRef.current?.click();
-                      }}
-                      onOpenFashionAtelier={(tab) => {
-                        setFashionAtelierTab(tab);
-                        setFashionAtelierOpen(true);
-                      }}
-                    />
                   )}
 
                   <div ref={chatEndRef} />
@@ -5723,6 +5898,109 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Embedded Multi-Trade 3D Vertical Arsenal Modal (All 8 non-fashion 3D Studios) */}
+      {verticalStudioDomain && (() => {
+        const meta = STUDIO_DOMAIN_META[verticalStudioDomain];
+        const ActiveIcon = meta.icon;
+        const switchable = activeThreadStudioDomains.filter(
+          (d): d is NonFashionStudioDomain => d !== 'fashion',
+        );
+        const isCoreVertical =
+          verticalStudioDomain === 'btp_painting' ||
+          verticalStudioDomain === 'repair_universal' ||
+          verticalStudioDomain === 'medical_health';
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-2 sm:p-4"
+            onClick={() => setVerticalStudioDomain(null)}
+          >
+            <div
+              className="w-full max-w-6xl max-h-[92vh] rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl flex flex-col overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <ActiveIcon className={`w-5 h-5 ${meta.iconClass} shrink-0`} />
+                  <div className="min-w-0">
+                    <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 truncate">
+                      {meta.label}
+                    </h2>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      Rendu 3D temps réel fluide · 0 donnée démo · tarifs synchronisés avec l’Admin
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {switchable.length > 1 &&
+                    switchable.map((domainId) => (
+                      <button
+                        key={domainId}
+                        type="button"
+                        onClick={() => setVerticalStudioDomain(domainId)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                          verticalStudioDomain === domainId
+                            ? 'bg-slate-900 dark:bg-sky-600 text-white'
+                            : 'border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {STUDIO_DOMAIN_META[domainId].shortLabel}
+                      </button>
+                    ))}
+                  <button
+                    type="button"
+                    onClick={() => setVerticalStudioDomain(null)}
+                    aria-label="Fermer l’atelier métier"
+                    className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0 ml-1"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+              <div className="overflow-y-auto p-4 sm:p-6">
+                {isCoreVertical ? (
+                  <VerticalArsenalStudioView
+                    organizationId={organizationId}
+                    domain={verticalStudioDomain}
+                    currency={currency === 'EUR' || currency === 'USD' ? currency : 'XOF'}
+                    onShareToChat={(text) => {
+                      setDraftText(text);
+                      setVerticalStudioDomain(null);
+                      setNotice('Proposition métier insérée dans votre message de chat.');
+                    }}
+                    onRefreshWorkspace={
+                      onRefreshWorkspace ? async () => { await onRefreshWorkspace(); } : undefined
+                    }
+                  />
+                ) : (
+                  <React.Suspense
+                    fallback={
+                      <div className="py-12 flex items-center justify-center gap-2 text-xs text-slate-500">
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        Chargement du studio 3D interactif...
+                      </div>
+                    }
+                  >
+                    <LazyStudioUniversal3DWorkbench
+                      organizationId={organizationId}
+                      domain={verticalStudioDomain as Universal3DWorkbenchDomain}
+                      currency={currency === 'EUR' || currency === 'USD' ? currency : 'XOF'}
+                      onShareToChat={(text) => {
+                        setDraftText(text);
+                        setVerticalStudioDomain(null);
+                        setNotice('Devis / fiche 3D inséré dans votre message de chat.');
+                      }}
+                      onRefreshWorkspace={
+                        onRefreshWorkspace ? async () => { await onRefreshWorkspace(); } : undefined
+                      }
+                    />
+                  </React.Suspense>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       <PhoneStepUpModal
         open={phoneStepUpOpen}

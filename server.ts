@@ -62,6 +62,7 @@ import {
   whatsadsOAuthCallbackRouter,
 } from './server/routes/revenueHunterWhatsAds.ts';
 import fashionAtelierRouter from './server/routes/fashionAtelier.ts';
+import verticalStudiosRouter from './server/routes/verticalStudios.ts';
 import { attachLiveVoiceWebSocketServer } from './server/services/liveVoiceEngine.ts';
 import { recordFinanceSplitEntry } from './server/services/adminAiCatalogStore.ts';
 import { detectBotName, injectSeoIntoHtml } from './server/services/htmlSeoInjector.ts';
@@ -1558,6 +1559,7 @@ app.use('/api', integrationsHubRouter);
 app.use('/api', nextgenPlatformRouter);
 app.use('/api', revenueHunterWhatsAdsRouter);
 app.use('/api', fashionAtelierRouter);
+app.use('/api', verticalStudiosRouter);
 
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'Point de terminaison API introuvable.' });

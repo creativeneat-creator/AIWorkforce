@@ -6,6 +6,7 @@ import zlib from 'node:zlib';
 import type { AssetCategory, DeskDeliverablePreviewPayload } from '../../src/shared/types.ts';
 import {
   createSignedReadUrlR2,
+  getObjectBufferFromR2,
   isR2Configured,
   sanitizeObjectFilename,
   uploadBufferToR2,
@@ -417,6 +418,37 @@ export async function resolveDeskStoredFile(fileKey: string): Promise<
   } catch {
     return null;
   }
+}
+
+export async function resolveDeskStoredFileBuffer(fileKey: string): Promise<{
+  buffer: Buffer;
+  mimeType: string;
+  filename: string;
+} | null> {
+  if (fileKey.startsWith('r2:')) {
+    if (!isR2Configured()) return null;
+    const rawKey = Buffer.from(fileKey.slice(3), 'base64url').toString('utf8');
+    if (!rawKey || rawKey.includes('..')) return null;
+    try {
+      const { buffer, contentType } = await getObjectBufferFromR2(rawKey);
+      return {
+        buffer,
+        mimeType: contentType,
+        filename: path.basename(rawKey),
+      };
+    } catch {
+      return null;
+    }
+  }
+  const resolved = await resolveDeskStoredFile(fileKey);
+  if (resolved?.kind === 'local_file') {
+    return {
+      buffer: resolved.buffer,
+      mimeType: resolved.mimeType,
+      filename: resolved.filename,
+    };
+  }
+  return null;
 }
 
 export async function resolveDeskFilePreview(fileKey: string): Promise<{

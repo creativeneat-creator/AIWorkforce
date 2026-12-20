@@ -70,7 +70,14 @@ import {
   buildCleanFabricDataUrl,
   type CropInsets,
 } from './FabricCropEditorModal';
-import { GeneralPaymentModal } from './GeneralPaymentModal';
+import {
+  DEFAULT_STUDIO_PRICING_MATRIX,
+  computeEffectiveTierCost,
+  estimateTierXof,
+  type StudioPricingMatrix,
+} from '../shared/verticalStudios';
+import { StudioMicroPacksBar } from './StudioMicroPacksBar';
+import { UniversalStudio3DViewport } from './UniversalStudio3DViewport';
 
 export type FashionAtelierTab =
   | 'styliste_3d'
@@ -269,8 +276,28 @@ export const FashionAtelierStudioView: React.FC<FashionAtelierStudioViewProps> =
     }
   }, [favoriteIndices]);
 
-  // --- Real Platform Payment Modal (Card / Mobile Money / Bank / Crypto) ---
-  const [paymentModalPack, setPaymentModalPack] = useState<(typeof ARTISAN_MICRO_PACKS)[number] | null>(null);
+  // --- Live Admin-managed Studio Pricing Matrix ---
+  const [studioPricing, setStudioPricing] = useState<StudioPricingMatrix>(DEFAULT_STUDIO_PRICING_MATRIX);
+
+  useEffect(() => {
+    let alive = true;
+    void apiFetch<{ pricing: StudioPricingMatrix }>('/api/studios/pricing')
+      .then((res) => {
+        if (alive && res?.pricing) setStudioPricing(res.pricing);
+      })
+      .catch(() => {
+        // safe defaults remain active
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const liveFashionSpec = studioPricing.studios.fashion;
+  const liveTier1Cost = computeEffectiveTierCost(liveFashionSpec, 'tier1');
+  const liveTier2Cost = computeEffectiveTierCost(liveFashionSpec, 'tier2');
+  const liveTier1Xof = estimateTierXof(studioPricing, 'fashion', 'tier1');
+  const liveTier2Xof = estimateTierXof(studioPricing, 'fashion', 'tier2');
 
   // --- Métrage & Devis Overrides ---
   const [hasMatchingPattern, setHasMatchingPattern] = useState(true);
@@ -303,6 +330,9 @@ export const FashionAtelierStudioView: React.FC<FashionAtelierStudioViewProps> =
       outfitColors: 'Indigo & Or',
     }),
   );
+  const [hairStyle3D, setHairStyle3D] = useState<'braids' | 'locks' | 'afro' | 'fade_beard' | 'bob'>('braids');
+  const [hairColorHex, setHairColorHex] = useState('#1c1917');
+  const [lipColorHex, setLipColorHex] = useState('#be123c');
 
   // --- CompCard Mannequin State ---
   const [modelName, setModelName] = useState('Aïcha K.');
@@ -731,9 +761,9 @@ export const FashionAtelierStudioView: React.FC<FashionAtelierStudioViewProps> =
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
             <span>Palier 0 : 0 crédit (3D + SVG + devis)</span>
             <span aria-hidden="true">·</span>
-            <span>Palier 1 : 0,5 crédit (~50 FCFA)</span>
+            <span>Palier 1 : {liveTier1Cost} cr. (~{liveTier1Xof} FCFA)</span>
             <span aria-hidden="true">·</span>
-            <span>Palier 2 : 2 crédits (confirmation requise)</span>
+            <span>Palier 2 : {liveTier2Cost} cr. (~{liveTier2Xof} FCFA · confirmation requise)</span>
             {fashionAgentsCount > 0 && (
               <>
                 <span aria-hidden="true">·</span>
@@ -770,10 +800,10 @@ export const FashionAtelierStudioView: React.FC<FashionAtelierStudioViewProps> =
               <strong>Étape 2 (Gratuit · 0 cr.) :</strong> Activez votre nom d’atelier en filigrane anti-copie, exportez la capture 3D PNG et le patron plat SVG avec métrage exact (en yards et pagnes de 6 yds).
             </li>
             <li>
-              <strong>Étape 3 (Éco · 0,5 cr. ~50 FCFA) :</strong> Si la cliente veut une inspiration réaliste avant acompte, lancez un <em>Aperçu IA Éco</em>.
+              <strong>Étape 3 (Éco · {liveTier1Cost} cr. ~{liveTier1Xof} FCFA) :</strong> Si la cliente veut une inspiration réaliste avant acompte, lancez un <em>Aperçu IA Éco</em>.
             </li>
             <li>
-              <strong>Étape 4 (HD · 2 cr. après acompte) :</strong> Une fois l’acompte de 50 % versé, demandez le <em>Rendu Studio HD</em> sans filigrane.
+              <strong>Étape 4 (HD · {liveTier2Cost} cr. ~{liveTier2Xof} FCFA après acompte) :</strong> Une fois l’acompte de 50 % versé, demandez le <em>Rendu Studio HD</em> sans filigrane.
             </li>
           </ol>
         </div>
@@ -1380,13 +1410,13 @@ export const FashionAtelierStudioView: React.FC<FashionAtelierStudioViewProps> =
                       Aperçu IA Éco
                     </div>
                     <div className="text-[10px] text-slate-200">
-                      Palier 1 · {FASHION_TIER_1_COST} cr. (~50 FCFA)
+                      Palier 1 · {liveTier1Cost} cr. (~{liveTier1Xof} FCFA)
                     </div>
                   </button>
 
                   <button
                     type="button"
-                    disabled={renderBusyTier !== null}
+                    disabled={renderBusyTier !== null || !liveFashionSpec.enabled}
                     onClick={() => setConfirmingHd(true)}
                     className="px-2.5 py-2 rounded-lg bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-700 hover:to-amber-600 disabled:opacity-50 text-left space-y-0.5 text-slate-950 transition-colors cursor-pointer"
                   >
@@ -1399,7 +1429,7 @@ export const FashionAtelierStudioView: React.FC<FashionAtelierStudioViewProps> =
                       Rendu Studio HD
                     </div>
                     <div className="text-[10px] text-slate-900/90 font-medium">
-                      Palier 2 · {FASHION_TIER_2_COST} cr. (~200 FCFA)
+                      Palier 2 · {liveTier2Cost} cr. (~{liveTier2Xof} FCFA)
                     </div>
                   </button>
                 </div>
@@ -1409,7 +1439,7 @@ export const FashionAtelierStudioView: React.FC<FashionAtelierStudioViewProps> =
                   <div className="p-3 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
                     <span className="text-amber-950 dark:text-amber-100">
                       Confirmer le rendu photoréaliste Studio HD sans filigrane ? Coût :{' '}
-                      <strong>{FASHION_TIER_2_COST} crédits</strong>.
+                      <strong>{liveTier2Cost} crédits (~{liveTier2Xof} FCFA)</strong>.
                     </span>
                     <div className="flex items-center gap-2 shrink-0">
                       <button
@@ -1424,7 +1454,7 @@ export const FashionAtelierStudioView: React.FC<FashionAtelierStudioViewProps> =
                         onClick={() => void handleRequestAiRender('tier2_studio_hd', true)}
                         className="px-3 py-1 rounded-md bg-slate-900 dark:bg-amber-500 text-white dark:text-slate-950 font-semibold"
                       >
-                        Confirmer ({FASHION_TIER_2_COST} cr.)
+                        Confirmer ({liveTier2Cost} cr.)
                       </button>
                     </div>
                   </div>
@@ -1584,75 +1614,14 @@ export const FashionAtelierStudioView: React.FC<FashionAtelierStudioViewProps> =
             </div>
           </div>
 
-          {/* Inclusive Real Payment Methods Micro-Packs Strip (Card + Mobile Money + Bank + Crypto) */}
-          <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3.5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="space-y-0.5">
-                <div className="flex items-center gap-2">
-                  <Wallet className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-                  <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Micro-packs Atelier · Carte bancaire & Mobile Money
-                  </h2>
-                </div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Visa, Mastercard, MTN MoMo, Moov Money, Celtiis Cash, Wave, Orange Money, Virement & Crypto · propulsé par FeexPay v2.
-                </p>
-              </div>
-              <div className="flex items-center gap-2 self-start sm:self-auto">
-                <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-0.5">
-                  {(['XOF', 'EUR', 'USD'] as const).map((cur) => (
-                    <button
-                      key={cur}
-                      type="button"
-                      onClick={() => setActiveCurrency(cur)}
-                      className={`px-2 py-1 text-[10px] font-semibold rounded-md transition-colors ${
-                        activeCurrency === cur
-                          ? 'bg-slate-900 dark:bg-amber-500 text-white dark:text-slate-950'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                      }`}
-                    >
-                      {cur === 'XOF' ? 'FCFA' : cur}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              {ARTISAN_MICRO_PACKS.map((pack) => (
-                <button
-                  key={pack.id}
-                  type="button"
-                  onClick={() => setPaymentModalPack(pack)}
-                  className="text-left p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 hover:border-amber-500 hover:bg-amber-50/40 dark:hover:bg-amber-950/20 transition-colors space-y-1.5 group cursor-pointer"
-                >
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                      {pack.label}
-                    </span>
-                    <span className="text-xs font-bold font-mono-tabular text-amber-700 dark:text-amber-400">
-                      {formatAtelierPrice(pack.priceXof, activeCurrency)}
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-tabular">
-                    {pack.credits} crédits · {activeCurrency === 'XOF' ? `~${pack.priceEur.toFixed(2)} €` : `${pack.priceXof.toLocaleString('fr-FR')} FCFA`}
-                  </div>
-                  <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                    {pack.highlight}
-                  </p>
-                  <div className="pt-1 flex items-center gap-1.5 text-[11px] font-semibold text-slate-800 dark:text-amber-300 group-hover:underline">
-                    <CreditCard className="w-3.5 h-3.5" />
-                    Payer par Carte ou Mobile Money
-                  </div>
-                </button>
-              ))}
-            </div>
-
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-1 pt-1">
-              <span>{FASHION_ECONOMY_TIERS[0].badge} (3D + métrage + patron SVG + visagisme + CompCard) toujours inclus à 0 crédit.</span>
-              <span>Utile à Cotonou comme à l’international et pour la diaspora.</span>
-            </div>
-          </div>
+          {/* Live Admin-managed Micro-Packs Strip (Card + Mobile Money + Bank + Crypto) */}
+          <StudioMicroPacksBar
+            organizationId={organizationId}
+            domain="fashion"
+            currency={activeCurrency}
+            matrix={studioPricing}
+            onRefreshWorkspace={onRefreshWorkspace}
+          />
         </div>
       )}
 
@@ -2306,7 +2275,73 @@ export const FashionAtelierStudioView: React.FC<FashionAtelierStudioViewProps> =
             </div>
           </div>
 
-          <div className="lg:col-span-7 p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-5 text-xs">
+          <div className="lg:col-span-7 space-y-5 text-xs">
+            <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Aperçu Coiffure, Barbe &amp; Maquillage 3D (0 crédit)
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Testez les coupes, tresses, locks et teintes de rouge à lèvres en 360° avant réalisation.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <label className="inline-flex items-center gap-1 text-[10.5px]">
+                    Cheveux
+                    <input type="color" value={hairColorHex} onChange={(e) => setHairColorHex(e.target.value)} className="w-6 h-6 rounded border border-slate-300 cursor-pointer" />
+                  </label>
+                  <label className="inline-flex items-center gap-1 text-[10.5px]">
+                    Lèvres
+                    <input type="color" value={lipColorHex} onChange={(e) => setLipColorHex(e.target.value)} className="w-6 h-6 rounded border border-slate-300 cursor-pointer" />
+                  </label>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { id: 'braids', label: 'Tresses / Nattes' },
+                  { id: 'locks', label: 'Locks / Vanilles' },
+                  { id: 'afro', label: 'Afro / Boucles' },
+                  { id: 'fade_beard', label: 'Dégradé + Barbe' },
+                  { id: 'bob', label: 'Carré Lisse / Bob' },
+                ].map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => setHairStyle3D(st.id as typeof hairStyle3D)}
+                    className={`px-2.5 py-1 rounded-lg font-semibold border cursor-pointer ${
+                      hairStyle3D === st.id
+                        ? 'bg-slate-900 dark:bg-amber-500 text-white dark:text-slate-950 border-transparent'
+                        : 'border-slate-300 dark:border-slate-700'
+                    }`}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
+              <UniversalStudio3DViewport
+                config={{
+                  kind: 'beauty_visagism',
+                  primaryHex: hairColorHex,
+                  secondaryHex: '#1e293b',
+                  accentHex: lipColorHex,
+                  skinToneHex:
+                    skinTone === 'claire'
+                      ? '#f1c27d'
+                      : skinTone === 'caramel'
+                        ? '#c68642'
+                        : skinTone === 'ebene'
+                          ? '#4a2c18'
+                          : '#8d5524',
+                  variant: hairStyle3D,
+                }}
+                title={`Visagisme 3D · ${faceShape}`}
+                subtitle={`${beautyOccasion} · ${outfitColors}`}
+                heightClassName="h-[290px]"
+              />
+            </div>
+
+            <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-5">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-1.5">
                 <h3 className="font-semibold text-slate-900 dark:text-slate-100">Coiffures recommandées</h3>
@@ -2372,6 +2407,7 @@ export const FashionAtelierStudioView: React.FC<FashionAtelierStudioViewProps> =
                 </div>
                 <p className="text-slate-600 dark:text-slate-400">{visagismPlan.whatsappPitch}</p>
               </div>
+            </div>
             </div>
           </div>
         </div>
@@ -2535,33 +2571,6 @@ export const FashionAtelierStudioView: React.FC<FashionAtelierStudioViewProps> =
           }}
         />
       )}
-
-      {/* Real Platform Payment Modal (FeexPay v2 Card / Mobile Money / Bank / Crypto) */}
-      <GeneralPaymentModal
-        isOpen={Boolean(paymentModalPack)}
-        onClose={() => setPaymentModalPack(null)}
-        organizationId={organizationId}
-        defaultCurrency={activeCurrency}
-        itemType="custom"
-        customAmount={
-          paymentModalPack
-            ? convertXofPrice(paymentModalPack.priceXof, activeCurrency)
-            : undefined
-        }
-        customLabel={paymentModalPack?.label}
-        customCredits={paymentModalPack?.credits}
-        customDescription={
-          paymentModalPack
-            ? `${paymentModalPack.highlight} — Paiement au choix par Carte bancaire (Visa, Mastercard), Mobile Money (MTN, Moov, Celtiis, Wave, Orange), Virement ou Crypto.`
-            : undefined
-        }
-        onSuccess={() => {
-          setPaymentModalPack(null);
-          if (onRefreshWorkspace) {
-            void onRefreshWorkspace();
-          }
-        }}
-      />
     </div>
   );
 };

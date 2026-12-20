@@ -169,6 +169,30 @@ router.post('/admin/super/packs/:id/duplicate', verifySupabaseAuth, async (req: 
   }
 });
 
+router.get('/admin/super/studio-pricing', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    await requireSuperAdmin(req, typeof req.query.organizationId === 'string' ? req.query.organizationId : undefined);
+    const pricing = await adminPlatformStore.getStudioPricingMatrix();
+    res.json({ pricing });
+  } catch (err: any) {
+    res.status(403).json({ error: err?.message || 'Accès refusé.' });
+  }
+});
+
+router.post('/admin/super/studio-pricing', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId, pricing } = req.body || {};
+    await requireSuperAdmin(req, organizationId);
+    const current = await adminPlatformStore.getStudioPricingMatrix();
+    const { sanitizeStudioPricingInput } = await import('../services/verticalStudiosService.ts');
+    const clean = sanitizeStudioPricingInput(pricing, current);
+    const saved = await adminPlatformStore.saveStudioPricingMatrix(clean);
+    res.json({ pricing: saved });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Impossible de sauvegarder les tarifs ateliers.' });
+  }
+});
+
 router.delete('/admin/super/packs/:id', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
   try {
     await requireSuperAdmin(req, typeof req.query.organizationId === 'string' ? req.query.organizationId : undefined);

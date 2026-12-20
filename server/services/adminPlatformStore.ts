@@ -32,6 +32,12 @@ import {
   buildDefaultCustomOptionsForPlan,
   resolvePlanEntitlements,
 } from '../../src/shared/planCapabilities.ts';
+import {
+  ALL_STUDIO_DOMAINS,
+  DEFAULT_STUDIO_PRICING_MATRIX,
+  type StudioPricingMatrix,
+} from '../../src/shared/verticalStudios.ts';
+import { DEFAULT_BTP_FEATURE_PRICING } from '../../src/shared/btp3dCatalog.ts';
 import { PLATFORM_CONNECTORS_CATALOG } from '../../src/shared/roleIntelligence.ts';
 import { listByomConfigs, PLAN_CATALOG } from './byomRouter.ts';
 import { CREDIT_PACKS } from './paymentsPhase711.ts';
@@ -3830,6 +3836,64 @@ class AdminPlatformStore {
       installCount: r.install_count || 0,
       createdAt: r.created_at,
     }));
+  }
+
+  private studioPricingLoaded = false;
+  private studioPricingMatrix: StudioPricingMatrix = DEFAULT_STUDIO_PRICING_MATRIX;
+
+  async getStudioPricingMatrix(): Promise<StudioPricingMatrix> {
+    if (this.studioPricingLoaded) return this.studioPricingMatrix;
+    try {
+      const raw = await readVaultSecret({
+        organizationId: PLATFORM_VAULT_SCOPE,
+        kind: 'platform_secret',
+        targetId: 'studio_pricing_matrix_v1',
+      });
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<StudioPricingMatrix>;
+        if (parsed && typeof parsed === 'object' && parsed.studios) {
+          const mergedStudios = { ...DEFAULT_STUDIO_PRICING_MATRIX.studios };
+          for (const d of ALL_STUDIO_DOMAINS) {
+            if (parsed.studios[d]) {
+              mergedStudios[d] = { ...DEFAULT_STUDIO_PRICING_MATRIX.studios[d], ...parsed.studios[d], domain: d };
+            }
+          }
+          this.studioPricingMatrix = {
+            xofPerCreditRef: Number(parsed.xofPerCreditRef) || DEFAULT_STUDIO_PRICING_MATRIX.xofPerCreditRef,
+            eurRateXof: Number(parsed.eurRateXof) || DEFAULT_STUDIO_PRICING_MATRIX.eurRateXof,
+            usdRateXof: Number(parsed.usdRateXof) || DEFAULT_STUDIO_PRICING_MATRIX.usdRateXof,
+            studios: mergedStudios,
+            btpFeatures: {
+              ...DEFAULT_BTP_FEATURE_PRICING,
+              ...(parsed.btpFeatures && typeof parsed.btpFeatures === 'object' ? parsed.btpFeatures : {}),
+            },
+            btpAssetOverrides:
+              parsed.btpAssetOverrides && typeof parsed.btpAssetOverrides === 'object' ? parsed.btpAssetOverrides : {},
+            microPacks: Array.isArray(parsed.microPacks) && parsed.microPacks.length > 0
+              ? parsed.microPacks
+              : DEFAULT_STUDIO_PRICING_MATRIX.microPacks,
+            updatedAt: parsed.updatedAt || new Date().toISOString(),
+          };
+        }
+      }
+    } catch {
+      // keep defaults
+    } finally {
+      this.studioPricingLoaded = true;
+    }
+    return this.studioPricingMatrix;
+  }
+
+  async saveStudioPricingMatrix(next: StudioPricingMatrix): Promise<StudioPricingMatrix> {
+    this.studioPricingMatrix = next;
+    this.studioPricingLoaded = true;
+    await storeVaultSecret({
+      organizationId: PLATFORM_VAULT_SCOPE,
+      kind: 'platform_secret',
+      targetId: 'studio_pricing_matrix_v1',
+      plaintext: JSON.stringify(next),
+    });
+    return this.studioPricingMatrix;
   }
 }
 

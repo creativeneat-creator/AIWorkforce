@@ -10,7 +10,7 @@ import { verifySupabaseAuth, type AuthenticatedRequest } from '../services/supab
 import { repository } from '../services/repository.ts';
 import {
   generateFashionAiRender,
-  getFashionCatalogBundle,
+  getFashionCatalogBundleDynamic,
 } from '../services/fashionAtelierService.ts';
 
 const router = express.Router();
@@ -19,8 +19,12 @@ function isValidCutId(id: string): id is FashionGarmentCutId {
   return FASHION_GARMENT_CUTS.some((c) => c.id === id);
 }
 
-router.get('/fashion/catalog', (_req, res) => {
-  res.json(getFashionCatalogBundle());
+router.get('/fashion/catalog', async (_req, res) => {
+  try {
+    res.json(await getFashionCatalogBundleDynamic());
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur chargement catalogue mode.' });
+  }
 });
 
 router.post('/fashion/calculate', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {

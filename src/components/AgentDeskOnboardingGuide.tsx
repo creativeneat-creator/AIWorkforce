@@ -13,18 +13,23 @@ import {
 } from 'lucide-react';
 import type { AgentRecord } from '../shared/types.ts';
 import type { FashionAtelierTab } from './FashionAtelierStudioView';
+import { detectStudioDomainFromAgent, type StudioDomainId } from '../shared/verticalStudios';
 
 interface AgentDeskOnboardingGuideProps {
   agent: AgentRecord;
   onTriggerQuickAction: (actionPrompt: string) => void;
   onOpenVaultUpload?: () => void;
   onOpenFashionAtelier?: (tab: FashionAtelierTab) => void;
+  onOpenVerticalStudio?: (domain: Exclude<StudioDomainId, 'fashion'>) => void;
+  onDismiss?: () => void;
   reopenSignal?: number;
 }
 
 interface ProfessionOnboardingBlueprint {
   domainLabel: string;
   isFashionOrBeauty: boolean;
+  verticalStudioDomain?: Exclude<StudioDomainId, 'fashion'>;
+  verticalStudioLabel?: string;
   recommendedDocuments: Array<{ label: string; desc: string }>;
   quickStarters: Array<{ title: string; prompt: string }>;
   bestPracticeTip: string;
@@ -32,7 +37,7 @@ interface ProfessionOnboardingBlueprint {
 
 const DISMISSED_STORAGE_PREFIX = 'geniis_agent_guide_dismissed_v2_';
 
-function isGuideDismissed(agentId: string): boolean {
+export function isGuideDismissed(agentId: string): boolean {
   try {
     return window.localStorage.getItem(`${DISMISSED_STORAGE_PREFIX}${agentId}`) === '1';
   } catch {
@@ -40,7 +45,7 @@ function isGuideDismissed(agentId: string): boolean {
   }
 }
 
-function setGuideDismissed(agentId: string, dismissed: boolean) {
+export function setGuideDismissed(agentId: string, dismissed: boolean) {
   try {
     if (dismissed) {
       window.localStorage.setItem(`${DISMISSED_STORAGE_PREFIX}${agentId}`, '1');
@@ -54,9 +59,10 @@ function setGuideDismissed(agentId: string, dismissed: boolean) {
 
 export function resolveOnboardingBlueprint(agent: AgentRecord): ProfessionOnboardingBlueprint {
   const combined = `${agent.professionId || ''} ${agent.roleTitle || ''} ${agent.department || ''} ${agent.missionSummary || ''}`.toLowerCase();
+  const studioDomain = detectStudioDomainFromAgent(agent);
 
   // 0. Haute Couture, Mode 3D, Pagne, Beauté & Mannequinat
-  if (/(coutur|stylis|pagne|mode|fashion|esthet|coiff|beaute|visag|mannequin|compcard|atelier)/i.test(combined)) {
+  if (studioDomain === 'fashion') {
     return {
       domainLabel: 'Mode 3D & Beauté',
       isFashionOrBeauty: true,
@@ -80,6 +86,188 @@ export function resolveOnboardingBlueprint(agent: AgentRecord): ProfessionOnboar
         },
       ],
       bestPracticeTip: 'Ouvrez « Atelier Mode 3D » depuis le menu « ⋮ Outils » : la 3D, le détourage, les 10 800+ modèles et le patron SVG restent gratuits à 0 crédit.',
+    };
+  }
+
+  // 0b. BTP, Peinture, Carrelage & Déco
+  if (studioDomain === 'btp_painting') {
+    return {
+      domainLabel: 'BTP & Peinture',
+      isFashionOrBeauty: false,
+      verticalStudioDomain: 'btp_painting',
+      verticalStudioLabel: 'Studio BTP & Peinture',
+      recommendedDocuments: [
+        { label: 'Photo du mur, pièce ou façade', desc: 'Pour simuler les couleurs et finitions avant travaux (0 cr.).' },
+        { label: 'Dimensions & ouvertures', desc: 'Longueur, hauteur, portes/fenêtres pour le métrage exact.' },
+      ],
+      quickStarters: [
+        {
+          title: 'Calculer un devis peinture ou carrelage',
+          prompt: 'Calcule un devis complet (surface nette, pots/cartons avec marge de perte, main-d’œuvre et acompte 40 %).',
+        },
+        {
+          title: 'Proposer 2 palettes de couleurs',
+          prompt: 'Propose 2 harmonies de teintes (finition mate/satinée) adaptées à un climat lumineux et humide.',
+        },
+        {
+          title: 'Rédiger un message devis WhatsApp',
+          prompt: 'Prépare un message clair et professionnel pour envoyer le devis chantier et le délai au client.',
+        },
+      ],
+      bestPracticeTip: 'Ouvrez le Studio BTP & Peinture depuis « ⋮ Outils » : le simulateur mur, le métrage, le calepinage SVG et le suivi des chantiers sont à 0 crédit.',
+    };
+  }
+
+  // 0c. Dépannage & Réparation (Auto, Moto, Froid/Clim, Électronique, Plomberie)
+  if (studioDomain === 'repair_universal') {
+    return {
+      domainLabel: 'Dépannage & Diagnostic',
+      isFashionOrBeauty: false,
+      verticalStudioDomain: 'repair_universal',
+      verticalStudioLabel: 'Atelier Dépannage',
+      recommendedDocuments: [
+        { label: 'Marque, modèle, année ou n° série', desc: 'Pour un diagnostic ciblé (thermique, hybride, EV, Inverter).' },
+        { label: 'Code erreur ou photo de la panne', desc: 'Recherche gratuite dans la base OBD / codes erreur.' },
+      ],
+      quickStarters: [
+        {
+          title: 'Identifier une panne par symptômes',
+          prompt: 'Liste les 3 causes les plus probables, les tests simples au multimètre et les précautions de sécurité.',
+        },
+        {
+          title: 'Dimensionner clim BTU / solaire / plomberie',
+          prompt: 'Aide-moi à dimensionner précisément une installation (clim BTU, kit solaire ou diamètre plomberie).',
+        },
+        {
+          title: 'Rédiger un devis + garantie client',
+          prompt: 'Prépare une fiche d’intervention client claire (pièces, main-d’œuvre, garantie et date de révision).',
+        },
+      ],
+      bestPracticeTip: 'Dans l’Atelier Dépannage (« ⋮ Outils »), les codes OBD/erreur, calculateurs BTU/solaire/plomberie et schémas SVG sont gratuits à 0 crédit.',
+    };
+  }
+
+  // 0d. Médical, Santé, Cliniques & Pharmacies
+  if (studioDomain === 'medical_health') {
+    return {
+      domainLabel: 'Cabinet Santé',
+      isFashionOrBeauty: false,
+      verticalStudioDomain: 'medical_health',
+      verticalStudioLabel: 'Cabinet Santé',
+      recommendedDocuments: [
+        { label: 'Note anonymisée ou planning RDV', desc: 'Toujours respecter le secret médical et la confidentialité.' },
+        { label: 'Liste de stock / dates de péremption', desc: 'Pour suivre les seuils d’alerte pharmacie (60 jours).' },
+      ],
+      quickStarters: [
+        {
+          title: 'Préparer un mémo patient clair',
+          prompt: 'Reformule ces consignes en langage simple et rassurant pour le patient (sans poser de diagnostic ni prescrire).',
+        },
+        {
+          title: 'Organiser les rappels de RDV',
+          prompt: 'Prépare un message SMS/WhatsApp courtois pour confirmer un rendez-vous au cabinet.',
+        },
+        {
+          title: 'Structurer un compte-rendu administratif',
+          prompt: 'Aide-moi à structurer un compte-rendu administratif clair à faire valider par le praticien.',
+        },
+      ],
+      bestPracticeTip: 'Le Cabinet Santé (« ⋮ Outils ») offre Visualiseur 3D dentaire/optique/anatomie, IMC, jalons grossesse, planning ordonnance SVG et alertes stock pharmacie à 0 crédit. Il ne remplace jamais un professionnel diplômé.',
+    };
+  }
+
+  // 0e. Menuiserie, Cuisiniste & Ferronnerie 3D
+  if (studioDomain === 'carpentry_metal') {
+    return {
+      domainLabel: 'Menuiserie & Ferronnerie 3D',
+      isFashionOrBeauty: false,
+      verticalStudioDomain: 'carpentry_metal',
+      verticalStudioLabel: 'Studio Menuiserie 3D',
+      recommendedDocuments: [
+        { label: 'Dimensions L × H × P', desc: 'Cotes de l’armoire, cuisine en L ou portail acier/alu.' },
+        { label: 'Essence bois ou profilé souhaité', desc: 'Pour générer le débit de panneaux et quincaillerie.' },
+      ],
+      quickStarters: [
+        { title: 'Chiffrer un meuble ou une cuisine', prompt: 'Prépare le quantitatif panneaux, charnières, chants PVC et le devis client avec vue éclatée 3D.' },
+        { title: 'Optimiser les chutes de découpe', prompt: 'Comment optimiser le débit de mes panneaux 244×122 cm pour réduire la perte matière ?' },
+      ],
+      bestPracticeTip: 'Ouvrez le Studio Menuiserie 3D depuis « ⋮ Outils » : ajustez L×H×P, explorez la vue éclatée et téléchargez la feuille de débit SVG à 0 crédit.',
+    };
+  }
+
+  // 0f. Joaillerie, Bijouterie & Maroquinerie 3D
+  if (studioDomain === 'jewelry_crafts') {
+    return {
+      domainLabel: 'Joaillerie & Maroquinerie 3D',
+      isFashionOrBeauty: false,
+      verticalStudioDomain: 'jewelry_crafts',
+      verticalStudioLabel: 'Établi Joaillerie 3D',
+      recommendedDocuments: [
+        { label: 'Alliage & pierre souhaités', desc: 'Or 18k, Argent 925, Platine, ou cuir grainé pour sacs.' },
+        { label: 'Tour de doigt ou gabarit', desc: 'Pour estimer automatiquement le poids en grammes.' },
+      ],
+      quickStarters: [
+        { title: 'Estimer le poids métal & devis bijou', prompt: 'Calcule le poids estimé en grammes (Or 18k / Argent 925) et rédige une proposition luxe pour le client.' },
+        { title: 'Préparer une présentation 360°', prompt: 'Aide-moi à mettre en valeur cette création bijou/maroquinerie pour validation client avant fabrication.' },
+      ],
+      bestPracticeTip: 'Dans l’Établi Joaillerie 3D (« ⋮ Outils »), visualisez la bague, le collier ou le sac en PBR 360° et téléchargez la fiche poinçon à 0 crédit.',
+    };
+  }
+
+  // 0g. Packaging 3D, Imprimerie & Enseignes
+  if (studioDomain === 'packaging_print') {
+    return {
+      domainLabel: 'Packaging 3D & Print',
+      isFashionOrBeauty: false,
+      verticalStudioDomain: 'packaging_print',
+      verticalStudioLabel: 'Studio Packaging 3D',
+      recommendedDocuments: [
+        { label: 'Logo HD du client (PNG/JPEG)', desc: 'Plaquage direct sur la boîte, flacon ou enseigne 3D (0 cr.).' },
+        { label: 'Dimensions L × H × P & tirage', desc: 'Pour calculer le coût unitaire et le gabarit dieline SVG.' },
+      ],
+      quickStarters: [
+        { title: 'Préparer un gabarit dieline + devis', prompt: 'Calcule le développé carton/étiquette avec fond perdu 3 mm et donne un tarif par lot de 500 unités.' },
+        { title: 'Adapter les finitions print', prompt: 'Conseille le meilleur grammage, pelliculage mat/brillant et dorure selon le produit.' },
+      ],
+      bestPracticeTip: 'Importez votre logo dans le Studio Packaging 3D (« ⋮ Outils ») pour prévisualiser la boîte/bouteille en 3D et télécharger le dieline SVG à 0 crédit.',
+    };
+  }
+
+  // 0h. Paysage, Piscine & Home Staging 3D
+  if (studioDomain === 'landscape_staging') {
+    return {
+      domainLabel: 'Paysage & Home Staging 3D',
+      isFashionOrBeauty: false,
+      verticalStudioDomain: 'landscape_staging',
+      verticalStudioLabel: 'Studio Paysage 3D',
+      recommendedDocuments: [
+        { label: 'Dimensions du terrain ou pièce', desc: 'Superficie jardin/piscine ou salon à meubler en Avant/Après.' },
+        { label: 'Orientation solaire', desc: 'Pour simuler l’ombrage pergola et végétaux heure par heure.' },
+      ],
+      quickStarters: [
+        { title: 'Chiffrer un aménagement jardin/piscine', prompt: 'Estime le volume du bassin, la surface de terrasse et les essences adaptées au climat local.' },
+        { title: 'Proposer un Home Staging vendeur', prompt: 'Liste les modifications à moindre coût pour valoriser ce bien immobilier avant mise en vente.' },
+      ],
+      bestPracticeTip: 'Le Studio Paysage & Staging 3D (« ⋮ Outils ») permet de basculer entre pièce vide/meublée et de simuler l’ensoleillement à 0 crédit.',
+    };
+  }
+
+  // 0i. Scénographie, Cinéma & Cake Design 3D
+  if (studioDomain === 'cinema_events_pastry') {
+    return {
+      domainLabel: 'Scéno, Ciné & Cake Design 3D',
+      isFashionOrBeauty: false,
+      verticalStudioDomain: 'cinema_events_pastry',
+      verticalStudioLabel: 'Studio Scéno & Cake 3D',
+      recommendedDocuments: [
+        { label: 'Nombre d’invités / étages ou scène', desc: 'Calcule parts, farine/pâte à sucre ou implantation truss/caméra.' },
+        { label: 'Palette couleurs événement', desc: 'Pour harmoniser la 3D avant fabrication ou montage.' },
+      ],
+      quickStarters: [
+        { title: 'Chiffrer un wedding cake multi-étages', prompt: 'Calcule le nombre d’étages, les parts exactes, les quantités d’ingrédients et le devis événementiel.' },
+        { title: 'Préparer un plan de scène & lumière', prompt: 'Établis la fiche technique scène (ponts lumière, caméras, tables) et le budget prestation.' },
+      ],
+      bestPracticeTip: 'Ouvrez le Studio Scéno & Cake 3D (« ⋮ Outils ») pour modéliser un gâteau 1 à 5 étages ou un plateau de tournage complet à 0 crédit.',
     };
   }
 
@@ -282,6 +470,8 @@ export const AgentDeskOnboardingGuide: React.FC<AgentDeskOnboardingGuideProps> =
   onTriggerQuickAction,
   onOpenVaultUpload,
   onOpenFashionAtelier,
+  onOpenVerticalStudio,
+  onDismiss,
   reopenSignal = 0,
 }) => {
   const [step, setStep] = useState<GuideStep>(() => (isGuideDismissed(agent.id) ? 'hidden' : 'ask'));
@@ -303,6 +493,7 @@ export const AgentDeskOnboardingGuide: React.FC<AgentDeskOnboardingGuideProps> =
   const dismissGuide = () => {
     setGuideDismissed(agent.id, true);
     setStep('hidden');
+    onDismiss?.();
   };
 
   if (step === 'hidden') return null;
@@ -311,29 +502,21 @@ export const AgentDeskOnboardingGuide: React.FC<AgentDeskOnboardingGuideProps> =
 
   return (
     <div className="flex flex-col gap-1.5 items-start studio-enter">
-      {/* Agent identity row matching native chat messages */}
+      {/* Integrated System Guide identity row */}
       <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-        {agent.avatarConfig?.imageUrl ? (
-          <img
-            src={agent.avatarConfig.imageUrl}
-            alt={agent.name}
-            className="w-5 h-5 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-          />
-        ) : (
-          <span className="w-5 h-5 rounded-full bg-sky-100 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300 flex items-center justify-center shrink-0">
-            <Sparkles className="w-3 h-3" />
-          </span>
-        )}
+        <span className="w-5 h-5 rounded-full bg-sky-100 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300 flex items-center justify-center shrink-0">
+          <Sparkles className="w-3 h-3" />
+        </span>
         <span className="font-semibold text-slate-700 dark:text-slate-300 truncate max-w-[180px]">
-          {agent.name}
+          Guide Geniis · {agent.name}
         </span>
         <span className="text-[10px] text-sky-700 dark:text-sky-400 font-medium whitespace-nowrap">
-          · {stepIndex > 0 ? `Guide ${stepIndex}/3` : 'Assistant interactif'}
+          · {stepIndex > 0 ? `Étape ${stepIndex}/3` : 'Interactif · 0 cr.'}
         </span>
       </div>
 
       {/* Interactive conversational card */}
-      <div className="w-full max-w-[96%] rounded-2xl rounded-tl-sm border border-sky-200/90 dark:border-sky-800/70 bg-white dark:bg-slate-900 shadow-xs overflow-hidden text-xs">
+      <div className="w-full rounded-2xl rounded-tl-sm border border-sky-200/90 dark:border-sky-800/70 bg-white dark:bg-slate-900 shadow-xs overflow-hidden text-xs">
         {/* Progress bar when inside walkthrough */}
         {stepIndex > 0 && (
           <div className="h-1 w-full bg-slate-100 dark:bg-slate-800">
@@ -350,9 +533,8 @@ export const AgentDeskOnboardingGuide: React.FC<AgentDeskOnboardingGuideProps> =
             <>
               <div className="flex items-start justify-between gap-2">
                 <p className="text-slate-800 dark:text-slate-100 leading-relaxed">
-                  Bonjour ! Je suis prêt à travailler sur le poste{' '}
-                  <strong className="font-semibold">{agent.roleTitle}</strong>.
-                  Voulez-vous que je vous guide étape par étape pour démarrer ?
+                  Bonjour ! Voulez-vous que je vous guide étape par étape pour démarrer avec{' '}
+                  <strong className="font-semibold">{agent.name}</strong> ({agent.roleTitle}) ?
                 </p>
                 <button
                   type="button"
@@ -440,6 +622,16 @@ export const AgentDeskOnboardingGuide: React.FC<AgentDeskOnboardingGuideProps> =
                     >
                       <Scissors className="w-3.5 h-3.5" />
                       Atelier 3D
+                    </button>
+                  )}
+                  {blueprint.verticalStudioDomain && onOpenVerticalStudio && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenVerticalStudio(blueprint.verticalStudioDomain!)}
+                      className="px-2.5 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 text-[11px] font-semibold inline-flex items-center gap-1.5 hover:bg-amber-100 dark:hover:bg-amber-900/50 cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      {blueprint.verticalStudioLabel || 'Ouvrir l’atelier'}
                     </button>
                   )}
                 </div>

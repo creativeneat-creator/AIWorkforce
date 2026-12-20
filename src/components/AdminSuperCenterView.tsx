@@ -94,6 +94,20 @@ import {
   getDisplayOptionsForPlan,
   resolvePlanEntitlements,
 } from '../shared/planCapabilities';
+import {
+  ALL_STUDIO_DOMAINS,
+  DEFAULT_STUDIO_PRICING_MATRIX,
+  computeEffectiveBtpFeatureCost,
+  computeEffectiveTierCost,
+  type StudioDomainId,
+  type StudioPricingMatrix,
+} from '../shared/verticalStudios';
+import {
+  BTP_ASSET_CATALOG,
+  BTP_FEATURE_CATALOG,
+  DEFAULT_BTP_FEATURE_PRICING,
+  type BtpFeatureKey,
+} from '../shared/btp3dCatalog';
 import type { SupportedCurrency } from '../lib/localeCurrency';
 import { apiFetch, downloadAuthenticatedBinary, isActionCancelled } from '../lib/supabaseClient';
 import { confirmAndRunAction } from '../lib/actionConfirmBus';
@@ -202,6 +216,7 @@ export const AdminSuperCenterView: React.FC<AdminSuperCenterViewProps> = ({
   const [newOptionBadge, setNewOptionBadge] = useState('');
   const [newOptionFeature, setNewOptionFeature] = useState<PlanFeatureKey | 'none'>('none');
   const [economyConfig, setEconomyConfig] = useState<FreeTierEconomyConfig>(DEFAULT_FREE_TIER_ECONOMY_CONFIG);
+  const [studioPricing, setStudioPricing] = useState<StudioPricingMatrix>(DEFAULT_STUDIO_PRICING_MATRIX);
   const [editingPack, setEditingPack] = useState<Partial<CreditPackConfig> | null>(null);
 
   // 3. Users & Teams
@@ -307,18 +322,32 @@ export const AdminSuperCenterView: React.FC<AdminSuperCenterViewProps> = ({
   }, [organizationId]);
 
   const loadPlansAndPacks = useCallback(async () => {
-    const [res, ecoRes] = await Promise.all([
+    const [res, ecoRes, studioRes] = await Promise.all([
       apiFetch<{ plans: AdminPlanSpec[]; creditPacks: CreditPackConfig[] }>(
         `/api/admin/super/plans?organizationId=${encodeURIComponent(organizationId)}`,
       ),
       apiFetch<{ economyConfig: FreeTierEconomyConfig }>(
         `/api/admin/super/economy-config?organizationId=${encodeURIComponent(organizationId)}`,
       ).catch(() => ({ economyConfig: DEFAULT_FREE_TIER_ECONOMY_CONFIG })),
+      apiFetch<{ pricing: StudioPricingMatrix }>(
+        `/api/admin/super/studio-pricing?organizationId=${encodeURIComponent(organizationId)}`,
+      ).catch(() => ({ pricing: DEFAULT_STUDIO_PRICING_MATRIX })),
     ]);
     setPlans(res.plans || []);
     setPacks(res.creditPacks || []);
     if (ecoRes?.economyConfig) {
       setEconomyConfig(ecoRes.economyConfig);
+    }
+    if (studioRes?.pricing) {
+      setStudioPricing({
+        ...DEFAULT_STUDIO_PRICING_MATRIX,
+        ...studioRes.pricing,
+        btpFeatures: {
+          ...DEFAULT_BTP_FEATURE_PRICING,
+          ...(studioRes.pricing.btpFeatures || {}),
+        },
+        btpAssetOverrides: studioRes.pricing.btpAssetOverrides || {},
+      });
     }
   }, [organizationId]);
 
@@ -525,6 +554,40 @@ export const AdminSuperCenterView: React.FC<AdminSuperCenterViewProps> = ({
     } catch (err: any) {
       if (isActionCancelled(err)) return;
       setError(err?.message || 'Erreur sauvegarde stratégie économique.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSaveStudioPricing(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const res = await apiFetch<{ pricing: StudioPricingMatrix }>('/api/admin/super/studio-pricing', {
+        method: 'POST',
+        body: JSON.stringify({ organizationId, pricing: studioPricing }),
+        confirmTitle: 'Mettre à jour les tarifs des Ateliers Métiers',
+        confirmDescription: 'Synchronise immédiatement les coûts (Palier 1/2), promotions et micro-packs sur tous les ateliers (Mode, BTP, Dépannage, Médical).',
+        successMessage: 'Tarifs des ateliers métiers mis à jour.',
+      });
+      if (res.pricing) {
+        setStudioPricing({
+          ...DEFAULT_STUDIO_PRICING_MATRIX,
+          ...res.pricing,
+          btpFeatures: {
+            ...DEFAULT_BTP_FEATURE_PRICING,
+            ...(res.pricing.btpFeatures || {}),
+          },
+          btpAssetOverrides: res.pricing.btpAssetOverrides || {},
+        });
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('geniis:studio-pricing-updated'));
+      }
+      setNotice('Matrice tarifaire des Ateliers Métiers & Micro-Packs synchronisée partout.');
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Erreur sauvegarde tarifs ateliers métiers.');
     } finally {
       setBusy(false);
     }
@@ -2163,6 +2226,417 @@ table{width:100%;border-collapse:collapse;margin-top:24px}th,td{padding:10px;bor
                   ))}
                 </div>
               </div>
+
+              {/* Matrice tarifaire unifiée des Ateliers Métiers & Micro-Packs */}
+              <form onSubmit={handleSaveStudioPricing} className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-amber-500/40 space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-bold flex items-center gap-2">
+                      <SlidersHorizontal className="w-4 h-4 text-amber-600" />
+                      Tarifs Ateliers Métiers &amp; Studios 3D (9 Domaines + Micro-Packs)
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Source unique de vérité : chaque modification s’applique immédiatement au frontend, aux badges, aux micro-packs FeexPay et au débit serveur.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 text-xs">
+                    <label className="flex items-center gap-1.5">
+                      <span className="text-slate-500">Réf. FCFA/crédit</span>
+                      <input
+                        type="number"
+                        min={10}
+                        value={studioPricing.xofPerCreditRef}
+                        onChange={(e) => setStudioPricing({ ...studioPricing, xofPerCreditRef: Number(e.target.value) })}
+                        className="w-20 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                  {ALL_STUDIO_DOMAINS.map((domainId) => {
+                    const st = studioPricing.studios[domainId] || DEFAULT_STUDIO_PRICING_MATRIX.studios[domainId];
+                    const t1Eff = computeEffectiveTierCost(st, 'tier1');
+                    const t2Eff = computeEffectiveTierCost(st, 'tier2');
+                    return (
+                      <div key={domainId} className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-slate-900 dark:text-slate-100">{st.label}</span>
+                          <label className="inline-flex items-center gap-1.5 font-medium">
+                            <input
+                              type="checkbox"
+                              checked={st.enabled}
+                              onChange={(e) =>
+                                setStudioPricing({
+                                  ...studioPricing,
+                                  studios: {
+                                    ...studioPricing.studios,
+                                    [domainId]: { ...st, enabled: e.target.checked },
+                                  },
+                                })
+                              }
+                            />
+                            Actif
+                          </label>
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                          <label className="space-y-0.5">
+                            <span className="text-[10px] text-slate-500">Palier 1 (cr.)</span>
+                            <input
+                              type="number"
+                              step="0.1"
+                              min={0}
+                              value={st.tier1CostCredits}
+                              onChange={(e) =>
+                                setStudioPricing({
+                                  ...studioPricing,
+                                  studios: {
+                                    ...studioPricing.studios,
+                                    [domainId]: { ...st, tier1CostCredits: Number(e.target.value) },
+                                  },
+                                })
+                              }
+                              className="w-full px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+                            />
+                          </label>
+                          <label className="space-y-0.5">
+                            <span className="text-[10px] text-slate-500">Palier 2 (cr.)</span>
+                            <input
+                              type="number"
+                              step="0.1"
+                              min={0}
+                              value={st.tier2CostCredits}
+                              onChange={(e) =>
+                                setStudioPricing({
+                                  ...studioPricing,
+                                  studios: {
+                                    ...studioPricing.studios,
+                                    [domainId]: { ...st, tier2CostCredits: Number(e.target.value) },
+                                  },
+                                })
+                              }
+                              className="w-full px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+                            />
+                          </label>
+                          <label className="space-y-0.5">
+                            <span className="text-[10px] text-slate-500">Promo (%)</span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={80}
+                              value={st.promoDiscountPercent}
+                              onChange={(e) =>
+                                setStudioPricing({
+                                  ...studioPricing,
+                                  studios: {
+                                    ...studioPricing.studios,
+                                    [domainId]: { ...st, promoDiscountPercent: Number(e.target.value) },
+                                  },
+                                })
+                              }
+                              className="w-full px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+                            />
+                          </label>
+                          <label className="space-y-0.5">
+                            <span className="text-[10px] text-slate-500">Label promo</span>
+                            <input
+                              type="text"
+                              placeholder="Ex: -20% Tabaski"
+                              value={st.promoLabel}
+                              onChange={(e) =>
+                                setStudioPricing({
+                                  ...studioPricing,
+                                  studios: {
+                                    ...studioPricing.studios,
+                                    [domainId]: { ...st, promoLabel: e.target.value },
+                                  },
+                                })
+                              }
+                              className="w-full px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                            />
+                          </label>
+                        </div>
+                        <div className="text-[10.5px] text-slate-500">
+                          Coût effectif : Éco <strong>{t1Eff} cr.</strong> · HD/Expert <strong>{t2Eff} cr.</strong> (Palier 0 toujours gratuit)
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Options BTP 2D↔3D, Assets 3D & Arsenal Peintre 3D (Gratuit vs Payant en crédits) */}
+                <div className="p-4 rounded-xl border border-sky-200 dark:border-sky-800/70 bg-sky-50/40 dark:bg-sky-950/20 space-y-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-bold text-slate-900 dark:text-slate-100">
+                        Options BTP 2D↔3D, Assets 3D &amp; Arsenal Peintre 3D (Gratuit = 0 cr. ou Payant)
+                      </h3>
+                      <p className="text-[11px] text-slate-500">
+                        Définissez librement quels modules ou packs d’assets sont gratuits (0 cr.) ou payants en crédits (mode 3D ultra-réaliste, packs d’assets, import .GLB, vectorisation IA, recherche prix pays).
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                    {BTP_FEATURE_CATALOG.map((meta) => {
+                      const currentMap = studioPricing.btpFeatures || DEFAULT_BTP_FEATURE_PRICING;
+                      const defaultVal = DEFAULT_BTP_FEATURE_PRICING[meta.key as BtpFeatureKey] ?? 0;
+                      const rawCost = Number(currentMap[meta.key as BtpFeatureKey] ?? defaultVal);
+                      const effCost = computeEffectiveBtpFeatureCost(studioPricing, meta.key);
+                      const isFree = rawCost <= 0;
+                      return (
+                        <div
+                          key={meta.key}
+                          className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="font-bold text-[11.5px] text-slate-900 dark:text-slate-100 leading-tight">
+                              {meta.label}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const nextVal = isFree ? Math.max(1, defaultVal || 2) : 0;
+                                setStudioPricing({
+                                  ...studioPricing,
+                                  btpFeatures: {
+                                    ...DEFAULT_BTP_FEATURE_PRICING,
+                                    ...(studioPricing.btpFeatures || {}),
+                                    [meta.key]: nextVal,
+                                  },
+                                });
+                              }}
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 cursor-pointer ${
+                                isFree
+                                  ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300'
+                                  : 'bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300'
+                              }`}
+                            >
+                              {isFree ? 'Gratuit' : `${effCost} cr.`}
+                            </button>
+                          </div>
+                          <p className="text-[10px] text-slate-500 leading-snug">{meta.description}</p>
+                          <label className="flex items-center justify-between gap-2 text-[10.5px] pt-1">
+                            <span className="text-slate-500">Crédits (0 = gratuit)</span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={50}
+                              step="0.5"
+                              value={rawCost}
+                              onChange={(e) =>
+                                setStudioPricing({
+                                  ...studioPricing,
+                                  btpFeatures: {
+                                    ...DEFAULT_BTP_FEATURE_PRICING,
+                                    ...(studioPricing.btpFeatures || {}),
+                                    [meta.key]: Math.max(0, Math.min(50, Number(e.target.value))),
+                                  },
+                                })
+                              }
+                              className="w-20 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-right"
+                            />
+                          </label>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Contrôle granulaire par Asset 3D individuel (Gratuit vs Pack Intérieur vs Pack Premium) */}
+                  <details className="pt-2 border-t border-sky-200/70 dark:border-sky-800/50">
+                    <summary className="cursor-pointer font-bold text-slate-800 dark:text-slate-200 select-none">
+                      Contrôle individuel des {BTP_ASSET_CATALOG.length} Assets 3D (Salon, Chambre, Cuisine, Piscine, Garage…)
+                    </summary>
+                    <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-60 overflow-y-auto pr-1">
+                      {BTP_ASSET_CATALOG.map((asset) => {
+                        const effectiveTier = studioPricing.btpAssetOverrides?.[asset.id] || asset.tierCategory;
+                        return (
+                          <div
+                            key={asset.id}
+                            className="px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-semibold text-[11px] truncate text-slate-900 dark:text-slate-100">
+                                {asset.label}
+                              </div>
+                              <div className="text-[9.5px] text-slate-500 uppercase">{asset.category}</div>
+                            </div>
+                            <select
+                              value={effectiveTier}
+                              onChange={(e) => {
+                                const val = e.target.value as 'free' | 'interior_pack' | 'premium_exterior';
+                                setStudioPricing({
+                                  ...studioPricing,
+                                  btpAssetOverrides: {
+                                    ...(studioPricing.btpAssetOverrides || {}),
+                                    [asset.id]: val,
+                                  },
+                                });
+                              }}
+                              className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-[10.5px] font-semibold"
+                            >
+                              <option value="free">Gratuit (0 cr.)</option>
+                              <option value="interior_pack">Pack Intérieur</option>
+                              <option value="premium_exterior">Pack Premium</option>
+                            </select>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </details>
+                </div>
+
+                {/* Micro-packs editor */}
+                <div className="space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-bold">Micro-packs Ateliers ({studioPricing.microPacks.length})</h3>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setStudioPricing({
+                          ...studioPricing,
+                          microPacks: [
+                            ...studioPricing.microPacks,
+                            {
+                              id: `micro-${Date.now()}`,
+                              label: 'Nouveau micro-pack',
+                              priceXof: 1000,
+                              priceEur: 1.5,
+                              priceUsd: 1.65,
+                              credits: 10,
+                              highlight: 'Outils Palier 0 gratuits + crédits valables sur tous les ateliers',
+                              isActive: true,
+                              domains: [...ALL_STUDIO_DOMAINS] as StudioDomainId[],
+                            },
+                          ],
+                        })
+                      }
+                      className="px-2.5 py-1 rounded-lg border border-amber-400 text-amber-700 dark:text-amber-300 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Ajouter un micro-pack
+                    </button>
+                  </div>
+                  <div className="space-y-2">
+                    {studioPricing.microPacks.map((mp, idx) => (
+                      <div key={mp.id} className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 grid grid-cols-2 sm:grid-cols-6 gap-2 items-end">
+                        <label className="col-span-2 space-y-0.5">
+                          <span className="text-[10px] text-slate-500">Libellé</span>
+                          <input
+                            value={mp.label}
+                            onChange={(e) => {
+                              const next = [...studioPricing.microPacks];
+                              next[idx] = { ...mp, label: e.target.value };
+                              setStudioPricing({ ...studioPricing, microPacks: next });
+                            }}
+                            className="w-full px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                          />
+                        </label>
+                        <label className="space-y-0.5">
+                          <span className="text-[10px] text-slate-500">FCFA</span>
+                          <input
+                            type="number"
+                            value={mp.priceXof}
+                            onChange={(e) => {
+                              const next = [...studioPricing.microPacks];
+                              next[idx] = { ...mp, priceXof: Number(e.target.value) };
+                              setStudioPricing({ ...studioPricing, microPacks: next });
+                            }}
+                            className="w-full px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+                          />
+                        </label>
+                        <label className="space-y-0.5">
+                          <span className="text-[10px] text-slate-500">EUR / Crédits</span>
+                          <div className="flex gap-1">
+                            <input
+                              type="number"
+                              step="0.05"
+                              value={mp.priceEur}
+                              onChange={(e) => {
+                                const next = [...studioPricing.microPacks];
+                                next[idx] = { ...mp, priceEur: Number(e.target.value) };
+                                setStudioPricing({ ...studioPricing, microPacks: next });
+                              }}
+                              className="w-1/2 px-1.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+                            />
+                            <input
+                              type="number"
+                              value={mp.credits}
+                              onChange={(e) => {
+                                const next = [...studioPricing.microPacks];
+                                next[idx] = { ...mp, credits: Number(e.target.value) };
+                                setStudioPricing({ ...studioPricing, microPacks: next });
+                              }}
+                              className="w-1/2 px-1.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+                            />
+                          </div>
+                        </label>
+                        <label className="space-y-0.5">
+                          <span className="text-[10px] text-slate-500">USD</span>
+                          <input
+                            type="number"
+                            step="0.05"
+                            value={mp.priceUsd}
+                            onChange={(e) => {
+                              const next = [...studioPricing.microPacks];
+                              next[idx] = { ...mp, priceUsd: Number(e.target.value) };
+                              setStudioPricing({ ...studioPricing, microPacks: next });
+                            }}
+                            className="w-full px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+                          />
+                        </label>
+                        <div className="flex items-center justify-end gap-2">
+                          <label className="inline-flex items-center gap-1 text-[11px]">
+                            <input
+                              type="checkbox"
+                              checked={mp.isActive}
+                              onChange={(e) => {
+                                const next = [...studioPricing.microPacks];
+                                next[idx] = { ...mp, isActive: e.target.checked };
+                                setStudioPricing({ ...studioPricing, microPacks: next });
+                              }}
+                            />
+                            Actif
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setStudioPricing({
+                                ...studioPricing,
+                                microPacks: studioPricing.microPacks.filter((_, i) => i !== idx),
+                              })
+                            }
+                            aria-label="Supprimer micro-pack"
+                            className="p-1.5 rounded border border-rose-200 text-rose-600 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <input
+                          placeholder="Avantage affiché sur la carte"
+                          value={mp.highlight}
+                          onChange={(e) => {
+                            const next = [...studioPricing.microPacks];
+                            next[idx] = { ...mp, highlight: e.target.value };
+                            setStudioPricing({ ...studioPricing, microPacks: next });
+                          }}
+                          className="col-span-2 sm:col-span-6 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px]"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    Enregistrer &amp; synchroniser tous les tarifs ateliers
+                  </button>
+                </div>
+              </form>
 
               {/* Stratégie économique Forfait Gratuit, Bonus au Mérite, Sponsoring & Micro-Pass */}
               <form onSubmit={handleSaveEconomyConfig} className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-emerald-500/40 space-y-5">

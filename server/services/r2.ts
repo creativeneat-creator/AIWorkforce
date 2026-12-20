@@ -90,6 +90,9 @@ const ALLOWED_MIME_TYPES = new Set([
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   'application/octet-stream',
+  'model/gltf-binary',
+  'model/gltf+json',
+  'model/obj',
 ]);
 
 export function validateAssetFile(mimeType: string, sizeBytes: number): void {
@@ -175,6 +178,28 @@ export async function createSignedReadUrlR2(
     }),
     { expiresIn: expiresInSeconds },
   );
+}
+
+export async function getObjectBufferFromR2(objectKey: string): Promise<{
+  buffer: Buffer;
+  contentType: string;
+}> {
+  const cfg = getR2Config();
+  const client = getR2Client();
+  const resp = await client.send(
+    new GetObjectCommand({
+      Bucket: cfg.bucketName,
+      Key: objectKey,
+    }),
+  );
+  if (!resp.Body) {
+    throw new Error('Objet R2 introuvable ou vide.');
+  }
+  const bytes = await resp.Body.transformToByteArray();
+  return {
+    buffer: Buffer.from(bytes),
+    contentType: resp.ContentType || 'application/octet-stream',
+  };
 }
 
 export async function deleteObjectFromR2(objectKey: string) {

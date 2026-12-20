@@ -15,6 +15,7 @@ import {
   type CountrySpec,
   type WorldContinent,
 } from './worldCountries';
+import { detectStudioDomainFromAgent, type StudioDomainId } from './verticalStudios';
 
 export {
   WORLD_CONTINENTS,
@@ -1050,6 +1051,7 @@ export interface UnlockedRoleCapabilities {
   canCreative: boolean;
   canSeoStudio: boolean;
   canDevStudio: boolean;
+  unlockedVerticalDomains: StudioDomainId[];
   activeAgentsCount: number;
   activeDepartments: ActiveDepartmentShortcut[];
 }
@@ -1065,6 +1067,7 @@ export function computeUnlockedRoleCapabilities(
   let hasCreative = false;
   let hasSeo = false;
   let hasDev = false;
+  const verticalDomainsSet = new Set<StudioDomainId>();
 
   const deptMap = new Map<string, { count: number; titles: string[] }>();
 
@@ -1073,6 +1076,17 @@ export function computeUnlockedRoleCapabilities(
     const dept = (agent.department || '').toLowerCase();
     // Match strictly on recruited role title & department (never missionSummary) to avoid false positives
     const hay = `${title} ${dept}`;
+
+    const detectedDomain = detectStudioDomainFromAgent({
+      roleTitle: agent.roleTitle,
+      department: agent.department,
+    });
+    if (detectedDomain) {
+      verticalDomainsSet.add(detectedDomain);
+      if (detectedDomain === 'fashion') {
+        hasCreative = true;
+      }
+    }
 
     if (/(répétiteur|repetiteur|\btutor\b|soutien scolaire|aide aux devoirs)/.test(hay)) {
       hasTutor = true;
@@ -1123,6 +1137,7 @@ export function computeUnlockedRoleCapabilities(
     canCreative: hasCreative,
     canSeoStudio: hasSeo,
     canDevStudio: hasDev,
+    unlockedVerticalDomains: Array.from(verticalDomainsSet),
     activeAgentsCount: activeAgents.length,
     activeDepartments,
   };

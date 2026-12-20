@@ -44,6 +44,9 @@ import {
 } from '../lib/jarvisEventBus';
 import { apiFetch } from '../lib/supabaseClient';
 import { JarvisSpotlightOverlay, type JarvisSpotlightStep } from './JarvisSpotlightOverlay';
+import { AgentDeskOnboardingGuide, isGuideDismissed } from './AgentDeskOnboardingGuide';
+import type { FashionAtelierTab } from './FashionAtelierStudioView';
+import type { StudioDomainId } from '../shared/verticalStudios';
 
 export interface JarvisPrefillAgentPayload {
   roleHint?: string;
@@ -116,6 +119,9 @@ export const JarvisCopilotWidget: React.FC<JarvisCopilotWidgetProps> = ({
   const [spotlightSteps, setSpotlightSteps] = useState<JarvisSpotlightStep[]>([]);
   const [spotlightIndex, setSpotlightIndex] = useState(0);
   const [showResumeBanner, setShowResumeBanner] = useState(true);
+  const [guideAgent, setGuideAgent] = useState<AgentRecord | null>(null);
+  const [guideVisible, setGuideVisible] = useState(false);
+  const [guideReopenSeq, setGuideReopenSeq] = useState(0);
   const recognitionRef = useRef<any>(null);
   const listEndRef = useRef<HTMLDivElement | null>(null);
   const wasAuthenticatedRef = useRef<boolean>(false);
@@ -222,6 +228,27 @@ export const JarvisCopilotWidget: React.FC<JarvisCopilotWidgetProps> = ({
     void submitJarvisQuery(externalPromptRequest.text);
     onConsumeExternalPrompt?.();
   }, [externalPromptRequest?.id]);
+
+  // Open interactive step-by-step guide inside integrated Geniis system chat (never inside the AI agent chat)
+  useEffect(() => {
+    const onOpenAgentGuide = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ agent?: AgentRecord; forceReopen?: boolean }>).detail;
+      const targetAgent = detail?.agent;
+      if (!targetAgent) return;
+      const force = Boolean(detail?.forceReopen);
+      if (!force && isGuideDismissed(targetAgent.id)) return;
+      setGuideAgent(targetAgent);
+      setGuideVisible(true);
+      if (force) {
+        setGuideReopenSeq((s) => s + 1);
+      }
+      setActiveTab('copilot');
+      setOpen(true);
+    };
+    window.addEventListener('geniis:open-agent-guide', onOpenAgentGuide as EventListener);
+    return () =>
+      window.removeEventListener('geniis:open-agent-guide', onOpenAgentGuide as EventListener);
+  }, []);
 
   // Personalized welcome greeting & auto-start discussion as soon as user connects
   useEffect(() => {
@@ -344,8 +371,10 @@ export const JarvisCopilotWidget: React.FC<JarvisCopilotWidgetProps> = ({
   ]);
 
   useEffect(() => {
-    listEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, open]);
+    if (!guideVisible) {
+      listEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [messages.length, open, guideVisible]);
 
   const teamGaps = useMemo(() => detectOrganizationTeamGaps(agents), [agents]);
 
@@ -927,6 +956,42 @@ export const JarvisCopilotWidget: React.FC<JarvisCopilotWidgetProps> = ({
 
             {activeTab === 'copilot' && (
               <>
+                {guideVisible && guideAgent && (
+                  <AgentDeskOnboardingGuide
+                    agent={guideAgent}
+                    reopenSignal={guideReopenSeq}
+                    onDismiss={() => setGuideVisible(false)}
+                    onTriggerQuickAction={(prompt) => {
+                      window.dispatchEvent(
+                        new CustomEvent('geniis:apply-agent-guide-action', {
+                          detail: { type: 'prompt', prompt },
+                        }),
+                      );
+                    }}
+                    onOpenVaultUpload={() => {
+                      window.dispatchEvent(
+                        new CustomEvent('geniis:apply-agent-guide-action', {
+                          detail: { type: 'open_vault' },
+                        }),
+                      );
+                    }}
+                    onOpenFashionAtelier={(tab: FashionAtelierTab) => {
+                      window.dispatchEvent(
+                        new CustomEvent('geniis:apply-agent-guide-action', {
+                          detail: { type: 'open_fashion', tab },
+                        }),
+                      );
+                    }}
+                    onOpenVerticalStudio={(domain: Exclude<StudioDomainId, 'fashion'>) => {
+                      window.dispatchEvent(
+                        new CustomEvent('geniis:apply-agent-guide-action', {
+                          detail: { type: 'open_studio', domain },
+                        }),
+                      );
+                    }}
+                  />
+                )}
+
                 {(messages.length === 0 || (messages.length === 1 && messages[0].id === 'j-welcome-session')) && (
                   <div className="space-y-3 text-xs">
                     {messages.length === 0 && (

@@ -35,7 +35,8 @@ import { AUTONOMY_LABELS, RISK_LABELS } from '../lib/i18n';
 import type { SupportedCurrency } from '../lib/localeCurrency';
 import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
 import { confirmAndRunAction } from '../lib/actionConfirmBus';
-import { WORLD_DEPARTMENTS, WORLD_JOB_POSITIONS } from '../shared/worldWorkforceCatalog';
+import { WORLD_DEPARTMENTS } from '../shared/worldWorkforceCatalog';
+import { UNIFIED_JOB_POSITIONS as WORLD_JOB_POSITIONS } from '../shared/unifiedWorkforceCatalog';
 import { DEFAULT_WORK_SCHEDULE } from '../shared/worldCompanyTemplates';
 import { buildExpertSystemPrompt, extractAgentRoleProfile, getSuggestedPlatformGrants } from '../shared/roleIntelligence';
 import { ModernDoubleRowRail } from './ModernDoubleRowRail';
@@ -1027,7 +1028,16 @@ export const ProfessionsView: React.FC<ProfessionsViewProps> = ({
   }, [professions]);
 
   const filteredCatalog = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const norm = (val: string) =>
+      (val || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[,;/\\|.+()&'"’\-_]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    const q = norm(searchQuery);
+    const tokens = q ? q.split(/\s+/).filter((t) => t.length >= 2) : [];
     return unifiedCatalog.filter((item) => {
       if (selectedFilter === 'MASTER' && item.source !== 'profession_record') return false;
       if (selectedFilter === 'REGULATED' && !item.isRegulated) return false;
@@ -1041,18 +1051,19 @@ export const ProfessionsView: React.FC<ProfessionsViewProps> = ({
         }
       }
       if (!q) return true;
-      const haystack = [
-        item.title,
-        item.domain,
-        item.department,
-        item.category,
-        item.description,
-        ...item.responsibilities,
-        ...item.softwareRequired,
-      ]
-        .join(' ')
-        .toLowerCase();
-      return haystack.includes(q);
+      const haystack = norm(
+        [
+          item.title,
+          item.domain,
+          item.department,
+          item.category,
+          item.description,
+          ...item.responsibilities,
+          ...item.softwareRequired,
+        ].join(' '),
+      );
+      if (tokens.length <= 1) return haystack.includes(q);
+      return tokens.some((tok) => haystack.includes(tok));
     });
   }, [unifiedCatalog, searchQuery, selectedFilter]);
 

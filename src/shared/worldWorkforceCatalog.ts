@@ -6259,20 +6259,27 @@ export const WORLD_JOB_POSITIONS: WorldJobPositionTemplate[] = [
   }
 ];
 
+function normalizeJobQueryText(val: string): string {
+  return (val || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[,;/\\|.+()&'"’\-_]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function findJobPositionsByQuery(query: string, departmentFilter?: string): WorldJobPositionTemplate[] {
-  const q = query.trim().toLowerCase();
+  const q = normalizeJobQueryText(query);
+  const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
   return WORLD_JOB_POSITIONS.filter((p) => {
     if (departmentFilter && departmentFilter !== 'ALL' && p.department !== departmentFilter) {
       return false;
     }
-    if (!q) return true;
-    return (
-      p.title.toLowerCase().includes(q) ||
-      p.department.toLowerCase().includes(q) ||
-      p.domain.toLowerCase().includes(q) ||
-      p.sector.toLowerCase().includes(q) ||
-      p.keywords.some((k) => k.toLowerCase().includes(q)) ||
-      p.responsibilities.some((r) => r.toLowerCase().includes(q))
+    if (tokens.length === 0) return true;
+    const hay = normalizeJobQueryText(
+      `${p.title} ${p.department} ${p.domain} ${p.sector} ${p.keywords.join(' ')} ${p.responsibilities.join(' ')}`,
     );
+    return tokens.some((tok) => hay.includes(tok));
   });
 }

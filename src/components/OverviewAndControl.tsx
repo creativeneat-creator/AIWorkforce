@@ -139,7 +139,7 @@ const SPECIALIZED_SPACES: SpecializedSpaceItem[] = [
   {
     id: 'btp_quick',
     title: 'Créer un poste directement',
-    subtitle: 'Sélection parmi 199+ métiers mondiaux, avatar éditable et démarrage immédiat.',
+    subtitle: 'Sélection parmi 370+ métiers mondiaux & ateliers 3D, avatar éditable et démarrage immédiat.',
     domainLabel: 'Création directe 1:1',
     category: 'pilotage',
     target: 'workforce',

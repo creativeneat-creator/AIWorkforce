@@ -24,6 +24,11 @@ import type {
   UiMode,
 } from './shared/types';
 import { computeUnlockedRoleCapabilities } from './shared/roleIntelligence';
+import {
+  DEFAULT_STUDIO_PRICING_MATRIX,
+  type StudioDomainId,
+  type UniversalStudioWorkbenchDomain,
+} from './shared/verticalStudios';
 import { resolveSponsorCardText } from './shared/planCapabilities';
 import { getUiTexts, isRtlLanguage, type NavSectionId } from './lib/i18n';
 import { useDynamicPageTranslator } from './lib/autoTranslator';
@@ -48,6 +53,8 @@ import { LandingPage } from './components/LandingPage';
 import type { LegalDocTab } from './components/LegalPagesView';
 import { LocaleCurrencySelector } from './components/LocaleCurrencySelector';
 import type { CatalogRecruitIntent } from './components/AgentAndProfessionViews';
+import { DesktopSidebar, MobileBottomNav } from './components/Navigation';
+import { WorkforceStudioView } from './components/WorkforceStudioView';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallControls';
 import { SmartBrandLogo } from './components/SmartBrandLogo';
 import type { JarvisPrefillAgentPayload } from './components/JarvisCopilotWidget';
@@ -76,24 +83,64 @@ function lazyWithRetry<T extends ComponentType<any>>(
   });
 }
 
+const CHUNK_RECOVER_TS_KEY = 'geniis_chunk_recover_ts';
+const SECTION_RECOVER_KEY = 'geniis_active_section_recover';
+
+function isChunkOrReactMismatchError(message: string): boolean {
+  return /reading ['"]use(State|Effect|Context|Ref|Memo|Callback|Id)['"]|Outdated Optimize Dep|Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk/i.test(
+    message || '',
+  );
+}
+
 class ViewErrorBoundary extends Component<
-  { children: ReactNode; onReset?: () => void },
-  { hasError: boolean; message: string }
+  { children: ReactNode; activeSection?: string; onReset?: () => void },
+  { hasError: boolean; message: string; isModuleMismatch: boolean }
 > {
-  constructor(props: { children: ReactNode; onReset?: () => void }) {
+  constructor(props: { children: ReactNode; activeSection?: string; onReset?: () => void }) {
     super(props);
-    this.state = { hasError: false, message: '' };
+    this.state = { hasError: false, message: '', isModuleMismatch: false };
   }
 
   static getDerivedStateFromError(error: Error) {
+    const message = error?.message || 'Erreur de chargement du module.';
     return {
       hasError: true,
-      message: error?.message || 'Erreur de chargement du module.',
+      message,
+      isModuleMismatch: isChunkOrReactMismatchError(message),
     };
   }
 
-  componentDidCatch(_error: Error, _info: ErrorInfo) {
-    // Handled gracefully by UI fallback
+  componentDidCatch(error: Error, _info: ErrorInfo) {
+    const msg = error?.message || '';
+    if (!isChunkOrReactMismatchError(msg)) return;
+    try {
+      const lastTs = Number(sessionStorage.getItem(CHUNK_RECOVER_TS_KEY) || '0');
+      if (Date.now() - lastTs > 10000) {
+        sessionStorage.setItem(CHUNK_RECOVER_TS_KEY, String(Date.now()));
+        if (this.props.activeSection) {
+          sessionStorage.setItem(SECTION_RECOVER_KEY, this.props.activeSection);
+        }
+        window.location.reload();
+      }
+    } catch {
+      // Ignore storage restrictions and render manual recovery button
+    }
+  }
+
+  private async hardReload() {
+    try {
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.unregister()));
+      }
+      if (typeof caches !== 'undefined') {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+    } catch {
+      // ignore
+    }
+    window.location.reload();
   }
 
   render() {
@@ -105,13 +152,26 @@ class ViewErrorBoundary extends Component<
               Chargement interrompu
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-400">
-              {this.state.message}
+              {this.state.isModuleMismatch
+                ? 'Mise à jour des modules détectée. Actualisez pour synchroniser cette vue.'
+                : this.state.message}
             </p>
             <div className="flex justify-center gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => {
-                  this.setState({ hasError: false, message: '' });
+                  if (this.state.isModuleMismatch) {
+                    if (this.props.activeSection) {
+                      try {
+                        sessionStorage.setItem(SECTION_RECOVER_KEY, this.props.activeSection);
+                      } catch {
+                        // ignore
+                      }
+                    }
+                    void this.hardReload();
+                    return;
+                  }
+                  this.setState({ hasError: false, message: '', isModuleMismatch: false });
                   this.props.onReset?.();
                 }}
                 className="px-4 py-2 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold"
@@ -120,7 +180,7 @@ class ViewErrorBoundary extends Component<
               </button>
               <button
                 type="button"
-                onClick={() => window.location.reload()}
+                onClick={() => void this.hardReload()}
                 className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium"
               >
                 Actualiser la page
@@ -136,12 +196,6 @@ class ViewErrorBoundary extends Component<
 
 const AuthGate = lazyWithRetry(() =>
   import('./components/AuthGate').then((m) => ({ default: m.AuthGate })),
-);
-const DesktopSidebar = lazyWithRetry(() =>
-  import('./components/Navigation').then((m) => ({ default: m.DesktopSidebar })),
-);
-const MobileBottomNav = lazyWithRetry(() =>
-  import('./components/Navigation').then((m) => ({ default: m.MobileBottomNav })),
 );
 const AppsDownloadModal = lazyWithRetry(() =>
   import('./components/PWAInstallControls').then((m) => ({ default: m.AppsDownloadModal })),
@@ -164,9 +218,6 @@ const ControlRoomView = lazyWithRetry(() =>
 const OverviewView = lazyWithRetry(() =>
   import('./components/OverviewAndControl').then((m) => ({ default: m.OverviewView })),
 );
-const WorkforceStudioView = lazyWithRetry(() =>
-  import('./components/WorkforceStudioView').then((m) => ({ default: m.WorkforceStudioView })),
-);
 const MissionsView = lazyWithRetry(() =>
   import('./components/MissionsAndStorage').then((m) => ({ default: m.MissionsView })),
 );
@@ -180,6 +231,12 @@ const TutorView = lazyWithRetry(() => import('./components/TutorView').then((m) 
 const TeacherView = lazyWithRetry(() => import('./components/TeacherView').then((m) => ({ default: m.TeacherView })));
 const CreativeStudioView = lazyWithRetry(() =>
   import('./components/CreativeStudioView').then((m) => ({ default: m.CreativeStudioView })),
+);
+const VerticalArsenalStudioView = lazyWithRetry(() =>
+  import('./components/VerticalArsenalStudioView').then((m) => ({ default: m.VerticalArsenalStudioView })),
+);
+const StudioUniversal3DWorkbench = lazyWithRetry(() =>
+  import('./components/StudioUniversal3DWorkbench').then((m) => ({ default: m.StudioUniversal3DWorkbench })),
 );
 const SeoAndDevStudioView = lazyWithRetry(() =>
   import('./components/SeoAndDevStudioView').then((m) => ({ default: m.SeoAndDevStudioView })),
@@ -314,7 +371,27 @@ export default function App() {
     pathInit.initialLocalRoute,
   );
   const [authMode, setAuthMode] = useState<'signup' | 'signin'>('signup');
-  const [activeSection, setActiveSection] = useState<NavSectionId>('overview');
+  const [activeSection, setActiveSection] = useState<NavSectionId>(() => {
+    try {
+      const recovered = sessionStorage.getItem(SECTION_RECOVER_KEY) as NavSectionId | null;
+      if (recovered) {
+        sessionStorage.removeItem(SECTION_RECOVER_KEY);
+        return recovered;
+      }
+    } catch {
+      // ignore
+    }
+    return 'overview';
+  });
+  const [activeVerticalDomain, setActiveVerticalDomain] = useState<StudioDomainId>(() => {
+    try {
+      const saved = sessionStorage.getItem('geniis_active_vertical_domain') as StudioDomainId | null;
+      if (saved && saved !== 'fashion') return saved;
+    } catch {
+      // ignore
+    }
+    return 'btp_painting';
+  });
   const [workspaceViewMode, setWorkspaceViewMode] = useState<'user' | 'admin'>('user');
   const [deskTargetAgentId, setDeskTargetAgentId] = useState<string | null>(null);
   const [selectedDepartmentFilter, setSelectedDepartmentFilter] = useState<string | null>(null);
@@ -867,6 +944,15 @@ export default function App() {
     Boolean(data?.isPlatformAdmin),
   );
 
+  const unlockedNonFashionDomains = roleCapabilities.unlockedVerticalDomains.filter(
+    (d): d is Exclude<StudioDomainId, 'fashion'> => d !== 'fashion',
+  );
+  const resolvedVerticalDomain: Exclude<StudioDomainId, 'fashion'> =
+    activeVerticalDomain !== 'fashion' && unlockedNonFashionDomains.includes(activeVerticalDomain)
+      ? activeVerticalDomain
+      : unlockedNonFashionDomains[0] ||
+        (activeVerticalDomain !== 'fashion' ? activeVerticalDomain : 'btp_painting');
+
   const isSectionUnlocked = (section: NavSectionId): boolean => {
     const isAdmin = Boolean(data?.isPlatformAdmin);
     if (
@@ -880,6 +966,7 @@ export default function App() {
     if (section === 'tutor') return roleCapabilities.canTutor;
     if (section === 'teacher') return roleCapabilities.canTeacher;
     if (section === 'creative') return roleCapabilities.canCreative;
+    if (section === 'vertical_studio') return isAdmin || unlockedNonFashionDomains.length > 0;
     if (section === 'seo_studio') return isAdmin || roleCapabilities.canSeoStudio;
     if (section === 'dev_studio') return isAdmin || roleCapabilities.canDevStudio;
     return true;
@@ -892,8 +979,11 @@ export default function App() {
     if ((section === 'tutor' || section === 'teacher') && !ent.tutorEducationEnabled) {
       return 'L’espace Éducation (Répétiteur scolaire, Enseignant & Passeport) n’est pas activé sur votre forfait actuel.';
     }
-    if ((section === 'creative' || section === 'dev_studio') && !ent.studioCreationEnabled) {
-      return 'Les Studios Créatif, Design & Atelier Technique ne sont pas activés sur votre forfait actuel.';
+    if (
+      (section === 'creative' || section === 'dev_studio' || section === 'vertical_studio') &&
+      !ent.studioCreationEnabled
+    ) {
+      return 'Les Studios Créatif, Métiers 3D & Atelier Technique ne sont pas activés sur votre forfait actuel.';
     }
     if (section === 'seo_studio' && !ent.seoAuditEnabled) {
       return 'L’Audit SEO & Connecteurs Web est réservé aux forfaits disposant de cette option.';
@@ -1101,6 +1191,15 @@ export default function App() {
         agents={data?.agents || []}
         activeDepartmentFilter={selectedDepartmentFilter}
         onSelectDepartment={(dept) => setSelectedDepartmentFilter(dept)}
+        activeVerticalDomain={resolvedVerticalDomain}
+        onSelectVerticalDomain={(domain) => {
+          setActiveVerticalDomain(domain);
+          try {
+            sessionStorage.setItem('geniis_active_vertical_domain', domain);
+          } catch {
+            // ignore
+          }
+        }}
         planRuntime={data?.planRuntime || null}
         siteName={siteSettings?.siteName}
         logoUrl={siteSettings?.logoUrl}
@@ -1399,7 +1498,7 @@ export default function App() {
                     Espace verrouillé selon vos postes actifs
                   </h2>
                   <p className="text-sm text-slate-600 dark:text-slate-400">
-                    Cet atelier est masqué par défaut et ne s’active que lorsque vous recrutez et activez le poste correspondant (Répétiteur, Enseignant, Studio Créatif, SEO / Web ou Développeur).
+                    Cet atelier est masqué par défaut et ne s’active que lorsque vous recrutez et activez le poste correspondant (Répétiteur, Enseignant, Studio Créatif &amp; Mode, Studio Métiers 3D BTP/Menuiserie/Bijouterie/Réparation/Santé, SEO / Web ou Développeur).
                   </p>
                   <div className="flex justify-center gap-3">
                     <button
@@ -1419,7 +1518,7 @@ export default function App() {
                   </div>
                 </div>
               ) : (
-                <ViewErrorBoundary>
+                <ViewErrorBoundary key={activeSection} activeSection={activeSection}>
                 <Suspense fallback={<LazyViewFallback />}>
                   {activeSection === 'overview' && (
                     <OverviewView
@@ -1622,6 +1721,71 @@ export default function App() {
                       agents={data.agents}
                       onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
                     />
+                  )}
+                  {activeSection === 'vertical_studio' && (
+                    <div className="space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
+                        <div>
+                          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
+                            {DEFAULT_STUDIO_PRICING_MATRIX.studios[resolvedVerticalDomain]?.label || 'Studio Métier 3D'}
+                          </h1>
+                          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+                            {DEFAULT_STUDIO_PRICING_MATRIX.studios[resolvedVerticalDomain]?.description}
+                          </p>
+                        </div>
+                        {unlockedNonFashionDomains.length > 1 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {unlockedNonFashionDomains.map((dom) => (
+                              <button
+                                key={dom}
+                                type="button"
+                                onClick={() => {
+                                  setActiveVerticalDomain(dom);
+                                  try {
+                                    sessionStorage.setItem('geniis_active_vertical_domain', dom);
+                                  } catch {
+                                    // ignore
+                                  }
+                                }}
+                                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                                  resolvedVerticalDomain === dom
+                                    ? 'bg-slate-900 dark:bg-sky-600 text-white border-transparent'
+                                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                                }`}
+                              >
+                                {DEFAULT_STUDIO_PRICING_MATRIX.studios[dom]?.shortLabel || dom}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {resolvedVerticalDomain === 'btp_painting' ||
+                      resolvedVerticalDomain === 'repair_universal' ||
+                      resolvedVerticalDomain === 'medical_health' ? (
+                        <VerticalArsenalStudioView
+                          organizationId={data.activeOrganization.id}
+                          domain={resolvedVerticalDomain}
+                          currency={currency === 'EUR' || currency === 'USD' ? currency : 'XOF'}
+                          onShareToChat={(pitchText) => {
+                            setJarvisExternalPrompt({ id: `${Date.now()}`, text: pitchText });
+                            setActiveSection('agent_desk');
+                          }}
+                          onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
+                        />
+                      ) : (
+                        <StudioUniversal3DWorkbench
+                          organizationId={data.activeOrganization.id}
+                          domain={resolvedVerticalDomain as UniversalStudioWorkbenchDomain}
+                          currency={currency === 'EUR' || currency === 'USD' ? currency : 'XOF'}
+                          onShareToChat={(pitchText) => {
+                            setJarvisExternalPrompt({ id: `${Date.now()}`, text: pitchText });
+                            setActiveSection('agent_desk');
+                          }}
+                          onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
+                        />
+                      )}
+                    </div>
                   )}
                   {activeSection === 'seo_studio' && (
                     <SeoAndDevStudioView

@@ -8,14 +8,17 @@ if (import.meta.env.DEV && typeof navigator !== 'undefined' && 'serviceWorker' i
     .getRegistrations()
     .then((registrations) => {
       for (const reg of registrations) {
-        const scriptUrl =
-          reg.active?.scriptURL || reg.installing?.scriptURL || reg.waiting?.scriptURL || '';
-        if (scriptUrl.includes('dev-sw')) {
-          void reg.unregister();
-        }
+        void reg.unregister();
       }
     })
     .catch(() => {});
+  if (typeof caches !== 'undefined') {
+    caches.keys().then((names) => {
+      for (const name of names) {
+        void caches.delete(name);
+      }
+    }).catch(() => {});
+  }
 }
 
 createRoot(document.getElementById('root')!).render(

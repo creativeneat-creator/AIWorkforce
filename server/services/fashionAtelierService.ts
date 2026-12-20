@@ -15,6 +15,7 @@ import {
 import type { GarmentSculptParams } from '../../src/shared/fashionCatalog10k.ts';
 import { repository } from './repository.ts';
 import { buildProceduralGraphicPngBuffer } from './documentExporter.ts';
+import { getStudioPricingSummaryForDomain } from './verticalStudiosService.ts';
 
 export interface FashionRenderRequest {
   organizationId: string;
@@ -167,11 +168,18 @@ function buildFashionPrompt(req: FashionRenderRequest, isHd: boolean): string {
 
 export async function generateFashionAiRender(req: FashionRenderRequest): Promise<FashionRenderResponse> {
   const isHd = req.tier === 'tier2_studio_hd';
-  const creditCost = isHd ? FASHION_TIER_2_COST : FASHION_TIER_1_COST;
+  const pricingSummary = await getStudioPricingSummaryForDomain('fashion');
+  if (!pricingSummary.studio.enabled) {
+    throw Object.assign(
+      new Error('L’Atelier Mode 3D est temporairement désactivé par l’administrateur.'),
+      { statusCode: 403, code: 'STUDIO_DISABLED' },
+    );
+  }
+  const creditCost = isHd ? pricingSummary.tier2EffectiveCredits : pricingSummary.tier1EffectiveCredits;
 
   if (isHd && !req.confirmedPaidRender) {
     throw Object.assign(
-      new Error('Confirmation explicite requise avant de lancer un rendu Studio HD (2 crédits).'),
+      new Error(`Confirmation explicite requise avant de lancer un rendu Studio HD (${creditCost} crédit(s)).`),
       { statusCode: 400, code: 'HD_CONFIRMATION_REQUIRED' },
     );
   }
@@ -215,12 +223,12 @@ export async function generateFashionAiRender(req: FashionRenderRequest): Promis
   const availableCredits =
     Number(boot.wallet?.monthlyIncludedCredits || 0) + Number(boot.wallet?.purchasedCredits || 0);
 
-  if (availableCredits < creditCost) {
+  if (creditCost > 0 && availableCredits < creditCost) {
     throw Object.assign(
       new Error(
-        `Solde insuffisant (${availableCredits.toFixed(1)} cr.). Ce palier requiert ${creditCost} crédit(s). Utilisez gratuitement le Studio 3D local (0 cr.) ou activez un Micro-Pack Artisan (dès 500 FCFA).`,
+        `Solde insuffisant (${availableCredits.toFixed(1)} cr.). Ce palier requiert ${creditCost} crédit(s). Utilisez gratuitement le Studio 3D local (0 cr.) ou activez un Micro-Pack Atelier.`,
       ),
-      { statusCode: 402, code: 'CREDIT_INSUFFICIENT', microPacks: ARTISAN_MICRO_PACKS },
+      { statusCode: 402, code: 'CREDIT_INSUFFICIENT', microPacks: pricingSummary.activeMicroPacks },
     );
   }
 
@@ -328,6 +336,36 @@ export function getFashionCatalogBundle() {
   return {
     tiers: FASHION_ECONOMY_TIERS,
     microPacks: ARTISAN_MICRO_PACKS,
+    cuts: FASHION_GARMENT_CUTS,
+    cultures: CULTURAL_FASHION_PRESETS,
+    fabrics: FABRIC_CATALOG,
+  };
+}
+
+export async function getFashionCatalogBundleDynamic() {
+  const summary = await getStudioPricingSummaryForDomain('fashion');
+  return {
+    tiers: FASHION_ECONOMY_TIERS.map((t) => {
+      if (t.key === 'tier1_fast_preview') {
+        return {
+          ...t,
+          creditCost: summary.tier1EffectiveCredits,
+          estimatedXof: `~ ${summary.tier1EstimatedXof.toLocaleString('fr-FR')} FCFA`,
+          badge: `${summary.tier1EffectiveCredits} crédit`,
+        };
+      }
+      if (t.key === 'tier2_studio_hd') {
+        return {
+          ...t,
+          creditCost: summary.tier2EffectiveCredits,
+          estimatedXof: `~ ${summary.tier2EstimatedXof.toLocaleString('fr-FR')} FCFA`,
+          badge: `${summary.tier2EffectiveCredits} crédits · Confirmation`,
+        };
+      }
+      return t;
+    }),
+    microPacks: summary.activeMicroPacks,
+    pricingMatrix: summary.matrix,
     cuts: FASHION_GARMENT_CUTS,
     cultures: CULTURAL_FASHION_PRESETS,
     fabrics: FABRIC_CATALOG,

@@ -200,9 +200,6 @@ export async function uploadBufferToR2(params: {
     );
   }
 
-  const { client, bucketName, publicUrl } = createS3ClientForProvider(provider);
-  const prefix = provider === 'backblaze_b2' ? 'b2' : 'r2';
-
   // Compress every media asset to the maximum lossless / visually lossless size before uploading
   const compressed = await compressMediaLosslessMax({
     buffer: params.buffer,
@@ -215,51 +212,139 @@ export async function uploadBufferToR2(params: {
   const objectKey = `orgs/${safeOrg}/${params.category}/${crypto.randomUUID()}-${safeName}`;
   const sha256Checksum = crypto.createHash('sha256').update(compressed.buffer).digest('hex');
 
-  await client.send(
+  const writeToProvider = async (targetProvider: StorageProviderId) => {
+    const { client, bucketName, publicUrl } = createS3ClientForProvider(targetProvider);
+    const prefix = targetProvider === 'backblaze_b2' ? 'b2' : 'r2';
+    await client.send(
+      new PutObjectCommand({
+        Bucket: bucketName,
+        Key: objectKey,
+        Body: compressed.buffer,
+        ContentType: compressed.mimeType,
+        ...(compressed.contentEncoding ? { ContentEncoding: compressed.contentEncoding } : {}),
+        CacheControl: 'public, max-age=31536000, immutable',
+        Metadata: {
+          organization_id: safeOrg,
+          category: params.category,
+          provider: targetProvider,
+          sha256: sha256Checksum,
+          original_bytes: String(compressed.originalBytes),
+          compressed_bytes: String(compressed.compressedBytes),
+          compression_strategy: compressed.strategy,
+        },
+      }),
+    );
+
+    const signedUrl = publicUrl
+      ? buildPublicAssetUrl(publicUrl, objectKey)
+      : await getSignedUrl(
+          client,
+          new GetObjectCommand({
+            Bucket: bucketName,
+            Key: objectKey,
+          }),
+          { expiresIn: 3600 },
+        );
+
+    return {
+      provider: targetProvider,
+      r2Bucket: `${prefix}:${bucketName}`,
+      r2ObjectKey: objectKey,
+      sha256Checksum,
+      signedUrl,
+      sizeBytes: compressed.compressedBytes,
+      originalBytes: compressed.originalBytes,
+      savedBytes: compressed.savedBytes,
+      savedPercent: compressed.savedPercent,
+      strategy: compressed.strategy,
+      mimeType: compressed.mimeType,
+      filename: safeName,
+    };
+  };
+
+  try {
+    return await writeToProvider(provider);
+  } catch (primaryErr) {
+    const secondary: StorageProviderId =
+      provider === 'backblaze_b2' ? 'cloudflare_r2' : 'backblaze_b2';
+    const secondaryReady =
+      secondary === 'backblaze_b2' ? isBackblazeConfigured() : isCloudflareConfigured();
+    if (secondaryReady) {
+      console.warn(
+        `[Storage S3] Échec écriture sur ${provider}, bascule automatique vers ${secondary}.`,
+      );
+      return await writeToProvider(secondary);
+    }
+    throw primaryErr;
+  }
+}
+
+/**
+ * Generates a short-lived presigned PUT URL so heavy video rushs, images, or audio
+ * upload directly Browser -> Backblaze B2 (primary) or Cloudflare R2 (secondary)
+ * with zero bytes touching Supabase or Node memory.
+ */
+export async function createPresignedUploadUrlS3(params: {
+  organizationId: string;
+  category: AssetCategory;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  maxBytes?: number;
+  expiresInSeconds?: number;
+}): Promise<{
+  provider: StorageProviderId;
+  bucket: string;
+  objectKey: string;
+  uploadUrl: string;
+  mimeType: string;
+  filename: string;
+  expiresInSeconds: number;
+}> {
+  const maxBytes = params.maxBytes ?? 250 * 1024 * 1024;
+  validateAssetFile(params.mimeType, params.sizeBytes, maxBytes);
+
+  // Strictly prefer Backblaze B2 as primary default, Cloudflare R2 as secondary
+  let provider: StorageProviderId | null = getActiveUploadProvider();
+  if (!provider && isBackblazeConfigured()) provider = 'backblaze_b2';
+  if (!provider && isCloudflareConfigured()) provider = 'cloudflare_r2';
+  if (!provider) {
+    throw new Error(
+      'Aucun stockage externe configuré (Backblaze B2 principal ou Cloudflare R2 secondaire).',
+    );
+  }
+
+  const normalizedMime = (params.mimeType || 'application/octet-stream')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  const safeOrg = params.organizationId.replace(/[^a-zA-Z0-9_-]/g, '');
+  const safeName = sanitizeObjectFilename(params.filename);
+  const objectKey = `orgs/${safeOrg}/${params.category}/${crypto.randomUUID()}-${safeName}`;
+  const expiresInSeconds = Math.max(60, Math.min(3600, params.expiresInSeconds || 900));
+
+  const { client, bucketName } = createS3ClientForProvider(provider);
+  const prefix = provider === 'backblaze_b2' ? 'b2' : 'r2';
+
+  const uploadUrl = await getSignedUrl(
+    client,
     new PutObjectCommand({
       Bucket: bucketName,
       Key: objectKey,
-      Body: compressed.buffer,
-      ContentType: compressed.mimeType,
-      ...(compressed.contentEncoding ? { ContentEncoding: compressed.contentEncoding } : {}),
+      ContentType: normalizedMime,
       CacheControl: 'public, max-age=31536000, immutable',
-      Metadata: {
-        organization_id: safeOrg,
-        category: params.category,
-        provider,
-        sha256: sha256Checksum,
-        original_bytes: String(compressed.originalBytes),
-        compressed_bytes: String(compressed.compressedBytes),
-        compression_strategy: compressed.strategy,
-      },
     }),
+    { expiresIn: expiresInSeconds },
   );
-
-  // Prefer custom CDN/public URL (e.g. Cloudflare Free fronting B2) to avoid Render proxy egress
-  const signedUrl = publicUrl
-    ? buildPublicAssetUrl(publicUrl, objectKey)
-    : await getSignedUrl(
-        client,
-        new GetObjectCommand({
-          Bucket: bucketName,
-          Key: objectKey,
-        }),
-        { expiresIn: 3600 },
-      );
 
   return {
     provider,
-    r2Bucket: `${prefix}:${bucketName}`,
-    r2ObjectKey: objectKey,
-    sha256Checksum,
-    signedUrl,
-    sizeBytes: compressed.compressedBytes,
-    originalBytes: compressed.originalBytes,
-    savedBytes: compressed.savedBytes,
-    savedPercent: compressed.savedPercent,
-    strategy: compressed.strategy,
-    mimeType: compressed.mimeType,
+    bucket: `${prefix}:${bucketName}`,
+    objectKey,
+    uploadUrl,
+    mimeType: normalizedMime,
     filename: safeName,
+    expiresInSeconds,
   };
 }
 

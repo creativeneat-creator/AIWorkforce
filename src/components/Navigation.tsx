@@ -13,15 +13,18 @@ import {
   FolderArchive,
   Globe2,
   GraduationCap,
+  Grid2X2,
   Hammer,
   HeartPulse,
   HelpCircle,
+  Home,
   Laptop,
   Layers,
   LayoutDashboard,
   Lock,
   LogOut,
   MessagesSquare,
+  Moon,
   Package,
   Palette,
   Plane,
@@ -31,11 +34,13 @@ import {
   Share2,
   ShieldCheck,
   Sparkles,
+  Sun,
   Target,
   Trees,
   Users,
   Workflow,
   Wrench,
+  X,
 } from 'lucide-react';
 import type { AgentRecord, OrganizationPlanRuntime, SupportedLanguage, ThemeMode, UiMode } from '../shared/types';
 import { computeUnlockedRoleCapabilities } from '../shared/roleIntelligence';
@@ -537,40 +542,373 @@ export const MobileBottomNav: React.FC<{
   activeSection: NavSectionId;
   onSelect: (section: NavSectionId) => void;
   language?: SupportedLanguage;
-}> = ({ activeSection, onSelect, language = 'fr' }) => {
-  const texts = getUiTexts(language, 'simple');
+  uiMode?: UiMode;
+  onToggleUiMode?: () => void;
+  pendingApprovalsCount?: number;
+  isPlatformAdmin?: boolean;
+  onSwitchToAdminView?: () => void;
+  agents?: AgentRecord[];
+  activeDepartmentFilter?: string | null;
+  onSelectDepartment?: (department: string | null) => void;
+  activeVerticalDomain?: StudioDomainId | null;
+  onSelectVerticalDomain?: (domain: StudioDomainId) => void;
+  studioMatrix?: StudioPricingMatrix | null;
+  organizationId?: string | null;
+  planRuntime?: OrganizationPlanRuntime | null;
+  organizationName?: string;
+  userEmail?: string | null;
+  theme?: ThemeMode;
+  onToggleTheme?: () => void;
+  onOpenHome?: () => void;
+  onSignOut?: () => void;
+  absenceMandateActive?: boolean;
+}> = ({
+  activeSection,
+  onSelect,
+  language = 'fr',
+  uiMode = 'simple',
+  onToggleUiMode,
+  pendingApprovalsCount = 0,
+  isPlatformAdmin = false,
+  onSwitchToAdminView,
+  agents = [],
+  activeDepartmentFilter = null,
+  onSelectDepartment,
+  activeVerticalDomain = null,
+  onSelectVerticalDomain,
+  studioMatrix = null,
+  organizationId = null,
+  planRuntime = null,
+  organizationName,
+  userEmail,
+  theme,
+  onToggleTheme,
+  onOpenHome,
+  onSignOut,
+  absenceMandateActive = false,
+}) => {
+  const [launcherOpen, setLauncherOpen] = React.useState(false);
+  const texts = getUiTexts(language, uiMode);
+  const effectivePlanTier = planRuntime?.planTier || null;
+  const caps = computeUnlockedRoleCapabilities(agents, isPlatformAdmin, studioMatrix, {
+    organizationId,
+    planTier: effectivePlanTier,
+  });
+
   const quickItems: { id: NavSectionId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'overview', label: texts.mobileQuickNav.overview, icon: LayoutDashboard },
     { id: 'agent_desk', label: texts.mobileQuickNav.agentDesk, icon: MessagesSquare },
     { id: 'workforce', label: texts.mobileQuickNav.workforce, icon: BriefcaseBusiness },
     { id: 'missions', label: texts.mobileQuickNav.missions, icon: Play },
-    { id: 'settings', label: texts.mobileQuickNav.settings, icon: Settings },
   ];
 
+  const isQuickActive = quickItems.some((q) => q.id === activeSection);
+
+  const ALL_MORE_ITEMS: NavItemSpec[] = [
+    { id: 'delegation_absence', icon: Plane },
+    { id: 'agent_training', icon: Sparkles },
+    { id: 'control', icon: Activity },
+    { id: 'team', icon: Users },
+    { id: 'revenue_hunter', icon: Target },
+    ...(caps.canTutor ? [{ id: 'tutor' as const, icon: BookOpen }] : []),
+    ...(caps.canTeacher ? [{ id: 'teacher' as const, icon: GraduationCap }] : []),
+    ...(caps.canCreative ? [{ id: 'creative' as const, icon: Palette }] : []),
+    ...(caps.canSeoStudio ? [{ id: 'seo_studio' as const, icon: Globe2 }] : []),
+    ...(caps.canDevStudio ? [{ id: 'dev_studio' as const, icon: Code2 }] : []),
+    ...ECOSYSTEM_ITEMS,
+  ];
+
+  const VERTICAL_ICONS: Record<StudioDomainId, React.ComponentType<{ className?: string }>> = {
+    fashion: Palette,
+    btp_painting: Building2,
+    repair_universal: Wrench,
+    medical_health: HeartPulse,
+    carpentry_metal: Hammer,
+    jewelry_crafts: Sparkles,
+    packaging_print: Package,
+    landscape_staging: Trees,
+    cinema_events_pastry: Clapperboard,
+  };
+
+  const unlockedVerticalDomains = caps.unlockedVerticalDomains.filter((d) => d !== 'fashion');
+
+  const navigateAndClose = (sectionId: NavSectionId) => {
+    onSelectDepartment?.(null);
+    onSelect(sectionId);
+    setLauncherOpen(false);
+  };
+
   return (
-    <nav
-      aria-label="Navigation mobile"
-      className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-16 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-t border-slate-200 dark:border-slate-800 flex items-center justify-around px-2"
-    >
-      {quickItems.map((item) => {
-        const Icon = item.icon;
-        const active = activeSection === item.id;
-        return (
+    <>
+      <nav
+        aria-label="Navigation mobile"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 safe-pb bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200/90 dark:border-slate-800 shadow-[0_-4px_20px_rgba(15,23,42,0.06)]"
+      >
+        <div className="h-[60px] flex items-center justify-around px-1">
+          {quickItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => navigateAndClose(item.id)}
+                className={`relative flex-1 h-full flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium transition-colors whitespace-nowrap active:scale-95 ${
+                  active
+                    ? 'text-sky-700 dark:text-sky-400 font-semibold'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-0 w-8 h-0.5 rounded-full bg-gradient-to-r from-sky-500 to-indigo-500"
+                  />
+                )}
+                <div className="relative">
+                  <Icon className="w-[18px] h-[18px]" />
+                  {item.id === 'missions' && pendingApprovalsCount > 0 && (
+                    <span className="absolute -top-1.5 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-amber-500 text-white text-[9px] font-bold flex items-center justify-center font-mono-tabular">
+                      {pendingApprovalsCount > 9 ? '9+' : pendingApprovalsCount}
+                    </span>
+                  )}
+                </div>
+                <span className="truncate max-w-[68px]">{item.label}</span>
+              </button>
+            );
+          })}
+
           <button
-            key={item.id}
             type="button"
-            onClick={() => onSelect(item.id)}
-            className={`min-h-[44px] min-w-[56px] flex flex-col items-center justify-center gap-0.5 rounded-lg px-2 text-[11px] font-medium transition-colors whitespace-nowrap ${
-              active
-                ? 'text-sky-700 dark:text-sky-300'
-                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+            onClick={() => setLauncherOpen(true)}
+            aria-label="Ouvrir tous les modules"
+            className={`relative flex-1 h-full flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium transition-colors whitespace-nowrap active:scale-95 ${
+              launcherOpen || !isQuickActive
+                ? 'text-sky-700 dark:text-sky-400 font-semibold'
+                : 'text-slate-500 dark:text-slate-400'
             }`}
           >
-            <Icon className="w-4 h-4" />
-            <span>{item.label}</span>
+            {!isQuickActive && !launcherOpen && (
+              <span
+                aria-hidden="true"
+                className="absolute top-0 w-8 h-0.5 rounded-full bg-gradient-to-r from-sky-500 to-indigo-500"
+              />
+            )}
+            <Grid2X2 className="w-[18px] h-[18px]" />
+            <span>Plus</span>
           </button>
-        );
-      })}
-    </nav>
+        </div>
+      </nav>
+
+      {/* Native Mobile App Launcher Bottom Sheet */}
+      {launcherOpen && (
+        <div
+          className="lg:hidden fixed inset-0 z-[120] bg-slate-950/60 backdrop-blur-xs flex items-end"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Tous les modules et réglages"
+          onClick={() => setLauncherOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-h-[85vh] overflow-y-auto rounded-t-3xl bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 px-4 pt-3 pb-6 safe-pb shadow-2xl animate-sheet-up space-y-4"
+          >
+            <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto" />
+
+            <div className="flex items-center justify-between gap-2 px-1">
+              <div className="min-w-0">
+                <div className="font-display font-bold text-base text-slate-900 dark:text-slate-100 truncate">
+                  {organizationName || 'Menu complet'}
+                </div>
+                {userEmail && (
+                  <div data-no-translate="true" className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    {userEmail}
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setLauncherOpen(false)}
+                aria-label="Fermer"
+                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 inline-flex items-center justify-center text-slate-600 dark:text-slate-300 shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Quick Mode & Theme Controls Row */}
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+              {onOpenHome && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLauncherOpen(false);
+                    onOpenHome();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap shrink-0"
+                >
+                  <Home className="w-3.5 h-3.5" />
+                  <span>Accueil</span>
+                </button>
+              )}
+              {onToggleUiMode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onToggleUiMode();
+                    setLauncherOpen(false);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-xs font-semibold text-sky-700 dark:text-sky-300 whitespace-nowrap shrink-0"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Mode {uiMode === 'simple' ? 'Simple → Expert' : 'Expert → Simple'}</span>
+                </button>
+              )}
+              {onToggleTheme && (
+                <button
+                  type="button"
+                  onClick={onToggleTheme}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap shrink-0"
+                >
+                  {theme === 'light' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
+                  <span>{theme === 'light' ? 'Sombre' : 'Clair'}</span>
+                </button>
+              )}
+            </div>
+
+            {isPlatformAdmin && onSwitchToAdminView && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLauncherOpen(false);
+                  onSwitchToAdminView();
+                }}
+                className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-2xl bg-slate-900 dark:bg-amber-600 text-white text-xs font-bold shadow-sm whitespace-nowrap"
+              >
+                <ShieldCheck className="w-4 h-4 text-amber-400 dark:text-white" />
+                <span>{texts.adminWorkspaceBtn}</span>
+              </button>
+            )}
+
+            {/* Icon Grid of All Modules */}
+            <div className="space-y-2">
+              <div className="px-1 text-[10.5px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                Modules & Écosystème
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {ALL_MORE_ITEMS.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeSection === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => navigateAndClose(item.id)}
+                      className={`relative p-3 rounded-2xl border flex flex-col items-center justify-center gap-1.5 text-center transition-colors active:scale-95 ${
+                        active
+                          ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300'
+                          : 'border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      <Icon className={`w-5 h-5 ${active ? 'text-sky-600 dark:text-sky-400' : 'text-slate-600 dark:text-slate-300'}`} />
+                      <span className="text-[11px] font-semibold leading-tight line-clamp-2">
+                        {texts.label(item.id)}
+                      </span>
+                      {item.id === 'delegation_absence' && absenceMandateActive && (
+                        <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Active 3D Vertical Studios */}
+            {unlockedVerticalDomains.length > 0 && (
+              <div className="space-y-2">
+                <div className="px-1 text-[10.5px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                  Studios 3D actifs
+                </div>
+                <div className="flex overflow-x-auto no-scrollbar gap-2 pb-1">
+                  {unlockedVerticalDomains.map((domain) => {
+                    const VIcon = VERTICAL_ICONS[domain] || Layers;
+                    const studioMeta =
+                      studioMatrix?.studios?.[domain] || DEFAULT_STUDIO_PRICING_MATRIX.studios[domain];
+                    const active = activeSection === 'vertical_studio' && activeVerticalDomain === domain;
+                    return (
+                      <button
+                        key={domain}
+                        type="button"
+                        onClick={() => {
+                          onSelectDepartment?.(null);
+                          onSelectVerticalDomain?.(domain);
+                          onSelect('vertical_studio');
+                          setLauncherOpen(false);
+                        }}
+                        className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 ${
+                          active
+                            ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300'
+                            : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        <VIcon className="w-4 h-4 shrink-0" />
+                        <span>{studioMeta?.shortLabel || domain}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Active Departments */}
+            {caps.activeDepartments.length > 0 && (
+              <div className="space-y-2">
+                <div className="px-1 text-[10.5px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                  Départements
+                </div>
+                <div className="flex overflow-x-auto no-scrollbar gap-2 pb-1">
+                  {caps.activeDepartments.map((dept) => {
+                    const active = activeSection === 'workforce' && activeDepartmentFilter === dept.department;
+                    return (
+                      <button
+                        key={dept.id}
+                        type="button"
+                        onClick={() => {
+                          onSelectDepartment?.(dept.department);
+                          onSelect('workforce');
+                          setLauncherOpen(false);
+                        }}
+                        className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 ${
+                          active
+                            ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300'
+                            : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        <span>{dept.department}</span>
+                        <span className="font-mono-tabular text-[10px] opacity-70">{dept.count}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {onSignOut && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLauncherOpen(false);
+                  onSignOut();
+                }}
+                className="w-full py-2.5 rounded-2xl border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 text-red-700 dark:text-red-300 text-xs font-bold inline-flex items-center justify-center gap-2"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>{texts.signOut}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </>
   );
 };

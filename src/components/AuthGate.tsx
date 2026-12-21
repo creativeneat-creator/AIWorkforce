@@ -636,9 +636,50 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 grid grid-cols-1 lg:grid-cols-12">
-      {/* Left Creative Architectural Showcase */}
-      <div className="lg:col-span-6 relative min-h-[280px] lg:min-h-screen bg-slate-900 overflow-hidden flex flex-col justify-between group">
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col lg:grid lg:grid-cols-12">
+      {/* Unified Native Mobile Top Bar (eliminates duplicate logo & scattered controls) */}
+      <div className="lg:hidden sticky top-0 z-30 safe-pt bg-slate-950/90 backdrop-blur-md border-b border-white/10 text-white px-3.5 h-14 flex items-center justify-between gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={onBackToLanding}
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/10 active:bg-white/20 text-[11.5px] font-semibold text-white whitespace-nowrap shrink-0"
+        >
+          <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+          <span>{texts.homeSite}</span>
+        </button>
+
+        <div className="flex items-center justify-center min-w-0">
+          {(siteSettings?.logoUrl || siteSettings?.logoUrlLight || siteSettings?.logoUrlDark) &&
+          (siteSettings?.seoConfig?.brandDisplayMode || 'logo_only') !== 'name_only' ? (
+            <SmartBrandLogo
+              src={siteSettings?.logoUrl}
+              logoUrlLight={siteSettings?.logoUrlLight || siteSettings?.logoUrl}
+              logoUrlDark={siteSettings?.logoUrlDark || siteSettings?.logoUrl}
+              theme="dark"
+              alt={siteSettings?.siteName || 'Geniis'}
+              className="h-6 w-auto max-w-[104px] object-contain"
+            />
+          ) : (
+            <span className="font-display font-bold text-sm truncate text-white">
+              {siteSettings?.siteName || 'Geniis'}
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-label="Basculer thème clair ou sombre"
+            className="w-8 h-8 inline-flex items-center justify-center rounded-lg bg-white/10 active:bg-white/20 text-white transition-colors"
+          >
+            {theme === 'light' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
+          </button>
+        </div>
+      </div>
+
+      {/* Left Creative Architectural Showcase (compact panoramic visual on mobile, full height split on desktop) */}
+      <div className="lg:col-span-6 relative h-[168px] sm:h-[210px] lg:h-auto lg:min-h-screen bg-slate-900 overflow-hidden flex flex-col justify-end lg:justify-between group shrink-0">
         <img
           src="/images/ai_auth_command.webp"
           alt="Poste de commandement souverain privé supervisant les départements IA et la gouvernance globale de l'entreprise"
@@ -646,16 +687,17 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           height={806}
           decoding="async"
           referrerPolicy="no-referrer"
-          className="absolute inset-0 w-full h-full object-cover animate-auth-drift"
+          className="absolute inset-0 w-full h-full object-cover object-center animate-auth-drift"
         />
-        <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/65 to-slate-950/35" />
+        <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/60 to-slate-950/20 lg:via-slate-950/65 lg:to-slate-950/35" />
         {/* Subtle holographic light scan layer */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-sky-400/15 via-cyan-300/5 to-transparent animate-holo-scan"
+          className="pointer-events-none absolute inset-x-0 top-0 h-20 lg:h-32 bg-gradient-to-b from-sky-400/15 via-cyan-300/5 to-transparent animate-holo-scan"
         />
 
-        <div className="relative z-10 p-8 lg:p-12 flex items-center justify-between studio-enter">
+        {/* Desktop Showcase Top Bar */}
+        <div className="hidden lg:flex relative z-10 p-12 items-center justify-between studio-enter">
           <button
             type="button"
             onClick={onBackToLanding}
@@ -690,13 +732,57 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           </div>
         </div>
 
-        <div className="relative z-10 p-8 lg:p-12 space-y-6 text-white max-w-xl">
+        {/* Mobile compact overlay headline & trust strip */}
+        <div className="lg:hidden relative z-10 px-4 pb-8 pt-4 text-white space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold text-sky-300 inline-flex items-center gap-1 truncate">
+              <Sparkles className="w-3 h-3 shrink-0 animate-holo-flicker" />
+              Espace souverain privé
+            </span>
+            <div className="flex -space-x-1.5 shrink-0">
+              {[
+                '/images/avatar_exec_classic.webp',
+                '/images/avatar_creative_studio.webp',
+                '/images/avatar_global_heritage.webp',
+                '/images/avatar_tutor_pedagogy.webp',
+              ].map((src) => (
+                <img
+                  key={src}
+                  src={src}
+                  alt="Spécialiste métier"
+                  width={24}
+                  height={24}
+                  decoding="async"
+                  referrerPolicy="no-referrer"
+                  className="w-6 h-6 rounded-full object-cover border border-slate-900 shadow-sm"
+                />
+              ))}
+            </div>
+          </div>
+          <h2 className="font-display text-lg font-bold leading-tight text-balance">
+            Dirigez tous les métiers du monde depuis votre poche.
+          </h2>
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar text-[10.5px] text-slate-100/95">
+            <span className="inline-flex items-center gap-1 shrink-0 whitespace-nowrap">
+              <ShieldCheck className="w-3 h-3 text-emerald-400 shrink-0" />
+              Anti-fraude
+            </span>
+            <span className="opacity-40">·</span>
+            <span className="inline-flex items-center gap-1 shrink-0 whitespace-nowrap">
+              <Lock className="w-3 h-3 text-sky-300 shrink-0" />
+              OTP 6 chiffres &amp; 2FA
+            </span>
+          </div>
+        </div>
+
+        {/* Desktop full showcase copy */}
+        <div className="hidden lg:block relative z-10 p-12 space-y-6 text-white max-w-xl">
           <div className="space-y-3 studio-enter delay-75">
             <p className="text-xs font-semibold text-sky-300 inline-flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 animate-holo-flicker" />
               Espace souverain pour entreprises et particuliers
             </p>
-            <h2 className="font-display text-2xl lg:text-4xl font-bold leading-tight text-balance">
+            <h2 className="font-display text-4xl font-bold leading-tight text-balance">
               Un bureau privé protégé pour diriger tous les métiers du monde.
             </h2>
             <p className="text-sm text-slate-200 leading-relaxed">
@@ -705,7 +791,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-4 border-t border-white/15 text-xs text-slate-100 studio-enter delay-150">
+          <div className="grid grid-cols-2 gap-3 pt-4 border-t border-white/15 text-xs text-slate-100 studio-enter delay-150">
             <div className="flex items-start gap-2.5 p-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 transition-all duration-200 hover:-translate-y-0.5">
               <ShieldCheck className="w-4 h-4 text-sky-300 shrink-0 mt-0.5 animate-orbit-pulse" />
               <span>Bouclier anti-adresses jetables, factices & doublons</span>
@@ -743,26 +829,26 @@ export const AuthGate: React.FC<AuthGateProps> = ({
         </div>
       </div>
 
-      {/* Right Authentication Form Panel */}
-      <div className="lg:col-span-6 flex flex-col justify-between px-6 py-8 lg:px-14 lg:py-10 overflow-y-auto">
-        <div className="flex items-center justify-between lg:justify-end gap-2 studio-enter">
-          <div className="lg:hidden flex items-center gap-2 min-w-0">
-            {(siteSettings?.logoUrl || siteSettings?.logoUrlLight || siteSettings?.logoUrlDark) &&
-            (siteSettings?.seoConfig?.brandDisplayMode || 'logo_only') !== 'name_only' ? (
-              <SmartBrandLogo
-                src={siteSettings?.logoUrl}
-                logoUrlLight={siteSettings?.logoUrlLight || siteSettings?.logoUrl}
-                logoUrlDark={siteSettings?.logoUrlDark || siteSettings?.logoUrl}
-                theme={theme}
-                alt={siteSettings?.siteName || 'Geniis'}
-                className="h-8 w-auto max-w-[140px] object-contain"
-              />
-            ) : (
-              <span className="font-display font-bold text-sm truncate">
-                {siteSettings?.siteName || 'Geniis'}
-              </span>
-            )}
-          </div>
+      {/* Right Authentication Form Panel (native overlapping sheet on mobile) */}
+      <div className="lg:col-span-6 relative z-20 -mt-5 lg:mt-0 rounded-t-3xl lg:rounded-none bg-slate-50 dark:bg-slate-950 shadow-[0_-10px_28px_-14px_rgba(15,23,42,0.35)] lg:shadow-none flex-1 flex flex-col justify-between px-4 sm:px-6 pt-5 pb-6 lg:px-14 lg:py-10 overflow-y-auto safe-pb">
+        {/* Mobile Locale & Currency bar inside the sheet (high contrast, zero crowding) */}
+        <div className="lg:hidden flex items-center justify-between gap-2 pb-3 mb-2 border-b border-slate-200/70 dark:border-slate-800/80">
+          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
+            {detectedCountryLabel ? `Langue & devise · ${detectedCountryLabel}` : 'Langue & devise'}
+          </span>
+          <LocaleCurrencySelector
+            language={language}
+            currency={currency}
+            detectedCountryLabel={detectedCountryLabel}
+            onChangeLanguage={onChangeLanguage}
+            onChangeCurrency={onChangeCurrency}
+            onResetAuto={onResetAuto}
+            compact
+          />
+        </div>
+
+        {/* Desktop Controls (hidden on mobile because unified bar is at top) */}
+        <div className="hidden lg:flex items-center justify-end gap-2 studio-enter">
           <div className="flex items-center gap-2">
             <LocaleCurrencySelector
               language={language}
@@ -784,7 +870,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           </div>
         </div>
 
-        <div key={step} className="max-w-md w-full mx-auto my-auto py-6 space-y-5 studio-enter">
+        <div key={step} className="max-w-md w-full mx-auto lg:my-auto py-1 sm:py-4 lg:py-6 space-y-4 sm:space-y-5 studio-enter">
           {step === 'signup_otp' ? (
             <div className="space-y-5">
               <div>
@@ -933,10 +1019,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           ) : (
             <>
               <div>
-                <h1 className="font-display text-2xl lg:text-3xl font-bold tracking-tight">
+                <h1 className="font-display text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight">
                   {mode === 'signup' ? 'Ouvrir votre espace privé' : 'Accéder à votre espace'}
                 </h1>
-                <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400">
+                <p className="mt-1 text-xs sm:text-sm text-slate-600 dark:text-slate-400">
                   Connexion protégée par vérification OTP à 6 chiffres et bouclier anti-fraude.
                 </p>
               </div>
@@ -955,13 +1041,14 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     setError(null);
                     setMessage(null);
                   }}
-                  className={`relative z-10 flex-1 py-2 text-xs font-semibold rounded-lg transition-colors duration-200 ${
+                  className={`relative z-10 flex-1 py-2 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors duration-200 ${
                     mode === 'signup'
                       ? 'text-slate-900 dark:text-white'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   }`}
                 >
-                  Inscription vérifiée
+                  <span className="sm:hidden">Inscription</span>
+                  <span className="hidden sm:inline">Inscription vérifiée</span>
                 </button>
                 <button
                   type="button"
@@ -970,7 +1057,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     setError(null);
                     setMessage(null);
                   }}
-                  className={`relative z-10 flex-1 py-2 text-xs font-semibold rounded-lg transition-colors duration-200 ${
+                  className={`relative z-10 flex-1 py-2 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors duration-200 ${
                     mode === 'signin'
                       ? 'text-slate-900 dark:text-white'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -1182,41 +1269,53 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
               {/* Active Demo Accounts (Admin, Entreprise, Particulier) */}
               {Array.isArray(providersState?.demos) && providersState.demos.length > 0 && (
-                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
-                      Accès Démo instantané (3 profils)
+                <div className="p-3.5 sm:p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap">
+                      <Sparkles className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                      <span className="sm:hidden">Accès Démo (3 profils)</span>
+                      <span className="hidden sm:inline">Accès Démo instantané (3 profils)</span>
                     </span>
-                    <span className="text-[11px] text-slate-500">Gérable par l’Admin</span>
+                    <span className="hidden sm:inline text-[11px] text-slate-500">Gérable par l’Admin</span>
                   </div>
-                  <div className="grid grid-cols-1 gap-2">
-                    {providersState.demos.map((demo) => (
-                      <button
-                        key={demo.demoKey}
-                        type="button"
-                        disabled={demoBusy !== null}
-                        onClick={() => handleDemoLogin(demo.demoKey)}
-                        className="group w-full p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-sky-500 dark:hover:border-sky-500 bg-slate-50 dark:bg-slate-950/60 hover:bg-sky-50/50 dark:hover:bg-sky-950/20 text-left transition-all duration-200 hover:-translate-y-0.5 flex items-center justify-between gap-3 studio-enter"
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="p-1.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shrink-0 transition-transform duration-200 group-hover:scale-110">
-                            {demoIcon(demo.demoKey)}
-                          </div>
-                          <div className="min-w-0">
-                            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                              {demo.displayName}
+                  <div className="grid grid-cols-3 sm:grid-cols-1 gap-2">
+                    {providersState.demos.map((demo) => {
+                      const shortDemoLabel =
+                        demo.demoKey === 'admin'
+                          ? 'Admin'
+                          : demo.demoKey === 'enterprise'
+                            ? 'Entreprise'
+                            : 'Particulier';
+                      return (
+                        <button
+                          key={demo.demoKey}
+                          type="button"
+                          disabled={demoBusy !== null}
+                          onClick={() => handleDemoLogin(demo.demoKey)}
+                          className="group w-full p-2.5 rounded-xl sm:rounded-lg border border-slate-200 dark:border-slate-800 hover:border-sky-500 dark:hover:border-sky-500 bg-slate-50 dark:bg-slate-950/60 hover:bg-sky-50/50 dark:hover:bg-sky-950/20 sm:text-left transition-all duration-200 sm:hover:-translate-y-0.5 active:scale-[0.98] flex flex-col sm:flex-row items-center justify-center sm:justify-between gap-1.5 sm:gap-3 studio-enter"
+                        >
+                          <div className="flex flex-col sm:flex-row items-center gap-1.5 sm:gap-2.5 min-w-0">
+                            <div className="p-1.5 rounded-lg sm:rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shrink-0 transition-transform duration-200 group-hover:scale-110">
+                              {demoIcon(demo.demoKey)}
                             </div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                              {demo.roleLabel}
+                            <div className="min-w-0 text-center sm:text-left">
+                              <div className="sm:hidden text-[11px] font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                                {demoBusy === demo.demoKey ? '...' : shortDemoLabel}
+                              </div>
+                              <div className="hidden sm:block text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                {demo.displayName}
+                              </div>
+                              <div className="hidden sm:block text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                {demo.roleLabel}
+                              </div>
                             </div>
                           </div>
-                        </div>
-                        <span className="text-[11px] font-semibold text-sky-700 dark:text-sky-400 shrink-0 transition-transform duration-200 group-hover:translate-x-0.5">
-                          {demoBusy === demo.demoKey ? 'Ouverture...' : 'Entrer →'}
-                        </span>
-                      </button>
-                    ))}
+                          <span className="hidden sm:inline text-[11px] font-semibold text-sky-700 dark:text-sky-400 shrink-0 transition-transform duration-200 group-hover:translate-x-0.5">
+                            {demoBusy === demo.demoKey ? 'Ouverture...' : 'Entrer →'}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
 
                   {adminPasscodeModal.open && (
@@ -1294,15 +1393,17 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           )}
         </div>
 
-        <div className="max-w-md w-full mx-auto pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2 text-[11px] text-slate-500 dark:text-slate-400">
-          <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
-            <button type="button" onClick={() => onOpenLegal('legal')} className="hover:text-slate-900 dark:hover:text-slate-200">
+        <div className="max-w-md w-full mx-auto mt-5 lg:mt-0 pt-3.5 border-t border-slate-200 dark:border-slate-800 space-y-2 text-[11px] text-slate-500 dark:text-slate-400">
+          <div className="flex flex-wrap items-center justify-center gap-x-2.5 sm:gap-x-5 gap-y-1.5">
+            <button type="button" onClick={() => onOpenLegal('legal')} className="hover:text-slate-900 dark:hover:text-slate-200 whitespace-nowrap">
               {texts.legalNotice}
             </button>
-            <button type="button" onClick={() => onOpenLegal('privacy')} className="hover:text-slate-900 dark:hover:text-slate-200">
+            <span className="sm:hidden opacity-40">·</span>
+            <button type="button" onClick={() => onOpenLegal('privacy')} className="hover:text-slate-900 dark:hover:text-slate-200 whitespace-nowrap">
               {texts.privacyPolicy}
             </button>
-            <button type="button" onClick={() => onOpenLegal('terms')} className="hover:text-slate-900 dark:hover:text-slate-200">
+            <span className="sm:hidden opacity-40">·</span>
+            <button type="button" onClick={() => onOpenLegal('terms')} className="hover:text-slate-900 dark:hover:text-slate-200 whitespace-nowrap">
               {texts.termsOfUse}
             </button>
           </div>

@@ -118,6 +118,66 @@
   background: rgba(2, 132, 199, 0.9);
 }
 
+/* Mobile-only: hide every vertical scrollbar across the entire site (page, modals, drawers, sheets, lists)
+   while keeping touch/wheel scrolling active and preserving slim horizontal scrollbars (.thin-h-scrollbar). */
+@media (max-width: 767px) {
+  html,
+  body,
+  *:not(.thin-h-scrollbar) {
+    -ms-overflow-style: none !important;
+    scrollbar-width: none !important;
+  }
+
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar,
+  *:not(.thin-h-scrollbar)::-webkit-scrollbar {
+    display: none !important;
+    width: 0px !important;
+    height: 0px !important;
+    background: transparent !important;
+  }
+
+  html::-webkit-scrollbar:vertical,
+  body::-webkit-scrollbar:vertical,
+  *::-webkit-scrollbar:vertical {
+    display: none !important;
+    width: 0px !important;
+  }
+
+  html::-webkit-scrollbar-button,
+  body::-webkit-scrollbar-button,
+  *::-webkit-scrollbar-button,
+  *::-webkit-scrollbar-corner {
+    display: none !important;
+    width: 0px !important;
+    height: 0px !important;
+    background: transparent !important;
+  }
+
+  .thin-h-scrollbar {
+    overflow-y: hidden !important;
+  }
+  .thin-h-scrollbar.overflow-y-auto {
+    overflow-y: auto !important;
+    scrollbar-width: none !important;
+    -ms-overflow-style: none !important;
+  }
+  .thin-h-scrollbar::-webkit-scrollbar {
+    display: block !important;
+    width: 0px !important;
+    height: 6px !important;
+  }
+  .thin-h-scrollbar.overflow-y-auto::-webkit-scrollbar {
+    display: none !important;
+    width: 0px !important;
+    height: 0px !important;
+  }
+  .thin-h-scrollbar::-webkit-scrollbar:vertical {
+    display: none !important;
+    width: 0px !important;
+  }
+}
+
 @keyframes holoScanY {
   0% {
     transform: translateY(-100%);
@@ -256,3 +316,53 @@
 .animate-drawer-right {
   animation: drawerSlideRight 200ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
+
+@keyframes marqueeScroll {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.animate-marquee-scroll {
+  display: flex;
+  width: max-content;
+  animation: marqueeScroll 22s linear infinite;
+  will-change: transform;
+}
+
+.animate-marquee-scroll:hover,
+.animate-marquee-scroll:active {
+  animation-play-state: paused;
+}
+
+@keyframes sheetSlideUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 100%, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-sheet-up {
+  animation: sheetSlideUp 240ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.mobile-edge-fade {
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 4%, #000 96%, transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0%, #000 4%, #000 96%, transparent 100%);
+}
+
+.safe-pb {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.safe-pt {
+  padding-top: env(safe-area-inset-top);
+}
+

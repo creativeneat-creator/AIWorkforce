@@ -351,10 +351,10 @@ export const PUBLIC_JARVIS_RAG_DOCS: PublicRagDoc[] = [
     id: 'rag-creative-studio',
     nodeId: 'creative',
     category: 'studios',
-    title: 'Studio Création Visuelle & Marketing : Formats Réseaux Sociaux & Textes',
+    title: 'Studio Création & Studio Média IA (Image HD, Vidéo MP4, Avatar, 3D, Musique, Montage)',
     excerpt:
-      'Permet de concevoir des visuels percutants, des bannières web et des visuels verticaux (9:16 pour Statuts WhatsApp/TikTok/Reels, 1:1 pour Instagram, 16:9 pour LinkedIn/YouTube). Rédige des accroches publicitaires selon les méthodes AIDA et PAS.',
-    keywords: ['studio creatif', 'visuels', 'images', 'bannieres', 'formats', '9:16', '1:1', 'marketing', 'copywriting', 'accroches'],
+      'Le module « Studios Créatifs » regroupe 3 espaces complémentaires : (1) « Studio Média IA » pour créer de vrais médias haute qualité — Images HD & graphisme (Flux Schnell rapide/éco, Flux Pro 1.1 rendu photo studio, Ideogram V3 texte net pour affiches et logos, Gemini Studio Image HD), Vidéos MP4 (Wan 2.1 économique, Kling 1.6 Pro réalisme publicitaire, Veo 3 Fast qualité cinéma), Avatars parlants & synchro labiale (LivePortrait animation photo, Kling LipSync Pro sur fond vidéo déjà tourné), 3D (Trellis photo vers .GLB, Tripo3D v2.5 textures détaillées, Script Blender .py gratuit à 0 crédit pour votre ordinateur), Musique & Chansons (ACE-Step économique, MiniMax Music qualité studio) et Voix/Montage (sous-titres automatiques SRT, projet de montage .xml importable dans Premiere Pro / DaVinci Resolve à 0 crédit) ; (2) « Atelier Mode 3D » ; (3) « Storyboards & Exports » (SVG, PPTX, Word/PDF).',
+    keywords: ['studio creatif', 'studio media ia', 'visuels', 'images', 'image hd', 'flux', 'ideogram', 'video', 'mp4', 'wan', 'kling', 'veo', 'avatar', 'lipsync', '3d', 'glb', 'blender', 'musique', 'chanson', 'whisper', 'srt', 'premiere', 'davinci', 'xml', 'bannieres', 'formats', '9:16', '1:1', '16:9'],
   },
   {
     id: 'rag-seo-studio',
@@ -431,10 +431,10 @@ export const PUBLIC_JARVIS_RAG_DOCS: PublicRagDoc[] = [
     id: 'rag-vault-storage',
     nodeId: 'storage',
     category: 'storage',
-    title: 'Coffre Documentaire : Chiffrement Étanche & Indexation Plein Texte',
+    title: 'Coffre Documentaire & Hébergement Sécurisé de vos Fichiers',
     excerpt:
-      'Le Coffre stocke vos devis, factures, contrats, fiches de paie et médias sous chiffrement étanche. Chaque organisation dispose de son espace de stockage hermétique inaccessible aux tiers. Les agents autorisés peuvent y rechercher des informations pour préparer leurs livrables.',
-    keywords: ['coffre', 'documents', 'fichiers', 'stockage', 'chiffrement', 'devis', 'factures', 'contrats', 'confidentialite'],
+      'Tous vos documents et créations (devis, factures, contrats, images HD, vidéos MP4, rushs jusqu’à 250 Mo, objets 3D et musiques) sont conservés dans votre espace privé, sécurisé et strictement isolé des autres comptes. Vous pouvez prévisualiser et télécharger vos fichiers à tout moment via des liens privés temporaires. Les brouillons créés dans le Studio Média IA restent disponibles 14 jours. Pour des raisons de sécurité, aucun détail sur notre infrastructure interne d’hébergement n’est communiqué.',
+    keywords: ['coffre', 'documents', 'fichiers', 'stockage', 'hebergement', 'securise', 'confidentialite', 'prive', 'telecharger', 'conservation', '14 jours', 'rush', 'ou sont stockes', 'infrastructure'],
   },
   {
     id: 'rag-site-settings',
@@ -473,6 +473,33 @@ export const PUBLIC_JARVIS_RAG_DOCS: PublicRagDoc[] = [
     excerpt:
       'Accessible à Cotonou comme à l’international et pour la diaspora : Palier 0 gratuit (0 cr.) pour le catalogue 10 800+, la sculpture 3D locale, le détourage pagne, le métrage, le patron SVG, le visagisme et la CompCard ; Palier 1 (0,5 cr.) pour un aperçu/retouche IA léger ; Palier 2 (2 cr., confirmation explicite obligatoire) pour un rendu Studio HD sans filigrane. Les Micro-packs Atelier (500 FCFA / 5 cr., 1 000 FCFA / 12 cr., 2 500 FCFA / 35 cr., convertis en FCFA / EUR / USD) ouvrent le paiement réel FeexPay v2 avec choix libre entre Carte bancaire (Visa, Mastercard), Mobile Money (MTN MoMo, Moov Money, Celtiis Cash, Wave, Orange Money), Virement bancaire et Crypto.',
     keywords: ['cotonou', 'economie', 'micro pack', 'fcfa', 'eur', 'usd', 'carte bancaire', 'visa', 'mastercard', 'feexpay', 'mobile money', 'mtn', 'moov', 'celtiis', 'wave', 'orange', 'virement', 'crypto', 'palier 0', 'palier 1', 'palier 2', '0.5 credit', 'cache textile'],
+  },
+  {
+    id: 'rag-media-ai-billing-admin',
+    nodeId: 'media_ai_studio',
+    category: 'billing',
+    title: 'Tarification du Studio Média IA : Devis avant Lancement & Remboursement Automatique 100 %',
+    excerpt:
+      'Le Studio Média IA fonctionne de façon simple et transparente : (1) avant chaque génération, le coût exact en crédits et en euros s’affiche clairement selon le modèle (Éco, Pro ou Premium), le format et la durée ou quantité choisie ; (2) si un service est temporairement indisponible, aucun crédit n’est prélevé ; (3) en cas d’échec pendant la création, 100 % des crédits engagés sont remboursés automatiquement sur votre solde ; (4) les scripts de montage Premiere Pro / DaVinci (.xml) et les scènes Blender (.py) utilisables sur votre ordinateur sont entièrement gratuits (0 crédit).',
+    keywords: ['facturation media', 'prix video', 'prix image', 'prix chanson', 'tarif studio media', 'devis', 'remboursement automatique', 'credits media', 'gratuit', '0 credit'],
+  },
+  {
+    id: 'rag-media-ai-roles-workflows',
+    nodeId: 'media_ai_roles',
+    category: 'studios',
+    title: 'Guide par Poste : Monteur Vidéo, Graphiste, 3D/Blender, Compositeur & Avatar IA',
+    excerpt:
+      'Voici exactement quel outil choisir selon votre besoin et votre agent métier : • Monteur Vidéo / Réalisateur : créez vos plans vidéo IA avec Wan 2.1 (rapide et économique, 3–10 s), Kling 1.6 Pro (mouvement réaliste, 5–10 s) ou Veo 3 Fast (rendu cinéma, 4–8 s), générez vos sous-titres synchronisés (SRT, 1–60 min), puis exportez gratuitement (0 cr.) un projet de montage (.xml) prêt à ouvrir dans Premiere Pro ou DaVinci Resolve avec vos rushs. • Graphiste / Brand Designer : utilisez Flux Schnell (visuels rapides), Flux Pro 1.1 (photos studio nettes sans déformations), Ideogram V3 (affiches, flyers et logos avec texte propre sans faute) ou Gemini Studio Image HD. • Artiste 3D / Architecte : convertissez une photo en objet 3D (.GLB) avec Trellis 3D, générez un objet texturé à partir de texte avec Tripo3D v2.5, ou téléchargez gratuitement un script Blender (.py, 0 cr.) à lancer sur votre PC. • Compositeur / Producteur Audio : créez des chansons avec paroles et jingles avec ACE-Step (éco) ou MiniMax Music (rendu studio). • Présentateur / Formateur IA : animez une photo avec LivePortrait ou réalisez une synchro labiale sur une vidéo déjà tournée avec Kling LipSync Pro (case de consentement image/voix obligatoire avant lancement).',
+    keywords: ['monteur video', 'graphiste', 'artiste 3d', 'compositeur', 'presentateur', 'formateur', 'animer photo', 'remplacer presentateur', 'fond video', 'synchro labiale', 'consentement', 'deepfake', 'rush', 'premiere pro', 'capcut', 'davinci resolve', 'blender', 'tripo3d', 'trellis', 'ace-step', 'minimax music', 'ideogram', 'flux pro', 'flux schnell', 'liveportrait'],
+  },
+  {
+    id: 'rag-media-b2-r2-architecture',
+    nodeId: 'storage',
+    category: 'storage',
+    title: 'Confidentialité & Détails Techniques Internes',
+    excerpt:
+      'Pour garantir la sécurité et la protection des données de tous nos clients, nous ne communiquons aucune information technique interne sur notre hébergement, nos fournisseurs de stockage, nos bases de données ou notre architecture serveur. Vos fichiers, médias et créations sont simplement conservés de manière sécurisée et privée dans votre espace personnel (brouillons du Studio Média IA conservés 14 jours), et vous pouvez les télécharger ou les supprimer à tout moment.',
+    keywords: ['stockage', 'hebergement', 'serveur', 'base de donnees', 'infrastructure', 'architecture', 'fournisseur', 'backblaze', 'cloudflare', 'supabase', 'r2', 'b2', 's3', 'api interne', 'cle api', 'comment cest stocke', 'ou sont stockees les videos', 'technique'],
   },
 ];
 

@@ -784,55 +784,53 @@ export const OverviewView: React.FC<OverviewProps> = ({
   ];
 
   return (
-    <div className="space-y-8 studio-enter">
+    <div className="space-y-5 sm:space-y-8 studio-enter">
       {/* Executive Header */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-6">
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-            <span className="font-medium text-slate-700 dark:text-slate-300">{organization.name}</span>
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3 sm:gap-4 border-b border-slate-200 dark:border-slate-800 pb-4 sm:pb-6">
+        <div className="space-y-1">
+          <div className="flex flex-nowrap overflow-x-auto no-scrollbar items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+            <span className="font-semibold text-slate-700 dark:text-slate-300">{organization.name}</span>
             <span aria-hidden="true">·</span>
             <span>{organization.sector}</span>
             <span aria-hidden="true">·</span>
             <span className="font-mono-tabular">
               {organization.country} / {organization.currency}
             </span>
-            <span aria-hidden="true">·</span>
-            <span>{organization.timezone}</span>
           </div>
-          <h1 className="font-display text-2xl lg:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-100 text-balance">
+          <h1 className="font-display text-lg sm:text-2xl lg:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-100 text-balance leading-snug">
             {uiMode === 'simple'
               ? 'Pilotage de votre organisation et équipes IA'
               : 'Console de pilotage · Capital Humain, Missions & Conformité'}
           </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400 max-w-2xl">
-            Supervision humaine en direct : chaque poste créé déploie son agent, son avatar, ses objectifs KPI et ses missions automatiques.
+          <p className="text-[12px] sm:text-sm text-slate-600 dark:text-slate-400 max-w-2xl leading-snug">
+            Supervision humaine en direct : chaque poste créé déploie son agent, son avatar, ses KPI et ses missions.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="flex flex-nowrap overflow-x-auto no-scrollbar items-center gap-2 shrink-0 pb-0.5">
           <button
             type="button"
             onClick={() => (onOpenAgentDesk ? onOpenAgentDesk() : onNavigate('agent_desk'))}
-            className="px-4 py-2.5 text-xs sm:text-sm font-medium rounded-lg border border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-sky-800 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/40 transition-colors whitespace-nowrap inline-flex items-center gap-2"
+            className="px-3.5 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-medium rounded-xl sm:rounded-lg border border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-sky-800 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/40 transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 sm:gap-2"
           >
-            <MessagesSquare className="w-4 h-4" />
-            Bureau & Chat IA
+            <MessagesSquare className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+            <span>Bureau & Chat IA</span>
           </button>
           <button
             type="button"
             onClick={() => onNavigate('workforce')}
-            className="px-4 py-2.5 text-xs sm:text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap inline-flex items-center gap-2"
+            className="px-3.5 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-medium rounded-xl sm:rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 sm:gap-2"
           >
-            <BriefcaseBusiness className="w-4 h-4 text-sky-600 dark:text-sky-400" />
-            Recruter / Créer un poste
+            <BriefcaseBusiness className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+            <span>Créer un poste</span>
           </button>
           <button
             type="button"
             onClick={() => onNavigate('missions')}
-            className="px-4 py-2.5 text-xs sm:text-sm font-semibold rounded-lg bg-sky-700 hover:bg-sky-800 text-white transition-colors whitespace-nowrap inline-flex items-center gap-2"
+            className="px-3.5 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-semibold rounded-xl sm:rounded-lg bg-sky-700 hover:bg-sky-800 text-white transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 sm:gap-2"
           >
-            <Play className="w-4 h-4" />
-            Lancer une mission
+            <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+            <span>Mission</span>
           </button>
         </div>
       </div>
@@ -859,23 +857,23 @@ export const OverviewView: React.FC<OverviewProps> = ({
         </div>
       )}
 
-      {/* Guided 4-Step Operational Chain */}
-      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      {/* Guided 4-Step Operational Chain — Horizontal swipeable stepper on mobile */}
+      <section className="rounded-2xl sm:rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-6 space-y-3 sm:space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 sm:gap-2">
           <div>
-            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+            <h2 className="font-display text-sm sm:text-base font-semibold text-slate-900 dark:text-slate-100">
               Chaîne logique de déploiement
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              De la création du poste jusqu’à la validation des livrables en 4 étapes continues.
+            <p className="text-[11.5px] sm:text-xs text-slate-500 dark:text-slate-400">
+              4 étapes continues du poste jusqu’aux livrables.
             </p>
           </div>
-          <span className="text-xs font-mono-tabular text-slate-500 dark:text-slate-400">
-            {activeAgents} actif(s) · {missions.length} mission(s) · {pendingApprovals.length} à approuver
+          <span className="text-[11px] sm:text-xs font-mono-tabular text-slate-500 dark:text-slate-400 whitespace-nowrap">
+            {activeAgents} actif(s) · {missions.length} mission(s) · {pendingApprovals.length} à valider
           </span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
+        <div className="flex overflow-x-auto snap-x snap-mandatory gap-2.5 no-scrollbar sm:grid sm:grid-cols-2 lg:grid-cols-4 sm:gap-3 pt-0.5">
           {workflowStages.map((stage) => {
             const Icon = stage.icon;
             return (
@@ -883,22 +881,22 @@ export const OverviewView: React.FC<OverviewProps> = ({
                 key={stage.step}
                 type="button"
                 onClick={() => onNavigate(stage.target)}
-                className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 hover:border-sky-500 dark:hover:border-sky-500 text-left transition-colors group space-y-2"
+                className="snap-start shrink-0 w-[68vw] max-w-[235px] sm:w-auto sm:max-w-none p-3.5 sm:p-4 rounded-xl sm:rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 hover:border-sky-500 dark:hover:border-sky-500 text-left transition-colors group space-y-1.5 sm:space-y-2"
               >
-                <div className="flex items-center justify-between text-xs">
+                <div className="flex items-center justify-between text-[11px] sm:text-xs">
                   <span className="font-mono-tabular font-semibold text-sky-700 dark:text-sky-400">
                     Étape {stage.step}
                   </span>
                   {stage.done ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    <CheckCircle2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-600 dark:text-emerald-400" />
                   ) : (
-                    <Icon className="w-4 h-4 text-slate-400 group-hover:text-sky-600 dark:group-hover:text-sky-400 transition-colors" />
+                    <Icon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-400 group-hover:text-sky-600 dark:group-hover:text-sky-400 transition-colors" />
                   )}
                 </div>
-                <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                <div className="text-[13px] sm:text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug">
                   {stage.title}
                 </div>
-                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-400 leading-relaxed line-clamp-2 sm:line-clamp-none">
                   {stage.detail}
                 </p>
               </button>
@@ -907,168 +905,217 @@ export const OverviewView: React.FC<OverviewProps> = ({
         </div>
       </section>
 
-      {/* 4 Primary KPI strip (strict tabular-nums, single-elevation cards) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
-            <span>Postes & agents actifs</span>
-            <Bot className="w-4 h-4 text-sky-600 dark:text-sky-400" />
-          </div>
-          <div className="mt-2.5 flex items-baseline justify-between">
-            <span className="text-2xl font-bold font-mono-tabular text-slate-900 dark:text-slate-100">
-              {activeAgents}{' '}
-              <span className="text-sm font-normal text-slate-400">/ {visibleAgents.length}</span>
-            </span>
-            <button
-              type="button"
-              onClick={() => onNavigate('workforce')}
-              className="text-xs font-medium text-sky-700 dark:text-sky-400 hover:underline inline-flex items-center gap-1"
-            >
-              Gérer <ArrowRight className="w-3 h-3" />
-            </button>
-          </div>
-          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-            199+ métiers & qualifications mondiales disponibles
-          </p>
-        </div>
-
-        <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
-            <span>Validations humaines</span>
-            <ShieldCheck className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-          </div>
-          <div className="mt-2.5 flex items-baseline justify-between">
-            <span className="text-2xl font-bold font-mono-tabular text-slate-900 dark:text-slate-100">
-              {pendingApprovals.length}
-            </span>
-            <button
-              type="button"
-              onClick={() => onNavigate('missions')}
-              className="text-xs font-medium text-amber-700 dark:text-amber-400 hover:underline inline-flex items-center gap-1"
-            >
-              Examiner <ArrowRight className="w-3 h-3" />
-            </button>
-          </div>
-          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono-tabular">
-            {missions.length} mission(s) au total
-          </p>
-        </div>
-
-        <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
-            <span>Garde-fous actifs</span>
-            <Scale className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-          </div>
-          <div className="mt-2.5 flex items-baseline justify-between">
-            <span className="text-2xl font-bold font-mono-tabular text-slate-900 dark:text-slate-100">
-              {activePolicies}
-            </span>
-            <button
-              type="button"
-              onClick={() => onNavigate('workforce')}
-              className="text-xs font-medium text-indigo-700 dark:text-indigo-400 hover:underline inline-flex items-center gap-1"
-            >
-              Règles <ArrowRight className="w-3 h-3" />
-            </button>
-          </div>
-          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-            Matrice de risque A à E active
-          </p>
-        </div>
-
-        <div className="relative p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
-            <span>{freeAvailability?.isFreeTier && totalCredits <= 0 ? 'Mode Découverte & Coffre' : 'Crédits & coffre'}</span>
-            <Wallet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-          </div>
-          {freeAvailability?.isFreeTier && totalCredits <= 0 ? (
-            <>
-              <div className="mt-2.5 flex items-baseline justify-between gap-2">
-                <span className="text-lg font-bold text-slate-900 dark:text-slate-100 truncate">
-                  {freeAvailability.availabilityLevel === 'optimal'
-                    ? 'Serveur disponible'
-                    : freeAvailability.availabilityLevel === 'moderate'
-                    ? 'Affluence modérée'
-                    : 'Capacité limitée'}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('payments')}
-                  className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline inline-flex items-center gap-1 shrink-0"
-                >
-                  Pass 24h / Crédits <ArrowRight className="w-3 h-3" />
-                </button>
-              </div>
-              <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono-tabular">
-                {freeAvailability.dailyCap > 0
-                  ? `${freeAvailability.dailyUsed}/${freeAvailability.dailyCap} req./jour`
-                  : 'Accès selon serveur'}
-                {freeAvailability.modelCreditsTotal > 0
-                  ? ` · +${freeAvailability.modelCreditsTotal} cr. modèle`
-                  : ` · ${assets.length} fichier(s)`}
-              </p>
-              {freeAvailability.phoneStepUpRequired && (
-                <button
-                  type="button"
-                  onClick={() => setPhoneStepUpOpen(true)}
-                  className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold"
-                >
-                  <Phone className="w-3 h-3" />
-                  <span>Débloquer par SMS</span>
-                </button>
-              )}
-            </>
-          ) : (
-            <>
-              <div className="mt-2.5 flex items-baseline justify-between">
-                <span className="text-2xl font-bold font-mono-tabular text-slate-900 dark:text-slate-100">
-                  {totalCredits.toFixed(1)}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('payments')}
-                  className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline inline-flex items-center gap-1"
-                >
-                  Recharger <ArrowRight className="w-3 h-3" />
-                </button>
-              </div>
-              <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono-tabular">
-                {assets.length} fichier(s) · {wallet.purchasedCredits.toFixed(0)} permanents
-                {freeAvailability && freeAvailability.modelCreditsTotal > 0
-                  ? ` · +${freeAvailability.modelCreditsTotal} cr. modèle`
-                  : ''}
-              </p>
-            </>
-          )}
-
-          {economyPolicy && (
-            <div className="mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 text-[11px]">
-              <span
-                className={`font-semibold truncate ${
-                  economyPolicy.hasPersonalGeminiByomKey
-                    ? 'text-sky-700 dark:text-sky-400'
-                    : economyPolicy.isFreePlan
-                      ? 'text-emerald-700 dark:text-emerald-400'
-                      : 'text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                {economyPolicy.hasPersonalGeminiByomKey
-                  ? 'Clé BYOM active · 0 cr.'
-                  : economyPolicy.isFreePlan
-                    ? `Mode Économie (${formatCurrencyAmount(0, currency, language)}) actif`
-                    : `${economyPolicy.planName} · Routage dédié`}
+      {/* 4 Primary KPI strip — Spacious 2x2 Bento Grid on mobile (zero overflow) */}
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-2.5 sm:gap-4">
+        <div className="p-3.5 sm:p-5 rounded-2xl sm:rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col justify-between overflow-hidden min-w-0">
+          <div>
+            <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400">
+              <span className="truncate">Postes actifs</span>
+              <Bot className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+            </div>
+            <div className="mt-2 flex items-baseline justify-between gap-1.5">
+              <span className="text-xl sm:text-2xl font-bold font-mono-tabular text-slate-900 dark:text-slate-100 leading-none">
+                {activeAgents}{' '}
+                <span className="text-xs sm:text-sm font-normal text-slate-400">/ {visibleAgents.length}</span>
               </span>
               <button
                 type="button"
-                onClick={() => setEconomyInfoOpen((prev) => !prev)}
-                aria-expanded={economyInfoOpen}
-                className="inline-flex items-center gap-1 text-slate-500 hover:text-sky-700 dark:text-slate-400 dark:hover:text-sky-300 font-medium shrink-0"
+                onClick={() => onNavigate('workforce')}
+                className="hidden sm:inline-flex text-xs font-medium text-sky-700 dark:text-sky-400 hover:underline items-center gap-1 whitespace-nowrap"
               >
-                <Info className="w-3.5 h-3.5" />
-                <span>Détails</span>
+                Gérer <ArrowRight className="w-3 h-3" />
               </button>
             </div>
-          )}
+            <p className="mt-1.5 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 line-clamp-2 leading-snug">
+              <span className="sm:hidden">199+ métiers mondiaux</span>
+              <span className="hidden sm:inline">199+ métiers & qualifications mondiales disponibles</span>
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('workforce')}
+            className="sm:hidden mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 w-full flex items-center justify-between text-[11px] font-semibold text-sky-700 dark:text-sky-400 whitespace-nowrap"
+          >
+            <span>Gérer</span>
+            <ArrowRight className="w-3 h-3 shrink-0" />
+          </button>
+        </div>
+
+        <div className="p-3.5 sm:p-5 rounded-2xl sm:rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col justify-between overflow-hidden min-w-0">
+          <div>
+            <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400">
+              <span className="truncate">Validations</span>
+              <ShieldCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+            </div>
+            <div className="mt-2 flex items-baseline justify-between gap-1.5">
+              <span className="text-xl sm:text-2xl font-bold font-mono-tabular text-slate-900 dark:text-slate-100 leading-none">
+                {pendingApprovals.length}
+              </span>
+              <button
+                type="button"
+                onClick={() => onNavigate('missions')}
+                className="hidden sm:inline-flex text-xs font-medium text-amber-700 dark:text-amber-400 hover:underline items-center gap-1 whitespace-nowrap"
+              >
+                Voir <ArrowRight className="w-3 h-3" />
+              </button>
+            </div>
+            <p className="mt-1.5 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 font-mono-tabular truncate">
+              {missions.length} mission(s)
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('missions')}
+            className="sm:hidden mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 w-full flex items-center justify-between text-[11px] font-semibold text-amber-700 dark:text-amber-400 whitespace-nowrap"
+          >
+            <span>Voir</span>
+            <ArrowRight className="w-3 h-3 shrink-0" />
+          </button>
+        </div>
+
+        <div className="p-3.5 sm:p-5 rounded-2xl sm:rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col justify-between overflow-hidden min-w-0">
+          <div>
+            <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400">
+              <span className="truncate">Garde-fous</span>
+              <Scale className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+            </div>
+            <div className="mt-2 flex items-baseline justify-between gap-1.5">
+              <span className="text-xl sm:text-2xl font-bold font-mono-tabular text-slate-900 dark:text-slate-100 leading-none">
+                {activePolicies}
+              </span>
+              <button
+                type="button"
+                onClick={() => onNavigate('workforce')}
+                className="hidden sm:inline-flex text-xs font-medium text-indigo-700 dark:text-indigo-400 hover:underline items-center gap-1 whitespace-nowrap"
+              >
+                Règles <ArrowRight className="w-3 h-3" />
+              </button>
+            </div>
+            <p className="mt-1.5 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
+              Risques A à E actifs
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('workforce')}
+            className="sm:hidden mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 w-full flex items-center justify-between text-[11px] font-semibold text-indigo-700 dark:text-indigo-400 whitespace-nowrap"
+          >
+            <span>Règles</span>
+            <ArrowRight className="w-3 h-3 shrink-0" />
+          </button>
+        </div>
+
+        <div className="relative p-3.5 sm:p-5 rounded-2xl sm:rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col justify-between min-w-0">
+          <div>
+            <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400">
+              <span className="truncate">{freeAvailability?.isFreeTier && totalCredits <= 0 ? 'Découverte' : 'Crédits'}</span>
+              <Wallet className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            </div>
+            {freeAvailability?.isFreeTier && totalCredits <= 0 ? (
+              <>
+                <div className="mt-2 flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1 sm:gap-2">
+                  <span className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 truncate leading-tight">
+                    {freeAvailability.availabilityLevel === 'optimal'
+                      ? 'Serveur dispo'
+                      : freeAvailability.availabilityLevel === 'moderate'
+                      ? 'Affluence mod.'
+                      : 'Capacité lim.'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('payments')}
+                    className="hidden sm:inline-flex text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline items-center gap-1 shrink-0 whitespace-nowrap"
+                  >
+                    Pass 24h / Crédits <ArrowRight className="w-3 h-3" />
+                  </button>
+                </div>
+                <p className="mt-1.5 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 font-mono-tabular truncate">
+                  {freeAvailability.dailyCap > 0
+                    ? `${freeAvailability.dailyUsed}/${freeAvailability.dailyCap} req./j`
+                    : 'Accès partagé'}
+                  {freeAvailability.modelCreditsTotal > 0
+                    ? ` · +${freeAvailability.modelCreditsTotal} cr.`
+                    : ` · ${assets.length} fich.`}
+                </p>
+                {freeAvailability.phoneStepUpRequired && (
+                  <button
+                    type="button"
+                    onClick={() => setPhoneStepUpOpen(true)}
+                    className="mt-2 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[10.5px] font-semibold whitespace-nowrap"
+                  >
+                    <Phone className="w-3 h-3 shrink-0" />
+                    <span>Vérifier SMS</span>
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                <div className="mt-2 flex items-baseline justify-between gap-1.5">
+                  <span className="text-xl sm:text-2xl font-bold font-mono-tabular text-slate-900 dark:text-slate-100 leading-none truncate">
+                    {totalCredits.toFixed(1)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('payments')}
+                    className="hidden sm:inline-flex text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline items-center gap-1 shrink-0 whitespace-nowrap"
+                  >
+                    Recharger <ArrowRight className="w-3 h-3" />
+                  </button>
+                </div>
+                <p className="mt-1.5 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 font-mono-tabular truncate">
+                  <span className="sm:hidden">{wallet.purchasedCredits.toFixed(0)} permanents · {assets.length} fich.</span>
+                  <span className="hidden sm:inline">
+                    {assets.length} fichier(s) · {wallet.purchasedCredits.toFixed(0)} permanents
+                    {freeAvailability && freeAvailability.modelCreditsTotal > 0
+                      ? ` · +${freeAvailability.modelCreditsTotal} cr. modèle`
+                      : ''}
+                  </span>
+                </p>
+              </>
+            )}
+          </div>
+
+          <div className="mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 text-[11px]">
+            <button
+              type="button"
+              onClick={() => onNavigate('payments')}
+              className="sm:hidden inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400 whitespace-nowrap"
+            >
+              <span>Recharger</span>
+              <ArrowRight className="w-3 h-3 shrink-0" />
+            </button>
+            {economyPolicy ? (
+              <>
+                <span
+                  className={`hidden sm:inline font-semibold truncate ${
+                    economyPolicy.hasPersonalGeminiByomKey
+                      ? 'text-sky-700 dark:text-sky-400'
+                      : economyPolicy.isFreePlan
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {economyPolicy.hasPersonalGeminiByomKey
+                    ? 'Clé BYOM active · 0 cr.'
+                    : economyPolicy.isFreePlan
+                      ? `Mode Économie (${formatCurrencyAmount(0, currency, language)}) actif`
+                      : `${economyPolicy.planName} · Routage dédié`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setEconomyInfoOpen((prev) => !prev)}
+                  aria-expanded={economyInfoOpen}
+                  className="inline-flex items-center gap-1 text-slate-500 hover:text-sky-700 dark:text-slate-400 dark:hover:text-sky-300 font-medium shrink-0 whitespace-nowrap"
+                >
+                  <Info className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">Détails</span>
+                  <span className="sm:hidden">Éco</span>
+                </button>
+              </>
+            ) : (
+              <span className="sm:hidden" />
+            )}
+          </div>
 
           {economyPolicy && economyInfoOpen && (
             <div className="absolute right-0 top-full mt-2 w-80 max-w-[calc(100vw-2rem)] p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl z-30 text-xs space-y-2">
@@ -1135,17 +1182,17 @@ export const OverviewView: React.FC<OverviewProps> = ({
       </div>
 
       {/* Active Squad Mosaic (Live 1:1 Position = Agent = Avatar + Missions) */}
-      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-4">
+      <section className="rounded-2xl sm:rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-6 space-y-3.5 sm:space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-slate-100 dark:border-slate-800 pb-3 sm:pb-4">
           <div>
-            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+            <h2 className="font-display text-sm sm:text-base font-semibold text-slate-900 dark:text-slate-100">
               Équipe active et missions assignées ({visibleAgents.length})
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Vue instantanée de vos collaborateurs IA déployés, leur avatar et le nombre de missions liées.
+            <p className="text-[11.5px] sm:text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Collaborateurs IA déployés, avatar et missions liées.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <div className="flex flex-nowrap overflow-x-auto no-scrollbar items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -1191,36 +1238,41 @@ export const OverviewView: React.FC<OverviewProps> = ({
                 document.body.removeChild(a);
                 URL.revokeObjectURL(url);
               }}
-              className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:underline inline-flex items-center gap-1"
+              className="px-2.5 py-1.5 sm:px-0 sm:py-0 rounded-lg sm:rounded-none border border-emerald-200 dark:border-emerald-900 sm:border-0 bg-emerald-50/70 dark:bg-emerald-950/30 sm:bg-transparent text-[11px] sm:text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0"
             >
-              <Download className="w-3.5 h-3.5" /> Exporter Évaluations RH
+              <Download className="w-3.5 h-3.5 shrink-0" />
+              <span className="sm:hidden">Export RH</span>
+              <span className="hidden sm:inline">Exporter Évaluations RH</span>
             </button>
             <button
               type="button"
               onClick={() => onNavigate('team')}
-              className="text-xs font-semibold text-sky-700 dark:text-sky-400 hover:underline inline-flex items-center gap-1"
+              className="px-2.5 py-1.5 sm:px-0 sm:py-0 rounded-lg sm:rounded-none border border-sky-200 dark:border-sky-900 sm:border-0 bg-sky-50/70 dark:bg-sky-950/30 sm:bg-transparent text-[11px] sm:text-xs font-semibold text-sky-700 dark:text-sky-400 hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0"
             >
-              Ouvrir le studio d’équipe <ArrowRight className="w-3.5 h-3.5" />
+              <span className="sm:hidden">Studio équipe</span>
+              <span className="hidden sm:inline">Ouvrir le studio d’équipe</span>
+              <ArrowRight className="w-3.5 h-3.5 shrink-0" />
             </button>
           </div>
         </div>
 
         {visibleAgents.length === 0 ? (
-          <div className="py-8 text-center space-y-3">
-            <p className="text-sm text-slate-600 dark:text-slate-400">
+          <div className="py-6 sm:py-8 text-center space-y-3">
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
               Aucun poste ni agent actif dans cette organisation pour le moment.
             </p>
             <button
               type="button"
               onClick={() => onNavigate('workforce')}
-              className="px-4 py-2 text-xs font-semibold rounded-lg bg-sky-700 hover:bg-sky-800 text-white inline-flex items-center gap-2"
+              className="px-4 py-2 text-xs font-semibold rounded-xl sm:rounded-lg bg-sky-700 hover:bg-sky-800 text-white inline-flex items-center gap-2 whitespace-nowrap"
             >
-              <Building2 className="w-4 h-4" />
-              Recruter pour mon entreprise ou créer un poste
+              <Building2 className="w-4 h-4 shrink-0" />
+              <span className="sm:hidden">Créer un poste IA</span>
+              <span className="hidden sm:inline">Recruter pour mon entreprise ou créer un poste</span>
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          <div className="flex overflow-x-auto snap-x snap-mandatory gap-3 -mx-4 px-4 pb-1.5 thin-h-scrollbar md:mx-0 md:px-0 md:pb-0 md:overflow-visible md:grid md:grid-cols-2 xl:grid-cols-3 md:gap-4">
             {visibleAgents.slice(0, 6).map((ag) => {
               const linkedMissions = missions.filter((m) => m.agentId === ag.id);
               const pendingForAgent = linkedMissions.filter((m) => m.status === 'awaiting_approval').length;
@@ -1245,7 +1297,7 @@ export const OverviewView: React.FC<OverviewProps> = ({
                   key={ag.id}
                   type="button"
                   onClick={() => (onOpenAgentDesk ? onOpenAgentDesk(ag.id) : onNavigate('agent_desk'))}
-                  className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 hover:border-sky-500 text-left flex items-start gap-3.5 transition-colors"
+                  className="snap-start shrink-0 w-[82vw] max-w-[310px] md:w-auto md:max-w-none p-3.5 sm:p-4 rounded-xl sm:rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 hover:border-sky-500 text-left flex items-start gap-3 transition-colors"
                 >
                   {imgUrl ? (
                     <img
@@ -1319,19 +1371,19 @@ export const OverviewView: React.FC<OverviewProps> = ({
       </section>
 
       {/* Specialized Studios & Objective Launcher (2-Row Horizontal Modern Rail) */}
-      <section className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-5">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <section className="p-4 sm:p-6 rounded-2xl sm:rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4 sm:space-y-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 sm:gap-4">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
+              <h2 className="font-display text-base sm:text-lg font-semibold text-slate-900 dark:text-slate-100">
                 Espaces métiers et ateliers spécialisés
               </h2>
-              <span className="px-2 py-0.5 text-[11px] font-mono-tabular font-semibold rounded-md bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800">
-                {filteredSpaces.length} espace(s)
+              <span className="px-2 py-0.5 text-[10.5px] sm:text-[11px] font-mono-tabular font-semibold rounded-md bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800">
+                {filteredSpaces.length}
               </span>
             </div>
-            <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-              Alignés sur 2 lignes avec défilement horizontal fluide : sélectionnez un atelier ou filtrez par pôle.
+            <p className="text-[11.5px] sm:text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+              Défilement horizontal fluide sur 2 lignes : glissez ou filtrez par pôle.
             </p>
           </div>
           <form onSubmit={handleCustomGoalSubmit} className="flex gap-2 w-full lg:w-auto">
@@ -1341,21 +1393,21 @@ export const OverviewView: React.FC<OverviewProps> = ({
                 type="text"
                 value={goalQuery}
                 onChange={(e) => setGoalQuery(e.target.value)}
-                placeholder="Ex. : BTP, répétiteur, comptable, SEO..."
-                className="w-full pl-8 pr-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500/40"
+                placeholder="Ex. : BTP, répétiteur, comptable..."
+                className="w-full pl-8 pr-3 py-2 text-xs rounded-xl sm:rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500/40"
               />
             </div>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-semibold rounded-lg bg-slate-900 dark:bg-sky-700 text-white hover:bg-slate-800 dark:hover:bg-sky-600 transition-colors whitespace-nowrap"
+              className="px-3.5 sm:px-4 py-2 text-xs font-semibold rounded-xl sm:rounded-lg bg-slate-900 dark:bg-sky-700 text-white hover:bg-slate-800 dark:hover:bg-sky-600 transition-colors whitespace-nowrap shrink-0"
             >
               Ouvrir
             </button>
           </form>
         </div>
 
-        {/* Category Filter Strip (Horizontal Scroll) */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1.5 thin-h-scrollbar">
+        {/* Category Filter Strip (Single-line Horizontal Scroll) */}
+        <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar sm:thin-h-scrollbar">
           {SPACE_CATEGORIES.map((cat) => {
             const active = spaceCategory === cat.id;
             return (
@@ -1464,88 +1516,115 @@ export const OverviewView: React.FC<OverviewProps> = ({
         </div>
       )}
 
-      {/* Services Readiness + Quick Actions */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-7 p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-          <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+      {/* Services Readiness (2x2 = 2 rows!) + Quick Actions (native 2-col Bento tiles on mobile) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6">
+        <div className="lg:col-span-7 p-4 sm:p-6 rounded-2xl sm:rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3 sm:space-y-4">
+          <h2 className="font-display text-sm sm:text-base font-semibold text-slate-900 dark:text-slate-100">
             Disponibilité de vos services de confiance
           </h2>
-          <div className="divide-y divide-slate-200 dark:divide-slate-800">
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
             {[
               {
                 name: 'Moteur d’intelligence opérationnelle',
+                shortName: 'Moteur IA',
                 ready: readiness.geminiReady,
                 okText: 'Opérationnel',
-                offText: 'En attente d’activation',
+                shortOk: 'Actif',
+                offText: 'En attente',
               },
               {
                 name: 'Portail d’identification sécurisé',
+                shortName: 'Identification',
                 ready: readiness.supabaseAuthReady,
                 okText: 'Actif',
-                offText: 'En attente d’activation',
+                shortOk: 'Actif',
+                offText: 'En attente',
               },
               {
                 name: 'Espace de données isolé et chiffré',
+                shortName: 'Données chiffrées',
                 ready: readiness.supabaseDbReady,
                 okText: 'Sauvegarde continue',
-                offText: 'Session locale temporaire',
+                shortOk: 'Chiffré',
+                offText: 'Local temp.',
               },
               {
                 name: 'Coffre-fort documentaire (Médias & PDF)',
+                shortName: 'Coffre PDF/Médias',
                 ready: readiness.r2StorageReady,
                 okText: 'Coffre actif',
-                offText: 'En attente d’activation',
+                shortOk: 'Actif',
+                offText: 'En attente',
               },
             ].map((svc) => (
-              <div key={svc.name} className="py-3 flex items-center justify-between gap-4 text-sm">
-                <span className="font-medium text-slate-800 dark:text-slate-200">{svc.name}</span>
+              <div
+                key={svc.name}
+                className={`p-3 sm:p-3.5 rounded-xl border flex flex-col justify-between gap-2 min-w-0 ${
+                  svc.ready
+                    ? 'border-emerald-200/70 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-emerald-950/20'
+                    : 'border-amber-200/70 dark:border-amber-900/60 bg-amber-50/40 dark:bg-amber-950/20'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-1.5">
+                  <span className="text-[11.5px] sm:text-xs font-semibold text-slate-900 dark:text-slate-100 leading-snug">
+                    <span className="sm:hidden">{svc.shortName}</span>
+                    <span className="hidden sm:inline">{svc.name}</span>
+                  </span>
+                  {svc.ready ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  ) : (
+                    <ShieldAlert className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  )}
+                </div>
                 <span
-                  className={`inline-flex items-center gap-1.5 text-xs font-medium ${
+                  className={`text-[10.5px] sm:text-[11px] font-medium truncate ${
                     svc.ready
                       ? 'text-emerald-700 dark:text-emerald-400'
                       : 'text-amber-700 dark:text-amber-400'
                   }`}
                 >
-                  {svc.ready ? (
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  ) : (
-                    <ShieldAlert className="w-4 h-4 shrink-0" />
-                  )}
-                  {svc.ready ? svc.okText : svc.offText}
+                  <span className="sm:hidden">{svc.ready ? svc.shortOk : svc.offText}</span>
+                  <span className="hidden sm:inline">{svc.ready ? svc.okText : svc.offText}</span>
                 </span>
               </div>
             ))}
           </div>
         </div>
 
-        <div className="lg:col-span-5 p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
-          <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-            Accès directs
-          </h2>
-          <p className="text-xs text-slate-600 dark:text-slate-400">
-            Ouvrez rapidement les modules essentiels de gestion quotidienne.
-          </p>
-          <div className="space-y-2 pt-1">
+        <div className="lg:col-span-5 p-4 sm:p-6 rounded-2xl sm:rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+          <div>
+            <h2 className="font-display text-sm sm:text-base font-semibold text-slate-900 dark:text-slate-100">
+              Accès directs
+            </h2>
+            <p className="text-[11.5px] sm:text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+              Modules essentiels de gestion quotidienne.
+            </p>
+          </div>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-1 sm:space-y-2 sm:gap-0 pt-0.5">
             {[
-              { id: 'agent_desk' as NavSectionId, icon: MessagesSquare, title: 'Bureau & Chat IA (1-à-1, Réunions & Suivi)' },
-              { id: 'workforce' as NavSectionId, icon: Building2, title: 'Entreprises, Postes, Avatars & Horaires' },
-              { id: 'missions' as NavSectionId, icon: Layers, title: 'Missions automatiques & validations humaines' },
-              { id: 'creative' as NavSectionId, icon: Clapperboard, title: 'Équipe de tournage et de production' },
-              { id: 'storage' as NavSectionId, icon: FolderArchive, title: 'Coffre-fort documentaire chiffré' },
-            ].map((step) => {
+              { id: 'agent_desk' as NavSectionId, icon: MessagesSquare, title: 'Bureau & Chat IA (1-à-1, Réunions & Suivi)', short: 'Bureau & Chat IA' },
+              { id: 'workforce' as NavSectionId, icon: Building2, title: 'Entreprises, Postes, Avatars & Horaires', short: 'Postes & Équipes' },
+              { id: 'missions' as NavSectionId, icon: Layers, title: 'Missions automatiques & validations humaines', short: 'Missions & Valid.' },
+              { id: 'creative' as NavSectionId, icon: Clapperboard, title: 'Équipe de tournage et de production', short: 'Studio Vidéo' },
+              { id: 'storage' as NavSectionId, icon: FolderArchive, title: 'Coffre-fort documentaire chiffré', short: 'Coffre chiffré' },
+            ].map((step, i) => {
               const Icon = step.icon;
+              const isLastOdd = i === 4;
               return (
                 <button
                   key={step.title}
                   type="button"
                   onClick={() => onNavigate(step.id)}
-                  className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/70 text-left text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-200 transition-colors"
+                  className={`flex items-center justify-between gap-2 px-3 py-2.5 sm:px-3.5 rounded-xl sm:rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 sm:bg-transparent hover:bg-slate-50 dark:hover:bg-slate-800/70 text-left text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-200 transition-colors active:scale-[0.98] ${
+                    isLastOdd ? 'col-span-2 sm:col-span-1' : ''
+                  }`}
                 >
-                  <span className="flex items-center gap-2.5 truncate">
+                  <span className="flex items-center gap-2 sm:gap-2.5 min-w-0">
                     <Icon className="w-4 h-4 text-sky-700 dark:text-sky-400 shrink-0" />
-                    <span className="truncate">{step.title}</span>
+                    <span className="sm:hidden text-[11.5px] font-semibold truncate">{step.short}</span>
+                    <span className="hidden sm:inline truncate">{step.title}</span>
                   </span>
-                  <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
+                  <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-400 shrink-0" />
                 </button>
               );
             })}
@@ -1596,73 +1675,73 @@ export const ControlRoomView: React.FC<ControlRoomProps> = ({
   }, [auditLogs, auditFilter, searchQuery]);
 
   return (
-    <div className="space-y-8 studio-enter">
-      <div className="border-b border-slate-200 dark:border-slate-800 pb-5">
-        <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
+    <div className="space-y-5 sm:space-y-8 studio-enter">
+      <div className="border-b border-slate-200 dark:border-slate-800 pb-4 sm:pb-5">
+        <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100 leading-tight">
           {uiMode === 'simple'
             ? 'Journal d’activité et suivi des crédits'
             : 'Salle de contrôle · Audit immuable & Registre financier'}
         </h1>
-        <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+        <p className="mt-1 text-xs sm:text-sm text-slate-600 dark:text-slate-400">
           Traçabilité horodatée des décisions humaines et IA, avec séparation stricte entre crédits achetés permanents et dotation mensuelle.
         </p>
       </div>
 
-      {/* Wallet Breakdown */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-          <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+      {/* Wallet Breakdown — horizontal snap rail on mobile, 3-col grid on md+ */}
+      <div className="flex overflow-x-auto snap-x snap-mandatory gap-3 -mx-4 px-4 pb-1.5 thin-h-scrollbar md:mx-0 md:px-0 md:pb-0 md:overflow-visible md:grid md:grid-cols-3 md:gap-4">
+        <div className="snap-start shrink-0 w-[68vw] max-w-[260px] md:w-auto md:max-w-none p-4 sm:p-5 rounded-2xl sm:rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+          <div className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
             Crédits achetés (permanents)
           </div>
-          <div className="mt-2 text-2xl font-bold font-mono-tabular text-slate-900 dark:text-slate-100">
+          <div className="mt-1.5 sm:mt-2 text-2xl font-bold font-mono-tabular text-slate-900 dark:text-slate-100">
             {wallet.purchasedCredits.toFixed(2)}
           </div>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+          <p className="mt-1 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
             N’expirent jamais par défaut
           </p>
         </div>
-        <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-          <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+        <div className="snap-start shrink-0 w-[68vw] max-w-[260px] md:w-auto md:max-w-none p-4 sm:p-5 rounded-2xl sm:rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+          <div className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
             Crédits mensuels inclus
           </div>
-          <div className="mt-2 text-2xl font-bold font-mono-tabular text-slate-900 dark:text-slate-100">
+          <div className="mt-1.5 sm:mt-2 text-2xl font-bold font-mono-tabular text-slate-900 dark:text-slate-100">
             {wallet.monthlyIncludedCredits.toFixed(2)}
           </div>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+          <p className="mt-1 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
             Consommés en priorité avant le solde permanent
           </p>
         </div>
-        <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-          <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+        <div className="snap-start shrink-0 w-[68vw] max-w-[260px] md:w-auto md:max-w-none p-4 sm:p-5 rounded-2xl sm:rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+          <div className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
             Événements audités
           </div>
-          <div className="mt-2 text-2xl font-bold font-mono-tabular text-slate-900 dark:text-slate-100">
+          <div className="mt-1.5 sm:mt-2 text-2xl font-bold font-mono-tabular text-slate-900 dark:text-slate-100">
             {auditLogs.length}
           </div>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+          <p className="mt-1 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
             Journal horodaté par organisation
           </p>
         </div>
       </div>
 
       {/* Audit Table with Interactive Filter */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="rounded-2xl sm:rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+        <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-2.5 sm:gap-3">
           <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
             Journal de sécurité et d’exécution ({filteredLogs.length})
           </h2>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+            <div className="relative w-full sm:w-auto">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Filtrer action..."
-                className="pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                className="w-full sm:w-44 pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
               />
             </div>
-            <div className="flex items-center gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800">
+            <div className="flex flex-nowrap overflow-x-auto no-scrollbar items-center gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800">
               {(
                 [
                   { id: 'all', label: 'Tous' },
@@ -1675,7 +1754,7 @@ export const ControlRoomView: React.FC<ControlRoomProps> = ({
                   key={f.id}
                   type="button"
                   onClick={() => setAuditFilter(f.id)}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  className={`flex-1 sm:flex-none px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                     auditFilter === f.id
                       ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                       : 'text-slate-600 dark:text-slate-400'
@@ -1688,97 +1767,159 @@ export const ControlRoomView: React.FC<ControlRoomProps> = ({
           </div>
         </div>
         {filteredLogs.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+          <div className="p-6 sm:p-8 text-center text-xs sm:text-sm text-slate-500 dark:text-slate-400">
             Aucune action correspondante. Créez un poste ou exécutez une mission pour observer la traçabilité en direct.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-slate-50 dark:bg-slate-800/60 text-xs text-slate-500 dark:text-slate-400">
-                <tr>
-                  <th className="py-2.5 px-4 font-medium">Horodatage</th>
-                  <th className="py-2.5 px-4 font-medium">Acteur</th>
-                  <th className="py-2.5 px-4 font-medium">Action</th>
-                  <th className="py-2.5 px-4 font-medium">Risque</th>
-                  <th className="py-2.5 px-4 font-medium">Décision</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                {filteredLogs.map((log) => (
-                  <tr key={log.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                    <td className="py-2.5 px-4 font-mono-tabular text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                      {new Date(log.createdAt).toLocaleString('fr-FR')}
-                    </td>
-                    <td className="py-2.5 px-4 text-xs text-slate-700 dark:text-slate-300">
+          <>
+            {/* Mobile native cards */}
+            <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+              {filteredLogs.map((log) => (
+                <div key={log.id} className="p-3.5 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 whitespace-nowrap">
                       {log.actorType === 'human' ? 'Humain' : log.actorType === 'agent' ? 'Agent IA' : 'Système'}
-                    </td>
-                    <td className="py-2.5 px-4 font-medium text-slate-900 dark:text-slate-100">
-                      {log.action}
-                    </td>
-                    <td className="py-2.5 px-4 text-xs text-slate-600 dark:text-slate-400">
+                    </span>
+                    <span className="font-mono-tabular text-[10.5px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                      {new Date(log.createdAt).toLocaleString('fr-FR')}
+                    </span>
+                  </div>
+                  <div className="text-[13px] font-semibold text-slate-900 dark:text-slate-100 leading-snug">
+                    {log.action}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="text-slate-500 dark:text-slate-400 truncate">
                       {uiMode === 'simple'
                         ? RISK_LABELS[log.riskClass]?.simple
                         : RISK_LABELS[log.riskClass]?.expert}
-                    </td>
-                    <td className="py-2.5 px-4 text-xs font-medium text-slate-800 dark:text-slate-200">
+                    </span>
+                    <span className="font-medium text-sky-700 dark:text-sky-400 whitespace-nowrap shrink-0">
                       {log.decision}
-                    </td>
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+            {/* Desktop table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-slate-50 dark:bg-slate-800/60 text-xs text-slate-500 dark:text-slate-400">
+                  <tr>
+                    <th className="py-2.5 px-4 font-medium">Horodatage</th>
+                    <th className="py-2.5 px-4 font-medium">Acteur</th>
+                    <th className="py-2.5 px-4 font-medium">Action</th>
+                    <th className="py-2.5 px-4 font-medium">Risque</th>
+                    <th className="py-2.5 px-4 font-medium">Décision</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {filteredLogs.map((log) => (
+                    <tr key={log.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                      <td className="py-2.5 px-4 font-mono-tabular text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                        {new Date(log.createdAt).toLocaleString('fr-FR')}
+                      </td>
+                      <td className="py-2.5 px-4 text-xs text-slate-700 dark:text-slate-300">
+                        {log.actorType === 'human' ? 'Humain' : log.actorType === 'agent' ? 'Agent IA' : 'Système'}
+                      </td>
+                      <td className="py-2.5 px-4 font-medium text-slate-900 dark:text-slate-100">
+                        {log.action}
+                      </td>
+                      <td className="py-2.5 px-4 text-xs text-slate-600 dark:text-slate-400">
+                        {uiMode === 'simple'
+                          ? RISK_LABELS[log.riskClass]?.simple
+                          : RISK_LABELS[log.riskClass]?.expert}
+                      </td>
+                      <td className="py-2.5 px-4 text-xs font-medium text-slate-800 dark:text-slate-200">
+                        {log.decision}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
 
       {/* Credit Ledger Table */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
+      <div className="rounded-2xl sm:rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+        <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-200 dark:border-slate-800">
           <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
             Registre détaillé des crédits
           </h2>
         </div>
         {ledger.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+          <div className="p-6 sm:p-8 text-center text-xs sm:text-sm text-slate-500 dark:text-slate-400">
             Aucune écriture de consommation ou d’achat enregistrée.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-slate-50 dark:bg-slate-800/60 text-xs text-slate-500 dark:text-slate-400">
-                <tr>
-                  <th className="py-2.5 px-4 font-medium">Date</th>
-                  <th className="py-2.5 px-4 font-medium">Type ressource</th>
-                  <th className="py-2.5 px-4 font-medium">Libellé</th>
-                  <th className="py-2.5 px-4 font-medium text-right">Variation</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                {ledger.map((item) => (
-                  <tr key={item.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                    <td className="py-2.5 px-4 font-mono-tabular text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                      {new Date(item.createdAt).toLocaleString('fr-FR')}
-                    </td>
-                    <td className="py-2.5 px-4 text-xs text-slate-600 dark:text-slate-400">
-                      {item.resourceType}
-                    </td>
-                    <td className="py-2.5 px-4 text-slate-900 dark:text-slate-100">
+          <>
+            {/* Mobile native cards */}
+            <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+              {ledger.map((item) => (
+                <div key={item.id} className="p-3.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="text-[13px] font-medium text-slate-900 dark:text-slate-100 truncate">
                       {item.description}
-                    </td>
-                    <td
-                      className={`py-2.5 px-4 text-right font-mono-tabular font-semibold ${
-                        item.deltaCredits >= 0
-                          ? 'text-emerald-700 dark:text-emerald-400'
-                          : 'text-slate-900 dark:text-slate-100'
-                      }`}
-                    >
-                      {item.deltaCredits >= 0 ? `+${item.deltaCredits}` : item.deltaCredits}
-                    </td>
+                    </div>
+                    <div className="flex items-center gap-2 text-[10.5px] text-slate-500 dark:text-slate-400">
+                      <span className="truncate">{item.resourceType}</span>
+                      <span>·</span>
+                      <span className="font-mono-tabular whitespace-nowrap">
+                        {new Date(item.createdAt).toLocaleDateString('fr-FR')}
+                      </span>
+                    </div>
+                  </div>
+                  <div
+                    className={`font-mono-tabular text-sm font-bold whitespace-nowrap shrink-0 ${
+                      item.deltaCredits >= 0
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : 'text-slate-900 dark:text-slate-100'
+                    }`}
+                  >
+                    {item.deltaCredits >= 0 ? `+${item.deltaCredits}` : item.deltaCredits}
+                  </div>
+                </div>
+              ))}
+            </div>
+            {/* Desktop table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-slate-50 dark:bg-slate-800/60 text-xs text-slate-500 dark:text-slate-400">
+                  <tr>
+                    <th className="py-2.5 px-4 font-medium">Date</th>
+                    <th className="py-2.5 px-4 font-medium">Type ressource</th>
+                    <th className="py-2.5 px-4 font-medium">Libellé</th>
+                    <th className="py-2.5 px-4 font-medium text-right">Variation</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {ledger.map((item) => (
+                    <tr key={item.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                      <td className="py-2.5 px-4 font-mono-tabular text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                        {new Date(item.createdAt).toLocaleString('fr-FR')}
+                      </td>
+                      <td className="py-2.5 px-4 text-xs text-slate-600 dark:text-slate-400">
+                        {item.resourceType}
+                      </td>
+                      <td className="py-2.5 px-4 text-slate-900 dark:text-slate-100">
+                        {item.description}
+                      </td>
+                      <td
+                        className={`py-2.5 px-4 text-right font-mono-tabular font-semibold ${
+                          item.deltaCredits >= 0
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-slate-900 dark:text-slate-100'
+                        }`}
+                      >
+                        {item.deltaCredits >= 0 ? `+${item.deltaCredits}` : item.deltaCredits}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
     </div>

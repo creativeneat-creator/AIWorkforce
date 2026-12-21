@@ -115,6 +115,7 @@ export const JarvisCopilotWidget: React.FC<JarvisCopilotWidgetProps> = ({
   onPrefillAgent,
 }) => {
   const [open, setOpen] = useState(false);
+  const [edgeExpanded, setEdgeExpanded] = useState(false);
   const [activeTab, setActiveTab] = useState<'copilot' | 'radar' | 'palette'>('copilot');
   const [inputText, setInputText] = useState('');
   const [messages, setMessages] = useState<JarvisChatEntry[]>([]);
@@ -130,6 +131,32 @@ export const JarvisCopilotWidget: React.FC<JarvisCopilotWidgetProps> = ({
   const listEndRef = useRef<HTMLDivElement | null>(null);
   const wasAuthenticatedRef = useRef<boolean>(false);
   const autoOpenedUserKeyRef = useRef<string | null>(null);
+  const edgeCollapseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (edgeCollapseTimerRef.current) clearTimeout(edgeCollapseTimerRef.current);
+    };
+  }, []);
+
+  const scheduleMobileEdgeCollapse = () => {
+    if (edgeCollapseTimerRef.current) clearTimeout(edgeCollapseTimerRef.current);
+    edgeCollapseTimerRef.current = setTimeout(() => {
+      setEdgeExpanded(false);
+    }, 4500);
+  };
+
+  const handleLauncherClick = () => {
+    const isMobile = typeof window !== 'undefined' && window.innerWidth < 640;
+    if (isMobile && !edgeExpanded) {
+      setEdgeExpanded(true);
+      scheduleMobileEdgeCollapse();
+      return;
+    }
+    if (edgeCollapseTimerRef.current) clearTimeout(edgeCollapseTimerRef.current);
+    setEdgeExpanded(false);
+    setOpen(true);
+  };
 
   const [continuity, setContinuity] = useState<JarvisContinuityState>(() =>
     loadJarvisContinuity({
@@ -361,8 +388,11 @@ export const JarvisCopilotWidget: React.FC<JarvisCopilotWidgetProps> = ({
       } catch {
         // ignore
       }
-      setActiveTab('copilot');
-      setOpen(true);
+      // On mobile, never auto-open the chat drawer; only user click on the bubble opens it.
+      if (typeof window !== 'undefined' && window.innerWidth >= 640) {
+        setActiveTab('copilot');
+        setOpen(true);
+      }
     }
   }, [
     context.isAuthenticated,
@@ -708,9 +738,9 @@ export const JarvisCopilotWidget: React.FC<JarvisCopilotWidgetProps> = ({
         onNavigate={onNavigate}
       />
 
-      {/* Proactive Hint Bubble when Drawer is Closed - Positioned left of vertical center tab */}
+      {/* Proactive Hint Bubble when Drawer is Closed — Desktop only (mobile requires clicking the launcher) */}
       {!open && (proactiveTrigger || diagnosticFix) && (
-        <div className="fixed top-1/2 -translate-y-1/2 right-14 z-40 max-w-xs rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xl p-3.5 space-y-2.5 animate-in fade-in slide-in-from-right-3 duration-200">
+        <div className="hidden sm:block fixed top-1/2 -translate-y-1/2 right-14 z-40 max-w-xs rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xl p-3.5 space-y-2.5 animate-in fade-in slide-in-from-right-3 duration-200">
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-center gap-1.5 text-xs font-bold text-sky-700 dark:text-sky-400">
               {diagnosticFix ? (
@@ -771,35 +801,67 @@ export const JarvisCopilotWidget: React.FC<JarvisCopilotWidgetProps> = ({
         </div>
       )}
 
-      {/* Floating Launcher Button - Vertical Center Right Edge, Folded Tab in Transparency */}
+      {/* Floating Launcher — Slim line handle on mobile that expands on hover/tap then opens; vertical tab on desktop */}
       {!open && (
         <button
           type="button"
-          onClick={() => setOpen(true)}
+          onClick={handleLauncherClick}
+          onMouseEnter={() => {
+            if (typeof window !== 'undefined' && window.innerWidth < 640) {
+              setEdgeExpanded(true);
+              scheduleMobileEdgeCollapse();
+            }
+          }}
+          onMouseLeave={() => {
+            if (typeof window !== 'undefined' && window.innerWidth < 640) {
+              setEdgeExpanded(false);
+            }
+          }}
           aria-label="Ouvrir Geniis Copilote (0 crédit · 0% IA)"
           title="Geniis · Copilote Plateforme (0 crédit · 0% IA) — Ctrl+K"
-          className="group fixed top-1/2 -translate-y-1/2 right-0 z-40 flex flex-col items-center justify-center py-3.5 px-2 sm:px-2.5 rounded-l-2xl border-l border-y border-r-0 border-sky-400/30 dark:border-sky-500/30 bg-slate-900/40 hover:bg-slate-900/90 dark:bg-slate-800/45 dark:hover:bg-slate-800/95 text-white shadow-2xl backdrop-blur-md opacity-35 hover:opacity-95 translate-x-1.5 hover:translate-x-0 transition-all duration-300 ease-out cursor-pointer select-none overflow-hidden"
+          className={`group fixed top-1/2 -translate-y-1/2 right-0 z-40 flex flex-col items-center justify-center transition-all duration-300 ease-out cursor-pointer select-none ${
+            edgeExpanded
+              ? 'w-11 py-3 px-1.5 rounded-l-2xl border-l border-y border-r-0 border-sky-400/50 bg-slate-900/95 dark:bg-slate-800/95 text-white shadow-2xl backdrop-blur-md opacity-100 translate-x-0'
+              : 'w-2 h-[72px] p-0 rounded-l-full bg-gradient-to-b from-sky-400 via-blue-500 to-indigo-500 shadow-[0_0_12px_rgba(14,165,233,0.45)] opacity-85 hover:w-10 hover:h-auto hover:py-3 hover:px-1.5 hover:rounded-l-2xl hover:bg-none hover:bg-slate-900/95 hover:opacity-100 before:content-[""] before:absolute before:-inset-y-4 before:-left-4 before:right-0 sm:before:hidden'
+          } sm:w-auto sm:h-auto sm:py-3.5 sm:px-2.5 sm:rounded-l-2xl sm:border-l sm:border-y sm:border-r-0 sm:border-sky-400/30 sm:dark:border-sky-500/30 sm:bg-none sm:bg-slate-900/40 sm:hover:bg-slate-900/90 sm:dark:bg-slate-800/45 sm:dark:hover:bg-slate-800/95 sm:text-white sm:shadow-2xl sm:backdrop-blur-md sm:opacity-35 sm:hover:opacity-95 sm:translate-x-1.5 sm:hover:translate-x-0 sm:overflow-hidden`}
         >
+          {/* Pending contextual tip dot on slim mobile handle */}
+          {!edgeExpanded && (proactiveTrigger || diagnosticFix) && (
+            <span
+              className={`sm:hidden absolute -top-1 -left-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-white dark:ring-slate-950 animate-pulse ${
+                diagnosticFix ? 'bg-amber-400' : 'bg-emerald-400'
+              }`}
+            />
+          )}
+
           {/* Origami corner fold triangle at top-right */}
-          <div className="absolute top-0 right-0 w-3 h-3 bg-gradient-to-bl from-sky-400/50 to-transparent pointer-events-none" />
+          <div
+            className={`absolute top-0 right-0 w-3 h-3 bg-gradient-to-bl from-sky-400/50 to-transparent pointer-events-none ${
+              edgeExpanded ? 'block' : 'hidden sm:block'
+            }`}
+          />
 
-          {/* Sparkles icon */}
-          <div className="w-7 h-7 rounded-lg bg-sky-500/20 group-hover:bg-sky-500/40 border border-sky-400/30 flex items-center justify-center mb-2 transition-all shadow-sm">
-            <Sparkles className="w-3.5 h-3.5 text-sky-400 group-hover:scale-110 transition-transform" />
-          </div>
-
-          {/* Vertical text label "GENIIS" */}
-          <span
-            className="font-bold tracking-widest text-[11px] text-slate-200 group-hover:text-white transition-colors [writing-mode:vertical-rl] rotate-180"
-            style={{ letterSpacing: '0.18em' }}
+          {/* Expanded Content (hidden while slim line on mobile, always visible on sm+) */}
+          <div
+            className={`flex-col items-center justify-center ${
+              edgeExpanded ? 'flex' : 'hidden group-hover:flex sm:flex'
+            }`}
           >
-            GENIIS
-          </span>
+            <div className="w-7 h-7 rounded-lg bg-sky-500/20 group-hover:bg-sky-500/40 border border-sky-400/30 flex items-center justify-center mb-2 transition-all shadow-sm">
+              <Sparkles className="w-3.5 h-3.5 text-sky-400 group-hover:scale-110 transition-transform" />
+            </div>
 
-          {/* Zero Credit Badge */}
-          <span className="mt-2 text-[9px] font-mono font-semibold px-1 py-0.5 rounded bg-emerald-500/30 text-emerald-300 border border-emerald-400/30 leading-none tabular-nums">
-            0 cr.
-          </span>
+            <span
+              className="font-bold tracking-widest text-[11px] text-slate-100 group-hover:text-white transition-colors [writing-mode:vertical-rl] rotate-180"
+              style={{ letterSpacing: '0.18em' }}
+            >
+              GENIIS
+            </span>
+
+            <span className="mt-2 text-[9px] font-mono font-semibold px-1 py-0.5 rounded bg-emerald-500/30 text-emerald-300 border border-emerald-400/30 leading-none tabular-nums">
+              0 cr.
+            </span>
+          </div>
         </button>
       )}
 
@@ -807,7 +869,7 @@ export const JarvisCopilotWidget: React.FC<JarvisCopilotWidgetProps> = ({
       {open && (
         <aside
           aria-label="Copilote interne Geniis 0 crédit"
-          className="fixed bottom-4 right-4 z-40 w-[calc(100vw-2rem)] sm:w-[430px] max-h-[82vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xl overflow-hidden"
+          className="fixed bottom-16 lg:bottom-4 right-2 sm:right-4 z-50 w-[calc(100vw-1rem)] sm:w-[430px] max-h-[76vh] sm:max-h-[82vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xl overflow-hidden"
         >
           {/* Header */}
           <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-900 text-white flex items-center justify-between gap-2">
@@ -922,6 +984,69 @@ export const JarvisCopilotWidget: React.FC<JarvisCopilotWidgetProps> = ({
 
           {/* Body */}
           <div className="flex-1 overflow-y-auto p-3.5 space-y-3 min-h-[260px]">
+            {/* Pending contextual help or diagnostic surfaced inside drawer on click (never auto-popped on mobile) */}
+            {(proactiveTrigger || diagnosticFix) && (
+              <div className="sm:hidden p-3 rounded-xl border border-sky-200 dark:border-sky-800/80 bg-sky-50/70 dark:bg-sky-950/35 space-y-2 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-bold text-sky-700 dark:text-sky-300">
+                    {diagnosticFix ? (
+                      <>
+                        <Wrench className="w-3.5 h-3.5 shrink-0" />
+                        <span>Auto-Diagnostic Geniis (0 cr.)</span>
+                      </>
+                    ) : (
+                      <>
+                        <Lightbulb className="w-3.5 h-3.5 shrink-0" />
+                        <span>Aide contextuelle (0 cr.)</span>
+                      </>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onDismissProactive?.();
+                      onClearTechnicalError?.();
+                    }}
+                    aria-label="Fermer l’astuce"
+                    className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <p className="text-[11.5px] text-slate-700 dark:text-slate-300 leading-relaxed">
+                  {diagnosticFix ? diagnosticFix.explanation : proactiveTrigger?.message}
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {diagnosticFix ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleChipAction(diagnosticFix.chip);
+                        onClearTechnicalError?.();
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-[11px] font-semibold"
+                    >
+                      {diagnosticFix.chip.label}
+                    </button>
+                  ) : (
+                    proactiveTrigger?.chips.map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => {
+                          handleChipAction(c);
+                          onDismissProactive?.();
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-[11px] font-semibold"
+                      >
+                        {c.label}
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Continuity Return Banner */}
             {showResumeBanner &&
               continuity.lastSection &&

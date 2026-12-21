@@ -3,6 +3,8 @@ import {
   Activity,
   ArrowRight,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Coins,
   Cpu,
@@ -185,6 +187,41 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
   const [error, setError] = useState<string | null>(null);
   const paymentFormRef = useRef<HTMLDivElement | null>(null);
   const targetedSectionRef = useRef<HTMLDivElement | null>(null);
+  const plansRailRef = useRef<HTMLDivElement | null>(null);
+  const [plansRailPaused, setPlansRailPaused] = useState(false);
+  const [activePlanSlide, setActivePlanSlide] = useState(0);
+
+  // Gentle auto-scroll on mobile/tablet horizontal pricing rail (pauses on touch/hover)
+  useEffect(() => {
+    if (tab !== 'plans' || plans.length < 2 || plansRailPaused) return;
+    if (typeof window === 'undefined' || window.innerWidth >= 1024) return;
+    const el = plansRailRef.current;
+    if (!el) return;
+
+    const timer = window.setInterval(() => {
+      const card = el.querySelector<HTMLElement>('[data-plan-slide]');
+      if (!card) return;
+      const step = card.offsetWidth + 12;
+      const maxScroll = el.scrollWidth - el.clientWidth;
+      if (maxScroll <= 10) return;
+      if (el.scrollLeft + step >= maxScroll - 8) {
+        el.scrollTo({ left: 0, behavior: 'smooth' });
+      } else {
+        el.scrollBy({ left: step, behavior: 'smooth' });
+      }
+    }, 4500);
+
+    return () => window.clearInterval(timer);
+  }, [tab, plans.length, plansRailPaused]);
+
+  const scrollPlansRail = (dir: -1 | 1) => {
+    const el = plansRailRef.current;
+    if (!el) return;
+    setPlansRailPaused(true);
+    const card = el.querySelector<HTMLElement>('[data-plan-slide]');
+    const step = (card?.offsetWidth || 280) + 12;
+    el.scrollBy({ left: dir * step, behavior: 'smooth' });
+  };
 
   const economyConfig = planRuntime?.economyConfig || fetchedEconomyConfig;
 
@@ -508,47 +545,51 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
   }
 
   return (
-    <div className="space-y-8 studio-enter">
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
+    <div className="space-y-5 sm:space-y-8 studio-enter">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3 sm:gap-4 border-b border-slate-200 dark:border-slate-800 pb-4 sm:pb-5">
         <div>
-          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
+          <h1 className="font-display text-lg sm:text-2xl font-bold text-slate-900 dark:text-slate-100 leading-snug">
             {uiMode === 'simple'
               ? 'Recharger vos crédits et simuler votre organisation'
               : 'Paiements Multi-Rails (FeexPay / Crypto / Virement) & Jumeau Numérique'}
           </h1>
-          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Aucun crédit n’est jamais accordé sans preuve vérifiée : FeexPay par webhook signé, virement avec référence unique ou transaction crypto on-chain.
+          <p className="mt-1 text-[11.5px] sm:text-sm text-slate-600 dark:text-slate-400 leading-snug">
+            <span className="sm:hidden">Paiements vérifiés : FeexPay, virement ou crypto.</span>
+            <span className="hidden sm:inline">
+              Aucun crédit n’est jamais accordé sans preuve vérifiée : FeexPay par webhook signé, virement avec référence unique ou transaction crypto on-chain.
+            </span>
           </p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 shrink-0">
+        <div className="flex flex-nowrap overflow-x-auto no-scrollbar items-center gap-1 p-1 rounded-xl sm:rounded-lg bg-slate-100 dark:bg-slate-800 shrink-0">
           {[
-            { id: 'plans' as const, label: `Forfaits & Abonnements (${plans.length})` },
-            { id: 'payments' as const, label: `Packs de Crédits (${data.packs.length})` },
-            { id: 'twin' as const, label: 'Jumeau Numérique' },
+            { id: 'plans' as const, label: `Forfaits & Abonnements (${plans.length})`, short: `Forfaits (${plans.length})` },
+            { id: 'payments' as const, label: `Packs de Crédits (${data.packs.length})`, short: `Crédits (${data.packs.length})` },
+            { id: 'twin' as const, label: 'Jumeau Numérique', short: 'Jumeau' },
           ].map((item) => (
             <button
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+              className={`flex-1 sm:flex-initial px-3 py-1.5 text-xs font-semibold sm:font-medium rounded-lg sm:rounded-md transition-colors whitespace-nowrap shrink-0 ${
                 tab === item.id
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400'
               }`}
             >
-              {item.label}
+              <span className="sm:hidden">{item.short}</span>
+              <span className="hidden sm:inline">{item.label}</span>
             </button>
           ))}
         </div>
       </div>
 
-      {notice && <p className="text-sm text-emerald-700 dark:text-emerald-400">{notice}</p>}
-      {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+      {notice && <p className="text-xs sm:text-sm text-emerald-700 dark:text-emerald-400">{notice}</p>}
+      {error && <p className="text-xs sm:text-sm text-red-600 dark:text-red-400">{error}</p>}
 
       {tab === 'payments' && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+        <div className="space-y-5 sm:space-y-6">
+          <div className="flex overflow-x-auto snap-x snap-mandatory gap-2.5 no-scrollbar md:grid md:grid-cols-3 md:gap-4 text-xs">
             {[
               {
                 label: 'FeexPay (Mobile Money / Carte)',
@@ -573,7 +614,7 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
               return (
                 <div
                   key={item.label}
-                  className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1.5"
+                  className="snap-start shrink-0 w-[72vw] max-w-[260px] md:w-auto md:max-w-none p-3.5 sm:p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1.5"
                 >
                   <div className="flex items-center justify-between font-semibold text-slate-900 dark:text-slate-100">
                     <span className="inline-flex items-center gap-1.5">
@@ -620,7 +661,7 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div className="flex overflow-x-auto snap-x snap-mandatory gap-3 -mx-1 px-1 pb-2 thin-h-scrollbar md:mx-0 md:px-0 md:pb-0 md:overflow-visible md:grid md:grid-cols-2 lg:grid-cols-3 md:gap-4">
                   {data.packs.map((pk, idx) => {
                     const meta = pk as CreditPackSpec & { bonusCredits?: number; badge?: string };
                     const bonus = Number(meta.bonusCredits || 0);
@@ -644,7 +685,7 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
                             setPackId(pk.id);
                           }
                         }}
-                        className={`group relative overflow-hidden p-5 rounded-2xl border text-left cursor-pointer transition-all duration-300 transform hover:-translate-y-1 flex flex-col justify-between space-y-4 ${
+                        className={`snap-start shrink-0 w-[82vw] max-w-[300px] md:w-auto md:max-w-none group relative overflow-hidden p-4 sm:p-5 rounded-2xl border text-left cursor-pointer transition-all duration-300 md:hover:-translate-y-1 flex flex-col justify-between space-y-3.5 sm:space-y-4 ${
                           isSelected
                             ? `border-sky-600 dark:border-sky-400 bg-sky-50/70 dark:bg-sky-950/40 ring-2 ring-sky-500/40 animate-glow-pulse ${styleCfg.glow}`
                             : `border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-sky-400/80 ${styleCfg.glow}`
@@ -850,7 +891,7 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
                       <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
                         Volume de crédits dédiés
                       </label>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                      <div className="grid grid-cols-4 gap-1.5">
                         {targetedPacks.map((tp) => {
                           const active = selectedTargetedCredits === tp.credits;
                           return (
@@ -1142,14 +1183,14 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="flex flex-nowrap overflow-x-auto no-scrollbar items-center gap-2 shrink-0 pb-0.5">
                   {freeAvailability?.phoneStepUpRequired && (
                     <button
                       type="button"
                       onClick={() => setPhoneStepUpOpen(true)}
-                      className="px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                      className="px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                     >
-                      <Phone className="w-3.5 h-3.5" />
+                      <Phone className="w-3.5 h-3.5 shrink-0" />
                       <span>Vérifier par SMS</span>
                     </button>
                   )}
@@ -1158,9 +1199,9 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
                       type="button"
                       disabled={busy}
                       onClick={handleActivateMicroPass}
-                      className="px-3 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                      className="px-3 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                     >
-                      <Zap className="w-3.5 h-3.5" />
+                      <Zap className="w-3.5 h-3.5 shrink-0" />
                       <span>Pass Journée 24h</span>
                     </button>
                   )}
@@ -1172,10 +1213,11 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
                         targetedSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                       }, 120);
                     }}
-                    className="px-3 py-2 rounded-xl border border-indigo-300 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-800 dark:text-indigo-200 hover:bg-indigo-100 text-xs font-semibold inline-flex items-center gap-1.5"
+                    className="px-3 py-2 rounded-xl border border-indigo-300 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-800 dark:text-indigo-200 hover:bg-indigo-100 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                   >
-                    <Cpu className="w-3.5 h-3.5" />
-                    <span>Crédits pour un modèle précis</span>
+                    <Cpu className="w-3.5 h-3.5 shrink-0" />
+                    <span className="sm:hidden">Crédits modèle</span>
+                    <span className="hidden sm:inline">Crédits pour un modèle précis</span>
                   </button>
                 </div>
               </div>
@@ -1298,17 +1340,19 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
                         Débloquez des crédits bonus configurés par l’administrateur sans carte bancaire :
                       </p>
                     </div>
-                    <div className="flex flex-wrap gap-2">
+                    <div className="grid grid-cols-2 sm:flex sm:flex-nowrap gap-2">
                       {(
                         [
                           {
                             id: 'email_verified' as const,
                             label: 'E-mail vérifié',
+                            shortLabel: 'E-mail',
                             amount: economyConfig.emailVerifiedBonus,
                           },
                           {
                             id: 'app_install' as const,
                             label: 'App PC / Mobile',
+                            shortLabel: 'App PC/Mob.',
                             amount: economyConfig.appInstallBonus,
                           },
                         ] as const
@@ -1322,14 +1366,17 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
                               type="button"
                               disabled={busy || claimed}
                               onClick={() => handleClaimEarnedBonus(bonus.id)}
-                              className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors ${
+                              className={`px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-xl sm:rounded-lg text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1 sm:gap-1.5 border transition-colors whitespace-nowrap shrink-0 min-w-0 ${
                                 claimed
                                   ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-100/70 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 cursor-default'
                                   : 'border-emerald-500 bg-white dark:bg-slate-950 hover:bg-emerald-600 hover:text-white text-emerald-700 dark:text-emerald-300'
                               }`}
                             >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>
+                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate sm:hidden">
+                                {bonus.shortLabel} (+{bonus.amount})
+                              </span>
+                              <span className="hidden sm:inline">
                                 {bonus.label} (+{bonus.amount} cr.)
                               </span>
                             </button>
@@ -1360,7 +1407,47 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
               </div>
             )}
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {/* Modern horizontal rail controls on mobile/tablet */}
+            {plans.length > 1 && (
+              <div className="lg:hidden flex items-center justify-between gap-2 pt-1">
+                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Forfaits · défilement auto &amp; manuel
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => scrollPlansRail(-1)}
+                    aria-label="Forfait précédent"
+                    className="w-7 h-7 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 inline-flex items-center justify-center active:scale-95"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => scrollPlansRail(1)}
+                    aria-label="Forfait suivant"
+                    className="w-7 h-7 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 inline-flex items-center justify-center active:scale-95"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div
+              ref={plansRailRef}
+              onPointerDown={() => setPlansRailPaused(true)}
+              onMouseEnter={() => setPlansRailPaused(true)}
+              onMouseLeave={() => setPlansRailPaused(false)}
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                const card = el.querySelector<HTMLElement>('[data-plan-slide]');
+                if (!card) return;
+                const idx = Math.round(el.scrollLeft / Math.max(1, card.offsetWidth + 12));
+                if (idx !== activePlanSlide) setActivePlanSlide(Math.max(0, Math.min(plans.length - 1, idx)));
+              }}
+              className="flex overflow-x-auto snap-x snap-mandatory gap-3 -mx-1 px-1 pb-2.5 thin-h-scrollbar lg:mx-0 lg:px-0 lg:pb-0 lg:overflow-visible lg:grid lg:grid-cols-3 lg:gap-5"
+            >
               {plans.map((p, idx) => {
                 const adminMeta = p as PlanTierSpec & { badge?: string; isPopular?: boolean };
                 const isPreselected = highlightedPlanId === p.id;
@@ -1383,7 +1470,8 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
                 return (
                   <div
                     key={p.id}
-                    className={`group relative overflow-hidden p-5 rounded-2xl border bg-white dark:bg-slate-900 flex flex-col justify-between space-y-4 transition-all duration-300 transform hover:-translate-y-1.5 studio-enter ${
+                    data-plan-slide
+                    className={`snap-start shrink-0 w-[83vw] max-w-[320px] lg:w-auto lg:max-w-none group relative overflow-hidden p-4 sm:p-5 rounded-2xl border bg-white dark:bg-slate-900 flex flex-col justify-between space-y-4 transition-all duration-300 lg:hover:-translate-y-1.5 studio-enter ${
                       isPreselected
                         ? `border-emerald-500 dark:border-emerald-400 ring-2 ring-emerald-500/35 animate-glow-pulse ${themeCfg.glow}`
                         : isPopular
@@ -1552,6 +1640,30 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
                 );
               })}
             </div>
+
+            {plans.length > 1 && (
+              <div className="lg:hidden flex items-center justify-center gap-1.5">
+                {plans.map((p, idx) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    aria-label={`Afficher le forfait ${p.name}`}
+                    onClick={() => {
+                      const el = plansRailRef.current;
+                      const card = el?.querySelector<HTMLElement>('[data-plan-slide]');
+                      if (!el || !card) return;
+                      setPlansRailPaused(true);
+                      el.scrollTo({ left: idx * (card.offsetWidth + 12), behavior: 'smooth' });
+                    }}
+                    className={`h-1.5 rounded-full transition-all ${
+                      activePlanSlide === idx
+                        ? 'w-5 bg-sky-600 dark:bg-sky-400'
+                        : 'w-1.5 bg-slate-300 dark:bg-slate-700'
+                    }`}
+                  />
+                ))}
+              </div>
+            )}
           </div>
         );
       })()}
@@ -1689,11 +1801,11 @@ export const PaymentsAndTwinView: React.FC<PaymentsAndTwinProps> = ({
                         <Users className="w-3.5 h-3.5 text-sky-700 dark:text-sky-400" />
                         Débat Multi-Directeurs (CFO · CMO · CTO IA)
                       </div>
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                      <div className="flex overflow-x-auto snap-x snap-mandatory gap-2.5 no-scrollbar md:grid md:grid-cols-3 md:gap-2.5">
                         {sc.directorDebate.map((dir, i) => (
                           <div
                             key={`${dir.role}-${i}`}
-                            className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 space-y-1"
+                            className="snap-start shrink-0 w-[74vw] max-w-[260px] md:w-auto md:max-w-none p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 space-y-1"
                           >
                             <div className="font-semibold text-slate-900 dark:text-slate-100">
                               {dir.directorName}

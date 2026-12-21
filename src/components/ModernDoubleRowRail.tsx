@@ -12,7 +12,7 @@ interface ModernDoubleRowRailProps {
 export const ModernDoubleRowRail: React.FC<ModernDoubleRowRailProps> = ({
   children,
   itemCount,
-  columnWidthClass = 'auto-cols-[288px] sm:auto-cols-[320px] lg:auto-cols-[340px]',
+  columnWidthClass = 'auto-cols-[240px] sm:auto-cols-[310px] lg:auto-cols-[340px]',
   ariaLabel = 'Carrousel horizontal à deux lignes',
   hintText = 'Glissez horizontalement ou utilisez les flèches',
 }) => {
@@ -46,7 +46,7 @@ export const ModernDoubleRowRail: React.FC<ModernDoubleRowRailProps> = ({
   const scrollByStep = (direction: 'left' | 'right') => {
     const el = scrollRef.current;
     if (!el) return;
-    const step = Math.max(320, Math.round(el.clientWidth * 0.78));
+    const step = Math.max(240, Math.round(el.clientWidth * 0.78));
     el.scrollBy({
       left: direction === 'right' ? step : -step,
       behavior: 'smooth',
@@ -65,14 +65,14 @@ export const ModernDoubleRowRail: React.FC<ModernDoubleRowRailProps> = ({
   const rowsClass = itemCount > 0 && itemCount <= 2 ? 'grid-rows-1' : 'grid-rows-2';
 
   return (
-    <div className="relative group/rail space-y-3" aria-label={ariaLabel}>
+    <div className="relative group/rail space-y-2.5 sm:space-y-3" aria-label={ariaLabel}>
       <div className="relative">
         {/* Left fade + arrow */}
         {canScrollLeft && (
           <>
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0 left-0 w-10 bg-gradient-to-r from-white/95 dark:from-slate-900/95 to-transparent z-10 rounded-l-xl"
+              className="pointer-events-none absolute inset-y-0 left-0 w-7 sm:w-10 bg-gradient-to-r from-white/95 dark:from-slate-900/95 to-transparent z-10 rounded-l-xl"
             />
             <button
               type="button"
@@ -90,7 +90,7 @@ export const ModernDoubleRowRail: React.FC<ModernDoubleRowRailProps> = ({
           <>
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-white/95 dark:from-slate-900/95 to-transparent z-10 rounded-r-xl"
+              className="pointer-events-none absolute inset-y-0 right-0 w-7 sm:w-10 bg-gradient-to-l from-white/95 dark:from-slate-900/95 to-transparent z-10 rounded-r-xl"
             />
             <button
               type="button"
@@ -107,7 +107,7 @@ export const ModernDoubleRowRail: React.FC<ModernDoubleRowRailProps> = ({
         <div
           ref={scrollRef}
           onScroll={syncScrollMetrics}
-          className={`grid ${rowsClass} grid-flow-col ${columnWidthClass} gap-3.5 overflow-x-auto pb-2 px-0.5 snap-x snap-proximity scroll-smooth thin-h-scrollbar`}
+          className={`grid ${rowsClass} grid-flow-col ${columnWidthClass} gap-2.5 sm:gap-3.5 overflow-x-auto pb-2 px-0.5 snap-x snap-proximity scroll-smooth no-scrollbar sm:thin-h-scrollbar`}
         >
           {children}
         </div>
@@ -115,8 +115,8 @@ export const ModernDoubleRowRail: React.FC<ModernDoubleRowRailProps> = ({
 
       {/* Modern interactive scroll bar + manual controls */}
       {(canScrollLeft || canScrollRight) && (
-        <div className="flex items-center justify-between gap-4 pt-1">
-          <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
+        <div className="flex items-center justify-between gap-3 sm:gap-4 pt-0.5">
+          <div className="hidden sm:flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
             <span className="inline-block w-1.5 h-1.5 rounded-full bg-sky-500" />
             <span>{hintText}</span>
           </div>

@@ -6,6 +6,8 @@ import {
   Building2,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Cpu,
   CreditCard,
   Eye,
@@ -17,9 +19,11 @@ import {
   Lock,
   LogOut,
   Mail,
+  Menu,
   MessageSquare,
   Moon,
   Phone,
+  Plus,
   Search,
   Send,
   ShieldCheck,
@@ -418,6 +422,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [faqCategory, setFaqCategory] = useState<string>('Toutes');
   const [faqQuery, setFaqQuery] = useState('');
+  const [faqShowAllMobile, setFaqShowAllMobile] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [pricingActiveIdx, setPricingActiveIdx] = useState<number>(() => {
+    const proIdx = activePlans.findIndex((p: any) => p.id === 'pro');
+    return proIdx >= 0 ? proIdx : 0;
+  });
+  const pricingRailRef = React.useRef<HTMLDivElement | null>(null);
+  const [pricingPaused, setPricingPaused] = useState(false);
   const [activeSectorId, setActiveSectorId] = useState<string>(WORLD_PROFESSIONS_BY_SECTOR[0].id);
   const [showContactModal, setShowContactModal] = useState(false);
   const [contactName, setContactName] = useState('');
@@ -427,7 +439,51 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [contactStatus, setContactStatus] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
   const [contactFeedback, setContactFeedback] = useState('');
 
-  useBodyScrollLock(showContactModal);
+  useBodyScrollLock(showContactModal || mobileMenuOpen);
+
+  useEffect(() => {
+    const el = pricingRailRef.current;
+    if (!el || typeof window === 'undefined' || window.innerWidth >= 768) return;
+    const proIdx = activePlans.findIndex((p: any) => p.id === 'pro');
+    if (proIdx <= 0) return;
+    const child = el.children[proIdx] as HTMLElement | undefined;
+    if (!child) return;
+    const targetLeft = Math.max(0, child.offsetLeft - (el.clientWidth - child.offsetWidth) / 2);
+    el.scrollTo({ left: targetLeft, behavior: 'auto' });
+    setPricingActiveIdx(proIdx);
+  }, [activePlans]);
+
+  useEffect(() => {
+    if (pricingPaused || activePlans.length <= 1) return;
+    if (typeof window === 'undefined' || window.innerWidth >= 768) return;
+    const timer = window.setInterval(() => {
+      const el = pricingRailRef.current;
+      if (!el || window.innerWidth >= 768) return;
+      const nextIdx = (pricingActiveIdx + 1) % activePlans.length;
+      const child = el.children[nextIdx] as HTMLElement | undefined;
+      if (child) {
+        const targetLeft = Math.max(0, child.offsetLeft - (el.clientWidth - child.offsetWidth) / 2);
+        el.scrollTo({ left: targetLeft, behavior: 'smooth' });
+        setPricingActiveIdx(nextIdx);
+      }
+    }, 4500);
+    return () => window.clearInterval(timer);
+  }, [pricingPaused, pricingActiveIdx, activePlans.length]);
+
+  const scrollPricingRail = (dir: -1 | 1) => {
+    const el = pricingRailRef.current;
+    if (!el || activePlans.length === 0) return;
+    setPricingPaused(true);
+    const nextIdx = (pricingActiveIdx + dir + activePlans.length) % activePlans.length;
+    const child = el.children[nextIdx] as HTMLElement | undefined;
+    if (child) {
+      el.scrollTo({
+        left: Math.max(0, child.offsetLeft - (el.clientWidth - child.offsetWidth) / 2),
+        behavior: 'smooth',
+      });
+      setPricingActiveIdx(nextIdx);
+    }
+  };
 
   const texts = getUiTexts(language, 'simple');
   const brandName = siteSettings?.siteName || 'Geniis';
@@ -611,11 +667,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       {/* Top Bar Contract: strictly 3 zones separated by gap-8 with right-aligned icon controls */}
-      <header className="sticky top-0 z-40 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 shadow-sm">
-        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 h-20 sm:h-[88px] flex items-center justify-between gap-4 lg:gap-8">
+      <header className="sticky top-0 z-40 safe-pt bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 shadow-sm">
+        <div className="max-w-[1280px] mx-auto px-3.5 sm:px-6 h-14 sm:h-20 flex items-center justify-between gap-2.5 sm:gap-4 lg:gap-8">
           <a
             href="#top"
-            className="flex items-center gap-3 font-display font-bold text-lg tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 min-w-[170px] h-16 sm:h-20 group"
+            className="flex items-center gap-2 font-display font-bold text-base sm:text-lg tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 h-10 sm:h-16 min-w-0 group"
           >
             {(() => {
               const mode = siteSettings?.seoConfig?.brandDisplayMode || 'logo_only';
@@ -623,10 +679,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               const size = siteSettings?.seoConfig?.brandLogoSize || 'standard';
               const logoHeightClass =
                 size === 'large'
-                  ? 'h-16 sm:h-[76px] max-w-[380px]'
+                  ? 'h-8 sm:h-14 lg:h-[64px] max-w-[128px] sm:max-w-[260px]'
                   : size === 'compact'
-                    ? 'h-10 sm:h-12 max-w-[220px]'
-                    : 'h-15 sm:h-[68px] max-w-[340px]';
+                    ? 'h-7 sm:h-11 max-w-[116px] sm:max-w-[200px]'
+                    : 'h-7 sm:h-13 lg:h-[58px] max-w-[124px] sm:max-w-[240px]';
 
               if (hasLogo && mode === 'logo_only') {
                 return (
@@ -653,21 +709,21 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       alt={brandName}
                       width={160}
                       height={50}
-                      className="h-11 sm:h-14 w-auto max-w-[210px] object-contain"
+                      className="h-7 sm:h-12 w-auto max-w-[96px] sm:max-w-[180px] object-contain shrink-0"
                     />
-                    <span className="text-xl font-bold tracking-tight">{brandName}</span>
+                    <span className="text-sm sm:text-xl font-bold tracking-tight truncate">{brandName}</span>
                   </>
                 );
               }
               if (mode === 'name_only') {
-                return <span>{brandName}</span>;
+                return <span className="text-base sm:text-lg truncate">{brandName}</span>;
               }
               return (
                 <>
-                  <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-sky-600 to-indigo-600 flex items-center justify-center text-white text-xs font-black shadow-md group-hover:scale-105 transition-transform">
+                  <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-sky-600 to-indigo-600 flex items-center justify-center text-white text-xs font-black shadow-md group-hover:scale-105 transition-transform shrink-0">
                     G
                   </div>
-                  <span>{brandName}</span>
+                  <span className="truncate">{brandName}</span>
                 </>
               );
             })()}
@@ -691,7 +747,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </a>
           </nav>
 
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <div className="hidden md:block">
               <PWAInstallButton
                 compact
@@ -702,16 +758,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               />
             </div>
 
-            {/* Compact Header Language, Currency and Auto Reset controls */}
-            <LocaleCurrencySelector
-              language={language}
-              currency={currency}
-              detectedCountryLabel={detectedCountryLabel}
-              onChangeLanguage={onChangeLanguage}
-              onChangeCurrency={onChangeCurrency}
-              onResetAuto={onResetAutoLocale}
-              compact
-            />
+            <div className="hidden sm:block">
+              <LocaleCurrencySelector
+                language={language}
+                currency={currency}
+                detectedCountryLabel={detectedCountryLabel}
+                onChangeLanguage={onChangeLanguage}
+                onChangeCurrency={onChangeCurrency}
+                onResetAuto={onResetAutoLocale}
+                compact
+              />
+            </div>
 
             {onOpenSpotlight && (
               <button
@@ -719,9 +776,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 onClick={onOpenSpotlight}
                 title="Explorer les pros & demandes (Ctrl+K)"
                 aria-label="Explorer les pros et demandes"
-                className="p-1.5 sm:p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/80 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors shadow-sm"
+                className="w-9 h-9 sm:w-auto sm:h-auto sm:p-2 inline-flex items-center justify-center rounded-xl sm:rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/90 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors"
               >
-                <Search className="w-3.5 h-3.5" />
+                <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
               </button>
             )}
 
@@ -729,19 +786,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               type="button"
               onClick={onToggleTheme}
               aria-label="Changer de thème clair ou sombre"
-              className="p-1.5 sm:p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/80 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors shadow-sm"
+              className="hidden sm:inline-flex p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/80 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors shadow-sm"
             >
               {theme === 'light' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
             </button>
 
             {isAuthenticated && onEnterWorkspaceIfAuthenticated ? (
-              <div className="flex items-center gap-1.5 sm:gap-2">
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={onEnterWorkspaceIfAuthenticated}
-                  className="px-3.5 sm:px-4 py-2 text-xs font-bold rounded-lg bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white shadow-md shadow-sky-500/20 hover:shadow-sky-500/40 hover:scale-105 active:scale-95 transition-all whitespace-nowrap"
+                  className="px-3 sm:px-4 h-9 sm:h-auto sm:py-2 text-xs font-bold rounded-xl sm:rounded-lg bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white shadow-sm shadow-sky-500/20 transition-all whitespace-nowrap shrink-0"
                 >
-                  {texts.openDashboard}
+                  <span className="sm:hidden">Ouvrir</span>
+                  <span className="hidden sm:inline">{texts.openDashboard}</span>
                 </button>
                 {onSignOut && (
                   <button
@@ -749,14 +807,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     onClick={onSignOut}
                     title={texts.signOut}
                     aria-label={texts.signOut}
-                    className="p-2 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 hover:bg-red-100 dark:hover:bg-red-900/40 text-red-700 dark:text-red-300 transition-colors"
+                    className="hidden sm:inline-flex p-2 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 hover:bg-red-100 dark:hover:bg-red-900/40 text-red-700 dark:text-red-300 transition-colors"
                   >
                     <LogOut className="w-3.5 h-3.5" />
                   </button>
                 )}
               </div>
             ) : (
-              <div className="flex items-center gap-1.5 sm:gap-2">
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => {
@@ -783,47 +841,188 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     });
                     onOpenAuth('signup');
                   }}
-                  className="px-3 sm:px-4 py-2 text-xs font-bold rounded-lg bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white shadow-md shadow-sky-500/20 hover:shadow-sky-500/40 hover:scale-105 active:scale-95 transition-all whitespace-nowrap"
+                  className="px-3 sm:px-4 h-9 sm:h-auto sm:py-2 text-xs font-bold rounded-xl sm:rounded-lg bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white shadow-sm shadow-sky-500/20 transition-all whitespace-nowrap shrink-0"
                 >
-                  {texts.signUp}
+                  <span className="sm:hidden">Démarrer</span>
+                  <span className="hidden sm:inline">{texts.signUp}</span>
                 </button>
               </div>
             )}
+
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Ouvrir le menu mobile"
+              className="lg:hidden w-9 h-9 inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/90 text-slate-800 dark:text-slate-100 active:scale-95 transition-transform shrink-0"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
           </div>
         </div>
       </header>
 
+      {/* Native Bottom Sheet Menu Drawer (Mobile / Tablet) */}
+      {mobileMenuOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="lg:hidden fixed inset-0 z-[130] bg-slate-950/60 backdrop-blur-xs flex items-end"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Menu de navigation mobile"
+            onClick={() => setMobileMenuOpen(false)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-h-[86vh] overflow-y-auto rounded-t-3xl bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 px-5 pt-3 pb-6 safe-pb shadow-2xl animate-sheet-up space-y-5"
+            >
+              <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto" />
+              <div className="flex items-center justify-between">
+                <span className="font-display font-bold text-base text-slate-900 dark:text-slate-100">
+                  {brandName}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMobileMenuOpen(false)}
+                  aria-label="Fermer le menu"
+                  className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 inline-flex items-center justify-center text-slate-600 dark:text-slate-300"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <nav className="grid grid-cols-2 gap-2 text-xs font-semibold">
+                {[
+                  { href: '#metiers', label: texts.navProfessions, icon: Users },
+                  { href: '#univers', label: texts.navCapabilities, icon: Layers },
+                  { href: '#securite', label: texts.navSecurity, icon: ShieldCheck },
+                  { href: '#tarifs', label: texts.navPricing, icon: CreditCard },
+                  { href: '#applications', label: texts.navApps, icon: Phone },
+                  { href: '#faq', label: 'FAQ & Aide', icon: HelpCircle },
+                ].map((link) => {
+                  const LIcon = link.icon;
+                  return (
+                    <a
+                      key={link.href}
+                      href={link.href}
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="flex items-center gap-2.5 px-3.5 py-3 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-slate-800 dark:text-slate-100 whitespace-nowrap"
+                    >
+                      <LIcon className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+                      <span className="truncate">{link.label}</span>
+                    </a>
+                  );
+                })}
+              </nav>
+
+              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                <LocaleCurrencySelector
+                  language={language}
+                  currency={currency}
+                  detectedCountryLabel={detectedCountryLabel}
+                  onChangeLanguage={onChangeLanguage}
+                  onChangeCurrency={onChangeCurrency}
+                  onResetAuto={onResetAutoLocale}
+                  compact
+                />
+                <button
+                  type="button"
+                  onClick={onToggleTheme}
+                  className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100 whitespace-nowrap"
+                >
+                  {theme === 'light' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
+                  <span>{theme === 'light' ? 'Sombre' : 'Clair'}</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                {isAuthenticated && onEnterWorkspaceIfAuthenticated ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        onEnterWorkspaceIfAuthenticated();
+                      }}
+                      className="col-span-2 py-3 rounded-2xl bg-gradient-to-r from-sky-600 to-indigo-600 text-white text-xs font-bold whitespace-nowrap"
+                    >
+                      {texts.openDashboard}
+                    </button>
+                    {onSignOut && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileMenuOpen(false);
+                          onSignOut();
+                        }}
+                        className="col-span-2 py-2.5 rounded-2xl border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 text-red-700 dark:text-red-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        {texts.signOut}
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        onOpenAuth('signin');
+                      }}
+                      className="py-3 rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold whitespace-nowrap"
+                    >
+                      {texts.signIn}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        onOpenAuth('signup');
+                      }}
+                      className="py-3 rounded-2xl bg-gradient-to-r from-sky-600 to-indigo-600 text-white text-xs font-bold whitespace-nowrap"
+                    >
+                      {texts.signUp}
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
+
       <main id="top">
-        {/* Hero Split — balanced 6/6 grid with full panoramic 1376x768 image */}
+        {/* Hero Split — Image FIRST on mobile, balanced 6/6 split on desktop */}
         <section
           data-track-impression="hero_accueil"
           data-impression-label="Section Héro Accueil"
           data-impression-service="landing"
-          className="max-w-[1280px] mx-auto px-4 sm:px-6 py-10 lg:py-16"
+          className="max-w-[1280px] mx-auto px-4 sm:px-6 pt-4 pb-6 sm:py-10 lg:py-16"
         >
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
-            <div className="lg:col-span-6 flex flex-col">
-              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300 text-xs font-semibold mb-4 w-fit shadow-sm">
-                <span className="flex h-2 w-2 relative">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-10 items-start">
+            <div className="order-2 lg:order-1 lg:col-span-6 flex flex-col">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300 text-[10.5px] sm:text-xs font-semibold mb-2.5 sm:mb-4 w-fit shadow-xs whitespace-nowrap max-w-full truncate">
+                <span className="flex h-1.5 w-1.5 sm:h-2 sm:w-2 relative shrink-0">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-sky-400 opacity-75" />
-                  <span className="relative inline-flex rounded-full h-2 w-2 bg-sky-500" />
+                  <span className="relative inline-flex rounded-full h-1.5 w-1.5 sm:h-2 sm:w-2 bg-sky-500" />
                 </span>
-                Groupe Genuis Box · {texts.heroEyebrow}
+                <span className="truncate">Groupe Genuis Box · {texts.heroEyebrow}</span>
               </div>
 
-              <h1 className="font-display font-extrabold tracking-tight text-slate-900 dark:text-slate-100 leading-[1.08] text-[clamp(2rem,3.5vw,3.2rem)] text-balance">
+              <h1 className="font-display font-extrabold tracking-tight text-slate-900 dark:text-slate-100 leading-[1.12] sm:leading-[1.08] text-[clamp(1.45rem,3.6vw,3.15rem)] text-balance">
                 {texts.heroTitlePrefix}{' '}
                 <span className="bg-gradient-to-r from-sky-600 via-indigo-600 to-cyan-500 bg-clip-text text-transparent">
                   {texts.heroTitleHighlight}
                 </span>
               </h1>
 
-              <p className="mt-5 text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
+              <p className="mt-2.5 sm:mt-5 text-[13px] sm:text-base lg:text-lg text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
                 {texts.heroSubtitle}
               </p>
 
-              {/* Animated Interactive CTA Buttons */}
-              <div className="mt-8 flex flex-wrap items-center gap-4">
+              {/* Single-line side-by-side CTAs on mobile */}
+              <div className="mt-4 sm:mt-8 flex flex-nowrap items-center gap-2.5 sm:gap-4">
                 <button
                   type="button"
                   onClick={() => {
@@ -839,11 +1038,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       onOpenAuth('signup');
                     }
                   }}
-                  className="relative group overflow-hidden px-6 py-3.5 rounded-xl bg-gradient-to-r from-sky-600 via-sky-500 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white text-sm font-bold shadow-[0_0_25px_rgba(14,165,233,0.35)] hover:shadow-[0_0_35px_rgba(14,165,233,0.55)] transform hover:-translate-y-0.5 hover:scale-[1.03] active:scale-95 transition-all duration-300 inline-flex items-center gap-2 whitespace-nowrap"
+                  className="flex-1 sm:flex-none justify-center relative group overflow-hidden px-4 sm:px-6 py-3 sm:py-3.5 rounded-xl bg-gradient-to-r from-sky-600 via-sky-500 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white text-xs sm:text-sm font-bold shadow-[0_0_25px_rgba(14,165,233,0.3)] transition-all duration-300 inline-flex items-center gap-1.5 sm:gap-2 whitespace-nowrap active:scale-95"
                 >
                   <span className="absolute inset-0 w-1/2 h-full bg-white/20 skew-x-12 -translate-x-full group-hover:animate-[shimmer_1.2s_infinite]" />
                   <span>{isAuthenticated ? texts.openDashboard : texts.heroPrimaryCta}</span>
-                  <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                  <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 group-hover:translate-x-1 transition-transform" />
                 </button>
 
                 {!isAuthenticated && (
@@ -858,7 +1057,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       });
                       onOpenAuth('signin');
                     }}
-                    className="px-5 py-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white/80 dark:bg-slate-900/80 hover:bg-slate-100 dark:hover:bg-slate-800 hover:border-sky-500/60 hover:text-sky-600 dark:hover:text-sky-400 text-sm font-semibold text-slate-800 dark:text-slate-200 shadow-sm hover:shadow-[0_0_15px_rgba(14,165,233,0.18)] transform hover:-translate-y-0.5 hover:scale-[1.02] active:scale-95 transition-all duration-300 whitespace-nowrap"
+                    className="shrink-0 px-3.5 sm:px-5 py-3 sm:py-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white/90 dark:bg-slate-900/90 hover:bg-slate-100 dark:hover:bg-slate-800 hover:border-sky-500/60 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-200 shadow-xs transition-all whitespace-nowrap active:scale-95"
                   >
                     {texts.heroSecondaryCta}
                   </button>
@@ -866,73 +1065,82 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
             </div>
 
-            <div className="lg:col-span-6 lg:pt-[46px] space-y-4">
-              <HeroAnimatedScene />
+            <div className="order-1 lg:order-2 lg:col-span-6 lg:pt-[42px] space-y-2.5 sm:space-y-4">
+              <div className="rounded-2xl overflow-hidden shadow-md sm:shadow-none">
+                <HeroAnimatedScene />
+              </div>
 
-              {/* Required High-Impact Glowing Single-Line Feature Ribbon placed immediately below hero image */}
-              <div className="relative group overflow-hidden rounded-2xl p-[1.5px] bg-gradient-to-r from-sky-400 via-emerald-400 to-indigo-500 shadow-[0_0_25px_rgba(14,165,233,0.35),0_0_45px_rgba(99,102,241,0.2)] animate-glow-pulse w-full max-w-full">
-                {/* Continuous Luminous Shimmer Sweep Beam (Surbrillance) */}
-                <div className="absolute inset-0 pointer-events-none z-20 overflow-hidden">
-                  <div className="w-1/2 h-full bg-gradient-to-r from-transparent via-white/45 dark:via-white/30 to-transparent skew-x-[-22deg] animate-shimmer-sweep" />
-                </div>
-
-                {/* Inner Content balanced to never clip or overflow on any desktop/mobile width */}
-                <div className="relative z-10 w-full rounded-[14px] bg-slate-900/90 dark:bg-slate-950/95 backdrop-blur-md px-2.5 sm:px-3 py-1.5 sm:py-2 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-1.5 sm:gap-x-2 gap-y-1 text-white text-[8.5px] sm:text-[9.5px] tracking-tight font-semibold select-none">
-                  <span className="inline-flex items-center gap-1 text-sky-300 font-bold shrink-0">
-                    <Building2 className="w-3 h-3 text-sky-400 shrink-0 animate-pulse" />
-                    Entreprises & particuliers
-                  </span>
-                  <span className="hidden sm:inline text-sky-400/80 font-black text-[10px] shrink-0">·</span>
-                  <span className="inline-flex items-center gap-1 text-emerald-300 font-bold shrink-0">
-                    <Lock className="w-3 h-3 text-emerald-400 shrink-0" />
-                    Double authentification & chiffrement
-                  </span>
-                  <span className="hidden sm:inline text-emerald-400/80 font-black text-[10px] shrink-0">·</span>
-                  <span className="inline-flex items-center gap-1 text-indigo-300 font-bold shrink-0">
-                    <ShieldCheck className="w-3 h-3 text-indigo-400 shrink-0" />
-                    Validation humaine obligatoire
-                  </span>
+              {/* Single-Line Luminous Ribbon: smooth auto-scroll marquee on mobile, static flex row on sm+ */}
+              <div className="relative group overflow-hidden rounded-xl sm:rounded-2xl p-[1.5px] bg-gradient-to-r from-sky-400 via-emerald-400 to-indigo-500 shadow-[0_0_20px_rgba(14,165,233,0.28)] animate-glow-pulse w-full max-w-full">
+                <div className="relative z-10 w-full rounded-[10px] sm:rounded-[14px] bg-slate-900/95 dark:bg-slate-950/95 backdrop-blur-md px-2 sm:px-3 py-1.5 sm:py-2 overflow-hidden">
+                  {/* Mobile infinite single-line ticker */}
+                  <div className="sm:hidden mobile-edge-fade overflow-hidden">
+                    <div className="animate-marquee-scroll items-center gap-4 text-[10px] font-semibold tracking-tight whitespace-nowrap">
+                      {[0, 1].map((dup) => (
+                        <div key={dup} className="inline-flex items-center gap-4 pr-4">
+                          <span className="inline-flex items-center gap-1 text-sky-300 font-bold">
+                            <Building2 className="w-3 h-3 text-sky-400 shrink-0" />
+                            Entreprises & particuliers
+                          </span>
+                          <span className="text-sky-400/70">·</span>
+                          <span className="inline-flex items-center gap-1 text-emerald-300 font-bold">
+                            <Lock className="w-3 h-3 text-emerald-400 shrink-0" />
+                            2FA & chiffrement bout en bout
+                          </span>
+                          <span className="text-emerald-400/70">·</span>
+                          <span className="inline-flex items-center gap-1 text-indigo-300 font-bold">
+                            <ShieldCheck className="w-3 h-3 text-indigo-400 shrink-0" />
+                            Validation humaine obligatoire
+                          </span>
+                          <span className="text-indigo-400/70">·</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  {/* Desktop single-line row */}
+                  <div className="hidden sm:flex items-center justify-between gap-2 text-white text-[9.5px] tracking-tight font-semibold select-none whitespace-nowrap">
+                    <span className="inline-flex items-center gap-1 text-sky-300 font-bold shrink-0">
+                      <Building2 className="w-3 h-3 text-sky-400 shrink-0 animate-pulse" />
+                      Entreprises & particuliers
+                    </span>
+                    <span className="text-sky-400/80 font-black text-[10px] shrink-0">·</span>
+                    <span className="inline-flex items-center gap-1 text-emerald-300 font-bold shrink-0">
+                      <Lock className="w-3 h-3 text-emerald-400 shrink-0" />
+                      Double authentification & chiffrement
+                    </span>
+                    <span className="text-emerald-400/80 font-black text-[10px] shrink-0">·</span>
+                    <span className="inline-flex items-center gap-1 text-indigo-300 font-bold shrink-0">
+                      <ShieldCheck className="w-3 h-3 text-indigo-400 shrink-0" />
+                      Validation humaine obligatoire
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
         </section>
 
-        {/* Full-Width 4-Column Proof Strip */}
+        {/* Full-Width Proof Strip: Horizontal snap rail on mobile, 4-col grid on lg+ */}
         <section className="border-y border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-          <div className="max-w-[1240px] mx-auto px-6 py-8 grid grid-cols-2 lg:grid-cols-4 gap-6">
-            <div>
-              <div className="font-mono-tabular text-2xl font-bold text-slate-900 dark:text-slate-100">
-                Tous secteurs
+          <div className="max-w-[1240px] mx-auto px-4 sm:px-6 py-4 sm:py-8 flex overflow-x-auto snap-x snap-mandatory gap-3 no-scrollbar lg:grid lg:grid-cols-4 lg:gap-6">
+            {[
+              { value: 'Tous secteurs', desc: 'Métiers du monde entier classés par filière' },
+              { value: '5 niveaux', desc: 'Autonomie graduée et risques A à E' },
+              { value: '5 formats', desc: 'Exports PDF, Word, Excel, PPTX et audio' },
+              { value: '100 % isolé', desc: 'Coffre chiffré cloisonné par organisation' },
+            ].map((stat) => (
+              <div
+                key={stat.value}
+                className="snap-start shrink-0 w-[64vw] max-w-[230px] lg:w-auto lg:max-w-none p-3 sm:p-0 rounded-xl lg:rounded-none border border-slate-200/80 dark:border-slate-800 lg:border-0 bg-slate-50/60 dark:bg-slate-950/60 lg:bg-transparent"
+              >
+                <div className="font-mono-tabular text-base sm:text-xl lg:text-2xl font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                  {stat.value}
+                </div>
+                <div className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs text-slate-600 dark:text-slate-400 leading-snug">
+                  {stat.desc}
+                </div>
               </div>
-              <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                Métiers du monde entier classés par catégorie et filière
-              </div>
-            </div>
-            <div>
-              <div className="font-mono-tabular text-2xl font-bold text-slate-900 dark:text-slate-100">
-                5 niveaux
-              </div>
-              <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                Autonomie graduée et matrice de contrôle des risques A à E
-              </div>
-            </div>
-            <div>
-              <div className="font-mono-tabular text-2xl font-bold text-slate-900 dark:text-slate-100">
-                5 formats
-              </div>
-              <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                Exports prêts à l’emploi en PDF, Word, Excel, PowerPoint et audio
-              </div>
-            </div>
-            <div>
-              <div className="font-mono-tabular text-2xl font-bold text-slate-900 dark:text-slate-100">
-                100 % isolé
-              </div>
-              <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                Coffre documentaire chiffré et cloisonnement strict par organisation
-              </div>
-            </div>
+            ))}
           </div>
         </section>
 
@@ -942,35 +1150,35 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           data-track-impression="section_metiers"
           data-impression-label="Catalogue Métiers du Monde"
           data-impression-service="workforce"
-          className="cv-auto max-w-[1240px] mx-auto px-6 py-16 space-y-10"
+          className="cv-auto max-w-[1240px] mx-auto px-4 sm:px-6 py-9 sm:py-16 space-y-6 sm:space-y-10"
         >
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            <div className="lg:col-span-6 space-y-3">
-              <div className="text-xs font-semibold text-sky-700 dark:text-sky-400">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 items-center">
+            <div className="order-2 lg:order-1 lg:col-span-6 space-y-2.5 sm:space-y-3">
+              <div className="text-[11px] sm:text-xs font-semibold text-sky-700 dark:text-sky-400">
                 01. Annuaire mondial des compétences
               </div>
-              <h2 className="font-display text-2xl lg:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-100 text-balance">
+              <h2 className="font-display text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-100 text-balance">
                 {texts.professionsBannerTitle}
               </h2>
-              <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              <p className="text-[13px] sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                 {texts.professionsBannerSubtitle}
               </p>
-              <div className="pt-2 flex flex-wrap gap-3 text-xs text-slate-500 dark:text-slate-400">
+              <div className="pt-1 flex flex-nowrap overflow-x-auto no-scrollbar gap-2 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
                 <span>Entreprises & institutions</span>
                 <span aria-hidden="true">·</span>
-                <span>Artisans & professions libérales</span>
+                <span>Artisans & libéraux</span>
                 <span aria-hidden="true">·</span>
                 <span>Élèves, parents & enseignants</span>
               </div>
             </div>
-            <div className="lg:col-span-6">
+            <div className="order-1 lg:order-2 lg:col-span-6 rounded-2xl overflow-hidden">
               <WorldProfessionsAnimatedScene />
             </div>
           </div>
 
-          {/* Interactive Sector Selector */}
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 lg:p-8 space-y-6">
-            <div className="flex flex-wrap gap-2">
+          {/* Interactive Sector Selector — single-line horizontal scroll on mobile */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-6 lg:p-8 space-y-4 sm:space-y-6">
+            <div className="flex flex-nowrap overflow-x-auto no-scrollbar lg:flex-wrap gap-2 pb-0.5">
               {WORLD_PROFESSIONS_BY_SECTOR.map((group) => {
                 const isActive = group.id === activeSector.id;
                 return (
@@ -978,9 +1186,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     key={group.id}
                     type="button"
                     onClick={() => setActiveSectorId(group.id)}
-                    className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                    className={`px-3 sm:px-3.5 py-2 rounded-xl lg:rounded-lg text-[11.5px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                       isActive
-                        ? 'bg-sky-700 text-white'
+                        ? 'bg-sky-700 text-white shadow-xs'
                         : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                     }`}
                   >
@@ -990,26 +1198,26 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               })}
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start pt-4 border-t border-slate-200 dark:border-slate-800">
-              <div className="lg:col-span-5 space-y-2">
-                <div className="text-xs font-medium text-sky-700 dark:text-sky-400">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-8 items-start pt-3 sm:pt-4 border-t border-slate-200 dark:border-slate-800">
+              <div className="lg:col-span-5 space-y-1.5 sm:space-y-2">
+                <div className="text-[11px] sm:text-xs font-medium text-sky-700 dark:text-sky-400">
                   {activeSector.audience}
                 </div>
-                <h3 className="font-display text-xl font-bold text-slate-900 dark:text-slate-100">
+                <h3 className="font-display text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100">
                   {activeSector.sector}
                 </h3>
-                <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                <p className="text-[13px] sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
                   {activeSector.description}
                 </p>
               </div>
-              <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="lg:col-span-7 flex overflow-x-auto snap-x no-scrollbar gap-2.5 sm:grid sm:grid-cols-2 sm:gap-3 pb-1">
                 {activeSector.professions.map((profName) => (
                   <div
                     key={profName}
-                    className="px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 flex items-center justify-between gap-3 text-sm font-medium text-slate-800 dark:text-slate-200"
+                    className="snap-start shrink-0 w-[68vw] max-w-[250px] sm:w-auto sm:max-w-none px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 flex items-center justify-between gap-2.5 text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-200"
                   >
-                    <span>{profName}</span>
-                    <Check className="w-4 h-4 text-sky-700 dark:text-sky-400 shrink-0" />
+                    <span className="truncate">{profName}</span>
+                    <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-sky-700 dark:text-sky-400 shrink-0" />
                   </div>
                 ))}
               </div>
@@ -1017,7 +1225,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </section>
 
-        {/* 02. Trois Univers Illustrés */}
+        {/* 02. Trois Univers Illustrés — Swipeable horizontal deck on mobile */}
         <section
           id="univers"
           data-track-impression="section_univers"
@@ -1025,19 +1233,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           data-impression-service="studios"
           className="cv-auto border-y border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
         >
-          <div className="max-w-[1240px] mx-auto px-6 py-16 space-y-12">
+          <div className="max-w-[1240px] mx-auto px-4 sm:px-6 py-9 sm:py-16 space-y-6 sm:space-y-12">
             <div className="max-w-2xl">
-              <div className="text-xs font-semibold text-sky-700 dark:text-sky-400 mb-2">
+              <div className="text-[11px] sm:text-xs font-semibold text-sky-700 dark:text-sky-400 mb-1.5">
                 02. Un environnement complet après inscription
               </div>
-              <h2 className="font-display text-2xl lg:text-3xl font-bold tracking-tight">
+              <h2 className="font-display text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight">
                 Conçu pour travailler concrètement, du premier jour à l’échelle internationale
               </h2>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="flex overflow-x-auto snap-x snap-mandatory gap-3.5 no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 lg:grid lg:grid-cols-3 lg:gap-6">
               {/* Card 1: Education */}
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 overflow-hidden flex flex-col hover:border-sky-500/60 transition-colors shadow-sm">
+              <div className="snap-start shrink-0 w-[84vw] max-w-[340px] lg:w-auto lg:max-w-none rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 overflow-hidden flex flex-col hover:border-sky-500/60 transition-colors shadow-sm">
                 <PedagogyAnimatedScene />
                 <div className="p-6 space-y-2 flex-1">
                   <div className="text-xs font-medium text-sky-700 dark:text-sky-400 flex items-center gap-1.5">
@@ -1052,14 +1260,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
 
               {/* Card 2: Studio Creatif & Technique */}
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 overflow-hidden flex flex-col hover:border-indigo-500/60 transition-colors shadow-sm">
+              <div className="snap-start shrink-0 w-[84vw] max-w-[340px] lg:w-auto lg:max-w-none rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 overflow-hidden flex flex-col hover:border-indigo-500/60 transition-colors shadow-sm">
                 <StudioEngineeringAnimatedScene />
-                <div className="p-6 space-y-2 flex-1">
+                <div className="p-5 sm:p-6 space-y-2 flex-1">
                   <div className="text-xs font-medium text-sky-700 dark:text-sky-400 flex items-center gap-1.5">
                     <FileCheck2 className="w-3.5 h-3.5" /> Production & Technique
                   </div>
-                  <h3 className="font-display text-lg font-bold">Studios Créatifs, Web & Ingénierie</h3>
-                  <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                  <h3 className="font-display text-base sm:text-lg font-bold">Studios Créatifs, Web & Ingénierie</h3>
+                  <p className="text-[13px] sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
                     Équipe de tournage et de production, rapports PDF, présentations PowerPoint, feuilles Excel,
                     visuels, audits de site web et correctifs logiciels avec point de restauration immédiat.
                   </p>
@@ -1067,7 +1275,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
 
               {/* Card 3: Direction & Avatars */}
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 p-6 flex flex-col justify-between gap-6">
+              <div className="snap-start shrink-0 w-[84vw] max-w-[340px] lg:w-auto lg:max-w-none rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 p-5 sm:p-6 flex flex-col justify-between gap-4 sm:gap-6">
                 <div className="space-y-2">
                   <div className="text-xs font-medium text-sky-700 dark:text-sky-400 flex items-center gap-1.5">
                     <Building2 className="w-3.5 h-3.5" /> Entreprise & Personnalisation
@@ -1138,31 +1346,31 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           data-track-impression="section_securite"
           data-impression-label="Sécurité & Souveraineté"
           data-impression-service="security"
-          className="cv-auto max-w-[1240px] mx-auto px-6 py-16"
+          className="cv-auto max-w-[1240px] mx-auto px-4 sm:px-6 py-10 sm:py-16"
         >
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-center">
             <div className="lg:col-span-5">
               <SecurityVaultAnimatedScene />
             </div>
 
-            <div className="lg:col-span-7 space-y-6">
+            <div className="lg:col-span-7 space-y-4 sm:space-y-6">
               <div>
-                <div className="text-xs font-semibold text-sky-700 dark:text-sky-400 mb-2">
+                <div className="text-[11px] sm:text-xs font-semibold text-sky-700 dark:text-sky-400 mb-1.5 sm:mb-2">
                   03. Souveraineté et protection vérifiable
                 </div>
-                <h2 className="font-display text-2xl lg:text-3xl font-bold tracking-tight text-balance">
+                <h2 className="font-display text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight text-balance">
                   {texts.securityTitle}
                 </h2>
-                <p className="mt-3 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                <p className="mt-2 sm:mt-3 text-[13px] sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                   {texts.securitySubtitle}
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-                <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1.5">
-                  <div className="flex items-center gap-2 font-semibold text-sm">
-                    <Lock className="w-4 h-4 text-sky-700 dark:text-sky-400" />
-                    Cloisonnement hermétique
+              <div className="flex overflow-x-auto snap-x snap-mandatory no-scrollbar gap-3 -mx-4 px-4 pb-1 sm:mx-0 sm:px-0 sm:pb-0 sm:overflow-visible sm:grid sm:grid-cols-2 sm:gap-5">
+                <div className="snap-start shrink-0 w-[76vw] max-w-[280px] sm:w-auto sm:max-w-none p-4 sm:p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1.5">
+                  <div className="flex items-center gap-2 font-semibold text-[13px] sm:text-sm whitespace-nowrap">
+                    <Lock className="w-4 h-4 shrink-0 text-sky-700 dark:text-sky-400" />
+                    <span className="truncate">Cloisonnement hermétique</span>
                   </div>
                   <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                     Vos documents, dossiers juridiques et exercices scolaires sont strictement isolés dans votre
@@ -1170,10 +1378,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </p>
                 </div>
 
-                <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1.5">
-                  <div className="flex items-center gap-2 font-semibold text-sm">
-                    <ShieldCheck className="w-4 h-4 text-sky-700 dark:text-sky-400" />
-                    Validation humaine obligatoire
+                <div className="snap-start shrink-0 w-[76vw] max-w-[280px] sm:w-auto sm:max-w-none p-4 sm:p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1.5">
+                  <div className="flex items-center gap-2 font-semibold text-[13px] sm:text-sm whitespace-nowrap">
+                    <ShieldCheck className="w-4 h-4 shrink-0 text-sky-700 dark:text-sky-400" />
+                    <span className="truncate">Validation humaine obligatoire</span>
                   </div>
                   <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                     Toute publication externe, modification critique ou opération financière s’arrête en attente de
@@ -1181,10 +1389,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </p>
                 </div>
 
-                <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1.5">
-                  <div className="flex items-center gap-2 font-semibold text-sm">
-                    <Eye className="w-4 h-4 text-sky-700 dark:text-sky-400" />
-                    Zéro revente ni publicité
+                <div className="snap-start shrink-0 w-[76vw] max-w-[280px] sm:w-auto sm:max-w-none p-4 sm:p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1.5">
+                  <div className="flex items-center gap-2 font-semibold text-[13px] sm:text-sm whitespace-nowrap">
+                    <Eye className="w-4 h-4 shrink-0 text-sky-700 dark:text-sky-400" />
+                    <span className="truncate">Zéro revente ni publicité</span>
                   </div>
                   <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                     Vos données privées restent votre propriété exclusive : aucun partage commercial, aucune
@@ -1192,10 +1400,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </p>
                 </div>
 
-                <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1.5">
-                  <div className="flex items-center gap-2 font-semibold text-sm">
-                    <Users className="w-4 h-4 text-sky-700 dark:text-sky-400" />
-                    Journal d’audit & double sécurité
+                <div className="snap-start shrink-0 w-[76vw] max-w-[280px] sm:w-auto sm:max-w-none p-4 sm:p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1.5">
+                  <div className="flex items-center gap-2 font-semibold text-[13px] sm:text-sm whitespace-nowrap">
+                    <Users className="w-4 h-4 shrink-0 text-sky-700 dark:text-sky-400" />
+                    <span className="truncate">Journal d’audit &amp; 2FA</span>
                   </div>
                   <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                     Chaque action est horodatée dans un registre infalsifiable, protégé par authentification à
@@ -1215,37 +1423,37 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           data-impression-service="pricing"
           className="cv-auto border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
         >
-          <div className="max-w-[1240px] mx-auto px-6 py-16">
-            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-10">
+          <div className="max-w-[1240px] mx-auto px-4 sm:px-6 py-10 sm:py-16 space-y-6 sm:space-y-10">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
               <div>
-                <div className="text-xs font-semibold text-sky-700 dark:text-sky-400 mb-1 flex items-center gap-1.5">
+                <div className="text-[11px] sm:text-xs font-semibold text-sky-700 dark:text-sky-400 mb-1 flex items-center gap-1.5">
                   <Sparkles className="w-3.5 h-3.5 animate-pulse" />
                   <span>04. Forfaits & Abonnements</span>
                 </div>
-                <h2 className="font-display text-2xl lg:text-3xl font-bold tracking-tight">
+                <h2 className="font-display text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight">
                   {texts.pricingTitle}
                 </h2>
-                <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
+                <p className="mt-1.5 text-[13px] sm:text-sm text-slate-600 dark:text-slate-400">
                   Tarifs transparents selon vos volumes d’agents et de missions. Évolutifs en 1 clic à tout moment.
                 </p>
               </div>
 
-              <div className="inline-flex items-center gap-1 p-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-950 self-start">
+              <div className="inline-flex flex-nowrap items-center gap-1 p-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-950 self-start shrink-0">
                 <button
                   type="button"
                   onClick={() => setBillingCycle('monthly')}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                  className={`px-3 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap ${
                     billingCycle === 'monthly'
                       ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   }`}
                 >
-                  Facturation mensuelle
+                  Mensuel
                 </button>
                 <button
                   type="button"
                   onClick={() => setBillingCycle('annual')}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all inline-flex items-center gap-1.5 ${
+                  className={`px-3 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all inline-flex items-center gap-1.5 whitespace-nowrap ${
                     billingCycle === 'annual'
                       ? 'bg-gradient-to-r from-sky-600 to-indigo-600 text-white shadow-sm'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -1265,7 +1473,54 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <div className="md:hidden flex items-center justify-between gap-2 -mb-3">
+              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Forfaits · défilement auto & manuel
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => scrollPricingRail(-1)}
+                  aria-label="Forfait précédent"
+                  className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 active:scale-95 transition-transform"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => scrollPricingRail(1)}
+                  aria-label="Forfait suivant"
+                  className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 active:scale-95 transition-transform"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div
+              ref={pricingRailRef}
+              onPointerDown={() => setPricingPaused(true)}
+              onTouchStart={() => setPricingPaused(true)}
+              onMouseEnter={() => setPricingPaused(true)}
+              onMouseLeave={() => setPricingPaused(false)}
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                if (typeof window !== 'undefined' && window.innerWidth >= 768) return;
+                const center = el.scrollLeft + el.clientWidth / 2;
+                let closest = 0;
+                let bestDist = Infinity;
+                Array.from(el.children).forEach((node, i) => {
+                  const child = node as HTMLElement;
+                  const dist = Math.abs(child.offsetLeft + child.offsetWidth / 2 - center);
+                  if (dist < bestDist) {
+                    bestDist = dist;
+                    closest = i;
+                  }
+                });
+                if (closest !== pricingActiveIdx) setPricingActiveIdx(closest);
+              }}
+              className="flex overflow-x-auto snap-x snap-mandatory gap-3.5 pb-2.5 -mx-4 px-4 sm:mx-0 sm:px-0 thin-h-scrollbar md:grid md:grid-cols-2 lg:grid-cols-3 md:gap-6 md:overflow-visible"
+            >
               {activePlans.map((plan: any) => {
                 const isPro = plan.id === 'pro';
                 const tierTheme: Record<
@@ -1329,9 +1584,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     data-track-impression={`plan_${plan.id}`}
                     data-impression-label={`Forfait ${plan.name}`}
                     data-impression-service="pricing"
-                    className={`group relative overflow-hidden p-6 rounded-2xl bg-slate-50/80 dark:bg-slate-950/80 border flex flex-col justify-between transition-all duration-300 transform hover:-translate-y-1.5 ${
+                    className={`snap-center shrink-0 w-[82vw] max-w-[330px] md:w-auto md:max-w-none group relative overflow-hidden p-5 sm:p-6 rounded-2xl bg-slate-50/80 dark:bg-slate-950/80 border flex flex-col justify-between transition-all duration-300 md:hover:-translate-y-1.5 ${
                       isPro
-                        ? `${themeCfg.accentBorder} ${themeCfg.glow} scale-[1.01]`
+                        ? `${themeCfg.accentBorder} ${themeCfg.glow} md:scale-[1.01]`
                         : `border-slate-200 dark:border-slate-800 ${themeCfg.accentBorder} ${themeCfg.glow}`
                     }`}
                   >
@@ -1470,6 +1725,33 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               })}
             </div>
 
+            {/* Mobile Pricing Slide Dots */}
+            <div className="md:hidden flex items-center justify-center gap-1.5 pt-2">
+              {activePlans.map((p: any, idx: number) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  aria-label={`Aller au forfait ${p.name}`}
+                  onClick={() => {
+                    const el = pricingRailRef.current;
+                    const child = el?.children[idx] as HTMLElement | undefined;
+                    if (el && child) {
+                      el.scrollTo({
+                        left: Math.max(0, child.offsetLeft - (el.clientWidth - child.offsetWidth) / 2),
+                        behavior: 'smooth',
+                      });
+                      setPricingActiveIdx(idx);
+                    }
+                  }}
+                  className={`h-1.5 rounded-full transition-all duration-200 ${
+                    idx === pricingActiveIdx
+                      ? 'w-6 bg-gradient-to-r from-sky-600 to-indigo-600'
+                      : 'w-1.5 bg-slate-300 dark:bg-slate-700'
+                  }`}
+                />
+              ))}
+            </div>
+
             {economyConfig && (economyConfig.microPassEnabled || economyConfig.earnedCreditsEnabled) && (
               <div className="mt-8 p-5 rounded-2xl border border-sky-200/80 dark:border-sky-900/70 bg-gradient-to-r from-sky-50/80 via-white to-indigo-50/70 dark:from-slate-950 dark:via-slate-900 dark:to-sky-950/30 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                 <div className="space-y-1">
@@ -1544,7 +1826,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           data-impression-service="applications"
           className="cv-auto border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/80"
         >
-          <div className="max-w-[1240px] mx-auto px-6 py-16 space-y-8">
+          <div className="max-w-[1240px] mx-auto px-4 sm:px-6 py-10 sm:py-16 space-y-6 sm:space-y-8">
             <div className="max-w-2xl">
               <div className="text-xs font-semibold text-sky-700 dark:text-sky-400 mb-1">
                 05. Applications Desktop & Mobile
@@ -1566,7 +1848,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </section>
 
-        {/* 06. FAQ — Interactive Knowledge Hub */}
+        {/* 06. FAQ — Minimal Editorial Index (ultra-compact on mobile) */}
         <section
           id="faq"
           data-track-impression="section_faq"
@@ -1574,38 +1856,36 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           data-impression-service="faq"
           className="cv-auto border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
         >
-          <div className="max-w-[1180px] mx-auto px-6 py-16 space-y-8">
-            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5">
-              <div className="space-y-1.5 max-w-2xl">
-                <div className="text-xs font-semibold text-sky-700 dark:text-sky-400 flex items-center gap-1.5">
+          <div className="max-w-[920px] mx-auto px-4 sm:px-6 py-10 sm:py-16 space-y-5 sm:space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3.5">
+              <div className="space-y-1">
+                <div className="text-[11px] sm:text-xs font-semibold text-sky-700 dark:text-sky-400 flex items-center gap-1.5">
                   <HelpCircle className="w-3.5 h-3.5" />
-                  <span>06. Centre de réponses & Architecture</span>
+                  <span>06. Réponses rapides</span>
                 </div>
-                <h2 className="font-display text-2xl lg:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+                <h2 className="font-display text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
                   {texts.faqTitle}
                 </h2>
-                <p className="text-sm text-slate-600 dark:text-slate-400">
-                  Tout savoir sur le modèle 1 poste = 1 agent, la sécurité 2FA, les crédits, les studios et les applications multiplateformes.
-                </p>
               </div>
 
-              <div className="relative w-full lg:w-80">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <div className="relative w-full sm:w-64">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   value={faqQuery}
                   onChange={(e) => {
                     setFaqQuery(e.target.value);
                     setOpenFaq(0);
+                    setFaqShowAllMobile(true);
                   }}
-                  placeholder="Rechercher (ex : licenciement, 2FA, SEO...)"
-                  className="w-full pl-10 pr-3 py-2.5 text-xs rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500/40"
+                  placeholder="Rechercher une réponse..."
+                  className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500/40"
                 />
               </div>
             </div>
 
-            {/* Category Filter Strip */}
-            <div className="flex items-center gap-2 overflow-x-auto pb-1 thin-h-scrollbar">
+            {/* Single-line horizontal category filter bar */}
+            <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
               {FAQ_CATEGORIES.map((cat) => {
                 const active = faqCategory === cat;
                 return (
@@ -1615,11 +1895,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     onClick={() => {
                       setFaqCategory(cat);
                       setOpenFaq(0);
+                      setFaqShowAllMobile(false);
                     }}
-                    className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold border transition-all whitespace-nowrap shrink-0 ${
+                    className={`px-3 py-1.5 rounded-full text-[11.5px] font-semibold transition-all whitespace-nowrap shrink-0 ${
                       active
-                        ? 'border-sky-600 bg-gradient-to-r from-sky-600 to-indigo-600 text-white shadow-sm'
-                        : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 hover:border-sky-400'
+                        ? 'bg-slate-900 dark:bg-sky-600 text-white'
+                        : 'bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                     }`}
                   >
                     {cat}
@@ -1629,8 +1910,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
 
             {filteredFaqs.length === 0 ? (
-              <div className="p-8 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 text-center space-y-2">
-                <p className="text-sm text-slate-600 dark:text-slate-400">
+              <div className="p-6 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 text-center space-y-2">
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
                   Aucune question ne correspond à « {faqQuery} ».
                 </p>
                 <button
@@ -1641,65 +1922,47 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   }}
                   className="px-3.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold"
                 >
-                  Afficher toutes les questions
+                  Réinitialiser
                 </button>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+              <div className="divide-y divide-slate-200/80 dark:divide-slate-800 border-y border-slate-200/80 dark:border-slate-800">
                 {filteredFaqs.map((item, idx) => {
                   const isOpen = openFaq === idx;
-                  const catLower = item.category.toLowerCase();
-                  const CatIcon = catLower.includes('sécurité')
-                    ? ShieldCheck
-                    : catLower.includes('tarif')
-                      ? CreditCard
-                      : catLower.includes('éducation') || catLower.includes('studio')
-                        ? GraduationCap
-                        : catLower.includes('app') || catLower.includes('tech')
-                          ? Cpu
-                          : Layers;
+                  const hiddenOnMobile = !faqShowAllMobile && !faqQuery.trim() && idx >= 5;
                   return (
                     <div
                       key={`${item.q}-${idx}`}
-                      className={`rounded-2xl border transition-all duration-300 overflow-hidden ${
-                        isOpen
-                          ? 'border-sky-500/70 bg-gradient-to-br from-sky-50/60 via-white to-indigo-50/40 dark:from-sky-950/40 dark:via-slate-900 dark:to-indigo-950/30 shadow-md'
-                          : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 hover:border-sky-400/60'
+                      className={`${hiddenOnMobile ? 'hidden sm:block' : ''} transition-colors ${
+                        isOpen ? 'bg-sky-50/45 dark:bg-sky-950/20' : ''
                       }`}
                     >
                       <button
                         type="button"
                         onClick={() => setOpenFaq(isOpen ? null : idx)}
-                        className="w-full p-5 flex items-start justify-between gap-3 text-left"
+                        className="w-full py-3.5 sm:py-4 px-2 sm:px-3 flex items-center justify-between gap-3 text-left"
                       >
-                        <div className="flex items-start gap-3 min-w-0">
-                          <div
-                            className={`p-2 rounded-xl shrink-0 transition-colors ${
-                              isOpen
-                                ? 'bg-gradient-to-br from-sky-600 to-indigo-600 text-white shadow-xs'
-                                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sky-600 dark:text-sky-400'
-                            }`}
-                          >
-                            <CatIcon className="w-4 h-4" />
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="text-[13px] sm:text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug">
+                            {item.q}
                           </div>
-                          <div className="min-w-0 space-y-1">
-                            <span className="inline-block text-[10px] font-semibold uppercase tracking-wider text-sky-700 dark:text-sky-400">
-                              {item.category}
-                            </span>
-                            <div className="text-sm font-bold text-slate-900 dark:text-slate-100 leading-snug">
-                              {item.q}
-                            </div>
+                          <div className="text-[10px] font-medium uppercase tracking-wider text-sky-700/80 dark:text-sky-400/80">
+                            {item.category}
                           </div>
                         </div>
-                        <ChevronDown
-                          className={`w-4 h-4 shrink-0 mt-1 text-slate-500 transition-transform duration-300 ${
-                            isOpen ? 'rotate-180 text-sky-600 dark:text-sky-400' : ''
+                        <span
+                          className={`w-7 h-7 rounded-full inline-flex items-center justify-center shrink-0 transition-all duration-200 ${
+                            isOpen
+                              ? 'bg-sky-600 text-white rotate-45'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
                           }`}
-                        />
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </span>
                       </button>
                       {isOpen && (
-                        <div className="px-5 pb-5 pt-0 pl-[60px] studio-enter">
-                          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                        <div className="px-2 sm:px-3 pb-4 pt-0 studio-enter">
+                          <p className="text-[12.5px] sm:text-[13.5px] text-slate-600 dark:text-slate-300 leading-relaxed max-w-3xl">
                             {item.a}
                           </p>
                         </div>
@@ -1710,25 +1973,39 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
             )}
 
-            {/* Direct Assistance Card */}
-            <div className="rounded-2xl border border-sky-200/80 dark:border-sky-800/70 bg-gradient-to-r from-sky-50 via-white to-indigo-50/80 dark:from-slate-950 dark:via-slate-900 dark:to-indigo-950/40 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-start gap-3.5">
-                <div className="p-2.5 rounded-xl bg-gradient-to-br from-sky-600 to-indigo-600 text-white shadow-sm shrink-0">
-                  <MessageSquare className="w-5 h-5" />
+            {filteredFaqs.length > 5 && !faqQuery.trim() && (
+              <div className="sm:hidden flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => setFaqShowAllMobile((v) => !v)}
+                  className="px-4 py-2 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                >
+                  {faqShowAllMobile
+                    ? 'Réduire la liste'
+                    : `Voir les ${filteredFaqs.length - 5} autres questions`}
+                </button>
+              </div>
+            )}
+
+            {/* Compact Direct Assistance Row */}
+            <div className="rounded-2xl border border-sky-200/80 dark:border-sky-800/70 bg-gradient-to-r from-sky-50 via-white to-indigo-50/70 dark:from-slate-950 dark:via-slate-900 dark:to-indigo-950/30 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="p-2 rounded-xl bg-gradient-to-br from-sky-600 to-indigo-600 text-white shrink-0">
+                  <MessageSquare className="w-4 h-4" />
                 </div>
-                <div>
-                  <h3 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
-                    Vous avez un besoin spécifique pour votre entreprise ou établissement ?
+                <div className="min-w-0">
+                  <h3 className="font-display text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 leading-snug">
+                    Un besoin spécifique ?
                   </h3>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                    Notre équipe technique vous accompagne sur l’architecture des postes, les connecteurs API et la sécurité.
+                  <p className="text-[11.5px] sm:text-xs text-slate-600 dark:text-slate-400">
+                    Architecture des postes, API et sécurité sur mesure.
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setShowContactModal(true)}
-                className="px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-sky-600 hover:bg-slate-800 dark:hover:bg-sky-500 text-white text-xs font-bold whitespace-nowrap inline-flex items-center gap-2 transition-colors self-start sm:self-center"
+                className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-sky-600 hover:bg-slate-800 dark:hover:bg-sky-500 text-white text-xs font-bold whitespace-nowrap inline-flex items-center justify-center gap-1.5 shrink-0"
               >
                 <span>Contacter l’équipe</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -1737,14 +2014,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </section>
 
-        {/* Local Country & Sector Pages Directory */}
+        {/* Local Country & Sector Pages Directory — single-line scroll on mobile */}
         {localPages && localPages.length > 0 && (
           <section className="cv-auto border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70">
-            <div className="max-w-[1240px] mx-auto px-6 py-8">
-              <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-3">
+            <div className="max-w-[1240px] mx-auto px-4 sm:px-6 py-5 sm:py-8">
+              <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 mb-2.5">
                 Déploiements locaux par pays et secteur
               </div>
-              <div className="flex flex-wrap gap-2.5">
+              <div className="flex flex-nowrap overflow-x-auto no-scrollbar lg:flex-wrap gap-2 pb-0.5">
                 {localPages.slice(0, 12).map((lp) => (
                   <a
                     key={lp.id}
@@ -1753,7 +2030,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       e.preventDefault();
                       onOpenLocalPage?.(lp.countryCode, lp.slug);
                     }}
-                    className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 hover:border-sky-600 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors"
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 hover:border-sky-600 text-[11.5px] sm:text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0"
                   >
                     {lp.countryCode} · {lp.serviceFocus}
                   </a>
@@ -1764,21 +2041,21 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         )}
       </main>
 
-      <footer className="cv-auto border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-        <div className="max-w-[1240px] mx-auto px-6 py-10 space-y-8 text-xs text-slate-500 dark:text-slate-400">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
-            <div className="lg:col-span-5 space-y-2.5">
-              <div className="font-display font-semibold text-sm text-slate-900 dark:text-slate-100 flex items-center gap-2.5">
+      <footer className="cv-auto border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 safe-pb">
+        <div className="max-w-[1240px] mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-6 sm:space-y-8 text-xs text-slate-500 dark:text-slate-400">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-start">
+            <div className="lg:col-span-5 flex flex-col items-center text-center lg:items-start lg:text-left space-y-2">
+              <div className="font-display font-semibold text-sm text-slate-900 dark:text-slate-100 flex items-center justify-center lg:justify-start gap-2">
                 {(() => {
                   const mode = siteSettings?.seoConfig?.brandDisplayMode || 'logo_only';
                   const hasLogo = Boolean(siteSettings?.logoUrl || siteSettings?.logoUrlLight || siteSettings?.logoUrlDark);
                   const size = siteSettings?.seoConfig?.brandLogoSize || 'standard';
                   const footerLogoHeightClass =
                     size === 'large'
-                      ? 'h-13 sm:h-[64px] max-w-[310px]'
+                      ? 'h-8 sm:h-[52px] max-w-[138px] sm:max-w-[260px]'
                       : size === 'compact'
-                        ? 'h-9 max-w-[195px]'
-                        : 'h-11 sm:h-[52px] max-w-[260px]';
+                        ? 'h-7 sm:h-9 max-w-[120px] sm:max-w-[195px]'
+                        : 'h-7 sm:h-[46px] max-w-[128px] sm:max-w-[230px]';
 
                   if (hasLogo && mode === 'logo_only') {
                     return (
@@ -1818,11 +2095,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   );
                 })()}
               </div>
-              <p className="leading-relaxed max-w-md">
+              <p className="leading-relaxed max-w-sm text-[11.5px] sm:text-xs">
                 {siteSettings?.slogan || 'Plateforme mondiale multi-métiers pour entreprises, établissements et particuliers.'}
               </p>
               {siteSettings && (
-                <div className="space-y-0.5 text-[11px] text-slate-500 dark:text-slate-400 pt-1">
+                <div className="space-y-0.5 text-[11px] text-slate-500 dark:text-slate-400 pt-0.5">
                   <p>{siteSettings.physicalAddress}</p>
                   <p>
                     {siteSettings.contactPhone1} · {siteSettings.supportEmail}
@@ -1831,65 +2108,72 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               )}
             </div>
 
-            <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-3 gap-6">
-              <div className="space-y-2.5">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-900 dark:text-slate-100">
+            {/* Footer link columns: horizontal & centered on mobile, classic 3-column vertical on lg+ */}
+            <div className="lg:col-span-7 flex flex-col gap-4 lg:grid lg:grid-cols-3 lg:gap-6 text-center lg:text-left">
+              <div className="space-y-1.5 lg:space-y-2.5">
+                <div className="text-[10.5px] sm:text-[11px] font-semibold uppercase tracking-wider text-slate-900 dark:text-slate-100">
                   Plateforme
                 </div>
-                <ul className="space-y-2">
-                  <li>
-                    <a href="#metiers" className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors">
+                <ul className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 lg:flex-col lg:items-start lg:gap-2">
+                  <li className="inline-flex items-center gap-2.5">
+                    <a href="#metiers" className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors whitespace-nowrap">
                       Métiers du monde
                     </a>
+                    <span aria-hidden="true" className="lg:hidden text-slate-300 dark:text-slate-700">·</span>
                   </li>
-                  <li>
-                    <a href="#univers" className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors">
+                  <li className="inline-flex items-center gap-2.5">
+                    <a href="#univers" className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors whitespace-nowrap">
                       Capacités
                     </a>
+                    <span aria-hidden="true" className="lg:hidden text-slate-300 dark:text-slate-700">·</span>
                   </li>
-                  <li>
-                    <a href="#securite" className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors">
+                  <li className="inline-flex items-center gap-2.5">
+                    <a href="#securite" className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors whitespace-nowrap">
                       Sécurité
                     </a>
+                    <span aria-hidden="true" className="lg:hidden text-slate-300 dark:text-slate-700">·</span>
                   </li>
                   <li>
-                    <a href="#tarifs" className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors">
+                    <a href="#tarifs" className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors whitespace-nowrap">
                       Tarifs
                     </a>
                   </li>
                 </ul>
               </div>
 
-              <div className="space-y-2.5">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-900 dark:text-slate-100">
+              <div className="space-y-1.5 lg:space-y-2.5">
+                <div className="text-[10.5px] sm:text-[11px] font-semibold uppercase tracking-wider text-slate-900 dark:text-slate-100">
                   Ressources
                 </div>
-                <ul className="space-y-2">
-                  <li>
-                    <a href="#faq" className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors">
+                <ul className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 lg:flex-col lg:items-start lg:gap-2">
+                  <li className="inline-flex items-center gap-2.5">
+                    <a href="#faq" className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors whitespace-nowrap">
                       FAQ
                     </a>
+                    <span aria-hidden="true" className="lg:hidden text-slate-300 dark:text-slate-700">·</span>
                   </li>
-                  <li>
+                  <li className="inline-flex items-center gap-2.5">
                     <a
                       href="/a-propos"
                       onClick={(e) => {
                         e.preventDefault();
                         onOpenLegal('about');
                       }}
-                      className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
+                      className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors whitespace-nowrap"
                     >
                       À propos
                     </a>
+                    <span aria-hidden="true" className="lg:hidden text-slate-300 dark:text-slate-700">·</span>
                   </li>
-                  <li>
+                  <li className="inline-flex items-center gap-2.5">
                     <button
                       type="button"
                       onClick={() => setShowContactModal(true)}
-                      className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
+                      className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors whitespace-nowrap"
                     >
                       Contact
                     </button>
+                    <span aria-hidden="true" className="lg:hidden text-slate-300 dark:text-slate-700">·</span>
                   </li>
                   <li>
                     <button
@@ -1899,7 +2183,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                           ? onEnterWorkspaceIfAuthenticated()
                           : onOpenAuth('signin')
                       }
-                      className="font-semibold text-slate-800 dark:text-slate-200 hover:text-sky-700 dark:hover:text-sky-400 transition-colors"
+                      className="font-semibold text-slate-800 dark:text-slate-200 hover:text-sky-700 dark:hover:text-sky-400 transition-colors whitespace-nowrap"
                     >
                       {isAuthenticated ? texts.openDashboard : texts.signIn}
                     </button>
@@ -1907,34 +2191,36 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </ul>
               </div>
 
-              <div className="space-y-2.5 col-span-2 sm:col-span-1">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-900 dark:text-slate-100">
+              <div className="space-y-1.5 lg:space-y-2.5">
+                <div className="text-[10.5px] sm:text-[11px] font-semibold uppercase tracking-wider text-slate-900 dark:text-slate-100">
                   Légal
                 </div>
-                <ul className="space-y-2">
-                  <li>
+                <ul className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 lg:flex-col lg:items-start lg:gap-2">
+                  <li className="inline-flex items-center gap-2.5">
                     <a
                       href="/mentions-legales"
                       onClick={(e) => {
                         e.preventDefault();
                         onOpenLegal('legal');
                       }}
-                      className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors text-left"
+                      className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors whitespace-nowrap"
                     >
                       {texts.legalNotice}
                     </a>
+                    <span aria-hidden="true" className="lg:hidden text-slate-300 dark:text-slate-700">·</span>
                   </li>
-                  <li>
+                  <li className="inline-flex items-center gap-2.5">
                     <a
                       href="/confidentialite"
                       onClick={(e) => {
                         e.preventDefault();
                         onOpenLegal('privacy');
                       }}
-                      className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors text-left"
+                      className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors whitespace-nowrap"
                     >
                       {texts.privacyPolicy}
                     </a>
+                    <span aria-hidden="true" className="lg:hidden text-slate-300 dark:text-slate-700">·</span>
                   </li>
                   <li>
                     <a
@@ -1943,7 +2229,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         e.preventDefault();
                         onOpenLegal('terms');
                       }}
-                      className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors text-left"
+                      className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors whitespace-nowrap"
                     >
                       {texts.termsOfUse}
                     </a>
@@ -1953,12 +2239,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
           </div>
 
-          <div className="pt-6 border-t border-slate-200 dark:border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="text-slate-600 dark:text-slate-400">
-              {copyrightDisplay}
-            </div>
+          <div className="pt-5 border-t border-slate-200 dark:border-slate-800 flex flex-col items-center text-center md:flex-row md:items-center md:justify-between md:text-left gap-3.5">
             {socialEntries.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center justify-center gap-2 shrink-0 md:order-2">
                 {socialEntries.map((s) => (
                   <a
                     key={s.id}
@@ -1974,6 +2257,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 ))}
               </div>
             )}
+            <div className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-400 md:order-1">
+              {copyrightDisplay}
+            </div>
           </div>
         </div>
       </footer>

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Check,
+  ChevronRight,
   Download,
   ExternalLink,
   Laptop,
@@ -204,6 +205,8 @@ export const AppsDownloadHubContent: React.FC<{
 }> = ({ detectedPlatform, organizationId, canInstallNatively, onPromptPwaInstall, appInstallers }) => {
   const [selectedOs, setSelectedOs] = useState<DetectedClientPlatform>(detectedPlatform);
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  useBodyScrollLock(mobileSheetOpen);
 
   const buildFallbackInstallerUrl = (os: 'windows' | 'macos' | 'linux' | 'tauri-config' | 'capacitor-config') => {
     const q = new URLSearchParams({ os });
@@ -264,7 +267,9 @@ export const AppsDownloadHubContent: React.FC<{
   const osTabs: {
     id: DetectedClientPlatform;
     label: string;
+    shortLabel: string;
     sub: string;
+    shortSub: string;
     icon: React.ComponentType<{ className?: string }>;
     gradient: string;
     activeRing: string;
@@ -275,9 +280,11 @@ export const AppsDownloadHubContent: React.FC<{
     {
       id: 'windows',
       label: 'Windows 10 / 11',
+      shortLabel: 'Windows',
       sub: winCustom
         ? `${winCustom.fileName || 'Installateur .exe / .msi'}${winCustom.version ? ` · v${winCustom.version}` : ''}`
         : 'Lanceur Bureau (.cmd) + Mode App',
+      shortSub: winCustom ? (winCustom.version ? `v${winCustom.version}` : '.exe / .msi') : '.cmd · Bureau',
       icon: Monitor,
       gradient: 'from-sky-500 via-blue-500 to-cyan-500',
       activeRing:
@@ -289,9 +296,11 @@ export const AppsDownloadHubContent: React.FC<{
     {
       id: 'macos',
       label: 'macOS Apple Silicon & Intel',
+      shortLabel: 'macOS',
       sub: macCustom
         ? `${macCustom.fileName || 'Package .dmg / .pkg'}${macCustom.version ? ` · v${macCustom.version}` : ''}`
         : 'Bundle .app + Lanceur .command',
+      shortSub: macCustom ? (macCustom.version ? `v${macCustom.version}` : '.dmg / .pkg') : 'M1–M4 · Intel',
       icon: Laptop,
       gradient: 'from-indigo-500 via-violet-500 to-purple-500',
       activeRing:
@@ -303,9 +312,11 @@ export const AppsDownloadHubContent: React.FC<{
     {
       id: 'android',
       label: 'Android & Play Store',
+      shortLabel: 'Android',
       sub: androidCustom
         ? `${androidCustom.fileName || 'Package .apk / Play Store'}${androidCustom.version ? ` · v${androidCustom.version}` : ''}`
         : 'PWA native + Manifest Capacitor',
+      shortSub: androidCustom ? (androidCustom.version ? `v${androidCustom.version}` : '.apk / Play') : 'PWA · Play Store',
       icon: Smartphone,
       gradient: 'from-emerald-500 via-teal-500 to-lime-500',
       activeRing:
@@ -317,9 +328,11 @@ export const AppsDownloadHubContent: React.FC<{
     {
       id: 'ios',
       label: 'iPhone & App Store',
+      shortLabel: 'iPhone / iPad',
       sub: iosCustom
         ? `${iosCustom.fileName || 'Lien App Store / .ipa'}${iosCustom.version ? ` · v${iosCustom.version}` : ''}`
         : 'App écran d’accueil + Manifest iOS',
+      shortSub: iosCustom ? (iosCustom.version ? `v${iosCustom.version}` : 'App Store') : 'Safari · iOS',
       icon: Smartphone,
       gradient: 'from-rose-500 via-fuchsia-500 to-indigo-500',
       activeRing:
@@ -331,9 +344,11 @@ export const AppsDownloadHubContent: React.FC<{
     {
       id: 'linux',
       label: 'Linux Desktop',
+      shortLabel: 'Linux',
       sub: linuxCustom
         ? `${linuxCustom.fileName || 'Package .AppImage / .deb'}${linuxCustom.version ? ` · v${linuxCustom.version}` : ''}`
         : 'Lanceur .desktop + Compagnon .sh',
+      shortSub: linuxCustom ? (linuxCustom.version ? `v${linuxCustom.version}` : '.AppImage / .deb') : '.desktop · Script .sh',
       icon: Terminal,
       gradient: 'from-amber-500 via-orange-500 to-rose-500',
       activeRing:
@@ -380,20 +395,185 @@ export const AppsDownloadHubContent: React.FC<{
     );
   };
 
+  const activeCustomEntry =
+    selectedOs === 'windows'
+      ? winCustom
+      : selectedOs === 'macos'
+        ? macCustom
+        : selectedOs === 'android'
+          ? androidCustom
+          : selectedOs === 'ios'
+            ? iosCustom
+            : linuxCustom;
+
+  const activeMobileMeta = (() => {
+    if (selectedOs === 'windows') {
+      return {
+        heading: winCustom ? `Windows (${winCustom.fileName || '.exe'})` : 'Geniis pour Windows',
+        desc: winCustom
+          ? 'Programme d’installation Windows officiel avec icône Bureau et connexion locale.'
+          : 'Créez un raccourci applicatif dédié sur votre Bureau Windows en fenêtre native.',
+        cta: winCustom ? 'Télécharger (.exe)' : 'Télécharger lanceur (.cmd)',
+        primaryAction: () =>
+          triggerPlatformDownload(
+            'windows',
+            'Lanceur Windows téléchargé : double-cliquez sur « Geniis-Windows-Installer.cmd » pour créer votre application Bureau.',
+          ),
+        secondaryLabel: 'Packager Tauri (.exe / .msi)',
+        secondaryAction: () =>
+          triggerConfigDownload(
+            'tauri-config',
+            'Configuration Tauri desktop téléchargée pour compiler votre binaire signé .exe / .msi.',
+          ),
+        steps: [
+          `Téléchargez ${winCustom?.fileName || 'Geniis-Windows-Installer.cmd'}.`,
+          'Double-cliquez pour installer et ouvrir Geniis sur votre Bureau.',
+          'Épinglez l’icône à la barre des tâches pour un accès en 1 clic.',
+        ],
+        perks: ['Démarrage instantané', 'Excel, Word & dossiers', 'Session persistante'],
+      };
+    }
+    if (selectedOs === 'macos') {
+      return {
+        heading: macCustom ? `macOS (${macCustom.fileName || '.dmg'})` : 'Geniis pour macOS',
+        desc: macCustom
+          ? 'Installateur macOS officiel compatible Apple Silicon M1–M4 et Intel.'
+          : 'Installe Geniis.app dans votre dossier Applications avec accès rapide dans le Dock.',
+        cta: macCustom ? 'Télécharger (.dmg)' : 'Télécharger lanceur (.command)',
+        primaryAction: () =>
+          triggerPlatformDownload(
+            'macos',
+            'Installateur macOS téléchargé : lancez « Geniis-macOS-Installer.command » pour installer dans ~/Applications.',
+          ),
+        secondaryLabel: 'Manifest Tauri (.dmg)',
+        secondaryAction: () =>
+          triggerConfigDownload(
+            'tauri-config',
+            'Manifest Tauri téléchargé pour générer le bundle macOS .dmg signé.',
+          ),
+        steps: [
+          `Ouvrez ${macCustom?.fileName || 'Geniis-macOS-Installer.command'}.`,
+          'L’application apparaît dans votre dossier Applications.',
+          'Glissez-la dans le Dock pour ouvrir vos agents en 1 clic.',
+        ],
+        perks: ['Apple Silicon M1–M4', 'Compatible Intel', 'Spotlight & Dock'],
+      };
+    }
+    if (selectedOs === 'android') {
+      return {
+        heading: androidCustom ? `Android (${androidCustom.fileName || '.apk'})` : 'Geniis pour Android',
+        desc: androidCustom
+          ? 'Téléchargez le paquet Android officiel ou ouvrez la fiche Google Play.'
+          : 'Installez l’app mobile Android avec icône dédiée, cache hors-ligne et alertes.',
+        cta: androidCustom
+          ? 'Télécharger (.apk)'
+          : canInstallNatively
+            ? 'Installer l’App Android'
+            : 'Manifest Capacitor (.json)',
+        primaryAction: () => {
+          if (androidCustom) {
+            triggerPlatformDownload('android', 'Téléchargement Android lancé.');
+          } else if (canInstallNatively) {
+            void onPromptPwaInstall();
+          } else {
+            triggerConfigDownload(
+              'capacitor-config',
+              'Configuration Capacitor Play Store téléchargée (capacitor.config.json).',
+            );
+          }
+        },
+        secondaryLabel: 'Manifest Capacitor (.json)',
+        secondaryAction: () =>
+          triggerConfigDownload(
+            'capacitor-config',
+            'Configuration Capacitor Play Store téléchargée (capacitor.config.json).',
+          ),
+        steps: [
+          'Ouvrez ce site dans Chrome sur Android ou téléchargez l’.apk.',
+          'Appuyez sur « Installer l’application » dans le menu navigateur.',
+          'Lancez Geniis comme une app native avec mode hors-ligne.',
+        ],
+        perks: ['PWA native', 'Cache hors-ligne', 'Notifications push'],
+      };
+    }
+    if (selectedOs === 'ios') {
+      return {
+        heading: iosCustom ? `iPhone / iPad (${iosCustom.fileName || 'iOS'})` : 'Geniis pour iPhone / iPad',
+        desc: iosCustom
+          ? 'Accédez à l’application iOS officielle ou ajoutez la version plein écran Safari.'
+          : 'Ajoutez Geniis en plein écran sur votre écran d’accueil depuis Safari.',
+        cta: iosCustom ? 'Ouvrir App Store' : 'Manifest iOS (.json)',
+        primaryAction: () => {
+          if (iosCustom) {
+            triggerPlatformDownload('ios', 'Téléchargement iOS lancé.');
+          } else {
+            triggerConfigDownload(
+              'capacitor-config',
+              'Configuration Capacitor App Store téléchargée (capacitor.config.json).',
+            );
+          }
+        },
+        secondaryLabel: 'Manifest Capacitor (.json)',
+        secondaryAction: () =>
+          triggerConfigDownload(
+            'capacitor-config',
+            'Configuration Capacitor App Store téléchargée (capacitor.config.json).',
+          ),
+        steps: [
+          'Ouvrez ce site dans Safari sur votre iPhone ou iPad.',
+          'Appuyez sur le bouton Partager puis « Sur l’écran d’accueil ».',
+          'Lancez Geniis en plein écran comme une app native.',
+        ],
+        perks: ['Plein écran Safari', 'Zéro store requis', 'Prêt App Store'],
+      };
+    }
+    return {
+      heading: linuxCustom ? `Linux (${linuxCustom.fileName || '.AppImage'})` : 'Geniis pour Linux',
+      desc: linuxCustom
+        ? 'Téléchargez le paquet Linux officiel (.AppImage / .deb / .rpm).'
+        : 'Installe le raccourci ~/.local/share/applications et prépare la liaison Compagnon.',
+      cta: linuxCustom ? 'Télécharger (.AppImage)' : 'Télécharger script (.sh)',
+      primaryAction: () =>
+        triggerPlatformDownload(
+          'linux',
+          'Script Linux téléchargé : exécutez « chmod +x geniis-linux-installer.sh && ./geniis-linux-installer.sh ».',
+        ),
+      secondaryLabel: null as string | null,
+      secondaryAction: null as (() => void) | null,
+      steps: [
+        `Téléchargez ${linuxCustom?.fileName || 'geniis-linux-installer.sh'}.`,
+        'Rendez le script exécutable (chmod +x) puis lancez-le.',
+        'Retrouvez Geniis dans votre lanceur d’applications système.',
+      ],
+      perks: ['Ubuntu / Debian / Fedora', 'Raccourci .desktop', 'Liaison Compagnon'],
+    };
+  })();
+
+  const ActiveIcon = activeOsMeta.icon;
+
   return (
-    <div className="space-y-6">
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+    <div className="space-y-4 sm:space-y-6">
+      {/* Modern 2-per-row App Store Bento Grid on mobile, 5 columns on desktop */}
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-5">
         {osTabs.map((tab) => {
           const active = selectedOs === tab.id;
           const Icon = tab.icon;
+          const isLastOdd = tab.id === 'linux';
           return (
             <button
               key={tab.id}
               type="button"
-              onClick={() => setSelectedOs(tab.id)}
-              className={`group relative overflow-hidden p-3.5 rounded-2xl border text-left transition-all duration-300 transform hover:-translate-y-1 ${
+              onClick={() => {
+                setSelectedOs(tab.id);
+                if (typeof window !== 'undefined' && window.innerWidth < 640) {
+                  setMobileSheetOpen(true);
+                }
+              }}
+              className={`group relative overflow-hidden p-3 sm:p-3.5 rounded-2xl border text-left transition-all duration-300 sm:hover:-translate-y-1 active:scale-[0.98] ${
+                isLastOdd ? 'col-span-2 lg:col-span-1' : ''
+              } ${
                 active
-                  ? `${tab.activeRing} ${tab.glowShadow} scale-[1.01]`
+                  ? `${tab.activeRing} ${tab.glowShadow}`
                   : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700 hover:shadow-md'
               }`}
             >
@@ -406,7 +586,69 @@ export const AppsDownloadHubContent: React.FC<{
                 <div className="w-1/2 h-full bg-gradient-to-r from-transparent via-white/30 dark:via-white/10 to-transparent skew-x-[-20deg] animate-shimmer-sweep" />
               </div>
 
-              <div className="relative z-10 flex items-start gap-2.5 pt-0.5">
+              {/* Mobile sleek app-tile layout */}
+              <div className={`sm:hidden relative z-10 ${isLastOdd ? 'flex items-center justify-between gap-3 pt-0.5' : 'flex flex-col gap-2 pt-0.5'}`}>
+                <div className={`flex items-center ${isLastOdd ? 'gap-2.5 min-w-0' : 'justify-between gap-2'}`}>
+                  <div
+                    className={`w-9 h-9 rounded-xl shrink-0 flex items-center justify-center shadow-sm ${
+                      active ? `bg-gradient-to-br ${tab.gradient} text-white` : tab.badgeBg
+                    }`}
+                  >
+                    <Icon className="w-4 h-4" />
+                  </div>
+                  {isLastOdd ? (
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[13px] font-bold text-slate-900 dark:text-slate-100 truncate">
+                          {tab.shortLabel}
+                        </span>
+                        {detectedPlatform === tab.id && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 shrink-0">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                            Auto
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+                        {tab.shortSub}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1">
+                      {detectedPlatform === tab.id && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                          Auto
+                        </span>
+                      )}
+                      {tab.hasCustomBinary && detectedPlatform !== tab.id && (
+                        <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-sky-500/15 text-sky-700 dark:text-sky-300">
+                          Pro
+                        </span>
+                      )}
+                      <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    </div>
+                  )}
+                </div>
+                {isLastOdd ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 shrink-0">
+                    Voir
+                    <ChevronRight className="w-3 h-3" />
+                  </span>
+                ) : (
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-bold text-slate-900 dark:text-slate-100 truncate">
+                      {tab.shortLabel}
+                    </div>
+                    <div className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                      {tab.shortSub}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Desktop / tablet layout preserved */}
+              <div className="hidden sm:flex relative z-10 items-start gap-2.5 pt-0.5">
                 <div
                   className={`p-2 rounded-xl shrink-0 transition-transform duration-300 group-hover:scale-110 group-hover:rotate-3 ${
                     active ? `bg-gradient-to-br ${tab.gradient} text-white shadow-sm` : tab.badgeBg
@@ -439,13 +681,168 @@ export const AppsDownloadHubContent: React.FC<{
         })}
       </div>
 
+      {/* Compact inline quick-action bar on mobile for the active OS */}
+      <div className="sm:hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 shadow-sm flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className={`w-9 h-9 rounded-xl bg-gradient-to-br ${activeOsMeta.gradient} text-white flex items-center justify-center shrink-0 shadow-sm`}>
+            <ActiveIcon className="w-4 h-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+              {activeMobileMeta.heading}
+            </div>
+            <button
+              type="button"
+              onClick={() => setMobileSheetOpen(true)}
+              className="text-[11px] font-semibold text-sky-700 dark:text-sky-400 inline-flex items-center gap-0.5"
+            >
+              Guide &amp; options
+              <ChevronRight className="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={activeMobileMeta.primaryAction}
+          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-gradient-to-r ${activeOsMeta.gradient} text-white text-[11px] font-bold shadow-sm whitespace-nowrap shrink-0`}
+        >
+          <Download className="w-3.5 h-3.5" />
+          Obtenir
+        </button>
+      </div>
+
+      {/* Native Mobile Bottom Sheet with full app details & install guide */}
+      {mobileSheetOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="sm:hidden fixed inset-0 z-[140] bg-slate-950/60 backdrop-blur-sm flex items-end"
+            role="dialog"
+            aria-modal="true"
+            aria-label={activeMobileMeta.heading}
+            onClick={() => setMobileSheetOpen(false)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="animate-sheet-up w-full rounded-t-3xl bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 shadow-2xl max-h-[84vh] flex flex-col overflow-hidden safe-pb"
+            >
+              {/* Drag handle */}
+              <div className="pt-2.5 pb-1 flex justify-center">
+                <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700" />
+              </div>
+
+              {/* Gradient OS Header */}
+              <div className="px-5 pt-2 pb-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className={`w-12 h-12 rounded-2xl bg-gradient-to-br ${activeOsMeta.gradient} text-white flex items-center justify-center shadow-md shrink-0`}>
+                    <ActiveIcon className="w-6 h-6" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <h3 className="font-display text-base font-bold text-slate-900 dark:text-slate-100 truncate">
+                        {activeMobileMeta.heading}
+                      </h3>
+                      {detectedPlatform === selectedOs && (
+                        <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 shrink-0">
+                          Détecté
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                      {activeOsMeta.sub}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileSheetOpen(false)}
+                  aria-label="Fermer"
+                  className="p-2 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Scrollable content */}
+              <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+                {renderCustomInstallerDetails(activeCustomEntry)}
+                <p className="text-[13px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {activeMobileMeta.desc}
+                </p>
+
+                {/* Feature highlights row */}
+                <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
+                  {activeMobileMeta.perks.map((perk) => (
+                    <span
+                      key={perk}
+                      className="shrink-0 whitespace-nowrap inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-[11px] font-semibold text-slate-700 dark:text-slate-200"
+                    >
+                      <Check className="w-3 h-3 text-emerald-500 shrink-0" />
+                      {perk}
+                    </span>
+                  ))}
+                </div>
+
+                {/* 3-Step Visual Timeline */}
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950 p-4 space-y-2.5">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Installation en 3 étapes
+                  </div>
+                  <ol className="space-y-2.5">
+                    {activeMobileMeta.steps.map((step, i) => (
+                      <li key={step} className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300 leading-snug">
+                        <span className={`w-5 h-5 rounded-full bg-gradient-to-br ${activeOsMeta.gradient} text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5`}>
+                          {i + 1}
+                        </span>
+                        <span>{step}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+
+                {downloadNotice && (
+                  <div className="p-3 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-xs text-emerald-800 dark:text-emerald-200 flex items-center gap-2">
+                    <Check className="w-4 h-4 shrink-0" />
+                    <span>{downloadNotice}</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Sticky CTA Footer */}
+              <div className="px-5 py-3.5 border-t border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2">
+                <button
+                  type="button"
+                  onClick={activeMobileMeta.primaryAction}
+                  className={`w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-gradient-to-r ${activeOsMeta.gradient} text-white text-xs font-bold shadow-md`}
+                >
+                  <Download className="w-4 h-4" />
+                  <span>{activeMobileMeta.cta}</span>
+                </button>
+                {activeMobileMeta.secondaryLabel && activeMobileMeta.secondaryAction && (
+                  <button
+                    type="button"
+                    onClick={activeMobileMeta.secondaryAction}
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                  >
+                    <Terminal className="w-3.5 h-3.5" />
+                    <span>{activeMobileMeta.secondaryLabel}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
+
       {downloadNotice && (
-        <div className="p-3.5 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-xs text-emerald-800 dark:text-emerald-200 flex items-center gap-2">
+        <div className="hidden sm:flex p-3.5 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-xs text-emerald-800 dark:text-emerald-200 items-center gap-2">
           <Check className="w-4 h-4 shrink-0" />
           <span>{downloadNotice}</span>
         </div>
       )}
 
+      {/* Desktop / Tablet inline rich panels preserved */}
+      <div className="hidden sm:block">
       {selectedOs === 'windows' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch studio-enter">
           <div className="lg:col-span-7 relative overflow-hidden p-6 rounded-2xl border border-sky-200/80 dark:border-sky-800/70 bg-white dark:bg-slate-900 space-y-4 shadow-md">
@@ -757,6 +1154,7 @@ export const AppsDownloadHubContent: React.FC<{
           </button>
         </div>
       )}
+      </div>
     </div>
   );
 };

@@ -7,6 +7,7 @@ import {
   Code2,
   Download,
   FileText,
+  Film,
   Globe2,
   Image as ImageIcon,
   Loader2,
@@ -30,6 +31,7 @@ import type {
 import { apiFetch, downloadAuthenticatedBinary, isActionCancelled } from '../lib/supabaseClient';
 import { confirmAndRunAction } from '../lib/actionConfirmBus';
 import { FashionAtelierStudioView, type FashionAtelierTab } from './FashionAtelierStudioView';
+import { MediaAiStudioPanel } from './MediaAiStudioPanel';
 
 interface CreativeStudioProps {
   uiMode: UiMode;
@@ -74,8 +76,8 @@ export const CreativeStudioView: React.FC<CreativeStudioProps> = ({
       ),
     [agents],
   );
-  const [studioMode, setStudioMode] = useState<'fashion_atelier' | 'production'>(() =>
-    hasFashionAgent ? 'fashion_atelier' : 'production',
+  const [studioMode, setStudioMode] = useState<'media_ai' | 'fashion_atelier' | 'production'>(() =>
+    hasFashionAgent ? 'fashion_atelier' : 'media_ai',
   );
   const [fashionInitialTab, setFashionInitialTab] = useState<FashionAtelierTab>('styliste_3d');
   const [artifacts, setArtifacts] = useState<CreativeArtifact[]>([]);
@@ -283,35 +285,54 @@ export const CreativeStudioView: React.FC<CreativeStudioProps> = ({
 
   return (
     <div className="space-y-6 studio-enter">
-      {/* Top Studio Switcher */}
-      <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/80 w-fit">
+      {/* Top Studio Switcher — single-line horizontal scroll on mobile */}
+      <div className="flex flex-nowrap overflow-x-auto no-scrollbar items-center gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/80 max-w-full sm:w-fit">
+        <button
+          type="button"
+          onClick={() => setStudioMode('media_ai')}
+          className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 ${
+            studioMode === 'media_ai'
+              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs border border-slate-200/80 dark:border-slate-700'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+          }`}
+        >
+          <Film className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+          Studio Média IA
+        </button>
         <button
           type="button"
           onClick={() => setStudioMode('fashion_atelier')}
-          className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-2 ${
+          className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 ${
             studioMode === 'fashion_atelier'
               ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs border border-slate-200/80 dark:border-slate-700'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
           }`}
         >
           <Scissors className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-          Atelier Mode 3D, Pagne & Beauté
+          Atelier Mode 3D
         </button>
         <button
           type="button"
           onClick={() => setStudioMode('production')}
-          className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-2 ${
+          className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 ${
             studioMode === 'production'
               ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs border border-slate-200/80 dark:border-slate-700'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
           }`}
         >
-          <Clapperboard className="w-3.5 h-3.5 text-sky-700 dark:text-sky-400" />
-          Studios Créatifs & Production
+          <Clapperboard className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+          Storyboards & Exports
         </button>
       </div>
 
-      {studioMode === 'fashion_atelier' ? (
+      {studioMode === 'media_ai' ? (
+        <MediaAiStudioPanel
+          organizationId={organizationId}
+          uiMode={uiMode}
+          agents={agents}
+          onRefreshWorkspace={onRefreshWorkspace}
+        />
+      ) : studioMode === 'fashion_atelier' ? (
         <FashionAtelierStudioView
           organizationId={organizationId}
           uiMode={uiMode}

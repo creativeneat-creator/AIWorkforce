@@ -1,18 +1,24 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  ArrowRight,
   BarChart3,
+  Box,
   CheckCircle2,
   ChevronRight,
   Coins,
   Cpu,
   ExternalLink,
+  Film,
   Flame,
   HelpCircle,
+  Image as ImageIcon,
   KeyRound,
   Layers,
   Lightbulb,
   Loader2,
+  Mic,
+  Music,
   Play,
   RotateCcw,
   Search,
@@ -20,6 +26,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  UserCheck,
   Zap,
 } from 'lucide-react';
 import type {
@@ -45,6 +52,14 @@ import {
   ROLE_DOMAIN_LABELS,
   computeModelMissionEconomics,
 } from '../shared/aiModelsCatalog';
+import {
+  MEDIA_DOMAIN_META,
+  MEDIA_TIER_LABELS,
+  estimateMediaJobCost,
+  type MediaAiDomain,
+  type MediaAiModelSpec,
+  type MediaQualityTier,
+} from '../shared/mediaAiCatalog';
 import { AiModelVisualCharts } from './AiModelVisualCharts';
 import { AdminAiCatalogPanel } from './AdminAiCatalogPanel';
 
@@ -57,6 +72,7 @@ export interface AiHubAndModelsViewProps {
   language?: SupportedLanguage;
   wallet?: CreditWallet | null;
   onRefreshWorkspace?: () => Promise<void>;
+  onOpenMediaStudio?: () => void;
 }
 
 export const AiHubAndModelsView: React.FC<AiHubAndModelsViewProps> = ({
@@ -68,8 +84,9 @@ export const AiHubAndModelsView: React.FC<AiHubAndModelsViewProps> = ({
   language = 'fr',
   wallet,
   onRefreshWorkspace,
+  onOpenMediaStudio,
 }) => {
-  const [activeTab, setActiveTab] = useState<'catalog' | 'byom' | 'stats' | 'admin'>('catalog');
+  const [activeTab, setActiveTab] = useState<'catalog' | 'media' | 'byom' | 'stats' | 'admin'>('catalog');
 
   // Catalog state
   const [models, setModels] = useState<AdminAiModelSpec[]>([]);
@@ -78,6 +95,13 @@ export const AiHubAndModelsView: React.FC<AiHubAndModelsViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDomainFilter, setSelectedDomainFilter] = useState<string>('all');
   const [selectedTierFilter, setSelectedTierFilter] = useState<string>('all');
+
+  // Media AI Catalog state (user-safe display only)
+  const [mediaModels, setMediaModels] = useState<MediaAiModelSpec[]>([]);
+  const [mediaLoading, setMediaLoading] = useState(false);
+  const [mediaSearch, setMediaSearch] = useState('');
+  const [mediaDomainFilter, setMediaDomainFilter] = useState<MediaAiDomain | 'all'>('all');
+  const [mediaTierFilter, setMediaTierFilter] = useState<MediaQualityTier | 'all'>('all');
 
   // BYOM state
   const [byomConfigs, setByomConfigs] = useState<ByomProviderConfig[]>([]);
@@ -145,8 +169,25 @@ export const AiHubAndModelsView: React.FC<AiHubAndModelsViewProps> = ({
     }
   }
 
+  // 2b. Load Media AI Catalog (images, video, avatar, 3D, music, voice/editing)
+  async function loadMediaCatalog() {
+    setMediaLoading(true);
+    try {
+      const res = await apiFetch<{
+        models: MediaAiModelSpec[];
+      }>(`/api/media-studio/catalog?organizationId=${encodeURIComponent(organizationId)}`);
+      setMediaModels((res.models || []).filter((m) => m.isEnabled !== false));
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      // non-blocking for users visiting text catalog
+    } finally {
+      setMediaLoading(false);
+    }
+  }
+
   useEffect(() => {
     loadCatalog();
+    loadMediaCatalog();
     loadStats();
   }, [organizationId]);
 
@@ -274,6 +315,41 @@ export const AiHubAndModelsView: React.FC<AiHubAndModelsViewProps> = ({
     });
   }, [models, searchQuery, selectedDomainFilter, selectedTierFilter]);
 
+  const filteredMediaModels = useMemo(() => {
+    return mediaModels.filter((m) => {
+      if (mediaSearch.trim()) {
+        const q = mediaSearch.toLowerCase();
+        const hitName = m.displayName.toLowerCase().includes(q);
+        const hitDesc = m.bestForSummary.toLowerCase().includes(q);
+        const hitRole = m.recommendedRoles.some((r) => r.toLowerCase().includes(q));
+        const hitStrength = m.strengths.some((s) => s.toLowerCase().includes(q));
+        if (!hitName && !hitDesc && !hitRole && !hitStrength) return false;
+      }
+      if (mediaDomainFilter !== 'all' && m.domain !== mediaDomainFilter) return false;
+      if (mediaTierFilter !== 'all' && m.tier !== mediaTierFilter) return false;
+      return true;
+    });
+  }, [mediaModels, mediaSearch, mediaDomainFilter, mediaTierFilter]);
+
+  function getMediaDomainIcon(domain: MediaAiDomain) {
+    switch (domain) {
+      case 'image':
+        return ImageIcon;
+      case 'video':
+        return Film;
+      case 'avatar_lipsync':
+        return UserCheck;
+      case 'model_3d':
+        return Box;
+      case 'music':
+        return Music;
+      case 'voice_edit':
+        return Mic;
+      default:
+        return Sparkles;
+    }
+  }
+
   return (
     <div className="space-y-6 studio-enter">
       {/* 1. Page Header */}
@@ -300,10 +376,10 @@ export const AiHubAndModelsView: React.FC<AiHubAndModelsViewProps> = ({
             <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
             <div>
               <span className="font-semibold text-slate-900 dark:text-slate-100">
-                {models.length} modèles au catalogue
+                {models.length + mediaModels.length} modèles au catalogue
               </span>
               <div className="text-[11px] text-slate-500">
-                Dès 0.08 crédit (~17 FCFA / mission)
+                Texte, Images HD, Vidéos, 3D & Audio
               </div>
             </div>
           </div>
@@ -321,7 +397,23 @@ export const AiHubAndModelsView: React.FC<AiHubAndModelsViewProps> = ({
             }`}
           >
             <Sparkles className="w-3.5 h-3.5" />
-            <span>Catalogue Officiel IA ({models.length})</span>
+            <span>Modèles Texte & Agents ({models.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('media');
+              if (mediaModels.length === 0) void loadMediaCatalog();
+            }}
+            className={`px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-2 transition-colors ${
+              activeTab === 'media'
+                ? 'bg-sky-700 text-white shadow-xs'
+                : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800'
+            }`}
+          >
+            <Film className="w-3.5 h-3.5" />
+            <span>Images, Vidéos, 3D & Audio ({mediaModels.length})</span>
           </button>
 
           <button
@@ -619,6 +711,221 @@ export const AiHubAndModelsView: React.FC<AiHubAndModelsViewProps> = ({
       )}
 
       {/* ========================================================
+          TAB 1B: IMAGES, VIDÉOS, 3D & AUDIO (STUDIO MÉDIA IA)
+         ======================================================== */}
+      {activeTab === 'media' && (
+        <div className="space-y-6">
+          <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col gap-3">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="flex-1 relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={mediaSearch}
+                  onChange={(e) => setMediaSearch(e.target.value)}
+                  placeholder="Rechercher un modèle média (Flux, Kling, Veo, Trellis, Blender, chanson, monteur...)"
+                  className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={mediaTierFilter}
+                  onChange={(e) => setMediaTierFilter(e.target.value as MediaQualityTier | 'all')}
+                  className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-medium"
+                >
+                  <option value="all">Toutes gammes</option>
+                  <option value="eco">Éco</option>
+                  <option value="pro">Pro</option>
+                  <option value="premium">Premium</option>
+                </select>
+
+                {onOpenMediaStudio && (
+                  <button
+                    type="button"
+                    onClick={onOpenMediaStudio}
+                    className="px-3.5 py-2 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <span>Ouvrir le Studio Média IA</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setMediaDomainFilter('all')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                  mediaDomainFilter === 'all'
+                    ? 'bg-sky-700 text-white border-sky-700'
+                    : 'bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-100'
+                }`}
+              >
+                Tout ({mediaModels.length})
+              </button>
+              {(['image', 'video', 'avatar_lipsync', 'model_3d', 'music', 'voice_edit'] as MediaAiDomain[]).map(
+                (domain) => {
+                  const Icon = getMediaDomainIcon(domain);
+                  const count = mediaModels.filter((m) => m.domain === domain).length;
+                  return (
+                    <button
+                      key={domain}
+                      type="button"
+                      onClick={() => setMediaDomainFilter(domain)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border inline-flex items-center gap-1.5 transition-colors ${
+                        mediaDomainFilter === domain
+                          ? 'bg-sky-700 text-white border-sky-700'
+                          : 'bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-100'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      {MEDIA_DOMAIN_META[domain].shortLabel} ({count})
+                    </button>
+                  );
+                },
+              )}
+            </div>
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200/80 dark:border-sky-800/60 text-xs text-sky-900 dark:text-sky-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <span>
+              Le coût exact s’affiche toujours avant génération. Aucun crédit n’est prélevé si un service est indisponible, et toute erreur est remboursée automatiquement à 100 %.
+            </span>
+          </div>
+
+          {mediaLoading ? (
+            <div className="py-12 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              Chargement des modèles médias...
+            </div>
+          ) : filteredMediaModels.length === 0 ? (
+            <div className="py-12 text-center text-xs text-slate-500 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900">
+              Aucun modèle média ne correspond à votre filtre.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {filteredMediaModels.map((m) => {
+                const Icon = getMediaDomainIcon(m.domain);
+                const quote = estimateMediaJobCost(m, m.defaultUnits);
+                const isFree = m.provider === 'local_script' || quote.creditsRequired === 0;
+                const unitLabel = MEDIA_DOMAIN_META[m.domain]?.unitLabel || m.unit;
+
+                return (
+                  <div
+                    key={m.id}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col justify-between overflow-hidden"
+                  >
+                    <div className="p-4 space-y-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-sky-700 dark:text-sky-400 flex items-center justify-center shrink-0">
+                            <Icon className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100 leading-tight">
+                              {m.displayName}
+                            </h3>
+                            <div className="text-[11px] text-slate-500 mt-0.5">
+                              {MEDIA_DOMAIN_META[m.domain].shortLabel} · .{m.outputFormat.toUpperCase()} · {m.latencyHint}
+                            </div>
+                          </div>
+                        </div>
+
+                        <span
+                          className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded shrink-0 ${
+                            m.tier === 'premium'
+                              ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                              : m.tier === 'pro'
+                                ? 'bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300'
+                                : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          }`}
+                        >
+                          {MEDIA_TIER_LABELS[m.tier]}
+                        </span>
+                      </div>
+
+                      <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-slate-500">
+                          {isFree ? 'Export local PC' : `Tarif (${quote.units} ${unitLabel})`}
+                        </span>
+                        <span
+                          className={`font-mono-tabular text-xs font-bold ${
+                            isFree
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-sky-700 dark:text-sky-400'
+                          }`}
+                        >
+                          {isFree
+                            ? 'Gratuit · 0 cr.'
+                            : formatDualCreditsAndCurrency(
+                                quote.creditsRequired,
+                                quote.clientPriceEur,
+                                currency,
+                              )}
+                        </span>
+                      </div>
+
+                      <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                        {m.bestForSummary}
+                      </p>
+
+                      <div className="space-y-1">
+                        <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                          Points forts :
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {m.strengths.map((s) => (
+                            <span
+                              key={s}
+                              className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[11px] text-slate-700 dark:text-slate-300"
+                            >
+                              {s}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="text-[11px] text-slate-500">
+                        <span className="font-semibold text-slate-700 dark:text-slate-300">
+                          Postes recommandés :
+                        </span>{' '}
+                        {m.recommendedRoles.join(', ')}
+                      </div>
+
+                      {m.requiresConsent && (
+                        <div className="text-[11px] text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 rounded-lg px-2.5 py-1.5">
+                          Confirmation de consentement image/voix requise avant lancement.
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="p-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/40">
+                      {onOpenMediaStudio ? (
+                        <button
+                          type="button"
+                          onClick={onOpenMediaStudio}
+                          className="w-full py-2 px-3 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                        >
+                          <span>Utiliser dans Studio Média IA</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      ) : (
+                        <div className="text-[11px] text-center text-slate-500 font-medium">
+                          Disponible dans Studios Créatifs → Studio Média IA
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ========================================================
           TAB 2: APPORTER MA CLÉ · BYOM (MODÈLES EXTERNES)
          ======================================================== */}
       {activeTab === 'byom' && (
@@ -812,6 +1119,7 @@ export const AiHubAndModelsView: React.FC<AiHubAndModelsViewProps> = ({
             language={language}
             onRefreshWorkspace={async () => {
               await loadCatalog();
+              await loadMediaCatalog();
               await loadStats();
               onRefreshWorkspace?.();
             }}

@@ -509,31 +509,34 @@ export const JARVIS_KNOWLEDGE_GRAPH: JarvisKnowledgeNode[] = [
   {
     id: 'creative',
     category: 'studios',
-    title: 'Studio Création Visuelle & Marketing : Formats Réseaux & Textes',
-    titleEn: 'Creative Studio: Social Formats & Copywriting',
+    title: 'Studio Création & Studio Média IA (Image HD, Vidéo MP4, Avatar, 3D, Musique, Montage)',
+    titleEn: 'Creative & Media AI Studio (HD Image, Video MP4, Avatar, 3D, Music, Editing)',
     summary:
-      'Concevez des visuels verticaux (9:16 pour Statuts WhatsApp, TikTok et Stories), des carrés (1:1 pour Instagram) ou des bannières horizontales (16:9), accompagnés d’accroches publicitaires AIDA/PAS.',
+      'Regroupe 3 onglets : « Studio Média IA » (Flux Schnell/Pro, Ideogram V3, Gemini HD, Wan 2.1, Kling 1.6 Pro, Veo 3 Fast, LivePortrait, Kling LipSync Pro, Trellis/Tripo3D .GLB, Script Blender .py 0 cr., ACE-Step, MiniMax Music, Whisper SRT et Timeline XML Premiere/DaVinci 0 cr.), « Atelier Mode 3D » et « Storyboards & Exports » (SVG, PPTX, Word/PDF).',
     summaryEn:
-      'Create 9:16 vertical visuals (WhatsApp Status, TikTok, Stories), 1:1 squares (Instagram), or 16:9 banners with high-converting AIDA/PAS copywriting.',
+      'Combines 3 tabs: "Media AI Studio" (Flux, Ideogram, Gemini HD, Wan 2.1, Kling Pro, Veo 3 Fast, LivePortrait, Kling LipSync, Trellis/Tripo3D GLB, Blender .py 0 cr., ACE-Step, MiniMax Music, Whisper SRT & Premiere/DaVinci XML 0 cr.), "3D Fashion Atelier", and "Storyboards & Exports".',
     steps: [
-      'Ouvrez « Studio Création » dans le menu.',
-      'Choisissez le format (9:16, 1:1, 16:9) et le message clé.',
-      'Générez le visuel puis envoyez-le directement vers WhatsAds ou téléchargez-le.',
+      'Ouvrez « Studios Créatifs » → onglet « Studio Média IA ».',
+      'Choisissez une catégorie (Images HD, Vidéos IA, Avatar IA, 3D & GLB, Musique, Voix & Montage) puis un modèle Éco, Pro ou Premium.',
+      'Vérifiez le devis exact affiché en crédits et en euros avant de lancer (remboursement automatique 100 % si échec).',
+      'Retrouvez, prévisualisez et téléchargez vos créations directement depuis votre galerie privée sécurisée.',
     ],
     stepsEn: [
-      'Open "Creative Studio" in the sidebar.',
-      'Select aspect ratio (9:16, 1:1, 16:9) and core message.',
-      'Generate visual and push directly to WhatsAds or download.',
+      'Open "Creative Studios" → "Media AI Studio" tab.',
+      'Pick a category (HD Images, AI Video, Avatar, 3D & GLB, Music, Voice & Editing) and an Eco, Pro, or Premium model.',
+      'Review the exact credit & EUR quote before generating (100% auto-refund on failure).',
+      'Preview and download creations directly from your secure private gallery.',
     ],
-    prerequisites: [],
+    prerequisites: ['Aucun réglage technique requis : les scripts locaux Blender (.py) et montage Premiere/DaVinci (.xml) sont disponibles gratuitement à 0 crédit'],
     commonErrors: [
-      { symptom: 'Le format n’est pas adapté au Statut WhatsApp', fix: 'Sélectionnez impérativement le ratio vertical 9:16.' },
+      { symptom: 'Un modèle affiche « Indisponible »', fix: 'Le service de génération est en cours d’activation ou momentanément indisponible. Aucun crédit n’est prélevé ; vous pouvez choisir un autre modèle ou un export gratuit (0 crédit).' },
+      { symptom: 'Avatar IA / LipSync refusé', fix: 'Cochez la case obligatoire certifiant le consentement sur l’image et la voix utilisées, et importez votre fichier source.' },
     ],
-    keywords: ['creatif', 'visuel', 'image', 'banniere', 'format 9:16', '1:1', 'marketing', 'copywriting', 'creative', 'design'],
-    synonyms: ['graphisme', 'affiche', 'flyer', 'pub', 'story'],
+    keywords: ['creatif', 'studio media ia', 'visuel', 'image', 'image hd', 'flux', 'ideogram', 'video', 'mp4', 'wan', 'kling', 'veo', 'avatar', 'lipsync', '3d', 'glb', 'blender', 'musique', 'chanson', 'ace-step', 'minimax', 'whisper', 'srt', 'premiere', 'davinci', 'xml', 'banniere', 'format 9:16', '1:1', '16:9'],
+    synonyms: ['graphisme', 'affiche', 'flyer', 'pub', 'story', 'montage video', 'synchro labiale', 'composer chanson', 'objet 3d', 'clip ia'],
     defaultSection: 'creative',
     actionChips: [
-      { id: 'open-creative', label: 'Ouvrir Studio Création', kind: 'navigate', section: 'creative' },
+      { id: 'open-creative', label: 'Ouvrir Studio Média IA', kind: 'navigate', section: 'creative' },
     ],
   },
   {
@@ -758,32 +761,34 @@ export const JARVIS_KNOWLEDGE_GRAPH: JarvisKnowledgeNode[] = [
   {
     id: 'storage',
     category: 'storage',
-    title: 'Coffre Documentaire : Chiffrement Étanche & Fichiers',
-    titleEn: 'Vault & Secure Document Storage',
+    title: 'Coffre Documentaire & Espace Privé Sécurisé',
+    titleEn: 'Vault & Private Secure Space',
     summary:
-      'Conservez vos factures, devis, contrats et livrables créés par les agents sous chiffrement hermétique avec recherche plein texte instantanée.',
+      'Tous vos documents et créations (devis, factures, contrats, images HD, vidéos MP4, rushs jusqu’à 250 Mo, objets 3D et musiques) sont conservés dans votre espace privé, sécurisé et strictement isolé. Par sécurité, aucun détail sur notre infrastructure interne n’est divulgué.',
     summaryEn:
-      'Store invoices, estimates, contracts, and deliverables under strict encryption with instant full-text search.',
+      'All your documents and creations are securely stored in your isolated private space. For security reasons, internal hosting infrastructure details are not disclosed.',
     steps: [
       'Ouvrez « Coffre & Fichiers » dans le menu.',
-      'Téléversez vos documents ou retrouvez les livrables générés par vos agents.',
-      'Recherchez par mot-clé dans le contenu des fichiers.',
+      'Importez vos documents ou retrouvez les créations et livrables produits par vos agents.',
+      'Téléchargez ou supprimez vos fichiers à tout moment (les brouillons du Studio Média IA sont conservés 14 jours).',
     ],
     stepsEn: [
-      'Open "Vault & Storage" in the sidebar.',
-      'Upload files or browse agent deliverables.',
-      'Search by keyword inside document contents.',
+      'Open "Vault & Files" in the menu.',
+      'Upload documents or access deliverables created by your agents.',
+      'Download or delete files anytime (Studio Media drafts are kept for 14 days).',
     ],
     prerequisites: [],
     commonErrors: [
-      { symptom: 'Fichier introuvable', fix: 'Vérifiez les filtres de catégories (Devis, Factures, Médias).' },
+      { symptom: 'Envoi de fichier impossible', fix: 'Vérifiez le format accepté et que la taille ne dépasse pas 250 Mo, puis réessayez.' },
+      { symptom: 'Fichier introuvable', fix: 'Vérifiez les filtres de catégories (Devis, Factures, Médias) ou que le brouillon n’a pas dépassé 14 jours.' },
     ],
-    keywords: ['coffre', 'fichiers', 'documents', 'stockage', 'chiffrement', 'devis', 'factures', 'storage', 'vault'],
-    synonyms: ['dossier', 'pieces jointes', 'archives'],
+    keywords: ['coffre', 'fichiers', 'documents', 'stockage', 'hebergement', 'securise', 'prive', 'confidentialite', '14 jours', 'rush', 'storage', 'vault'],
+    synonyms: ['dossier', 'pieces jointes', 'archives', 'ou sont stockes mes fichiers'],
     spotlightSelector: '[data-jarvis-target="nav-storage"]',
     defaultSection: 'storage',
     actionChips: [
       { id: 'open-storage', label: 'Ouvrir Coffre Documentaire', kind: 'navigate', section: 'storage' },
+      { id: 'open-creative-storage', label: 'Voir Studio Média IA', kind: 'navigate', section: 'creative' },
     ],
   },
   {
@@ -927,6 +932,102 @@ export const JARVIS_KNOWLEDGE_GRAPH: JarvisKnowledgeNode[] = [
     actionChips: [
       { id: 'open-eco-fashion', label: 'Essayer le Palier 0 Gratuit', kind: 'navigate', section: 'creative' },
       { id: 'open-payments-eco', label: 'Voir Crédits & Recharges', kind: 'navigate', section: 'payments' },
+    ],
+  },
+  {
+    id: 'media_ai_studio',
+    category: 'studios',
+    title: 'Studio Média IA : Modèles Éco/Pro, Devis avant Clic & Remboursement 100 %',
+    titleEn: 'Media AI Studio: Eco/Pro Models, Quote & 100% Auto-Refund',
+    summary:
+      'Catalogue complet avec devis exact en crédits et en euros affiché avant chaque lancement, et remboursement automatique à 100 % en cas d’échec. • Images : Flux Schnell (éco/rapide), Flux Pro 1.1 (photo studio), Ideogram V3 (texte net sur affiches/logos), Gemini Studio Image HD. • Vidéos MP4 : Wan 2.1 (éco), Kling 1.6 Pro (réalisme pub), Veo 3 Fast (cinéma). • Avatars : LivePortrait (photo animée), Kling LipSync Pro (synchro labiale sur vidéo déjà tournée). • 3D : Trellis (photo → .GLB), Tripo3D v2.5 (texte → .GLB texturé), Script Blender .py (gratuit, 0 cr.). • Musique : ACE-Step (éco), MiniMax Music (studio). • Montage : sous-titres Whisper SRT et projet Premiere Pro / DaVinci (.xml, gratuit 0 cr.).',
+    summaryEn:
+      'Full media catalog with exact credit & EUR quote before generating and 100% automatic refund on failure.',
+    steps: [
+      'Allez dans « Studios Créatifs » → « Studio Média IA ».',
+      'Sélectionnez la catégorie, le niveau (Éco / Pro / Premium), le format (16:9, 9:16, 1:1, 4:3) et la durée ou quantité.',
+      'Consultez le devis affiché en crédits et en euros avant de cliquer sur Générer. Si un rendu échoue, 100 % des crédits sont remboursés automatiquement.',
+      'Téléchargez vos fichiers prêts à l’emploi depuis la galerie privée (conservés 14 jours pour les brouillons).',
+    ],
+    stepsEn: [
+      'Open "Creative Studios" → "Media AI Studio".',
+      'Pick a category, tier, aspect ratio, and duration/quantity.',
+      'Review the exact quote before clicking Generate (100% auto-refund on failure).',
+      'Download finished files from your private gallery.',
+    ],
+    prerequisites: ['Solde de crédits suffisant pour les modèles Éco/Pro/Premium ; 0 crédit requis pour les scripts Blender .py et Premiere/DaVinci .xml'],
+    commonErrors: [
+      { symptom: 'Modèle temporairement indisponible', fix: 'Aucun crédit n’est prélevé tant que le service ne répond pas. Essayez un autre modèle ou un export local gratuit (0 cr.).' },
+      { symptom: 'Crédits insuffisants', fix: 'Rechargez dans « Abonnements & paiements » ou choisissez un modèle Éco / un script local à 0 crédit.' },
+    ],
+    keywords: ['studio media ia', 'flux schnell', 'flux pro', 'ideogram v3', 'gemini hd', 'wan 2.1', 'kling 1.6', 'veo 3', 'liveportrait', 'kling lipsync', 'trellis', 'tripo3d', 'blender python', 'ace-step', 'minimax music', 'whisper srt', 'premiere xml', 'davinci', 'devis media', 'remboursement media'],
+    synonyms: ['prix video ia', 'prix image hd', 'faire une chanson ia', 'generer une video', 'tarif studio media', 'cout modele video', 'cout image'],
+    spotlightSelector: '[data-jarvis-target="nav-creative"]',
+    defaultSection: 'creative',
+    actionChips: [
+      { id: 'open-media-studio-node', label: 'Ouvrir Studio Média IA', kind: 'navigate', section: 'creative' },
+      { id: 'open-payments-media', label: 'Recharger des crédits', kind: 'navigate', section: 'payments' },
+    ],
+  },
+  {
+    id: 'media_ai_roles',
+    category: 'studios',
+    title: 'Quels modèles média pour chaque poste ? (Monteur, Graphiste, 3D, Musique, Avatar)',
+    titleEn: 'Best Media AI Models by Job Role',
+    summary:
+      '• Monteur Vidéo / Réalisateur : Wan 2.1 (B-Roll éco), Kling 1.6 Pro (pub réaliste), Veo 3 Fast (cinéma) + Whisper SRT (sous-titres) + projet montage .xml (0 cr.) importable dans Premiere Pro / DaVinci Resolve. • Graphiste / Brand : Flux Schnell (rapide), Flux Pro 1.1 (studio photo), Ideogram V3 (texte exact sur affiches/logos), Gemini HD. • Artiste 3D / Architecte : Trellis (photo → .GLB), Tripo3D v2.5 (texte → .GLB texturé) + Script Blender .py (0 cr.) pour votre ordinateur. • Compositeur Audio : ACE-Step (éco) et MiniMax Music (studio). • Présentateur / Formateur IA : LivePortrait (photo animée) et Kling LipSync Pro (synchro labiale sur fond vidéo déjà tourné avec case de consentement obligatoire).',
+    summaryEn:
+      'Role-by-role media guide for Video Editors, Graphic Designers, 3D/Blender Artists, Music Composers, and AI Presenters (with mandatory consent checkbox for lip-sync).',
+    steps: [
+      'Sélectionnez votre agent métier dans le Studio Média IA pour associer la création à son poste.',
+      'Pour un montage depuis vos rushs : importez vos fichiers puis générez le projet .xml Premiere/DaVinci (0 cr.) et les sous-titres SRT.',
+      'Pour un avatar parlant sur fond vidéo tourné : importez la vidéo de fond et la piste audio, cochez la case de consentement obligatoire, puis lancez Kling LipSync Pro.',
+      'Pour un rendu 3D gratuit : téléchargez le script Blender (.py, 0 cr.) et exécutez-le sur votre ordinateur.',
+    ],
+    stepsEn: [
+      'Assign the creation to the matching specialist agent.',
+      'For editing your footage: upload your clips and generate the free .xml Premiere/DaVinci timeline + SRT subtitles.',
+      'For lip-sync on a filmed video: upload video + audio, tick the mandatory consent box, and run Kling LipSync Pro.',
+      'For free 3D rendering: download the Blender (.py) script and run it locally on your computer.',
+    ],
+    prerequisites: ['Case de consentement image/voix obligatoire pour LivePortrait et Kling LipSync Pro'],
+    commonErrors: [
+      { symptom: 'Comment piloter CapCut directement ?', fix: 'CapCut ne permet pas un pilotage automatique fiable depuis l’extérieur : utilisez plutôt le MP4 généré + les sous-titres SRT, ou la timeline .xml compatible Premiere Pro / DaVinci Resolve.' },
+    ],
+    keywords: ['monteur video', 'graphiste', 'artiste 3d', 'compositeur', 'presentateur ia', 'animer photo', 'fond video tourne', 'synchro labiale', 'consentement', 'deepfake', 'rush', 'capcut', 'premiere pro', 'davinci resolve', 'blender', 'attribution poste'],
+    synonyms: ['quel modele pour', 'quel agent video', 'faire parler photo', 'remplacer personne video', 'composer une chanson'],
+    spotlightSelector: '[data-jarvis-target="nav-creative"]',
+    defaultSection: 'creative',
+    actionChips: [
+      { id: 'open-media-roles', label: 'Ouvrir Studio Média IA', kind: 'navigate', section: 'creative' },
+      { id: 'open-workforce-roles', label: 'Voir Équipes IA', kind: 'navigate', section: 'workforce' },
+    ],
+  },
+  {
+    id: 'backblaze_r2_storage',
+    category: 'storage',
+    title: 'Confidentialité & Détails Techniques Internes',
+    titleEn: 'Privacy & Internal Technical Details',
+    summary:
+      'Pour des raisons de sécurité et de confidentialité, nous ne communiquons aucune information technique interne sur nos serveurs, notre stockage, nos bases de données ou nos fournisseurs techniques. Vos fichiers sont simplement conservés de manière sécurisée et privée dans votre espace personnel (brouillons du Studio Média IA conservés 14 jours).',
+    summaryEn:
+      'For security and confidentiality reasons, we do not disclose internal technical details regarding our servers, storage providers, databases, or infrastructure. Your files remain privately and securely kept in your workspace.',
+    steps: [
+      'Retrouvez vos fichiers à tout moment dans « Coffre & Fichiers » ou la galerie du « Studio Média IA ».',
+      'Téléchargez ou supprimez vos créations quand vous le souhaitez.',
+    ],
+    stepsEn: [
+      'Access your files anytime in "Vault & Files" or the Media AI Studio gallery.',
+      'Download or delete your creations whenever you wish.',
+    ],
+    prerequisites: [],
+    commonErrors: [],
+    keywords: ['stockage', 'hebergement', 'serveur', 'base de donnees', 'infrastructure', 'architecture', 'fournisseur', 'backblaze', 'cloudflare', 'supabase', 'r2', 'b2', 's3', 'comment cest stocke', 'ou sont stockees les videos', 'technique'],
+    synonyms: ['quel stockage utilisez vous', 'quel serveur', 'quelle base de donnees', 'details techniques'],
+    spotlightSelector: '[data-jarvis-target="nav-storage"]',
+    defaultSection: 'storage',
+    actionChips: [
+      { id: 'open-storage-b2', label: 'Ouvrir Coffre & Fichiers', kind: 'navigate', section: 'storage' },
     ],
   },
 ];

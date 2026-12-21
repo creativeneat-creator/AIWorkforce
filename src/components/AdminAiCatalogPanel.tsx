@@ -6,6 +6,7 @@ import {
   Coins,
   Cpu,
   ExternalLink,
+  Film,
   Gauge,
   KeyRound,
   Landmark,
@@ -19,6 +20,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { AdminAntiAbuseRadarTab } from './AdminAntiAbuseRadarTab';
+import { AdminMediaAiPanel } from './AdminMediaAiPanel';
 import type {
   AdminAiModelSpec,
   AdminFinanceSummary,
@@ -113,7 +115,7 @@ export const AdminAiCatalogPanel: React.FC<AdminAiCatalogPanelProps> = ({
   language = 'fr',
   onRefreshWorkspace,
 }) => {
-  const [activeTab, setActiveTab] = useState<'providers' | 'models' | 'ledger' | 'free_pool' | 'anti_abuse'>('providers');
+  const [activeTab, setActiveTab] = useState<'providers' | 'models' | 'media_ai' | 'ledger' | 'free_pool' | 'anti_abuse'>('providers');
   const [providers, setProviders] = useState<AdminProviderConnectionPublic[]>([]);
   const [models, setModels] = useState<AdminAiModelSpec[]>([]);
   const [finance, setFinance] = useState<AdminFinanceSummary | null>(null);
@@ -610,6 +612,18 @@ export const AdminAiCatalogPanel: React.FC<AdminAiCatalogPanelProps> = ({
             }`}
           >
             Catalogue & Marges ({models.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('media_ai')}
+            className={`px-3 py-1.5 rounded-md font-medium transition-colors inline-flex items-center gap-1.5 ${
+              activeTab === 'media_ai'
+                ? 'bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-400 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            <Film className="w-3.5 h-3.5" />
+            Médias, 3D & Audio
           </button>
           <button
             type="button"
@@ -2135,6 +2149,14 @@ export const AdminAiCatalogPanel: React.FC<AdminAiCatalogPanelProps> = ({
             </>
           )}
         </div>
+      )}
+
+      {activeTab === 'media_ai' && (
+        <AdminMediaAiPanel
+          organizationId={organizationId}
+          currency={currency}
+          onUpdated={onRefreshWorkspace}
+        />
       )}
 
       {activeTab === 'anti_abuse' && (

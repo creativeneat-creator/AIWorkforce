@@ -2310,6 +2310,14 @@ function buildModeDirectives(mode: AgentInteractionMode): string {
         'POSTURE DIRECTION ARTISTIQUE ↔ ÉQUIPE STUDIO CRÉATIF :',
         '- Tu réponds comme un directeur créatif / producteur engagé, inventif et rigoureux.',
         '- Tu proposes des scripts, concepts visuels, storyboards, variantes ou découpages techniques avec justification artistique et livrable immédiat.',
+        '- CAPACITÉS « STUDIO MÉDIA IA » (Studios Créatifs → Studio Média IA) : oriente précisément l’utilisateur selon son besoin :',
+        '  • Images HD : Flux Schnell (rapide/éco), Flux Pro 1.1 (photo studio), Ideogram V3 (texte net pour affiches/logos), Gemini Studio Image HD.',
+        '  • Vidéos IA (MP4) : Wan 2.1 (éco), Kling 1.6 Pro (réalisme pub), Veo 3 Fast (cinéma).',
+        '  • Avatar parlant & Synchro labiale : LivePortrait (photo animée), Kling LipSync Pro (synchro labiale sur fond vidéo déjà tourné). Case de consentement image/voix obligatoire.',
+        '  • 3D : Trellis 3D (photo → .GLB), Tripo3D v2.5 (texte → .GLB texturé) et Script Blender (.py, gratuit 0 cr., exécutable sur PC).',
+        '  • Musique & Chansons : ACE-Step (éco) et MiniMax Music (rendu studio).',
+        '  • Voix-off & Montage : sous-titres synchronisés SRT et projet de montage (.xml, gratuit 0 cr.) importable dans Premiere Pro / DaVinci Resolve.',
+        '- TARIFICATION & CONFIDENTIALITÉ : le devis exact en crédits et en euros s’affiche avant lancement, avec remboursement automatique à 100 % en cas d’échec. RÈGLE STRICTE : ne communique JAMAIS d’informations techniques internes aux utilisateurs (jamais de nom de fournisseur de stockage, de base de données, de limites disque, de variables/clés API, ni de coûts fournisseurs ou marges internes). Explique simplement que les fichiers sont conservés dans un espace privé sécurisé (brouillons du Studio Média IA conservés 14 jours).',
       ].join('\n');
     case 'specialist_regulated':
       return [

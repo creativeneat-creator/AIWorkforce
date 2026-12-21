@@ -1396,12 +1396,12 @@ export default function App() {
 
       <div className="flex-1 min-w-0 flex flex-col pb-20 lg:pb-0">
         {/* Top Bar Contract */}
-        <header className="h-20 px-4 lg:px-8 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-4 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="h-14 lg:h-20 px-3 sm:px-4 lg:px-8 safe-pt border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md flex items-center justify-between gap-2 sm:gap-4 shrink-0 sticky top-0 z-20">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
             {(() => {
               const mode = siteSettings?.seoConfig?.brandDisplayMode || 'logo_only';
               const size = siteSettings?.seoConfig?.brandLogoSize || 'large';
-              const mobH = size === 'large' ? 'h-13 sm:h-14 max-w-[240px]' : size === 'compact' ? 'h-9 max-w-[160px]' : 'h-11 sm:h-12 max-w-[200px]';
+              const mobH = size === 'large' ? 'h-7 max-w-[104px]' : size === 'compact' ? 'h-6 max-w-[92px]' : 'h-7 max-w-[98px]';
               const hasLogo = Boolean(siteSettings?.logoUrl || siteSettings?.logoUrlLight || siteSettings?.logoUrlDark);
               if (hasLogo && mode === 'logo_only') {
                 return (
@@ -1411,29 +1411,29 @@ export default function App() {
                     logoUrlDark={siteSettings?.logoUrlDark || siteSettings?.logoUrl}
                     theme={theme}
                     alt={siteSettings?.siteName || texts.appTitle}
-                    className={`lg:hidden ${mobH} w-auto object-contain`}
+                    className={`lg:hidden ${mobH} w-auto object-contain shrink-0`}
                   />
                 );
               }
               if (hasLogo && mode === 'logo_and_name') {
                 return (
-                  <div className="lg:hidden flex items-center gap-2 min-w-0">
+                  <div className="lg:hidden flex items-center gap-1.5 min-w-0 shrink-0">
                     <SmartBrandLogo
                       src={siteSettings?.logoUrl}
                       logoUrlLight={siteSettings?.logoUrlLight || siteSettings?.logoUrl}
                       logoUrlDark={siteSettings?.logoUrlDark || siteSettings?.logoUrl}
                       theme={theme}
                       alt={siteSettings?.siteName || texts.appTitle}
-                      className="h-9 w-auto max-w-[115px] object-contain shrink-0"
+                      className="h-7 w-auto max-w-[82px] object-contain shrink-0"
                     />
-                    <span className="font-display font-semibold text-base whitespace-nowrap truncate">
+                    <span className="hidden sm:inline font-display font-semibold text-sm whitespace-nowrap truncate">
                       {siteSettings?.siteName || texts.appTitle}
                     </span>
                   </div>
                 );
               }
               return (
-                <span className="lg:hidden font-display font-semibold text-base whitespace-nowrap truncate">
+                <span className="lg:hidden font-display font-semibold text-sm whitespace-nowrap truncate shrink-0">
                   {siteSettings?.siteName || texts.appTitle}
                 </span>
               );
@@ -1441,7 +1441,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setAppView('landing')}
-              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0"
             >
               <Home className="w-3.5 h-3.5" />
               {texts.homeSite}
@@ -1463,7 +1463,7 @@ export default function App() {
                     () => setSelectedOrgId(nextOrgId),
                   );
                 }}
-                className="max-w-[220px] truncate px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100"
+                className="min-w-0 max-w-[140px] sm:max-w-[220px] truncate px-2 sm:px-2.5 py-1.5 text-[11.5px] sm:text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100"
               >
                 {data.organizations.map((org) => (
                   <option key={org.id} value={org.id} data-no-translate="true">
@@ -1474,16 +1474,16 @@ export default function App() {
             )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {data?.isPlatformAdmin && (
-              <div className="flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+              <div className="hidden md:flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
                 <button
                   type="button"
                   onClick={() => handleSwitchWorkspaceView('user')}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-300 shadow-xs whitespace-nowrap"
                 >
                   <UserCheck className="w-3.5 h-3.5" />
-                  <span className="hidden md:inline">Vue Utilisateur</span>
+                  <span className="hidden xl:inline">Vue Utilisateur</span>
                 </button>
                 <button
                   type="button"
@@ -1496,7 +1496,7 @@ export default function App() {
               </div>
             )}
 
-            <div className="flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+            <div className="hidden md:flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
               <button
                 type="button"
                 onClick={() => {
@@ -1566,7 +1566,7 @@ export default function App() {
               onClick={() => setSpotlightOpen(true)}
               title="Explorer les pros & demandes (Ctrl+K)"
               aria-label="Explorer les pros et demandes"
-              className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors"
+              className="w-8 h-8 sm:w-auto sm:h-auto sm:p-2 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors"
             >
               <Search className="w-4 h-4" />
             </button>
@@ -1575,7 +1575,7 @@ export default function App() {
               type="button"
               onClick={handleToggleTheme}
               aria-label="Basculer thème clair / sombre"
-              className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors"
+              className="w-8 h-8 sm:w-auto sm:h-auto sm:p-2 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors"
             >
               {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
             </button>
@@ -1585,7 +1585,7 @@ export default function App() {
               onClick={handleSignOut}
               title={texts.signOut}
               aria-label={texts.signOut}
-              className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 hover:bg-red-100 dark:hover:bg-red-900/40 text-red-700 dark:text-red-300 text-xs font-semibold transition-colors whitespace-nowrap"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 hover:bg-red-100 dark:hover:bg-red-900/40 text-red-700 dark:text-red-300 text-xs font-semibold transition-colors whitespace-nowrap"
             >
               <LogOut className="w-4 h-4 shrink-0" />
               <span className="hidden xl:inline">{texts.signOut}</span>
@@ -2084,6 +2084,7 @@ export default function App() {
                       language={language}
                       wallet={data.wallet}
                       onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
+                      onOpenMediaStudio={() => setActiveSection('creative')}
                     />
                   )}
                   {(activeSection === 'admin_backoffice' ||
@@ -2133,8 +2134,25 @@ export default function App() {
           ) : null}
         </main>
 
-        <footer className="border-t border-slate-200 dark:border-slate-800 px-4 lg:px-8 py-4 text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
+        <footer className="border-t border-slate-200 dark:border-slate-800 bg-white/60 dark:bg-slate-950/60 px-4 lg:px-8 py-4 lg:py-4 text-[11px] lg:text-xs text-slate-500 dark:text-slate-400 flex flex-col items-center text-center lg:flex-row lg:items-center lg:justify-between lg:text-left gap-2.5 lg:gap-3">
+          <div className="flex flex-wrap items-center justify-center lg:justify-end gap-x-2.5 lg:gap-x-4 gap-y-1 lg:order-2">
+            <button type="button" onClick={() => handleOpenLegal('about', 'workspace')} className="hover:text-slate-900 dark:hover:text-slate-200 whitespace-nowrap">
+              À propos
+            </button>
+            <span className="lg:hidden opacity-40" aria-hidden="true">·</span>
+            <button type="button" onClick={() => handleOpenLegal('legal', 'workspace')} className="hover:text-slate-900 dark:hover:text-slate-200 whitespace-nowrap">
+              {texts.legalNotice}
+            </button>
+            <span className="lg:hidden opacity-40" aria-hidden="true">·</span>
+            <button type="button" onClick={() => handleOpenLegal('privacy', 'workspace')} className="hover:text-slate-900 dark:hover:text-slate-200 whitespace-nowrap">
+              {texts.privacyPolicy}
+            </button>
+            <span className="lg:hidden opacity-40" aria-hidden="true">·</span>
+            <button type="button" onClick={() => handleOpenLegal('terms', 'workspace')} className="hover:text-slate-900 dark:hover:text-slate-200 whitespace-nowrap">
+              {texts.termsOfUse}
+            </button>
+          </div>
+          <div className="text-[10.5px] lg:text-xs text-slate-500/90 dark:text-slate-400 leading-snug lg:order-1">
             <span>
               {(() => {
                 const copy =
@@ -2146,25 +2164,44 @@ export default function App() {
               })()}
             </span>
           </div>
-          <div className="flex flex-wrap items-center gap-4">
-            <button type="button" onClick={() => handleOpenLegal('about', 'workspace')} className="hover:text-slate-900 dark:hover:text-slate-200">
-              À propos
-            </button>
-            <button type="button" onClick={() => handleOpenLegal('legal', 'workspace')} className="hover:text-slate-900 dark:hover:text-slate-200">
-              {texts.legalNotice}
-            </button>
-            <button type="button" onClick={() => handleOpenLegal('privacy', 'workspace')} className="hover:text-slate-900 dark:hover:text-slate-200">
-              {texts.privacyPolicy}
-            </button>
-            <button type="button" onClick={() => handleOpenLegal('terms', 'workspace')} className="hover:text-slate-900 dark:hover:text-slate-200">
-              {texts.termsOfUse}
-            </button>
-          </div>
         </footer>
       </div>
 
       <Suspense fallback={null}>
-        <MobileBottomNav activeSection={activeSection} onSelect={setActiveSection} language={language} />
+        <MobileBottomNav
+          activeSection={activeSection}
+          onSelect={setActiveSection}
+          language={language}
+          uiMode={uiMode}
+          onToggleUiMode={() => setUiMode((m) => (m === 'simple' ? 'expert' : 'simple'))}
+          pendingApprovalsCount={pendingApprovalsCount}
+          isPlatformAdmin={Boolean(data?.isPlatformAdmin)}
+          onSwitchToAdminView={
+            data?.isPlatformAdmin ? () => handleSwitchWorkspaceView('admin') : undefined
+          }
+          agents={data?.agents || []}
+          activeDepartmentFilter={selectedDepartmentFilter}
+          onSelectDepartment={(dept) => setSelectedDepartmentFilter(dept)}
+          activeVerticalDomain={resolvedVerticalDomain}
+          onSelectVerticalDomain={(domain) => {
+            setActiveVerticalDomain(domain);
+            try {
+              sessionStorage.setItem('geniis_active_vertical_domain', domain);
+            } catch {
+              // ignore
+            }
+          }}
+          studioMatrix={studioMatrix}
+          organizationId={data?.activeOrganization?.id || null}
+          planRuntime={data?.planRuntime || null}
+          organizationName={data?.activeOrganization?.name}
+          userEmail={platformUser?.email || authUser?.email || null}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+          onOpenHome={() => setAppView('landing')}
+          onSignOut={handleSignOut}
+          absenceMandateActive={absenceMandateActive}
+        />
         {appsModalOpen && (
           <AppsDownloadModal
             open={appsModalOpen}

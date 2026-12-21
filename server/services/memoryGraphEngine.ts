@@ -129,10 +129,10 @@ export async function upsertMemoryGraphNode(input: {
         updated_at: node.updatedAt,
       });
       if (error && !isMissingSchemaTableError(error)) {
-        // memory fallback kept
+        console.warn('[MemoryGraph] Échec upsert nœud:', error.message);
       }
-    } catch {
-      // non-blocking
+    } catch (err: any) {
+      console.warn('[MemoryGraph] Erreur réseau upsert nœud:', err?.message || err);
     }
   }
 
@@ -179,7 +179,7 @@ export async function createMemoryGraphRelation(input: {
   const admin = getSupabaseAdmin();
   if (admin) {
     try {
-      await admin.from('memory_graph_edges').insert({
+      const { error } = await admin.from('memory_graph_edges').insert({
         id: edge.id,
         organization_id: edge.organizationId,
         source_node_id: edge.sourceNodeId,
@@ -189,8 +189,11 @@ export async function createMemoryGraphRelation(input: {
         evidence: edge.evidence ?? null,
         created_at: edge.createdAt,
       });
-    } catch {
-      // non-blocking
+      if (error && !isMissingSchemaTableError(error)) {
+        console.warn('[MemoryGraph] Échec insertion relation:', error.message);
+      }
+    } catch (err: any) {
+      console.warn('[MemoryGraph] Erreur réseau insertion relation:', err?.message || err);
     }
   }
 

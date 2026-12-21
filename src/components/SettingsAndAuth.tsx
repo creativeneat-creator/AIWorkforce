@@ -3,6 +3,7 @@ import {
   Building2,
   CheckCircle2,
   Copy,
+  Globe2,
   KeyRound,
   LogOut,
   Mail,
@@ -31,10 +32,12 @@ import {
 } from '../lib/supabaseClient';
 import { confirmAndRunAction } from '../lib/actionConfirmBus';
 import { CountrySelect } from './CountrySelect';
+import { WhatsAdsStorefrontButton } from './WhatsAdsStorefrontButton';
 import { UserProfileSettingsTab } from './UserProfileSettingsTab';
 import { TeamAndAiWorkforceTab } from './TeamAndAiWorkforceTab';
+import { BusinessNetworkSettingsTab } from './BusinessNetworkSettingsTab';
 
-export type SettingsTabId = 'org_security' | 'profile' | 'team';
+export type SettingsTabId = 'org_security' | 'profile' | 'team' | 'network_visibility';
 
 interface SettingsViewProps {
   uiMode: UiMode;
@@ -48,10 +51,13 @@ interface SettingsViewProps {
   schedules?: AgentSchedule[];
   permissions?: PermissionPolicy[];
   initialTab?: SettingsTabId;
+  prefillDemandQuery?: string;
   onSelectOrganization: (orgId: string) => void;
   onRefresh: () => Promise<void>;
   onNavigateToWorkforce?: () => void;
   onOpenAgentDesk?: (agentId: string) => void;
+  onOpenProPage?: (slug: string) => void;
+  onOpenExplorer?: () => void;
   onSignedOut?: () => void;
 }
 
@@ -75,13 +81,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   schedules = [],
   permissions = [],
   initialTab = 'org_security',
+  prefillDemandQuery = '',
   onSelectOrganization,
   onRefresh,
   onNavigateToWorkforce,
   onOpenAgentDesk,
+  onOpenProPage,
+  onOpenExplorer,
   onSignedOut,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
+  useEffect(() => {
+    if (initialTab) setActiveTab(initialTab);
+  }, [initialTab]);
   const [orgName, setOrgName] = useState('');
   const [sector, setSector] = useState('Agence / Services');
   const [country, setCountry] = useState('FR');
@@ -235,6 +247,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }[] = [
     { id: 'org_security', label: 'Organisations & Sécurité (2FA)', icon: ShieldCheck },
     { id: 'profile', label: 'Mon Profil & Identité', icon: UserCircle2 },
+    { id: 'network_visibility', label: 'Visibilité & Demandes', icon: Globe2 },
     { id: 'team', label: `Studio d’équipe (${agents.filter((a) => a.status !== 'archived').length})`, icon: Users },
   ];
 
@@ -295,6 +308,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           onRefreshWorkspace={onRefresh}
           onNavigateToWorkforce={onNavigateToWorkforce}
           onOpenAgentDesk={onOpenAgentDesk}
+        />
+      )}
+
+      {activeTab === 'network_visibility' && (
+        <BusinessNetworkSettingsTab
+          organization={activeOrganization}
+          prefillDemandQuery={prefillDemandQuery}
+          onOpenProPage={onOpenProPage}
+          onOpenExplorer={onOpenExplorer}
         />
       )}
 
@@ -481,33 +503,48 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {organizations.map((org) => {
             const active = org.id === activeOrganization.id;
             return (
-              <button
+              <div
                 key={org.id}
-                type="button"
-                onClick={() => {
-                  if (org.id === activeOrganization.id) return;
-                  void confirmAndRunAction(
-                    {
-                      title: `Changer vers « ${org.name} »`,
-                      description: 'Confirmez le basculement vers cet espace de travail isolé.',
-                      successMessage: `Espace actif : ${org.name}.`,
-                    },
-                    () => onSelectOrganization(org.id),
-                  );
-                }}
-                className={`p-4 rounded-lg border text-left transition-colors ${
+                className={`p-4 rounded-lg border transition-colors flex flex-col justify-between gap-3 ${
                   active
                     ? 'border-sky-600 bg-sky-50/60 dark:bg-sky-950/30 dark:border-sky-500'
                     : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60'
                 }`}
               >
-                <div className="font-medium text-sm text-slate-900 dark:text-slate-100">
-                  {org.name}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (org.id === activeOrganization.id) return;
+                    void confirmAndRunAction(
+                      {
+                        title: `Changer vers « ${org.name} »`,
+                        description: 'Confirmez le basculement vers cet espace de travail isolé.',
+                        successMessage: `Espace actif : ${org.name}.`,
+                      },
+                      () => onSelectOrganization(org.id),
+                    );
+                  }}
+                  className="text-left w-full"
+                >
+                  <div className="font-medium text-sm text-slate-900 dark:text-slate-100">
+                    {org.name}
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    {org.sector} · {org.country} · {org.currency} · {org.planTier}
+                  </div>
+                </button>
+                <div className="pt-2 border-t border-slate-200/70 dark:border-slate-800/70">
+                  <WhatsAdsStorefrontButton
+                    organizationId={org.id}
+                    geniisBusinessId={org.id}
+                    businessName={org.name}
+                    category={org.sector}
+                    countryCode={org.country}
+                    currency={org.currency}
+                    compact
+                  />
                 </div>
-                <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  {org.sector} · {org.country} · {org.currency} · {org.planTier}
-                </div>
-              </button>
+              </div>
             );
           })}
         </div>

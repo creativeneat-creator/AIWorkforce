@@ -35,6 +35,7 @@ import { repository } from './server/services/repository.ts';
 import { phase23Repo } from './server/services/repositoryPhase23.ts';
 import phase23Router, {
   buildOrganizationQuotaStatus,
+  serveAvatar3dAsset,
   syncPlatformGrantsToPermissions,
 } from './server/routes/phase23.ts';
 import phase46Router from './server/routes/phase46.ts';
@@ -46,7 +47,7 @@ import { ensureSupabaseSchemaBootstrapped, recordServerHttpLatency } from './ser
 import {
   extractReadableTextFromBuffer,
   indexAssetFullText,
-  searchIndexedFullText,
+  searchIndexedFullTextAsync,
 } from './server/services/deskFileStorage.ts';
 import { adminAiModelsRouter } from './server/routes/adminAiModels.ts';
 import agentDeskRouter from './server/routes/agentDesk.ts';
@@ -63,6 +64,7 @@ import {
 } from './server/routes/revenueHunterWhatsAds.ts';
 import fashionAtelierRouter from './server/routes/fashionAtelier.ts';
 import verticalStudiosRouter from './server/routes/verticalStudios.ts';
+import businessNetworkRouter from './server/routes/businessNetwork.ts';
 import { attachLiveVoiceWebSocketServer } from './server/services/liveVoiceEngine.ts';
 import { recordFinanceSplitEntry } from './server/services/adminAiCatalogStore.ts';
 import { detectBotName, injectSeoIntoHtml } from './server/services/htmlSeoInjector.ts';
@@ -1450,7 +1452,7 @@ app.get('/api/assets/search', verifySupabaseAuth, async (req: AuthenticatedReque
       return;
     }
 
-    const indexedMatches = searchIndexedFullText(orgId, q);
+    const indexedMatches = await searchIndexedFullTextAsync(orgId, q);
     const { userId, email } = getActor(req);
     const boot = await repository.getBootstrapData(userId, email, orgId);
     const lowerQ = q.toLowerCase();
@@ -1560,6 +1562,7 @@ app.use('/api', nextgenPlatformRouter);
 app.use('/api', revenueHunterWhatsAdsRouter);
 app.use('/api', fashionAtelierRouter);
 app.use('/api', verticalStudiosRouter);
+app.use('/api', businessNetworkRouter);
 
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'Point de terminaison API introuvable.' });
@@ -1623,6 +1626,7 @@ function resolveListenPort(): number {
 
 async function startServer() {
   const PORT = resolveListenPort();
+  app.get('/assets/avatars3d/:filename', serveAvatar3dAsset);
   if (process.env.NODE_ENV !== 'production') {
     const vitePromise = createViteServer({
       server: {
@@ -1772,20 +1776,33 @@ async function startServer() {
   const httpServer = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Geniis Platform listening on http://0.0.0.0:${PORT}`);
     void siteSeoStore.warmPublicSiteCaches().catch(() => null);
-    setTimeout(() => {
-      void ensureSupabaseSchemaBootstrapped();
-    }, 2000).unref();
-    startWorkforceScheduler(60000);
+    void import('./server/services/cloudflareStore.ts')
+      .then((m) => m.hydrateStorageConfigFromVault())
+      .catch(() => null);
 
-    // Automatic dynamic SEO technical audit & self-healing cycle
-    const localBase = `http://127.0.0.1:${PORT}`;
-    setTimeout(() => {
-      void runAutoAuditAndSelfHeal(localBase, { trigger: 'scheduler' }).catch(() => null);
-    }, 20000).unref();
-    seoHealTimer = setInterval(() => {
-      void runAutoAuditAndSelfHeal(localBase, { trigger: 'scheduler' }).catch(() => null);
-    }, 15 * 60 * 1000);
-    seoHealTimer.unref();
+    // Zero-waste defaults for Supabase 500MB Nano plans: disable heavy background polling & auto-writes unless explicitly opted in.
+    if (process.env.ENABLE_BOOT_SCHEMA_SYNC === 'true') {
+      setTimeout(() => {
+        void ensureSupabaseSchemaBootstrapped();
+      }, 2000).unref();
+    }
+
+    if (process.env.ENABLE_WORKFORCE_SCHEDULER === 'true') {
+      const intervalMs = Math.max(60000, Number(process.env.WORKFORCE_SCHEDULER_INTERVAL_MS || 300000));
+      startWorkforceScheduler(intervalMs);
+    }
+
+    if (process.env.ENABLE_AUTO_SEO_AUDIT === 'true') {
+      const localBase = `http://127.0.0.1:${PORT}`;
+      const seoIntervalMs = Math.max(15 * 60 * 1000, Number(process.env.AUTO_SEO_AUDIT_INTERVAL_MS || 6 * 60 * 60 * 1000));
+      setTimeout(() => {
+        void runAutoAuditAndSelfHeal(localBase, { trigger: 'scheduler' }).catch(() => null);
+      }, 20000).unref();
+      seoHealTimer = setInterval(() => {
+        void runAutoAuditAndSelfHeal(localBase, { trigger: 'scheduler' }).catch(() => null);
+      }, seoIntervalMs);
+      seoHealTimer.unref();
+    }
   });
   attachLiveVoiceWebSocketServer(httpServer);
 

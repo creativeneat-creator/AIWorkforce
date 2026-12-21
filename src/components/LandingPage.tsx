@@ -81,6 +81,7 @@ interface LandingPageProps {
   economyConfig?: FreeTierEconomyConfig | null;
   onSelectPlan?: (planId: string) => void;
   onOpenLocalPage?: (countryCode: string, slug: string) => void;
+  onOpenSpotlight?: () => void;
   onSignOut?: () => void;
 }
 
@@ -409,6 +410,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   economyConfig,
   onSelectPlan,
   onOpenLocalPage,
+  onOpenSpotlight,
   onSignOut,
 }) => {
   const activePlans = (plans && plans.length > 0) ? plans : DEFAULT_PLANS;
@@ -710,6 +712,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               onResetAuto={onResetAutoLocale}
               compact
             />
+
+            {onOpenSpotlight && (
+              <button
+                type="button"
+                onClick={onOpenSpotlight}
+                title="Explorer les pros & demandes (Ctrl+K)"
+                aria-label="Explorer les pros et demandes"
+                className="p-1.5 sm:p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/80 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors shadow-sm"
+              >
+                <Search className="w-3.5 h-3.5" />
+              </button>
+            )}
 
             <button
               type="button"

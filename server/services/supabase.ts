@@ -159,12 +159,37 @@ export function getIntegrationReadiness(): IntegrationReadiness {
   };
 }
 
+function getSupabaseTimeoutFetch(): typeof globalThis.fetch {
+  const timeoutMs = Math.max(2000, Number(process.env.SUPABASE_FETCH_TIMEOUT_MS || 12000));
+  return async (input: Parameters<typeof globalThis.fetch>[0], init?: Parameters<typeof globalThis.fetch>[1]) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error(`Supabase timeout after ${timeoutMs}ms`)), timeoutMs);
+    const outerSignal = init?.signal;
+    const onOuterAbort = () => controller.abort(outerSignal?.reason);
+    if (outerSignal) {
+      if (outerSignal.aborted) {
+        clearTimeout(timer);
+        controller.abort(outerSignal.reason);
+      } else {
+        outerSignal.addEventListener('abort', onOuterAbort, { once: true });
+      }
+    }
+    try {
+      return await globalThis.fetch(input, { ...init, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+      if (outerSignal) outerSignal.removeEventListener('abort', onOuterAbort);
+    }
+  };
+}
+
 export function getSupabaseAdmin(): SupabaseClient | null {
   const { url, serviceRoleKey } = getSupabaseConfig();
   if (!url || !serviceRoleKey) return null;
   if (!cachedAdminClient) {
     cachedAdminClient = createClient(url, serviceRoleKey, {
       auth: { autoRefreshToken: false, persistSession: false },
+      global: { fetch: getSupabaseTimeoutFetch() },
     });
   }
   return cachedAdminClient;
@@ -176,6 +201,7 @@ export function getSupabasePublic(): SupabaseClient | null {
   if (!cachedPublicClient) {
     cachedPublicClient = createClient(url, anonKey, {
       auth: { autoRefreshToken: false, persistSession: false },
+      global: { fetch: getSupabaseTimeoutFetch() },
     });
   }
   return cachedPublicClient;
@@ -245,6 +271,20 @@ export async function verifySupabaseAuth(
   }
 
   const token = authHeader.slice('Bearer '.length).trim();
+  const { createHash } = await import('node:crypto');
+  const tokenKey = createHash('sha256').update(token).digest('hex');
+  const gAuth = globalThis as typeof globalThis & {
+    __supaAuthCache?: Map<string, { user: User; expiresAt: number }>;
+  };
+  if (!gAuth.__supaAuthCache) gAuth.__supaAuthCache = new Map();
+  const cachedAuth = gAuth.__supaAuthCache.get(tokenKey);
+  if (cachedAuth && cachedAuth.expiresAt > Date.now()) {
+    req.authUser = cachedAuth.user;
+    req.isPreviewSession = false;
+    next();
+    return;
+  }
+
   const verifierClient = getSupabaseAdmin() ?? getSupabasePublic();
   if (!verifierClient) {
     res.status(503).json({ error: 'Service d’identification momentanément indisponible.' });
@@ -257,6 +297,11 @@ export async function verifySupabaseAuth(
       res.status(401).json({ error: 'Session invalide ou expirée.' });
       return;
     }
+    if (gAuth.__supaAuthCache.size >= 300) {
+      const oldest = gAuth.__supaAuthCache.keys().next().value;
+      if (oldest) gAuth.__supaAuthCache.delete(oldest);
+    }
+    gAuth.__supaAuthCache.set(tokenKey, { user: data.user, expiresAt: Date.now() + 60_000 });
     req.authUser = data.user;
     req.isPreviewSession = false;
     next();

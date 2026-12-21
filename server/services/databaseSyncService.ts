@@ -183,6 +183,13 @@ export const PLATFORM_TABLE_CATEGORIES: TableCategoryInfo[] = [
       'whatsads_bridge_campaigns',
     ],
   },
+  {
+    category: 'Assistant Jarvis & Continuité (2 tables)',
+    tables: [
+      'jarvis_public_knowledge',
+      'jarvis_user_continuity',
+    ],
+  },
 ];
 
 export const ALL_PLATFORM_TABLES: string[] = PLATFORM_TABLE_CATEGORIES.flatMap((c) => c.tables);
@@ -389,8 +396,7 @@ export async function checkAllTablesStatus(): Promise<{
       try {
         const { count, error } = await admin
           .from(tbl)
-          .select('*', { count: 'exact' })
-          .limit(1);
+          .select('*', { count: 'exact', head: true });
 
         if (error) {
           const msg = `${error.message || ''} ${error.details || ''}`.toLowerCase();

@@ -167,79 +167,185 @@ export const AdminSiteSettingsView: React.FC<AdminSiteSettingsViewProps> = ({
     }
   };
 
-  const handleFileUploadDataUrl = (
+  const dataUrlToFile = async (dataUrl: string, fallbackName: string): Promise<File> => {
+    const resp = await fetch(dataUrl);
+    const blob = await resp.blob();
+    const ext = blob.type.includes('webp')
+      ? 'webp'
+      : blob.type.includes('jpeg') || blob.type.includes('jpg')
+      ? 'jpg'
+      : blob.type.includes('svg')
+      ? 'svg'
+      : 'png';
+    return new File([blob], `${fallbackName}.${ext}`, { type: blob.type || 'image/png' });
+  };
+
+  const uploadBrandMediaFile = async (
+    file: File,
+    slot: 'logo-light' | 'logo-dark' | 'favicon' | 'about-hero',
+  ): Promise<{ url: string; provider: string; savedPercent?: number; sizeBytes?: number }> => {
+    const fd = new FormData();
+    fd.append('organizationId', organizationId);
+    fd.append('slot', slot);
+    fd.append('file', file);
+    const res = await apiFetch<{
+      url: string;
+      provider: string;
+      savedPercent?: number;
+      sizeBytes?: number;
+      error?: string;
+    }>('/api/admin/site-settings/brand-media-upload', {
+      method: 'POST',
+      body: fd,
+    });
+    if (!res?.url) {
+      throw new Error(res?.error || 'Échec du téléversement vers le stockage externe (Backblaze B2 / Cloudflare R2).');
+    }
+    return {
+      url: res.url,
+      provider: res.provider,
+      savedPercent: res.savedPercent,
+      sizeBytes: res.sizeBytes,
+    };
+  };
+
+  const persistPartialBrandSettings = async (patch: Partial<SiteAdminSettings>): Promise<SiteAdminSettings | null> => {
+    try {
+      const res = await apiFetch<{ settings: SiteAdminSettings; sitemapPreviewXml?: string }>(
+        '/api/admin/site-settings',
+        {
+          method: 'PUT',
+          skipConfirm: true,
+          body: JSON.stringify({ organizationId, ...patch }),
+        },
+      );
+      if (res?.settings) {
+        setSettings(res.settings);
+        if (res.sitemapPreviewXml) setSitemapPreviewXml(res.sitemapPreviewXml);
+      }
+      onSiteSettingsSaved?.();
+      return res?.settings || null;
+    } catch {
+      return null;
+    }
+  };
+
+  const handleFileUploadDataUrl = async (
     file: File | undefined,
-    onLoaded: (dataUrl: string) => void,
+    onLoaded: (uploadedUrl: string) => Partial<SiteAdminSettings> | void,
+    slot: 'logo-light' | 'logo-dark' | 'favicon' | 'about-hero' = 'about-hero',
   ) => {
     if (!file) return;
-    if (file.size > 3 * 1024 * 1024) {
-      setError('Image trop volumineuse (max 3 Mo).');
+    if (file.size > 5 * 1024 * 1024) {
+      setError('Image trop volumineuse (max 5 Mo).');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        onLoaded(reader.result);
+    setError(null);
+    setNotice('Compression sans perte et envoi vers le stockage externe...');
+    try {
+      const uploaded = await uploadBrandMediaFile(file, slot);
+      const patch = onLoaded(uploaded.url);
+      let persisted = false;
+      if (patch && typeof patch === 'object') {
+        const saved = await persistPartialBrandSettings(patch);
+        persisted = Boolean(saved);
       }
-    };
-    reader.readAsDataURL(file);
+      const label = uploaded.provider === 'backblaze_b2' ? 'Backblaze B2 (privé)' : 'Cloudflare R2 (privé)';
+      const compInfo = uploaded.savedPercent && uploaded.savedPercent > 0 ? ` · compressé -${uploaded.savedPercent}%` : '';
+      const subject = slot === 'favicon' ? 'Favicon' : 'Image';
+      setNotice(
+        persisted
+          ? `${subject} stocké sur ${label}${compInfo} et appliqué sur tout le site.`
+          : `${subject} stocké sur ${label}${compInfo}. Enregistrez pour appliquer.`,
+      );
+    } catch (err: any) {
+      setNotice(null);
+      setError(
+        err?.message ||
+          'Impossible d’envoyer l’image : vérifiez que Backblaze B2 ou Cloudflare R2 est activé dans Admin → Base de données.',
+      );
+    }
   };
 
   const handleLogoFileUpload = async (file: File | undefined, mode: 'light' | 'dark' = 'light') => {
     if (!file || !settings) return;
-    if (file.size > 3 * 1024 * 1024) {
-      setError('Logo trop volumineux (max 3 Mo).');
+    if (file.size > 5 * 1024 * 1024) {
+      setError('Logo trop volumineux (max 5 Mo).');
       return;
     }
     setError(null);
+    const slot = mode === 'dark' ? 'logo-dark' : 'logo-light';
     const targetKey = mode === 'dark' ? 'logoUrlDark' : 'logoUrlLight';
+    let fileToUpload: File = file;
+    let trimInfo = '';
+
     if (autoTrimLogoEnabled) {
       try {
         const res = await autoTrimLogoImage(file);
-        const patch: Partial<SiteAdminSettings> = { [targetKey]: res.dataUrl };
-        if (mode === 'light' || !settings.logoUrl) {
-          patch.logoUrl = res.dataUrl;
+        if (res.dataUrl) {
+          fileToUpload = await dataUrlToFile(res.dataUrl, slot);
+          if (res.trimmed) {
+            trimInfo = ` recadré (${res.width}×${res.height} px)`;
+          }
         }
-        setSettings({ ...settings, ...patch });
-        setNotice(
-          res.trimmed
-            ? `Logo ${mode === 'dark' ? 'thème sombre' : 'thème clair'} recadré (${res.width}×${res.height} px) sans marges vides.`
-            : `Logo ${mode === 'dark' ? 'thème sombre' : 'thème clair'} importé.`,
-        );
-        return;
       } catch {
-        // fallback to standard FileReader
+        // upload original file if auto-trim isn't supported for this format (e.g. SVG)
       }
     }
-    handleFileUploadDataUrl(file, (url) => {
-      const patch: Partial<SiteAdminSettings> = { [targetKey]: url };
+
+    setNotice(`Compression sans perte et envoi du logo ${mode === 'dark' ? 'thème sombre' : 'thème clair'}...`);
+    try {
+      const uploaded = await uploadBrandMediaFile(fileToUpload, slot);
+      const patch: Partial<SiteAdminSettings> = { [targetKey]: uploaded.url };
       if (mode === 'light' || !settings.logoUrl) {
-        patch.logoUrl = url;
+        patch.logoUrl = uploaded.url;
       }
       setSettings({ ...settings, ...patch });
-      setNotice(`Logo ${mode === 'dark' ? 'thème sombre' : 'thème clair'} importé. Enregistrez pour appliquer.`);
-    });
+      const saved = await persistPartialBrandSettings(patch);
+      const label = uploaded.provider === 'backblaze_b2' ? 'Backblaze B2 (privé)' : 'Cloudflare R2 (privé)';
+      const compInfo = uploaded.savedPercent && uploaded.savedPercent > 0 ? ` · compressé -${uploaded.savedPercent}%` : '';
+      setNotice(
+        saved
+          ? `Logo ${mode === 'dark' ? 'thème sombre' : 'thème clair'}${trimInfo} stocké sur ${label}${compInfo} et appliqué.`
+          : `Logo ${mode === 'dark' ? 'thème sombre' : 'thème clair'}${trimInfo} stocké sur ${label}${compInfo}. Enregistrez pour appliquer.`,
+      );
+    } catch (err: any) {
+      setNotice(null);
+      setError(
+        err?.message ||
+          'Échec d’envoi du logo : vérifiez que Backblaze B2 ou Cloudflare R2 est activé dans Admin → Base de données.',
+      );
+    }
   };
 
   const handleTrimLogo = async (mode: 'light' | 'dark') => {
     const targetUrl = mode === 'dark' ? settings?.logoUrlDark : settings?.logoUrlLight || settings?.logoUrl;
     if (!targetUrl) return;
     setError(null);
+    const slot = mode === 'dark' ? 'logo-dark' : 'logo-light';
     try {
       const res = await autoTrimLogoFromDataUrl(targetUrl);
+      if (!res.trimmed) {
+        setNotice('Aucune marge vide superflue à rogner sur ce logo.');
+        return;
+      }
+      const trimmedFile = await dataUrlToFile(res.dataUrl, slot);
+      const uploaded = await uploadBrandMediaFile(trimmedFile, slot);
       const targetKey = mode === 'dark' ? 'logoUrlDark' : 'logoUrlLight';
-      const patch: Partial<SiteAdminSettings> = { [targetKey]: res.dataUrl };
+      const patch: Partial<SiteAdminSettings> = { [targetKey]: uploaded.url };
       if (mode === 'light' || !settings?.logoUrl) {
-        patch.logoUrl = res.dataUrl;
+        patch.logoUrl = uploaded.url;
       }
       setSettings({ ...settings!, ...patch });
+      const saved = await persistPartialBrandSettings(patch);
+      const label = uploaded.provider === 'backblaze_b2' ? 'Backblaze B2 (privé)' : 'Cloudflare R2 (privé)';
       setNotice(
-        res.trimmed
-          ? `Logo ${mode === 'dark' ? 'sombre' : 'clair'} recadré (${res.width}×${res.height} px). Enregistrez pour appliquer.`
-          : 'Aucune marge vide superflue à rogner sur ce logo.',
+        saved
+          ? `Logo ${mode === 'dark' ? 'sombre' : 'clair'} recadré (${res.width}×${res.height} px), stocké sur ${label} et appliqué.`
+          : `Logo ${mode === 'dark' ? 'sombre' : 'clair'} recadré (${res.width}×${res.height} px) et stocké sur ${label}. Enregistrez pour appliquer.`,
       );
     } catch (err: any) {
-      setError(err?.message || 'Impossible de recadrer cette image.');
+      setError(err?.message || 'Impossible de recadrer ou d’envoyer cette image.');
     }
   };
 
@@ -789,7 +895,7 @@ export const AdminSiteSettingsView: React.FC<AdminSiteSettingsViewProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400">
+            <div className="flex flex-col gap-3 pt-2 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400">
               <label className="inline-flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
@@ -799,15 +905,70 @@ export const AdminSiteSettingsView: React.FC<AdminSiteSettingsViewProps> = ({
                 />
                 <span>Recadrage automatique des marges vides/blanches au téléversement</span>
               </label>
-              <div className="flex items-center gap-2 text-[11px]">
-                <span className="font-semibold text-slate-700 dark:text-slate-300">Favicon :</span>
-                <input
-                  type="text"
-                  value={settings.faviconUrl}
-                  onChange={(e) => setSettings({ ...settings, faviconUrl: e.target.value })}
-                  placeholder="https://.../favicon.ico"
-                  className="px-2.5 py-1 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs w-64"
-                />
+
+              <div className="flex flex-wrap items-center justify-between gap-2.5 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex items-center justify-center overflow-hidden shrink-0">
+                    {settings.faviconUrl ? (
+                      <SmartBrandLogo
+                        src={settings.faviconUrl}
+                        alt="Favicon"
+                        className="w-5 h-5 object-contain"
+                      />
+                    ) : (
+                      <Globe2 className="w-4 h-4 text-slate-400" />
+                    )}
+                  </div>
+                  <div>
+                    <div className="text-[11px] font-semibold text-slate-800 dark:text-slate-200">
+                      Favicon du navigateur (ICO, PNG, SVG, WebP)
+                    </div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                      Stocké en privé sur Backblaze B2 / Cloudflare R2
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-semibold cursor-pointer transition-colors">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Téléverser favicon</span>
+                    <input
+                      type="file"
+                      accept=".ico,.png,.svg,.webp,.jpg,.jpeg,image/x-icon,image/vnd.microsoft.icon,image/png,image/svg+xml,image/webp,image/jpeg"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        void handleFileUploadDataUrl(
+                          file,
+                          (url) => {
+                            const patch = { faviconUrl: url };
+                            setSettings({ ...settings, ...patch });
+                            return patch;
+                          },
+                          'favicon',
+                        );
+                      }}
+                      className="sr-only"
+                    />
+                  </label>
+                  <input
+                    type="text"
+                    value={settings.faviconUrl}
+                    onChange={(e) => setSettings({ ...settings, faviconUrl: e.target.value })}
+                    placeholder="Ou URL directe : https://.../favicon.ico"
+                    className="px-2.5 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs w-56 sm:w-64"
+                  />
+                  {settings.faviconUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setSettings({ ...settings, faviconUrl: '' })}
+                      className="px-2 py-1 text-[11px] text-slate-500 hover:text-red-600 transition-colors"
+                    >
+                      Effacer
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -1182,13 +1343,17 @@ export const AdminSiteSettingsView: React.FC<AdminSiteSettingsViewProps> = ({
                   type="file"
                   accept="image/*"
                   onChange={(e) =>
-                    handleFileUploadDataUrl(e.target.files?.[0], (url) =>
-                      setSettings({
-                        ...settings,
+                    handleFileUploadDataUrl(e.target.files?.[0], (url) => {
+                      const patch = {
                         aboutHeroUrl: url,
                         aboutGallery: [url, ...settings.aboutGallery].slice(0, 8),
-                      }),
-                    )
+                      };
+                      setSettings({
+                        ...settings,
+                        ...patch,
+                      });
+                      return patch;
+                    })
                   }
                   className="mt-1 block w-full text-xs text-slate-600 dark:text-slate-400"
                 />

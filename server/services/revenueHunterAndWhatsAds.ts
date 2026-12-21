@@ -24,8 +24,10 @@ import { getNextGenEconomyPolicy } from './economyPolicy.ts';
 import { fetchOrganizationMemoryDigest } from './enterpriseMemory.ts';
 import { adminPlatformStore } from './adminPlatformStore.ts';
 
+import { WHATSADS_FULL_BRIDGE_SCOPES } from '../../src/shared/whatsadsStorefronts.ts';
+
 const DEFAULT_WHATSADS_BASE_URL = 'https://whatsads.onrender.com';
-const WHATSADS_REQUIRED_SCOPES = 'wallet:read ai_studio:use campaigns:write campaigns:read analytics:read';
+export const WHATSADS_REQUIRED_SCOPES = WHATSADS_FULL_BRIDGE_SCOPES.join(' ');
 const WHATSADS_SCOPE_LIST = WHATSADS_REQUIRED_SCOPES.split(' ');
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const MAX_OAUTH_STATES = 500;
@@ -308,7 +310,7 @@ export async function refreshWhatsAdsOAuthToken(organizationId: string, baseUrl:
   }
 }
 
-async function getValidWhatsAdsAccessToken(organizationId: string, baseUrl: string): Promise<string> {
+export async function getValidWhatsAdsAccessToken(organizationId: string, baseUrl: string): Promise<string> {
   const token = await readVaultSecret({
     organizationId,
     kind: 'cms_token',
@@ -324,7 +326,7 @@ async function getValidWhatsAdsAccessToken(organizationId: string, baseUrl: stri
   return token;
 }
 
-async function fetchWhatsAdsWithAuth(
+export async function fetchWhatsAdsWithAuth(
   organizationId: string,
   baseUrl: string,
   path: string,
@@ -1007,7 +1009,7 @@ export async function createAgentAccessRequest(input: {
   const admin = getSupabaseAdmin();
   if (admin) {
     try {
-      await admin.from('agent_access_requests').insert({
+      const { error } = await admin.from('agent_access_requests').insert({
         id: reqItem.id,
         organization_id: reqItem.organizationId,
         agent_id: reqItem.agentId,
@@ -1019,8 +1021,11 @@ export async function createAgentAccessRequest(input: {
         status: reqItem.status,
         created_at: reqItem.createdAt,
       });
-    } catch {
-      // ignore if schema pending
+      if (error) {
+        console.warn('[RevenueHunter] Échec sauvegarde agent_access_requests:', error.message);
+      }
+    } catch (err: any) {
+      console.warn('[RevenueHunter] Erreur réseau agent_access_requests:', err?.message || err);
     }
   }
 
@@ -1052,7 +1057,7 @@ export async function resolveAgentAccessRequest(input: {
   const admin = getSupabaseAdmin();
   if (admin) {
     try {
-      await admin
+      const { error } = await admin
         .from('agent_access_requests')
         .update({
           status: updated.status,
@@ -1061,8 +1066,11 @@ export async function resolveAgentAccessRequest(input: {
         })
         .eq('id', updated.id)
         .eq('organization_id', input.organizationId);
-    } catch {
-      // ignore
+      if (error) {
+        console.warn('[RevenueHunter] Échec mise à jour agent_access_requests:', error.message);
+      }
+    } catch (err: any) {
+      console.warn('[RevenueHunter] Erreur réseau mise à jour agent_access_requests:', err?.message || err);
     }
   }
   return updated;
@@ -1880,6 +1888,8 @@ export async function prepareWhatsAdsCampaignAndCheckout(input: {
   headline: string;
   bodyText: string;
   mediaUrl?: string;
+  targetUrl?: string;
+  externalRef?: string;
   studioSource: 'whatsads_ai_studio' | 'geniis_agent_creative';
   aiStudioAssetId?: string | null;
 }): Promise<{
@@ -1966,6 +1976,8 @@ export async function prepareWhatsAdsCampaignAndCheckout(input: {
         mediaUrl: input.mediaUrl || null,
         aiStudioAssetId: input.aiStudioAssetId || null,
       },
+      ...(input.targetUrl ? { targetUrl: input.targetUrl } : {}),
+      ...(input.externalRef ? { externalRef: input.externalRef } : {}),
       geniisOrganizationId: input.organizationId,
       webhookCallbackUrl: getWhatsAdsWebhookUri(input.organizationId),
     };
@@ -2550,6 +2562,13 @@ async function resolveOrganizationForWebhook(
       // ignore
     }
   }
+  try {
+    const { findOrganizationIdForStorefrontWebhook } = await import('./whatsadsStorefrontsService.ts');
+    const matchedOrg = await findOrganizationIdForStorefrontWebhook(payload);
+    if (matchedOrg) return matchedOrg;
+  } catch {
+    // ignore
+  }
   return null;
 }
 
@@ -2558,7 +2577,12 @@ export async function processWhatsAdsInboundWebhook(params: {
   rawBody: string | Buffer;
   signatureHeader?: string;
   payload: any;
-}): Promise<{ accepted: boolean; event: string; updatedCampaignId?: string }> {
+}): Promise<{
+  accepted: boolean;
+  event: string;
+  updatedCampaignId?: string;
+  updatedStorefrontId?: string;
+}> {
   const secret = (process.env['WHATSADS_WEBHOOK_SECRET'] || process.env['WHATSADS_CLIENT_SECRET'] || '').trim();
   const allowUnsignedDev =
     process.env['ALLOW_UNSIGNED_WEBHOOKS_DEV'] === 'true' && process.env['NODE_ENV'] !== 'production';
@@ -2575,6 +2599,22 @@ export async function processWhatsAdsInboundWebhook(params: {
   const orgId = await resolveOrganizationForWebhook(params.organizationId, params.payload);
   if (!orgId) {
     return { accepted: true, event: eventType };
+  }
+
+  if (eventType.startsWith('storefront.') || eventType.startsWith('local_order.')) {
+    const { handleWhatsAdsStorefrontWebhookEvent } = await import('./whatsadsStorefrontsService.ts');
+    const conn = await getWhatsAdsConnectionStatus(orgId, false);
+    const result = await handleWhatsAdsStorefrontWebhookEvent({
+      organizationId: orgId,
+      eventType,
+      payload: params.payload || {},
+      baseUrl: conn.baseUrl || getWhatsAdsBaseUrl(),
+    });
+    return {
+      accepted: true,
+      event: eventType,
+      updatedStorefrontId: result.updatedStorefrontId,
+    };
   }
 
   const whatsadsCampaignId = params.payload?.campaignId ? String(params.payload.campaignId) : null;

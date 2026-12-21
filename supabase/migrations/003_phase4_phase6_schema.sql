@@ -99,17 +99,22 @@ alter table public.companion_devices enable row level security;
 alter table public.software_action_logs enable row level security;
 alter table public.mission_handoffs enable row level security;
 
+drop policy if exists "creative_artifacts_org_member" on public.creative_artifacts;
 create policy "creative_artifacts_org_member" on public.creative_artifacts
   for all using (public.is_org_member(organization_id));
 
+drop policy if exists "cms_connections_org_member" on public.cms_connections;
 create policy "cms_connections_org_member" on public.cms_connections
   for all using (public.is_org_member(organization_id));
 
+drop policy if exists "companion_devices_org_member" on public.companion_devices;
 create policy "companion_devices_org_member" on public.companion_devices
   for all using (public.is_org_member(organization_id));
 
+drop policy if exists "software_action_logs_org_member" on public.software_action_logs;
 create policy "software_action_logs_org_member" on public.software_action_logs
   for all using (public.is_org_member(organization_id));
 
+drop policy if exists "mission_handoffs_org_member" on public.mission_handoffs;
 create policy "mission_handoffs_org_member" on public.mission_handoffs
   for all using (public.is_org_member(organization_id));

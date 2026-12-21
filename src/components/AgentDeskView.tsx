@@ -55,6 +55,7 @@ import {
   ShieldCheck,
   Sparkles,
   Square,
+  Store,
   Target,
   Timer,
   Trash2,
@@ -73,14 +74,21 @@ import { LiveVoiceCallModal } from './LiveVoiceCallModal';
 import { PhoneStepUpModal } from './PhoneStepUpModal';
 import { SmartDelegationCard } from './SmartDelegationCard';
 import { WhatsAdsChatBoostModal, type WhatsAdsBoostPrefill } from './WhatsAdsChatBoostModal';
+import { WhatsAdsChatStorefrontModal } from './WhatsAdsChatStorefrontModal';
 import { AgentDeskAbsenceModal } from './AgentDeskAbsenceModal';
 import { isGuideDismissed } from './AgentDeskOnboardingGuide';
 import { FashionAtelierStudioView, type FashionAtelierTab } from './FashionAtelierStudioView';
 import { VerticalArsenalStudioView } from './VerticalArsenalStudioView';
 import type { Universal3DWorkbenchDomain } from './StudioUniversal3DWorkbench';
 import {
+  ALL_ASSIGNABLE_WORKSHOPS,
+  DEFAULT_STUDIO_PRICING_MATRIX,
+  getAssignableWorkshopsForParticipants,
   getStudioDomainsForParticipants,
+  resolveAgentWorkshops,
+  type AssignableWorkshopId,
   type StudioDomainId,
+  type StudioPricingMatrix,
 } from '../shared/verticalStudios';
 import { Box, Gem, Hammer, HeartPulse, PaintBucket, Trees, Wrench } from 'lucide-react';
 
@@ -221,6 +229,9 @@ import { formatCurrencyAmount, type SupportedCurrency } from '../lib/localeCurre
 import { apiFetch, downloadAuthenticatedBinary, isActionCancelled } from '../lib/supabaseClient';
 import { confirmAndRunAction } from '../lib/actionConfirmBus';
 import {
+  extractStorefrontNeedAnalysis,
+  shouldShowLocalStorefrontInChatToolbar,
+  shouldShowLocalStorefrontOnMessage,
   shouldShowWhatsAdsBoostInHeader,
   shouldShowWhatsAdsBoostOnMessage,
 } from '../lib/whatsadsContextDetector';
@@ -233,6 +244,9 @@ interface AgentDeskViewProps {
   currency?: SupportedCurrency;
   organizationId: string;
   organizationName: string;
+  organizationCountry?: string;
+  planTier?: string | null;
+  studioMatrix?: StudioPricingMatrix | null;
   userName?: string | null;
   agents: AgentRecord[];
   schedules: AgentSchedule[];
@@ -321,6 +335,9 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
   currency = 'XOF',
   organizationId,
   organizationName,
+  organizationCountry = 'BJ',
+  planTier = 'free',
+  studioMatrix: studioMatrixProp = null,
   userName,
   agents,
   schedules,
@@ -376,6 +393,11 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
   const [liveVoiceOpen, setLiveVoiceOpen] = useState(false);
   const [whatsAdsBoostOpen, setWhatsAdsBoostOpen] = useState(false);
   const [whatsAdsBoostPrefill, setWhatsAdsBoostPrefill] = useState<WhatsAdsBoostPrefill | null>(null);
+  const [chatStorefrontOpen, setChatStorefrontOpen] = useState(false);
+  const [chatStorefrontFocusMsg, setChatStorefrontFocusMsg] = useState<DeskChatMessage | null>(null);
+  const [localStudioMatrix, setLocalStudioMatrix] = useState<StudioPricingMatrix>(
+    studioMatrixProp || DEFAULT_STUDIO_PRICING_MATRIX,
+  );
   const [absenceModalOpen, setAbsenceModalOpen] = useState(false);
   const [orgAbsenceMandate, setOrgAbsenceMandate] = useState<OrgAbsenceDelegationMandate | null>(null);
   const [economyPolicy, setEconomyPolicy] = useState<NextGenEconomyPolicy | null>(null);
@@ -1007,6 +1029,29 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
     showChatToolsMenu,
   ]);
 
+  useEffect(() => {
+    if (studioMatrixProp) {
+      setLocalStudioMatrix(studioMatrixProp);
+      return;
+    }
+    let active = true;
+    const syncMatrix = () => {
+      void apiFetch<{ pricing: StudioPricingMatrix }>('/api/studios/pricing', { skipConfirm: true })
+        .then((res) => {
+          if (active && res?.pricing) setLocalStudioMatrix(res.pricing);
+        })
+        .catch(() => null);
+    };
+    syncMatrix();
+    window.addEventListener('geniis:studio-pricing-updated', syncMatrix);
+    return () => {
+      active = false;
+      window.removeEventListener('geniis:studio-pricing-updated', syncMatrix);
+    };
+  }, [studioMatrixProp]);
+
+  const effectiveStudioMatrix = studioMatrixProp || localStudioMatrix;
+
   const activeThread = useMemo(
     () => threads.find((t) => t.id === selectedThreadId) || threads[0] || null,
     [threads, selectedThreadId],
@@ -1019,14 +1064,98 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
 
   const primaryAgent = activeParticipants[0] || agents[0] || null;
 
-  const activeThreadStudioDomains = useMemo<StudioDomainId[]>(() => {
+  const resolvedParticipantsForWorkshops = useMemo(() => {
     if (activeThread?.type === 'meeting' && activeParticipants.length > 0) {
-      return getStudioDomainsForParticipants(activeParticipants);
+      return activeParticipants;
     }
-    return primaryAgent ? getStudioDomainsForParticipants([primaryAgent]) : [];
+    return primaryAgent ? [primaryAgent] : [];
   }, [activeThread?.type, activeParticipants, primaryAgent]);
 
-  const primaryStudioDomain = activeThreadStudioDomains[0] || null;
+  const activeThreadStudioDomains = useMemo<StudioDomainId[]>(() => {
+    return getStudioDomainsForParticipants(resolvedParticipantsForWorkshops, effectiveStudioMatrix, {
+      organizationId,
+      planTier,
+      surface: 'chat',
+    });
+  }, [resolvedParticipantsForWorkshops, effectiveStudioMatrix, organizationId, planTier]);
+
+  const activeThreadAssignableWorkshops = useMemo<AssignableWorkshopId[]>(() => {
+    return getAssignableWorkshopsForParticipants(resolvedParticipantsForWorkshops, effectiveStudioMatrix, {
+      organizationId,
+      planTier,
+      surface: 'chat',
+    });
+  }, [resolvedParticipantsForWorkshops, effectiveStudioMatrix, organizationId, planTier]);
+
+  const primaryAgentResolution = useMemo(
+    () =>
+      resolveAgentWorkshops(primaryAgent, effectiveStudioMatrix, {
+        organizationId,
+        planTier,
+      }),
+    [primaryAgent, effectiveStudioMatrix, organizationId, planTier],
+  );
+
+  const participantResolutions = useMemo(
+    () =>
+      resolvedParticipantsForWorkshops.map((p) =>
+        resolveAgentWorkshops(p, effectiveStudioMatrix, {
+          organizationId,
+          planTier,
+        }),
+      ),
+    [resolvedParticipantsForWorkshops, effectiveStudioMatrix, organizationId, planTier],
+  );
+
+  const activeThreadHasStorefront = activeThreadAssignableWorkshops.includes('local_storefront');
+  const isStorefrontBlockedByAdmin =
+    participantResolutions.length === 0
+      ? primaryAgentResolution.mode === 'none' ||
+        primaryAgentResolution.lockedByPlan ||
+        (primaryAgentResolution.mode === 'custom' &&
+          !primaryAgentResolution.workshops.includes('local_storefront'))
+      : !participantResolutions.some((res) => {
+          if (res.mode === 'none' || res.lockedByPlan) return false;
+          if (res.mode === 'custom') return res.workshops.includes('local_storefront');
+          return true;
+        });
+
+  const allowStorefrontSuggestion =
+    participantResolutions.length === 0
+      ? !isStorefrontBlockedByAdmin && primaryAgentResolution.visibility.allowAgentSuggestion
+      : participantResolutions.some((res) => {
+          if (res.mode === 'none' || res.lockedByPlan) return false;
+          if (res.mode === 'custom' && !res.workshops.includes('local_storefront')) return false;
+          return res.visibility.allowAgentSuggestion;
+        });
+
+  const showStorefrontHeaderButton = useMemo(
+    () =>
+      !isStorefrontBlockedByAdmin &&
+      shouldShowLocalStorefrontInChatToolbar(
+        activeThread,
+        primaryAgent,
+        draftText,
+        activeThreadHasStorefront,
+      ),
+    [isStorefrontBlockedByAdmin, activeThread, primaryAgent, draftText, activeThreadHasStorefront],
+  );
+
+  const activeThreadPlatformWorkshops = useMemo(
+    () =>
+      activeThreadAssignableWorkshops
+        .filter(
+          (w) =>
+            w === 'creative_studio' ||
+            w === 'seo_studio' ||
+            w === 'dev_studio' ||
+            w === 'tutor_pedagogical' ||
+            w === 'teacher_assistant',
+        )
+        .map((w) => ALL_ASSIGNABLE_WORKSHOPS.find((meta) => meta.id === w))
+        .filter((m): m is NonNullable<typeof m> => Boolean(m)),
+    [activeThreadAssignableWorkshops],
+  );
 
   const openStudioForDomain = (domain: StudioDomainId) => {
     if (domain === 'fashion') {
@@ -1035,6 +1164,34 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
     } else {
       setVerticalStudioDomain(domain);
     }
+  };
+
+  const openAssignableWorkshop = (wId: AssignableWorkshopId) => {
+    if (wId === 'local_storefront') {
+      setChatStorefrontFocusMsg(null);
+      setChatStorefrontOpen(true);
+      return;
+    }
+    if (
+      wId === 'fashion' ||
+      wId === 'btp_painting' ||
+      wId === 'repair_universal' ||
+      wId === 'medical_health' ||
+      wId === 'carpentry_metal' ||
+      wId === 'jewelry_crafts' ||
+      wId === 'packaging_print' ||
+      wId === 'landscape_staging' ||
+      wId === 'cinema_events_pastry'
+    ) {
+      openStudioForDomain(wId);
+      return;
+    }
+    if (!onNavigate) return;
+    if (wId === 'creative_studio') onNavigate('creative');
+    else if (wId === 'seo_studio') onNavigate('seo_studio');
+    else if (wId === 'dev_studio') onNavigate('dev_studio');
+    else if (wId === 'tutor_pedagogical') onNavigate('tutor');
+    else if (wId === 'teacher_assistant') onNavigate('teacher');
   };
 
   // Automatically offer the interactive step-by-step guide inside the integrated Geniis chat (never in the agent chat)
@@ -2102,21 +2259,36 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {primaryStudioDomain && (() => {
-            const meta = STUDIO_DOMAIN_META[primaryStudioDomain];
+          {activeThreadStudioDomains.map((domainId) => {
+            const meta = STUDIO_DOMAIN_META[domainId];
             const IconComp = meta.icon;
             return (
               <button
+                key={domainId}
                 type="button"
-                onClick={() => openStudioForDomain(primaryStudioDomain)}
+                onClick={() => openStudioForDomain(domainId)}
                 className={`px-3.5 py-2 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs whitespace-nowrap shrink-0 transition ${meta.btnClass}`}
-                title="Ouvrir l’atelier 3D spécialisé adapté à ce poste directement dans le chat"
+                title="Ouvrir l’atelier 3D spécialisé attribué à ce poste directement dans le chat"
               >
                 <IconComp className={`w-4 h-4 ${meta.iconClass}`} />
                 {meta.label}
               </button>
             );
-          })()}
+          })}
+          {showStorefrontHeaderButton && (
+            <button
+              type="button"
+              onClick={() => {
+                setChatStorefrontFocusMsg(null);
+                setChatStorefrontOpen(true);
+              }}
+              className="px-3.5 py-2 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-emerald-900 dark:text-emerald-200 text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs whitespace-nowrap shrink-0 transition"
+              title="Créer, alimenter ou suivre votre Vitrine Locale WhatsAds depuis le chat"
+            >
+              <Store className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              Vitrine Locale
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setGrandRagModalOpen(true)}
@@ -2694,7 +2866,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                             </button>
                           </div>
 
-                          {/* Ateliers 3D spécialisés affichés strictement selon le poste actif */}
+                          {/* Ateliers 3D spécialisés affichés strictement selon le poste actif et les règles Admin */}
                           {activeThreadStudioDomains.map((domainId) => {
                             const meta = STUDIO_DOMAIN_META[domainId];
                             const IconComp = meta.icon;
@@ -2719,6 +2891,50 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                               </button>
                             );
                           })}
+
+                          {/* Ateliers complémentaires attribués par l’Admin à ce poste */}
+                          {activeThreadPlatformWorkshops.map((wMeta) => (
+                            <button
+                              key={wMeta.id}
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setShowChatToolsMenu(false);
+                                openAssignableWorkshop(wMeta.id);
+                              }}
+                              className="w-full px-2.5 py-2 rounded-lg flex items-center gap-2.5 text-left hover:bg-indigo-50 dark:hover:bg-indigo-950/40 text-slate-800 dark:text-slate-100 transition-colors"
+                            >
+                              <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                              <div className="min-w-0">
+                                <div className="font-semibold">{wMeta.label}</div>
+                                <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                  {wMeta.description}
+                                </div>
+                              </div>
+                            </button>
+                          ))}
+
+                          {/* Vitrine Locale WhatsAds directement depuis le Chat */}
+                          {!isStorefrontBlockedByAdmin && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setShowChatToolsMenu(false);
+                                setChatStorefrontFocusMsg(null);
+                                setChatStorefrontOpen(true);
+                              }}
+                              className="w-full px-2.5 py-2 rounded-lg flex items-center gap-2.5 text-left hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-slate-800 dark:text-slate-100 transition-colors"
+                            >
+                              <Store className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                              <div className="min-w-0">
+                                <div className="font-semibold">Vitrine Locale (WhatsAds)</div>
+                                <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                  Créer, publier une offre &amp; suivre les commandes locales
+                                </div>
+                              </div>
+                            </button>
+                          )}
 
                           {/* Guide interactif de prise de poste (ouvre le chat système Geniis) */}
                           {primaryAgent && activeThread.type !== 'meeting' && (
@@ -2983,20 +3199,34 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                           Connexions & Omnicanal ({threadLinkedSites.length + threadLinkedDevices.length})
                         </button>
 
-                        {primaryStudioDomain && (() => {
-                          const meta = STUDIO_DOMAIN_META[primaryStudioDomain];
+                        {activeThreadStudioDomains.map((domainId) => {
+                          const meta = STUDIO_DOMAIN_META[domainId];
                           const IconComp = meta.icon;
                           return (
                             <button
+                              key={domainId}
                               type="button"
-                              onClick={() => openStudioForDomain(primaryStudioDomain)}
+                              onClick={() => openStudioForDomain(domainId)}
                               className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap ${meta.btnClass}`}
                             >
                               <IconComp className={`w-3.5 h-3.5 ${meta.iconClass}`} />
                               {meta.label}
                             </button>
                           );
-                        })()}
+                        })}
+                        {showStorefrontHeaderButton && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setChatStorefrontFocusMsg(null);
+                              setChatStorefrontOpen(true);
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                          >
+                            <Store className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                            Vitrine Locale
+                          </button>
+                        )}
                       </div>
 
                       <button
@@ -3277,6 +3507,26 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
                                   >
                                     <Megaphone className="w-3.5 h-3.5" />
                                     Booster sur WhatsAds
+                                  </button>
+                                )}
+
+                                {shouldShowLocalStorefrontOnMessage(
+                                  msg,
+                                  activeThread,
+                                  primaryAgent,
+                                  allowStorefrontSuggestion,
+                                ) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setChatStorefrontFocusMsg(msg);
+                                      setChatStorefrontOpen(true);
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg border border-sky-300 dark:border-sky-800 bg-sky-50/80 dark:bg-sky-950/40 hover:bg-sky-100 dark:hover:bg-sky-900/50 text-sky-800 dark:text-sky-300 text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors"
+                                    title="Transformer cette recommandation ou ce livrable en offre sur votre Vitrine Locale"
+                                  >
+                                    <Store className="w-3.5 h-3.5" />
+                                    Publier sur Vitrine Locale
                                   </button>
                                 )}
                               </div>
@@ -6034,6 +6284,32 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
           setNotice(
             `Annonce WhatsAds « ${campaign.title} » lancée sur ${campaign.channelType}. Suivi temps réel actif dans Chasseur Clients & WhatsAds.`,
           );
+        }}
+      />
+
+      <WhatsAdsChatStorefrontModal
+        isOpen={chatStorefrontOpen}
+        onClose={() => setChatStorefrontOpen(false)}
+        organizationId={organizationId}
+        organizationName={organizationName}
+        organizationCountry={organizationCountry}
+        currency={currency}
+        needAnalysis={extractStorefrontNeedAnalysis({
+          thread: activeThread,
+          primaryAgent,
+          organizationName,
+          focusMessage: chatStorefrontFocusMsg,
+        })}
+        onOpenFullHub={onNavigate ? () => onNavigate('revenue_hunter') : undefined}
+        onBoostFromStorefront={(sf) => {
+          setChatStorefrontOpen(false);
+          setWhatsAdsBoostPrefill({
+            bodyText: sf.bodyText,
+            mediaUrl: sf.mediaUrl || null,
+            agentName: primaryAgent?.name || null,
+            agentRole: primaryAgent?.roleTitle || null,
+          });
+          setWhatsAdsBoostOpen(true);
         }}
       />
 

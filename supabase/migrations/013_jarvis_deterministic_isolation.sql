@@ -54,7 +54,7 @@ CREATE POLICY "Users select own jarvis continuity"
   FOR SELECT
   USING (auth.uid() = user_id);
 
-DROP POLICY IF EXISTS "Users upsert own jarvis continuity" ON public.jarvis_user_continuity;
+DROP POLICY IF EXISTS "Users insert own jarvis continuity" ON public.jarvis_user_continuity;
 CREATE POLICY "Users insert own jarvis continuity"
   ON public.jarvis_user_continuity
   FOR INSERT

@@ -73,6 +73,12 @@ export function decryptSecretValue(payload: {
 
 const previewVault = new Map<string, EncryptedPayload>();
 
+const lastPersistedHashes = new Map<string, string>();
+
+function sha256Hex(value: string): string {
+  return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
 function vaultMapKey(organizationId: string, kind: VaultSecretKind, targetId: string) {
   return `${organizationId}:${kind}:${targetId}`;
 }
@@ -89,11 +95,18 @@ export async function storeVaultSecret(input: {
 }): Promise<string> {
   const clean = input.plaintext.trim();
   if (!clean) return '';
+  const mapKey = vaultMapKey(input.organizationId, input.kind, input.targetId);
+  const nextHash = sha256Hex(clean);
+  if (lastPersistedHashes.get(mapKey) === nextHash) {
+    return `${clean.slice(0, 3)}••••${clean.slice(-3)}`;
+  }
+
   const sealed = encryptSecretValue(clean);
   const admin = getSupabaseAdmin();
 
   if (!admin) {
-    previewVault.set(vaultMapKey(input.organizationId, input.kind, input.targetId), sealed);
+    previewVault.set(mapKey, sealed);
+    lastPersistedHashes.set(mapKey, nextHash);
     return sealed.keyMasked;
   }
 
@@ -113,12 +126,13 @@ export async function storeVaultSecret(input: {
     );
     if (error) {
       if (isMissingSchemaTableError(error)) {
-        previewVault.set(vaultMapKey(input.organizationId, input.kind, input.targetId), sealed);
+        previewVault.set(mapKey, sealed);
       } else {
         console.error('[Vault] Erreur sauvegarde platform_secrets_vault:', error.message);
         throw new Error(`Impossible de sauvegarder le secret dans le coffre : ${error.message}`);
       }
     }
+    lastPersistedHashes.set(mapKey, nextHash);
     return sealed.keyMasked;
   }
 
@@ -138,12 +152,13 @@ export async function storeVaultSecret(input: {
 
   if (error) {
     if (isMissingSchemaTableError(error)) {
-      previewVault.set(vaultMapKey(input.organizationId, input.kind, input.targetId), sealed);
+      previewVault.set(mapKey, sealed);
     } else {
       console.error('[Vault] Erreur sauvegarde organization_secrets_vault:', error.message);
       throw new Error(`Impossible de sauvegarder le secret d’organisation : ${error.message}`);
     }
   }
+  lastPersistedHashes.set(mapKey, nextHash);
   return sealed.keyMasked;
 }
 

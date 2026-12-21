@@ -1219,17 +1219,20 @@ async function hydrateThreadsFromSupabase(organizationId: string): Promise<DeskC
       .from('agent_desk_threads')
       .select('*')
       .eq('organization_id', organizationId)
-      .order('updated_at', { ascending: false }),
+      .order('updated_at', { ascending: false })
+      .limit(40),
     admin
       .from('agent_desk_messages')
       .select('*')
       .eq('organization_id', organizationId)
-      .order('created_at', { ascending: true }),
+      .order('created_at', { ascending: false })
+      .limit(150),
     admin
       .from('agent_desk_tasks')
       .select('*')
       .eq('organization_id', organizationId)
-      .order('task_order', { ascending: true }),
+      .order('updated_at', { ascending: false })
+      .limit(100),
   ]);
 
   if (threadsRes.error) {
@@ -1244,7 +1247,8 @@ async function hydrateThreadsFromSupabase(organizationId: string): Promise<DeskC
   }
 
   const msgsByThread = new Map<string, DeskChatMessage[]>();
-  for (const row of msgsRes.data || []) {
+  const orderedMsgs = [...(msgsRes.data || [])].reverse();
+  for (const row of orderedMsgs) {
     const mapped = mapMessageRow(row);
     const arr = msgsByThread.get(mapped.threadId) || [];
     arr.push(mapped);
@@ -2993,10 +2997,31 @@ export async function runAgentDeskMessageTurn(input: {
     participants[0]?.id || null,
   ).catch(() => '');
 
+  const isPureNonCommercialThread =
+    thread.interactionMode === 'tutor_pedagogical' ||
+    thread.interactionMode === 'teacher_assistant' ||
+    thread.interactionMode === 'specialist_regulated';
+
+  const vitrineNeedKeywords =
+    /\b(vitrine|boutique|catalogue|vendre|vente|clients?|commandes?|commerce|artisan|prestation|service\s+local|cours\s+payants|pâtiss|coutur|coiff|répar|menuis|bijou|lancer\s+mon\s+activit[eé]|whatsapp\s+business|whatsads)\b/i.test(
+      `${trimmedUserMsg} ${participantsContext}`,
+    );
+
+  const vitrineLocaleDirectives =
+    !isPureNonCommercialThread || vitrineNeedKeywords
+      ? [
+          'VITRINE LOCALE WHATSADS & ANALYSE DES BESOINS (ENTREPRISE OU PARTICULIER) :',
+          '- Analyse toujours le besoin réel de l’utilisateur (entreprise ou particulier indépendant/créateur/artisan) : activité, produits/services à vendre, ville/pays, clientèle visée et freins commerciaux.',
+          '- Si l’utilisateur cherche à vendre localement, trouver des clients proches, présenter un catalogue/tarifs ou transformer une création/un livrable en offre commerciale, propose-lui concrètement d’activer ou d’alimenter sa **Vitrine Locale** (accessible via le bouton « Vitrine Locale » dans le chat ou « Publier sur ma Vitrine Locale » sous ta réponse) avec une fiche claire : nom d’offre, accroche, prix indicatif et appel à l’action WhatsApp.',
+          '- Ne force jamais cette suggestion sur des échanges purement scolaires, juridiques ou internes sans besoin de vente/visibilité locale.',
+        ].join('\n')
+      : '';
+
   const systemInstruction = [
     buildModeDirectives(thread.interactionMode),
     absenceDirectives,
     hunterDirectives,
+    vitrineLocaleDirectives,
     'EXCELLENCE PROFESSIONNELLE & ÉCONOMIE DE COÛTS :',
     '- Quel que soit ton secteur d’activité, propose toujours des solutions créatives, uniques, rapides et de niveau professionnel supérieur.',
     '- Veille à économiser les coûts, ressources et budgets pour le patron (options optimisées, solutions sobres et rentables), SANS jamais réduire ton effort ni baisser la qualité d’exécution.',

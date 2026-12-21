@@ -180,27 +180,35 @@ export async function indexDocumentVectorChunk(input: {
   const list = memVectorStore.get(input.organizationId) || [];
   const filtered = list.filter((c) => c.sourceRefId !== input.sourceRefId);
   filtered.unshift(record);
-  memVectorStore.set(input.organizationId, filtered.slice(0, 300));
+  memVectorStore.set(input.organizationId, filtered.slice(0, 150));
 
-  const admin = getSupabaseAdmin();
-  if (admin) {
-    try {
-      const { error } = await admin.from('rag_vector_embeddings').insert({
-        id: record.id,
-        organization_id: record.organizationId,
-        source_type: record.sourceType,
-        source_ref_id: record.sourceRefId,
-        title: record.title,
-        chunk_text: record.chunkText,
-        embedding_vector: record.embeddingVector,
-        vector_backend: record.vectorBackend,
-        updated_at: record.updatedAt,
-      });
-      if (error && !isMissingSchemaTableError(error)) {
+  // Avoid filling Postgres disk with raw embedding float arrays unless explicitly enabled.
+  if (process.env.ENABLE_DB_VECTOR_PERSIST === 'true') {
+    const admin = getSupabaseAdmin();
+    if (admin) {
+      try {
+        await admin
+          .from('rag_vector_embeddings')
+          .delete()
+          .eq('organization_id', record.organizationId)
+          .eq('source_ref_id', record.sourceRefId);
+        const { error } = await admin.from('rag_vector_embeddings').insert({
+          id: record.id,
+          organization_id: record.organizationId,
+          source_type: record.sourceType,
+          source_ref_id: record.sourceRefId,
+          title: record.title,
+          chunk_text: record.chunkText,
+          embedding_vector: record.embeddingVector,
+          vector_backend: record.vectorBackend,
+          updated_at: record.updatedAt,
+        });
+        if (error && !isMissingSchemaTableError(error)) {
+          // non-blocking
+        }
+      } catch {
         // non-blocking
       }
-    } catch {
-      // non-blocking
     }
   }
 

@@ -149,15 +149,18 @@ async function persistMandateToOrgDb(orgId: string, mandate: OrgAbsenceDelegatio
   const admin = getSupabaseAdmin();
   if (!admin) return;
   try {
-    await admin
+    const { error } = await admin
       .from('organizations')
       .update({
         absence_mandate: mandate,
         updated_at: new Date().toISOString(),
       })
       .eq('id', orgId);
-  } catch {
-    // Gracefully keep memory store if column not yet synced
+    if (error) {
+      console.warn('[AbsenceDelegation] Échec sauvegarde absence_mandate:', error.message);
+    }
+  } catch (err: any) {
+    console.warn('[AbsenceDelegation] Erreur réseau sauvegarde absence_mandate:', err?.message || err);
   }
 }
 

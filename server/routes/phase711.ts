@@ -1726,6 +1726,7 @@ router.get('/phase711/support/attachment/:assetId', verifySupabaseAuth, async (r
       asset.r2ObjectKey,
       1800,
       wantDownload ? asset.filename : undefined,
+      asset.r2Bucket,
     );
     if (wantJson) {
       res.json({ mode: 'signed_url', filename: asset.filename, signedUrl });

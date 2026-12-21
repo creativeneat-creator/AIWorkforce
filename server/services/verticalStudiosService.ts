@@ -3,9 +3,11 @@ import { GoogleGenAI } from '@google/genai';
 import {
   ALL_STUDIO_DOMAINS,
   DEFAULT_STUDIO_PRICING_MATRIX,
+  DEFAULT_WORKSHOP_ATTRIBUTION_MATRIX,
   computeEffectiveBtpFeatureCost,
   computeEffectiveTierCost,
   estimateTierXof,
+  normalizeWorkshopAttributionMatrix,
   type BtpSiteRecord,
   type MedicalAppointmentRecord,
   type PharmacyStockRecord,
@@ -97,11 +99,11 @@ async function loadOrgState(organizationId: string): Promise<OrgVerticalRecordsS
 }
 
 async function saveOrgState(organizationId: string, state: OrgVerticalRecordsState): Promise<void> {
-  // Prune AI text cache to keep encrypted vault payload compact
+  // Prune AI text cache aggressively to keep encrypted vault payload compact
   const cacheEntries = Object.entries(state.aiTextCache);
-  if (cacheEntries.length > 80) {
+  if (cacheEntries.length > 20) {
     cacheEntries.sort((a, b) => b[1].createdAt - a[1].createdAt);
-    state.aiTextCache = Object.fromEntries(cacheEntries.slice(0, 60));
+    state.aiTextCache = Object.fromEntries(cacheEntries.slice(0, 20));
   }
   memoryOrgCache.set(organizationId, state);
   await storeVaultSecret({
@@ -234,6 +236,11 @@ export function sanitizeStudioPricingInput(raw: any, current: StudioPricingMatri
     }
   }
 
+  const workshopAttribution = normalizeWorkshopAttributionMatrix(
+    raw?.workshopAttribution,
+    current.workshopAttribution || DEFAULT_WORKSHOP_ATTRIBUTION_MATRIX,
+  );
+
   return {
     xofPerCreditRef,
     eurRateXof,
@@ -242,6 +249,7 @@ export function sanitizeStudioPricingInput(raw: any, current: StudioPricingMatri
     btpFeatures,
     btpAssetOverrides,
     microPacks,
+    workshopAttribution,
     updatedAt: nowIso(),
   };
 }
@@ -316,10 +324,11 @@ export async function upsertBtpProject(
     if (rawUrl.startsWith('/api/studios/assets/') || rawUrl.startsWith('/api/desk/files/')) {
       return rawUrl.slice(0, 4096);
     }
-    if (rawUrl.startsWith('data:') && rawUrl.length <= 650_000) {
-      return rawUrl;
+    // Never persist large inline base64 blobs inside encrypted Postgres vault JSON
+    if (rawUrl.startsWith('data:')) {
+      return undefined;
     }
-    if (!rawUrl.startsWith('data:') && !rawUrl.startsWith('blob:') && rawUrl.length <= 4096) {
+    if (!rawUrl.startsWith('blob:') && rawUrl.length <= 4096) {
       return rawUrl;
     }
     return undefined;
@@ -982,8 +991,9 @@ export async function upsertUniversalStudioProject(
     typeof payload.logoUrl === 'string' &&
     (payload.logoUrl.startsWith('/api/studios/assets/') ||
       payload.logoUrl.startsWith('/api/desk/files/') ||
-      (payload.logoUrl.startsWith('data:image/') && payload.logoUrl.length <= 200_000))
-      ? payload.logoUrl.slice(0, 200_000)
+      payload.logoUrl.startsWith('https://') ||
+      (payload.logoUrl.startsWith('data:image/') && payload.logoUrl.length <= 4096))
+      ? payload.logoUrl.slice(0, 4096)
       : payload.logoUrl === null
       ? null
       : existing?.logoUrl || null;

@@ -39,7 +39,12 @@ import {
 } from 'lucide-react';
 import type { AgentRecord, OrganizationPlanRuntime, SupportedLanguage, ThemeMode, UiMode } from '../shared/types';
 import { computeUnlockedRoleCapabilities } from '../shared/roleIntelligence';
-import { DEFAULT_STUDIO_PRICING_MATRIX, type StudioDomainId } from '../shared/verticalStudios';
+import {
+  DEFAULT_STUDIO_PRICING_MATRIX,
+  resolveAgentWorkshops,
+  type StudioDomainId,
+  type StudioPricingMatrix,
+} from '../shared/verticalStudios';
 import { getUiTexts, type NavSectionId } from '../lib/i18n';
 import { SmartBrandLogo } from './SmartBrandLogo';
 
@@ -58,6 +63,8 @@ interface NavigationProps {
   onSelectDepartment?: (department: string | null) => void;
   activeVerticalDomain?: StudioDomainId | null;
   onSelectVerticalDomain?: (domain: StudioDomainId) => void;
+  studioMatrix?: StudioPricingMatrix | null;
+  organizationId?: string | null;
   planRuntime?: OrganizationPlanRuntime | null;
   siteName?: string;
   logoUrl?: string;
@@ -127,6 +134,8 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
   onSelectDepartment,
   activeVerticalDomain = null,
   onSelectVerticalDomain,
+  studioMatrix = null,
+  organizationId = null,
   planRuntime = null,
   siteName,
   logoUrl,
@@ -140,18 +149,78 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
   absenceMandateActive = false,
 }) => {
   const texts = getUiTexts(language, uiMode);
-  const caps = computeUnlockedRoleCapabilities(agents, isPlatformAdmin);
+  const effectivePlanTier = planRuntime?.planTier || null;
+  const caps = computeUnlockedRoleCapabilities(agents, isPlatformAdmin, studioMatrix, {
+    organizationId,
+    planTier: effectivePlanTier,
+  });
+
+  const activeAgentsList = agents.filter((a) => a.status === 'active');
+  const agentResolutions = activeAgentsList.map((a) =>
+    resolveAgentWorkshops(a, studioMatrix, {
+      organizationId,
+      planTier: effectivePlanTier,
+    }),
+  );
+
+  // If active agents exist and Admin explicitly configured every active agent to exclude local_storefront
+  // (via mode: 'none', mode: 'custom' without 'local_storefront', or plan lock), hide Chasseur & Vitrines for non-admins.
+  const isRevenueHunterExplicitlyBlocked =
+    !isPlatformAdmin &&
+    agentResolutions.length > 0 &&
+    !agentResolutions.some((res) => {
+      if (res.mode === 'none' || res.lockedByPlan) return false;
+      if (res.mode === 'custom') return res.workshops.includes('local_storefront');
+      return res.visibility.showInSidebar;
+    }) &&
+    agentResolutions.every(
+      (res) =>
+        res.mode === 'none' ||
+        res.lockedByPlan ||
+        (res.mode === 'custom' && !res.workshops.includes('local_storefront')) ||
+        !res.visibility.showInSidebar,
+    );
+
+  const hasAdminWorkshopUnlockFor = (
+    check: (res: ReturnType<typeof resolveAgentWorkshops>) => boolean,
+  ): boolean =>
+    agentResolutions.some((res) => res.source !== 'auto' && !res.lockedByPlan && check(res));
 
   const isLockedByPlan = (sectionId: NavSectionId): boolean => {
     const ent = planRuntime?.entitlements;
     if (!ent) return false;
     if (sectionId === 'storage') return !ent.vaultEnabled;
     if (sectionId === 'network') return !ent.sharedNetworkEnabled;
-    if (sectionId === 'tutor' || sectionId === 'teacher') return !ent.tutorEducationEnabled;
-    if (sectionId === 'creative' || sectionId === 'dev_studio' || sectionId === 'vertical_studio') {
+    if (sectionId === 'tutor') {
+      if (hasAdminWorkshopUnlockFor((r) => r.workshops.includes('tutor_pedagogical'))) return false;
+      return !ent.tutorEducationEnabled;
+    }
+    if (sectionId === 'teacher') {
+      if (hasAdminWorkshopUnlockFor((r) => r.workshops.includes('teacher_assistant'))) return false;
+      return !ent.tutorEducationEnabled;
+    }
+    if (sectionId === 'creative') {
+      if (
+        hasAdminWorkshopUnlockFor(
+          (r) => r.workshops.includes('creative_studio') || r.studioDomains.includes('fashion'),
+        )
+      ) {
+        return false;
+      }
       return !ent.studioCreationEnabled;
     }
-    if (sectionId === 'seo_studio') return !ent.seoAuditEnabled;
+    if (sectionId === 'dev_studio') {
+      if (hasAdminWorkshopUnlockFor((r) => r.workshops.includes('dev_studio'))) return false;
+      return !ent.studioCreationEnabled;
+    }
+    if (sectionId === 'vertical_studio') {
+      if (hasAdminWorkshopUnlockFor((r) => r.studioDomains.some((d) => d !== 'fashion'))) return false;
+      return !ent.studioCreationEnabled;
+    }
+    if (sectionId === 'seo_studio') {
+      if (hasAdminWorkshopUnlockFor((r) => r.workshops.includes('seo_studio'))) return false;
+      return !ent.seoAuditEnabled;
+    }
     if (sectionId === 'byom') {
       return !ent.byomAllowed && !planRuntime?.economyConfig?.allowFreeTierUserKeyOrLocal;
     }
@@ -300,7 +369,11 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
                 {texts.navGroups[group.groupKey]}
               </div>
             )}
-            <div className="space-y-0.5">{group.items.map(renderNavButton)}</div>
+            <div className="space-y-0.5">
+              {group.items
+                .filter((item) => !(item.id === 'revenue_hunter' && isRevenueHunterExplicitlyBlocked))
+                .map(renderNavButton)}
+            </div>
           </div>
         ))}
 
@@ -315,11 +388,15 @@ export const DesktopSidebar: React.FC<NavigationProps> = ({
               {unlockedSpecialtyStudios.map(renderNavButton)}
               {unlockedVerticalDomains.map((domain) => {
                 const VIcon = VERTICAL_DOMAIN_ICONS[domain] || Layers;
-                const studioMeta = DEFAULT_STUDIO_PRICING_MATRIX.studios[domain];
+                const studioMeta =
+                  studioMatrix?.studios?.[domain] || DEFAULT_STUDIO_PRICING_MATRIX.studios[domain];
                 const label = studioMeta?.shortLabel || domain;
                 const isDomainActive =
                   activeSection === 'vertical_studio' && activeVerticalDomain === domain;
-                const locked = isLockedByPlan('vertical_studio');
+                const unlockedByAdminRule = hasAdminWorkshopUnlockFor((r) =>
+                  r.studioDomains.includes(domain),
+                );
+                const locked = unlockedByAdminRule ? false : isLockedByPlan('vertical_studio');
                 return (
                   <button
                     key={`vertical-${domain}`}

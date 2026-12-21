@@ -1,6 +1,6 @@
 import { Component, Suspense, lazy, useCallback, useEffect, useState, type ComponentType, type ErrorInfo, type ReactNode } from 'react';
 import type { User } from '@supabase/supabase-js';
-import { ExternalLink, Home, Loader2, Lock, LogOut, Moon, ShieldCheck, Sparkles, Sun, UserCheck } from 'lucide-react';
+import { ExternalLink, Home, Loader2, Lock, LogOut, Moon, Search, ShieldCheck, Sparkles, Sun, UserCheck } from 'lucide-react';
 import type {
   AgentRecord,
   AgentSchedule,
@@ -27,6 +27,7 @@ import { computeUnlockedRoleCapabilities } from './shared/roleIntelligence';
 import {
   DEFAULT_STUDIO_PRICING_MATRIX,
   type StudioDomainId,
+  type StudioPricingMatrix,
   type UniversalStudioWorkbenchDomain,
 } from './shared/verticalStudios';
 import { resolveSponsorCardText } from './shared/planCapabilities';
@@ -57,6 +58,8 @@ import { DesktopSidebar, MobileBottomNav } from './components/Navigation';
 import { WorkforceStudioView } from './components/WorkforceStudioView';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallControls';
 import { SmartBrandLogo } from './components/SmartBrandLogo';
+import { SpotlightFinderModal } from './components/SpotlightFinderModal';
+import { PublicExplorerView } from './components/PublicExplorerView';
 import type { JarvisPrefillAgentPayload } from './components/JarvisCopilotWidget';
 import {
   jarvisTracker,
@@ -305,7 +308,7 @@ interface BootstrapPayload {
   userFullName?: string;
 }
 
-type AppView = 'landing' | 'auth' | 'workspace' | 'legal' | 'local_seo';
+type AppView = 'landing' | 'auth' | 'workspace' | 'legal' | 'local_seo' | 'explorer' | 'pro_showcase';
 
 const LANG_STORAGE_KEY = 'uaw_preferred_language_v4';
 const CURRENCY_STORAGE_KEY = 'uaw_preferred_currency_v4';
@@ -316,9 +319,10 @@ function parseInitialPathState(): {
   initialView: AppView;
   initialLegalTab: LegalDocTab;
   initialLocalRoute: { countryCode: string; slug: string } | null;
+  initialProSlug: string | null;
 } {
   if (typeof window === 'undefined') {
-    return { initialView: 'landing', initialLegalTab: 'legal', initialLocalRoute: null };
+    return { initialView: 'landing', initialLegalTab: 'legal', initialLocalRoute: null, initialProSlug: null };
   }
   const p = window.location.pathname || '/';
   const sectorMatch = p.match(/^\/secteur\/([a-zA-Z]{2})\/([a-zA-Z0-9-]+)\/?$/);
@@ -327,13 +331,26 @@ function parseInitialPathState(): {
       initialView: 'local_seo',
       initialLegalTab: 'legal',
       initialLocalRoute: { countryCode: sectorMatch[1].toUpperCase(), slug: sectorMatch[2] },
+      initialProSlug: null,
     };
   }
-  if (p === '/a-propos') return { initialView: 'legal', initialLegalTab: 'about', initialLocalRoute: null };
-  if (p === '/mentions-legales') return { initialView: 'legal', initialLegalTab: 'legal', initialLocalRoute: null };
-  if (p === '/confidentialite') return { initialView: 'legal', initialLegalTab: 'privacy', initialLocalRoute: null };
-  if (p === '/cgu') return { initialView: 'legal', initialLegalTab: 'terms', initialLocalRoute: null };
-  return { initialView: 'landing', initialLegalTab: 'legal', initialLocalRoute: null };
+  const proMatch = p.match(/^\/pro\/([a-z0-9-]+)\/?$/i);
+  if (proMatch) {
+    return {
+      initialView: 'pro_showcase',
+      initialLegalTab: 'legal',
+      initialLocalRoute: null,
+      initialProSlug: proMatch[1].toLowerCase(),
+    };
+  }
+  if (p === '/explorer' || p === '/explorer/') {
+    return { initialView: 'explorer', initialLegalTab: 'legal', initialLocalRoute: null, initialProSlug: null };
+  }
+  if (p === '/a-propos') return { initialView: 'legal', initialLegalTab: 'about', initialLocalRoute: null, initialProSlug: null };
+  if (p === '/mentions-legales') return { initialView: 'legal', initialLegalTab: 'legal', initialLocalRoute: null, initialProSlug: null };
+  if (p === '/confidentialite') return { initialView: 'legal', initialLegalTab: 'privacy', initialLocalRoute: null, initialProSlug: null };
+  if (p === '/cgu') return { initialView: 'legal', initialLegalTab: 'terms', initialLocalRoute: null, initialProSlug: null };
+  return { initialView: 'landing', initialLegalTab: 'legal', initialLocalRoute: null, initialProSlug: null };
 }
 
 function readSsrBootstrap(): {
@@ -370,6 +387,11 @@ export default function App() {
   const [localRoute, setLocalRoute] = useState<{ countryCode: string; slug: string } | null>(
     pathInit.initialLocalRoute,
   );
+  const [activeProSlug, setActiveProSlug] = useState<string | null>(pathInit.initialProSlug);
+  const [explorerInitialQuery, setExplorerInitialQuery] = useState('');
+  const [spotlightOpen, setSpotlightOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'org_security' | 'profile' | 'team' | 'network_visibility'>('org_security');
+  const [prefillDemandQuery, setPrefillDemandQuery] = useState('');
   const [authMode, setAuthMode] = useState<'signup' | 'signin'>('signup');
   const [activeSection, setActiveSection] = useState<NavSectionId>(() => {
     try {
@@ -406,6 +428,24 @@ export default function App() {
   const [publicLocalPages, setPublicLocalPages] = useState<SeoLocalPage[]>(ssrBoot.localPages);
   const [publicPlans, setPublicPlans] = useState<any[]>(ssrBoot.plans);
   const [publicEconomyConfig, setPublicEconomyConfig] = useState<FreeTierEconomyConfig | null>(ssrBoot.economyConfig);
+  const [studioMatrix, setStudioMatrix] = useState<StudioPricingMatrix>(DEFAULT_STUDIO_PRICING_MATRIX);
+
+  useEffect(() => {
+    let active = true;
+    const fetchMatrix = () => {
+      void apiFetch<{ pricing: StudioPricingMatrix }>('/api/studios/pricing', { skipConfirm: true })
+        .then((res) => {
+          if (active && res?.pricing) setStudioMatrix(res.pricing);
+        })
+        .catch(() => null);
+    };
+    fetchMatrix();
+    window.addEventListener('geniis:studio-pricing-updated', fetchMatrix);
+    return () => {
+      active = false;
+      window.removeEventListener('geniis:studio-pricing-updated', fetchMatrix);
+    };
+  }, []);
 
   const [language, setLanguage] = useState<SupportedLanguage>(() => {
     try {
@@ -532,6 +572,50 @@ export default function App() {
     }
   }, []);
 
+  const handleOpenExplorer = useCallback((initialQ?: string) => {
+    setExplorerInitialQuery(initialQ || '');
+    setAppView('explorer');
+    try {
+      window.history.pushState({}, '', '/explorer');
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleOpenProPage = useCallback((slug: string) => {
+    setActiveProSlug(slug);
+    setAppView('pro_showcase');
+    try {
+      window.history.pushState({}, '', `/pro/${slug}`);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleOpenPublishDemand = useCallback((prefill?: string) => {
+    setPrefillDemandQuery(prefill || '');
+    setSettingsInitialTab('network_visibility');
+    setActiveSection('settings');
+    setAppView('workspace');
+  }, []);
+
+  const handleSendBriefToIntegratedChat = useCallback((brief: string) => {
+    setJarvisExternalPrompt({ id: `${Date.now()}`, text: brief });
+    setActiveSection('agent_desk');
+    setAppView('workspace');
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSpotlightOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const handleToggleTheme = useCallback(() => {
     const nextTheme: ThemeMode = theme === 'light' ? 'dark' : 'light';
     void confirmAndRunAction(
@@ -608,6 +692,9 @@ export default function App() {
   const handleSwitchWorkspaceView = useCallback((nextMode: 'user' | 'admin') => {
     setWorkspaceViewMode(nextMode);
     resetAllBodyScrollLocks();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('geniis:studio-pricing-updated'));
+    }
     emitGlobalToast({
       type: 'success',
       title: nextMode === 'admin' ? 'Vue Admin Complet activée' : 'Vue Utilisateur activée',
@@ -704,13 +791,17 @@ export default function App() {
     const path =
       appView === 'local_seo' && localRoute
         ? `/secteur/${localRoute.countryCode.toLowerCase()}/${localRoute.slug}`
-        : appView === 'legal'
-          ? `/${legalTab}`
-          : appView === 'workspace'
-            ? `/app/${activeSection}`
-            : appView === 'auth'
-              ? '/auth'
-              : '/';
+        : appView === 'pro_showcase' && activeProSlug
+          ? `/pro/${activeProSlug}`
+          : appView === 'explorer'
+            ? '/explorer'
+            : appView === 'legal'
+              ? `/${legalTab}`
+              : appView === 'workspace'
+                ? `/app/${activeSection}`
+                : appView === 'auth'
+                  ? '/auth'
+                  : '/';
     const orgCountry = data?.activeOrganization?.country || geoContext.countryCode || 'XX';
     const orgSector = data?.activeOrganization?.sector;
     const isAdminAccount = data?.isPlatformAdmin;
@@ -745,6 +836,29 @@ export default function App() {
     if (theme === 'dark') root.classList.add('dark');
     else root.classList.remove('dark');
   }, [theme]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const rawHref = (siteSettings?.faviconUrl || '').trim();
+    const resolvedHref = rawHref || '/favicon.svg';
+    const isIco = /\.ico(?:$|\?)/i.test(resolvedHref);
+    const isSvg = /\.svg(?:$|\?)/i.test(resolvedHref);
+    const mimeType = isSvg ? 'image/svg+xml' : isIco ? 'image/x-icon' : 'image/png';
+    const applyIconLink = (rel: string) => {
+      let link = document.querySelector<HTMLLinkElement>(`link[rel="${rel}"]`);
+      if (!link) {
+        link = document.createElement('link');
+        link.rel = rel;
+        document.head.appendChild(link);
+      }
+      if (link.getAttribute('href') !== resolvedHref) {
+        link.setAttribute('href', resolvedHref);
+        link.setAttribute('type', mimeType);
+      }
+    };
+    applyIconLink('icon');
+    applyIconLink('shortcut icon');
+  }, [siteSettings?.faviconUrl]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -942,6 +1056,11 @@ export default function App() {
   const roleCapabilities = computeUnlockedRoleCapabilities(
     data?.agents || [],
     Boolean(data?.isPlatformAdmin),
+    studioMatrix,
+    {
+      organizationId: data?.activeOrganization?.id || null,
+      planTier: data?.activeOrganization?.planTier || null,
+    },
   );
 
   const unlockedNonFashionDomains = roleCapabilities.unlockedVerticalDomains.filter(
@@ -1024,6 +1143,51 @@ export default function App() {
     );
   }
 
+  if (appView === 'explorer' || appView === 'pro_showcase') {
+    const isAuthNow = Boolean(authUser || platformUser || getPlatformSessionToken());
+    return (
+      <>
+        <PublicExplorerView
+          mode={appView === 'pro_showcase' ? 'pro' : 'explorer'}
+          proSlug={activeProSlug}
+          initialQuery={explorerInitialQuery}
+          siteSettings={siteSettings}
+          theme={theme}
+          isAuthenticated={isAuthNow}
+          onBackHome={() => {
+            setAppView('landing');
+            try {
+              window.history.pushState({}, '', '/');
+            } catch {
+              // ignore
+            }
+          }}
+          onOpenExplorer={handleOpenExplorer}
+          onOpenProPage={handleOpenProPage}
+          onSendBriefToChat={handleSendBriefToIntegratedChat}
+          onOpenPublishDemand={handleOpenPublishDemand}
+          onOpenAuth={(mode) => {
+            setAuthMode(mode);
+            setAppView('auth');
+          }}
+        />
+        <SpotlightFinderModal
+          open={spotlightOpen}
+          onClose={() => setSpotlightOpen(false)}
+          isAuthenticated={isAuthNow}
+          onOpenProPage={handleOpenProPage}
+          onOpenExplorer={handleOpenExplorer}
+          onSendBriefToChat={handleSendBriefToIntegratedChat}
+          onOpenPublishDemand={handleOpenPublishDemand}
+          onRequireAuth={() => {
+            setAuthMode('signup');
+            setAppView('auth');
+          }}
+        />
+      </>
+    );
+  }
+
   if (appView === 'legal') {
     return (
       <ViewErrorBoundary>
@@ -1067,7 +1231,21 @@ export default function App() {
           economyConfig={publicEconomyConfig}
           onSelectPlan={handleSelectPlanFromLanding}
           onOpenLocalPage={handleOpenLocalPage}
+          onOpenSpotlight={() => setSpotlightOpen(true)}
           onSignOut={handleSignOut}
+        />
+        <SpotlightFinderModal
+          open={spotlightOpen}
+          onClose={() => setSpotlightOpen(false)}
+          isAuthenticated={Boolean(authUser || platformUser || getPlatformSessionToken())}
+          onOpenProPage={handleOpenProPage}
+          onOpenExplorer={handleOpenExplorer}
+          onSendBriefToChat={handleSendBriefToIntegratedChat}
+          onOpenPublishDemand={handleOpenPublishDemand}
+          onRequireAuth={() => {
+            setAuthMode('signup');
+            setAppView('auth');
+          }}
         />
         <Suspense fallback={null}>
           <JarvisCopilotWidget
@@ -1200,6 +1378,8 @@ export default function App() {
             // ignore
           }
         }}
+        studioMatrix={studioMatrix}
+        organizationId={data?.activeOrganization?.id || null}
         planRuntime={data?.planRuntime || null}
         siteName={siteSettings?.siteName}
         logoUrl={siteSettings?.logoUrl}
@@ -1383,6 +1563,16 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => setSpotlightOpen(true)}
+              title="Explorer les pros & demandes (Ctrl+K)"
+              aria-label="Explorer les pros et demandes"
+              className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors"
+            >
+              <Search className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
               onClick={handleToggleTheme}
               aria-label="Basculer thème clair / sombre"
               className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors"
@@ -1546,6 +1736,9 @@ export default function App() {
                       currency={currency}
                       organizationId={data.activeOrganization.id}
                       organizationName={data.activeOrganization.name}
+                      organizationCountry={data.activeOrganization.country}
+                      planTier={data.activeOrganization.planTier}
+                      studioMatrix={studioMatrix}
                       userName={userDisplayName || null}
                       agents={data.agents}
                       schedules={data.schedules}
@@ -1679,10 +1872,14 @@ export default function App() {
                       professions={data.professions}
                       schedules={data.schedules}
                       permissions={data.permissions}
+                      initialTab={settingsInitialTab}
+                      prefillDemandQuery={prefillDemandQuery}
                       onSelectOrganization={(id) => setSelectedOrgId(id)}
                       onRefresh={() => loadWorkspace(data.activeOrganization.id)}
                       onNavigateToWorkforce={() => setActiveSection('workforce')}
                       onOpenAgentDesk={handleOpenAgentDesk}
+                      onOpenProPage={handleOpenProPage}
+                      onOpenExplorer={() => handleOpenExplorer()}
                       onSignedOut={() => {
                         try {
                           sessionStorage.removeItem('uaw_jarvis_greeted_user');
@@ -1727,10 +1924,10 @@ export default function App() {
                       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
                         <div>
                           <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
-                            {DEFAULT_STUDIO_PRICING_MATRIX.studios[resolvedVerticalDomain]?.label || 'Studio Métier 3D'}
+                            {(studioMatrix?.studios?.[resolvedVerticalDomain] || DEFAULT_STUDIO_PRICING_MATRIX.studios[resolvedVerticalDomain])?.label || 'Studio Métier 3D'}
                           </h1>
                           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                            {DEFAULT_STUDIO_PRICING_MATRIX.studios[resolvedVerticalDomain]?.description}
+                            {(studioMatrix?.studios?.[resolvedVerticalDomain] || DEFAULT_STUDIO_PRICING_MATRIX.studios[resolvedVerticalDomain])?.description}
                           </p>
                         </div>
                         {unlockedNonFashionDomains.length > 1 && (
@@ -1753,7 +1950,7 @@ export default function App() {
                                     : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
                                 }`}
                               >
-                                {DEFAULT_STUDIO_PRICING_MATRIX.studios[dom]?.shortLabel || dom}
+                                {(studioMatrix?.studios?.[dom] || DEFAULT_STUDIO_PRICING_MATRIX.studios[dom])?.shortLabel || dom}
                               </button>
                             ))}
                           </div>
@@ -1997,6 +2194,8 @@ export default function App() {
               Number(data?.wallet?.purchasedCredits || 0),
           }}
           agents={data?.agents || []}
+          studioMatrix={studioMatrix}
+          planTier={data?.activeOrganization?.planTier || null}
           proactiveTrigger={jarvisProactive}
           onDismissProactive={() => setJarvisProactive(null)}
           externalPromptRequest={jarvisExternalPrompt}
@@ -2008,6 +2207,15 @@ export default function App() {
           onPrefillAgent={handlePrefillAgentFromJarvis}
         />
       </Suspense>
+      <SpotlightFinderModal
+        open={spotlightOpen}
+        onClose={() => setSpotlightOpen(false)}
+        isAuthenticated={true}
+        onOpenProPage={handleOpenProPage}
+        onOpenExplorer={handleOpenExplorer}
+        onSendBriefToChat={handleSendBriefToIntegratedChat}
+        onOpenPublishDemand={handleOpenPublishDemand}
+      />
     </div>
   );
 }

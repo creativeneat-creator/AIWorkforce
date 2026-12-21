@@ -6,8 +6,10 @@ import zlib from 'node:zlib';
 import type { AssetCategory, DeskDeliverablePreviewPayload } from '../../src/shared/types.ts';
 import {
   createSignedReadUrlR2,
+  getJsonFromStorage,
   getObjectBufferFromR2,
   isR2Configured,
+  putJsonToStorage,
   sanitizeObjectFilename,
   uploadBufferToR2,
 } from './r2.ts';
@@ -26,6 +28,7 @@ function getDeskFileSigningKey(): Buffer {
   const seed = (
     process.env.DESK_FILE_SIGNING_SECRET ||
     process.env.VAULT_ENCRYPTION_KEY ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
     EPHEMERAL_DESK_SIGNING_KEY
   ).trim();
   return crypto.createHash('sha256').update(`desk-file-hmac:${seed}`).digest();
@@ -163,6 +166,11 @@ function getSearchIndexSidecarPath(organizationId: string): string {
   return path.join(DESK_UPLOAD_DIR, `search-index-${safeOrg}.json`);
 }
 
+function getSearchIndexS3Key(organizationId: string): string {
+  const safeOrg = organizationId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  return `desk-search/search-index-${safeOrg}.json`;
+}
+
 function hydrateOrgSearchIndexFromDisk(organizationId: string): void {
   const markerKey = `__hydrated:${organizationId}`;
   if ((fullTextSearchIndex as any)[markerKey]) return;
@@ -184,12 +192,40 @@ function hydrateOrgSearchIndexFromDisk(organizationId: string): void {
   }
 }
 
+export async function hydrateOrgSearchIndexFromStorage(organizationId: string): Promise<void> {
+  hydrateOrgSearchIndexFromDisk(organizationId);
+  const s3MarkerKey = `__hydrated_s3:${organizationId}`;
+  if ((fullTextSearchIndex as any)[s3MarkerKey]) return;
+  (fullTextSearchIndex as any)[s3MarkerKey] = true;
+  if (!isR2Configured()) return;
+  const docs = await getJsonFromStorage<DeskSearchDocument[]>(getSearchIndexS3Key(organizationId));
+  if (Array.isArray(docs)) {
+    for (const doc of docs) {
+      if (doc && doc.id && doc.organizationId === organizationId) {
+        const key = `${doc.organizationId}:${doc.id}`;
+        if (!fullTextSearchIndex.has(key)) {
+          fullTextSearchIndex.set(key, doc);
+        }
+      }
+    }
+    void fs
+      .mkdir(DESK_UPLOAD_DIR, { recursive: true })
+      .then(() =>
+        fs.writeFile(getSearchIndexSidecarPath(organizationId), JSON.stringify(docs), 'utf8'),
+      )
+      .catch(() => undefined);
+  }
+}
+
 export function indexAssetFullText(doc: DeskSearchDocument): void {
   hydrateOrgSearchIndexFromDisk(doc.organizationId);
   fullTextSearchIndex.set(`${doc.organizationId}:${doc.id}`, doc);
   const orgDocs = Array.from(fullTextSearchIndex.values())
     .filter((d) => d.organizationId === doc.organizationId)
     .slice(0, 400);
+  if (isR2Configured()) {
+    void putJsonToStorage(getSearchIndexS3Key(doc.organizationId), orgDocs);
+  }
   void fs
     .mkdir(DESK_UPLOAD_DIR, { recursive: true })
     .then(() =>
@@ -254,6 +290,11 @@ export function searchIndexedFullText(organizationId: string, query: string): {
   return results.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+export async function searchIndexedFullTextAsync(organizationId: string, query: string) {
+  await hydrateOrgSearchIndexFromStorage(organizationId);
+  return searchIndexedFullText(organizationId, query);
+}
+
 /**
  * Stores uploaded media, PDF, Office, visual, ZIP and text files OUTSIDE Supabase Postgres.
  * Also persists lightweight JSON preview metadata so the boss can click "Voir" before downloading.
@@ -298,8 +339,9 @@ export async function storeDeskBinaryFile(params: {
       const encodedKey = `r2:${Buffer.from(uploaded.r2ObjectKey, 'utf8').toString('base64url')}`;
       if (params.previewMeta) {
         previewSidecarMem.set(encodedKey, params.previewMeta);
-        await fs.mkdir(DESK_UPLOAD_DIR, { recursive: true }).catch(() => undefined);
         const r2Hash = crypto.createHash('sha1').update(encodedKey).digest('hex').slice(0, 24);
+        void putJsonToStorage(`desk-previews/${r2Hash}.preview.json`, params.previewMeta);
+        await fs.mkdir(DESK_UPLOAD_DIR, { recursive: true }).catch(() => undefined);
         await fs
           .writeFile(path.join(DESK_UPLOAD_DIR, `r2p-${r2Hash}.preview.json`), JSON.stringify(params.previewMeta), 'utf8')
           .catch(() => undefined);
@@ -430,9 +472,10 @@ export async function resolveDeskStoredFileBuffer(fileKey: string): Promise<{
     const rawKey = Buffer.from(fileKey.slice(3), 'base64url').toString('utf8');
     if (!rawKey || rawKey.includes('..')) return null;
     try {
-      const { buffer, contentType } = await getObjectBufferFromR2(rawKey);
+      const { buffer, contentType, contentEncoding } = await getObjectBufferFromR2(rawKey);
+      const decodedBuffer = contentEncoding === 'gzip' ? zlib.gunzipSync(buffer) : buffer;
       return {
-        buffer,
+        buffer: decodedBuffer,
         mimeType: contentType,
         filename: path.basename(rawKey),
       };
@@ -461,13 +504,29 @@ export async function resolveDeskFilePreview(fileKey: string): Promise<{
     return previewSidecarMem.get(fileKey)!;
   }
   if (fileKey.startsWith('r2:')) {
+    const r2Hash = crypto.createHash('sha1').update(fileKey).digest('hex').slice(0, 24);
     try {
-      const r2Hash = crypto.createHash('sha1').update(fileKey).digest('hex').slice(0, 24);
       const raw = await fs.readFile(path.join(DESK_UPLOAD_DIR, `r2p-${r2Hash}.preview.json`), 'utf8');
       const parsed = JSON.parse(raw);
       previewSidecarMem.set(fileKey, parsed);
       return parsed;
     } catch {
+      const s3Preview = await getJsonFromStorage<{
+        title: string;
+        previewKind: 'document' | 'table' | 'slides' | 'image' | 'code_zip' | 'text';
+        summary?: string;
+        payload: DeskDeliverablePreviewPayload;
+      }>(`desk-previews/${r2Hash}.preview.json`);
+      if (s3Preview) {
+        previewSidecarMem.set(fileKey, s3Preview);
+        void fs
+          .mkdir(DESK_UPLOAD_DIR, { recursive: true })
+          .then(() =>
+            fs.writeFile(path.join(DESK_UPLOAD_DIR, `r2p-${r2Hash}.preview.json`), JSON.stringify(s3Preview), 'utf8'),
+          )
+          .catch(() => undefined);
+        return s3Preview;
+      }
       return null;
     }
   }

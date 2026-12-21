@@ -206,7 +206,12 @@ async function ensureStateLoaded(): Promise<PersistedAntiAbuseState> {
   return rt.state;
 }
 
+function isAntiAbuseDbPersistEnabled(): boolean {
+  return process.env.ENABLE_ANTI_ABUSE_DB_PERSIST === 'true';
+}
+
 function schedulePersist(): void {
+  if (!isAntiAbuseDbPersistEnabled()) return;
   const rt = getRuntimeStore();
   if (rt.persistTimer) return;
   rt.persistTimer = setTimeout(() => {
@@ -217,7 +222,8 @@ function schedulePersist(): void {
       targetId: ANTI_ABUSE_STATE_TARGET_ID,
       plaintext: JSON.stringify(rt.state),
     }).catch(() => undefined);
-  }, 1500);
+  }, 60_000);
+  rt.persistTimer.unref();
 }
 
 async function persistNow(): Promise<void> {
@@ -226,6 +232,7 @@ async function persistNow(): Promise<void> {
     clearTimeout(rt.persistTimer);
     rt.persistTimer = null;
   }
+  if (!isAntiAbuseDbPersistEnabled()) return;
   await storeVaultSecret({
     organizationId: PLATFORM_VAULT_ORG,
     kind: 'platform_secret',

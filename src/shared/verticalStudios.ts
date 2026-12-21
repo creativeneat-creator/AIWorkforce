@@ -48,6 +48,96 @@ export interface StudioMicroPack {
   domains: StudioDomainId[];
 }
 
+export type AssignableWorkshopId =
+  | StudioDomainId
+  | 'creative_studio'
+  | 'seo_studio'
+  | 'dev_studio'
+  | 'tutor_pedagogical'
+  | 'teacher_assistant'
+  | 'local_storefront';
+
+export type AssignableWorkshopCategory =
+  | '3d_vertical'
+  | 'platform_studio'
+  | 'commerce_vitrine'
+  | 'education';
+
+export interface AssignableWorkshopMeta {
+  id: AssignableWorkshopId;
+  label: string;
+  shortLabel: string;
+  category: AssignableWorkshopCategory;
+  is3dStudio: boolean;
+  description: string;
+}
+
+export type WorkshopAssignmentMode = 'auto' | 'custom' | 'none';
+
+export type WorkshopPlanTier =
+  | 'free'
+  | 'starter'
+  | 'pro'
+  | 'business'
+  | 'business_plus'
+  | 'enterprise';
+
+export interface WorkshopVisibilityScope {
+  showInChatToolbar: boolean;
+  showInSidebar: boolean;
+  allowAgentSuggestion: boolean;
+  minPlanTier: WorkshopPlanTier;
+}
+
+export interface WorkshopRoleRule {
+  roleKey: string;
+  roleLabel?: string;
+  department?: string;
+  mode: WorkshopAssignmentMode;
+  workshops: AssignableWorkshopId[];
+  visibility: WorkshopVisibilityScope;
+  updatedAt?: string;
+}
+
+export interface WorkshopDepartmentRule {
+  departmentKey: string;
+  departmentLabel?: string;
+  mode: WorkshopAssignmentMode;
+  workshops: AssignableWorkshopId[];
+  visibility: WorkshopVisibilityScope;
+  updatedAt?: string;
+}
+
+export interface WorkshopOrgException {
+  organizationId: string;
+  organizationName?: string;
+  mode: WorkshopAssignmentMode;
+  workshops: AssignableWorkshopId[];
+  visibility: WorkshopVisibilityScope;
+  note?: string;
+  updatedAt?: string;
+}
+
+export interface WorkshopAgentException {
+  agentId: string;
+  agentName?: string;
+  organizationId?: string;
+  mode: WorkshopAssignmentMode;
+  workshops: AssignableWorkshopId[];
+  visibility: WorkshopVisibilityScope;
+  note?: string;
+  updatedAt?: string;
+}
+
+export interface WorkshopAttributionMatrix {
+  strictNoFreeTextGuessing: boolean;
+  roleRules: Record<string, WorkshopRoleRule>;
+  departmentRules: Record<string, WorkshopDepartmentRule>;
+  orgExceptions: Record<string, WorkshopOrgException>;
+  agentExceptions: Record<string, WorkshopAgentException>;
+  updatedAt: string;
+}
+
 export interface StudioPricingMatrix {
   xofPerCreditRef: number; // Ex: 100 FCFA/crédit (affiché à titre estimatif)
   eurRateXof: number; // 655.957
@@ -56,6 +146,7 @@ export interface StudioPricingMatrix {
   btpFeatures: BtpFeaturePricingMap;
   btpAssetOverrides?: Record<string, 'free' | 'interior_pack' | 'premium_exterior'>;
   microPacks: StudioMicroPack[];
+  workshopAttribution?: WorkshopAttributionMatrix;
   updatedAt: string;
 }
 
@@ -70,6 +161,148 @@ export const ALL_STUDIO_DOMAINS: StudioDomainId[] = [
   'landscape_staging',
   'cinema_events_pastry',
 ];
+
+export const ALL_ASSIGNABLE_WORKSHOPS: AssignableWorkshopMeta[] = [
+  {
+    id: 'fashion',
+    label: 'Atelier Mode 3D, Pagne & Beauté',
+    shortLabel: 'Mode 3D',
+    category: '3d_vertical',
+    is3dStudio: true,
+    description: 'Pagne 3D, patron SVG, coiffure, esthétique & mannequinat.',
+  },
+  {
+    id: 'btp_painting',
+    label: 'Studio BTP 2D↔3D & Peinture',
+    shortLabel: 'BTP 3D',
+    category: '3d_vertical',
+    is3dStudio: true,
+    description: 'Plans 2D↔3D, carrelage 3D, quantitatif ciment/fers & peinture.',
+  },
+  {
+    id: 'repair_universal',
+    label: 'Atelier Diagnostic & Réparation 3D',
+    shortLabel: 'Dépannage 3D',
+    category: '3d_vertical',
+    is3dStudio: true,
+    description: 'Jumeau 3D éclaté, OBD, froid/clim, solaire, plomberie & électronique.',
+  },
+  {
+    id: 'medical_health',
+    label: 'Cabinet Santé, Dentaire & Optique 3D',
+    shortLabel: 'Santé 3D',
+    category: '3d_vertical',
+    is3dStudio: true,
+    description: 'Anatomie/Dentaire/Optique 3D, IMC, planning ordonnance & pharmacie.',
+  },
+  {
+    id: 'carpentry_metal',
+    label: 'Studio Menuiserie & Ferronnerie 3D',
+    shortLabel: 'Menuiserie 3D',
+    category: '3d_vertical',
+    is3dStudio: true,
+    description: 'Meuble, cuisine, portail 3D, éclaté & feuille de débit.',
+  },
+  {
+    id: 'jewelry_crafts',
+    label: 'Établi Joaillerie & Maroquinerie 3D',
+    shortLabel: 'Joaillerie 3D',
+    category: '3d_vertical',
+    is3dStudio: true,
+    description: 'Bijou/Sac PBR 360°, calcul grammes alliages & patron cuir.',
+  },
+  {
+    id: 'packaging_print',
+    label: 'Studio Mockup Packaging 3D & Print',
+    shortLabel: 'Packaging 3D',
+    category: '3d_vertical',
+    is3dStudio: true,
+    description: 'Boîte, flacon, enseigne 3D, plaquage logo & dieline SVG.',
+  },
+  {
+    id: 'landscape_staging',
+    label: 'Studio Paysage, Piscine & Staging 3D',
+    shortLabel: 'Paysage 3D',
+    category: '3d_vertical',
+    is3dStudio: true,
+    description: 'Jardin, piscine, serre, home staging 3D & quantitatif.',
+  },
+  {
+    id: 'cinema_events_pastry',
+    label: 'Studio Scéno, Ciné & Pâtisserie 3D',
+    shortLabel: 'Scéno & Cake 3D',
+    category: '3d_vertical',
+    is3dStudio: true,
+    description: 'Plateau tournage 3D, scénographie événementielle & cake design 3D.',
+  },
+  {
+    id: 'creative_studio',
+    label: 'Studio Créatif, Audio & Vidéo',
+    shortLabel: 'Studio Créatif',
+    category: 'platform_studio',
+    is3dStudio: false,
+    description: 'Affiches, visuels, tournage vidéo, voix & direction artistique.',
+  },
+  {
+    id: 'local_storefront',
+    label: 'Vitrine Locale & Commandes WhatsAds',
+    shortLabel: 'Vitrine Locale',
+    category: 'commerce_vitrine',
+    is3dStudio: false,
+    description: 'Vitrine commerciale locale, catalogue WhatsApp, commandes [WA-XXXX] & boost.',
+  },
+  {
+    id: 'seo_studio',
+    label: 'Studio Audit Visibilité Web & SEO',
+    shortLabel: 'Audit SEO',
+    category: 'platform_studio',
+    is3dStudio: false,
+    description: 'Audit SEO technique, balisage Schema.org & mots-clés locaux.',
+  },
+  {
+    id: 'dev_studio',
+    label: 'Atelier Technique & Code',
+    shortLabel: 'Atelier Code',
+    category: 'platform_studio',
+    is3dStudio: false,
+    description: 'Correctifs techniques, architecture logicielle & déploiement.',
+  },
+  {
+    id: 'tutor_pedagogical',
+    label: 'Outils Répétiteur & Soutien Scolaire',
+    shortLabel: 'Répétiteur',
+    category: 'education',
+    is3dStudio: false,
+    description: 'Fiches de révision, explication socratique & suivi pédagogique.',
+  },
+  {
+    id: 'teacher_assistant',
+    label: 'Outils Enseignant & Gestion de Classe',
+    shortLabel: 'Enseignant',
+    category: 'education',
+    is3dStudio: false,
+    description: 'Préparation de cours, grilles d’évaluation & exercices.',
+  },
+];
+
+export const ALL_ASSIGNABLE_WORKSHOP_IDS: AssignableWorkshopId[] =
+  ALL_ASSIGNABLE_WORKSHOPS.map((w) => w.id);
+
+export const DEFAULT_WORKSHOP_VISIBILITY: WorkshopVisibilityScope = {
+  showInChatToolbar: true,
+  showInSidebar: true,
+  allowAgentSuggestion: true,
+  minPlanTier: 'free',
+};
+
+export const DEFAULT_WORKSHOP_ATTRIBUTION_MATRIX: WorkshopAttributionMatrix = {
+  strictNoFreeTextGuessing: true,
+  roleRules: {},
+  departmentRules: {},
+  orgExceptions: {},
+  agentExceptions: {},
+  updatedAt: new Date(0).toISOString(),
+};
 
 export const DEFAULT_STUDIO_PRICING_MATRIX: StudioPricingMatrix = {
   xofPerCreditRef: 100,
@@ -240,6 +473,13 @@ export const DEFAULT_STUDIO_PRICING_MATRIX: StudioPricingMatrix = {
       domains: [...ALL_STUDIO_DOMAINS],
     },
   ],
+  workshopAttribution: {
+    ...DEFAULT_WORKSHOP_ATTRIBUTION_MATRIX,
+    roleRules: {},
+    departmentRules: {},
+    orgExceptions: {},
+    agentExceptions: {},
+  },
   updatedAt: new Date(0).toISOString(),
 };
 
@@ -311,59 +551,467 @@ export function formatStudioCurrency(
   return `${Math.round(priceXof).toLocaleString('fr-FR')} FCFA`;
 }
 
-function matchDomainOnNormalizedText(hay: string): StudioDomainId | null {
-  if (/(bijout|joaill|orfevr|sertiss|maroquin|cordonn|alliance|diamant)/i.test(hay)) {
-    return 'jewelry_crafts';
+export function normalizeAttributionKey(raw: string | null | undefined): string {
+  return String(raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+const PLAN_TIER_ORDER: Record<WorkshopPlanTier, number> = {
+  free: 0,
+  starter: 1,
+  pro: 2,
+  business: 3,
+  business_plus: 4,
+  enterprise: 5,
+};
+
+export function planMeetsMinTier(
+  currentTier: string | null | undefined,
+  minTier: WorkshopPlanTier | undefined,
+): boolean {
+  if (!minTier || minTier === 'free') return true;
+  const cur = PLAN_TIER_ORDER[(currentTier || 'free') as WorkshopPlanTier] ?? 0;
+  const req = PLAN_TIER_ORDER[minTier] ?? 0;
+  return cur >= req;
+}
+
+// Roles whose nature is academic, administrative, legal, HR, or financial:
+// never auto-guess a 3D vertical studio unless explicitly assigned by Admin.
+const NON_3D_EXCLUDED_ROLE_RE =
+  /\b(repetiteur|tutrice|tuteur|\btutor\b|professeur|enseignant|\bteacher\b|formateur|pedagog|soutien.?scolaire|comptable|expert.?comptable|auditeur|tresorier|fiscaliste|juriste|avocat|notaire|ressources.?humaines|\brh\b|recruteur|assistant.?administratif|secretaire|adjoint.?administratif)\b/i;
+
+function matchAllStudioDomainsOnText(hay: string): StudioDomainId[] {
+  const matched: StudioDomainId[] = [];
+  if (/(bijout|joaill|orfevr|sertiss|maroquin|cordonn|alliance|diamant)/.test(hay)) {
+    matched.push('jewelry_crafts');
   }
-  if (/(menuis|ebenis|cuisinist|ferronn|serrurier|metallier|charpent)/i.test(hay)) {
-    return 'carpentry_metal';
+  if (/(menuis|ebenis|cuisinist|ferronn|serrurier|metallier|charpent)/.test(hay)) {
+    matched.push('carpentry_metal');
   }
-  if (/(packag|imprim|serigraph|enseigniste|dieline|mockup.*3d|infograph)/i.test(hay)) {
-    return 'packaging_print';
+  if (/(packag|imprim|serigraph|enseigniste|dieline|mockup.?3d|infograph)/.test(hay)) {
+    matched.push('packaging_print');
   }
-  if (/(paysag|jardin|piscine|home.?stag|immobil|agronom|serre|arrosage)/i.test(hay)) {
-    return 'landscape_staging';
+  if (/(paysag|jardin|piscine|home.?stag|immobil|agronom|serre|arrosage)/.test(hay)) {
+    matched.push('landscape_staging');
   }
-  if (/(cake.?design|patiss|piece.?mont|scenograph|realisat|tournage|chef.?operat|evenement|wedding.?styl)/i.test(hay)) {
-    return 'cinema_events_pastry';
+  if (/(cake.?design|patiss|piece.?mont|scenograph|realisat|tournage|chef.?operat|evenement|wedding.?styl)/.test(hay)) {
+    matched.push('cinema_events_pastry');
   }
-  if (/(coutur|stylis|pagne|\bmode\b|fashion|esthet|coiff|beaute|visag|mannequin|compcard|modelis|broder|tailleur|barbier|ongl|makeup|maquill)/i.test(hay)) {
-    return 'fashion';
+  if (
+    /(coutur|stylis|pagne|mode.?3d|haute.?couture|pret.?a.?porter|fashion|esthet|coiff|beaute|visag|mannequin|compcard|modelist|broder|tailleur|barbier|ongl|makeup|maquill)/.test(
+      hay,
+    )
+  ) {
+    matched.push('fashion');
   }
-  if (/(peint|\bbtp\b|batiment|macon|carrel|architect|chantier|soudur|enduit|faux.?plafond|\bbim\b|projeteur|genie.?civil|geometre|conducteur.?de.?travaux|ravalement|etanche|ferraill|couvreur|marbrier)/i.test(hay)) {
-    return 'btp_painting';
+  if (
+    /(peint|\bbtp\b|batiment|macon|carrel|architect|chantier|soudur|enduit|faux.?plafond|\bbim\b|projeteur|genie.?civil|geometre|conducteur.?de.?travaux|ravalement|etanche|ferraill|couvreur|marbrier)/.test(
+      hay,
+    )
+  ) {
+    matched.push('btp_painting');
   }
-  if (/(medic|medec|\bsante\b|clinique|hopital|pharmac|infirm|sage.?femm|maternit|denta|\bkine\b|kinesith|\boptic|optique|lunet|laborat|\blabo\b|pediat|nutrition|docteur|prothesiste)/i.test(hay)) {
-    return 'medical_health';
+  if (
+    /(medic|medec|\bsante\b|clinique|hopital|pharmac|infirm|sage.?femm|maternit|denta|\bkine\b|kinesith|\boptic|optique|lunet|laborat|\blabo\b|pediat|nutrition|docteur|prothesiste)/.test(
+      hay,
+    )
+  ) {
+    matched.push('medical_health');
   }
-  if (/(depann|repar|mecani|\bauto\b|automobile|voiture|\bmoto\b|\bmotos\b|frigo|congel|climat|\bfroid\b|electromenag|electron|\bsmartphone|\bordinateur|onduleur|solaire|plomb|sanitair|electricien|garag|carross)/i.test(hay)) {
-    return 'repair_universal';
+  if (
+    /(depann|repar|mecani|\bauto\b|automobile|voiture|\bmoto\b|\bmotos\b|frigo|congel|climat|\bfroid\b|electromenag|electron|\bsmartphone|\bordinateur|onduleur|solaire|plomb|sanitair|electricien|garag|carross)/.test(
+      hay,
+    )
+  ) {
+    matched.push('repair_universal');
   }
-  return null;
+  return matched;
+}
+
+export function detectAllAutoStudioDomainsForAgent(
+  agent: { professionId?: string | null; roleTitle?: string; department?: string; missionSummary?: string } | null | undefined,
+): StudioDomainId[] {
+  if (!agent) return [];
+  const normalize = (val: string) =>
+    val.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+  // Strictly match on job identity (professionId + roleTitle + department) — never free-text missionSummary
+  const primary = normalize(`${agent.professionId || ''} ${agent.roleTitle || ''} ${agent.department || ''}`);
+  if (!primary) return [];
+
+  if (NON_3D_EXCLUDED_ROLE_RE.test(primary)) {
+    return [];
+  }
+
+  return matchAllStudioDomainsOnText(primary);
 }
 
 export function detectStudioDomainFromAgent(
   agent: { professionId?: string | null; roleTitle?: string; department?: string; missionSummary?: string } | null | undefined,
 ): StudioDomainId | null {
-  if (!agent) return null;
+  return detectAllAutoStudioDomainsForAgent(agent)[0] || null;
+}
+
+export function detectAllAutoWorkshopsForAgent(
+  agent: { professionId?: string | null; roleTitle?: string; department?: string; missionSummary?: string } | null | undefined,
+): AssignableWorkshopId[] {
+  if (!agent) return [];
   const normalize = (val: string) =>
     val.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const hay = normalize(`${agent.professionId || ''} ${agent.roleTitle || ''} ${agent.department || ''}`);
+  if (!hay) return [];
 
-  const primary = normalize(`${agent.professionId || ''} ${agent.roleTitle || ''} ${agent.department || ''}`);
-  const fromPrimary = matchDomainOnNormalizedText(primary);
-  if (fromPrimary) return fromPrimary;
+  const set = new Set<AssignableWorkshopId>(detectAllAutoStudioDomainsForAgent(agent));
 
-  const summary = normalize(agent.missionSummary || '');
-  return summary ? matchDomainOnNormalizedText(summary) : null;
+  if (/(repetiteur|tutrice|\btutor\b|soutien.?scolaire|aide.?aux.?devoirs)/.test(hay)) {
+    set.add('tutor_pedagogical');
+  }
+  if (/(enseignant|professeur|\bteacher\b|gestion.?de.?classe|formateur)/.test(hay)) {
+    set.add('teacher_assistant');
+  }
+  if (
+    /(tournage|realisat|monteur|videaste|graphiste|designer|studio.?creatif|audiovisuel|cinema|community.?manager|social.?media|photographe|ingenieur.?son|sound.?designer|directeur.?artistique|coutur|stylis|bijou|maroquin|packag|imprim)/.test(
+      hay,
+    )
+  ) {
+    set.add('creative_studio');
+  }
+  if (/(\bseo\b|referencement|visibilite.?web|acquisition.?web)/.test(hay)) {
+    set.add('seo_studio');
+  }
+  if (
+    /(developpeur|\bdeveloper\b|ingenieur.?logiciel|\bsoftware\b|webmaster|\bdevops\b|fullstack|full.?stack|frontend|backend|architecte.?cloud)/.test(
+      hay,
+    )
+  ) {
+    set.add('dev_studio');
+  }
+  if (
+    !NON_3D_EXCLUDED_ROLE_RE.test(hay) &&
+    /(chasseur|revenue.?hunter|commercial|vente|\bsales\b|marketing|growth|community|publicit|\bads\b|whatsads|communication|e.?commerce|boutique|magasin|artisan|patiss|coutur|coiff|esth|beaute|bijout|menuis|restaurant|traiteur|business.?develop)/.test(
+      hay,
+    )
+  ) {
+    set.add('local_storefront');
+  }
+
+  return Array.from(set);
+}
+
+export interface ResolvedAgentWorkshopsResult {
+  workshops: AssignableWorkshopId[];
+  studioDomains: StudioDomainId[];
+  visibility: WorkshopVisibilityScope;
+  source: 'agent_exception' | 'org_exception' | 'role_rule' | 'department_rule' | 'auto';
+  mode: WorkshopAssignmentMode;
+  lockedByPlan: boolean;
+}
+
+export function normalizeWorkshopAttributionMatrix(
+  raw: any,
+  fallback: WorkshopAttributionMatrix = DEFAULT_WORKSHOP_ATTRIBUTION_MATRIX,
+): WorkshopAttributionMatrix {
+  if (!raw || typeof raw !== 'object') {
+    return {
+      ...DEFAULT_WORKSHOP_ATTRIBUTION_MATRIX,
+      ...fallback,
+      roleRules: { ...(fallback.roleRules || {}) },
+      departmentRules: { ...(fallback.departmentRules || {}) },
+      orgExceptions: { ...(fallback.orgExceptions || {}) },
+      agentExceptions: { ...(fallback.agentExceptions || {}) },
+    };
+  }
+  const sanitizeVisibility = (v: any): WorkshopVisibilityScope => ({
+    showInChatToolbar: v?.showInChatToolbar !== false,
+    showInSidebar: v?.showInSidebar !== false,
+    allowAgentSuggestion: v?.allowAgentSuggestion !== false,
+    minPlanTier:
+      v?.minPlanTier && v.minPlanTier in PLAN_TIER_ORDER
+        ? (v.minPlanTier as WorkshopPlanTier)
+        : 'free',
+  });
+  const sanitizeWorkshops = (arr: any): AssignableWorkshopId[] =>
+    Array.isArray(arr)
+      ? Array.from(
+          new Set(
+            arr.filter((id: any): id is AssignableWorkshopId =>
+              ALL_ASSIGNABLE_WORKSHOP_IDS.includes(id),
+            ),
+          ),
+        )
+      : [];
+  const sanitizeMode = (m: any): WorkshopAssignmentMode =>
+    m === 'custom' || m === 'none' ? m : 'auto';
+
+  const roleRules: Record<string, WorkshopRoleRule> = {};
+  if (raw.roleRules && typeof raw.roleRules === 'object') {
+    for (const [k, val] of Object.entries(raw.roleRules)) {
+      if (!val || typeof val !== 'object') continue;
+      const v = val as any;
+      const key = normalizeAttributionKey(v.roleKey || k);
+      if (!key) continue;
+      roleRules[key] = {
+        roleKey: key,
+        roleLabel: typeof v.roleLabel === 'string' ? v.roleLabel.slice(0, 120) : undefined,
+        department: typeof v.department === 'string' ? v.department.slice(0, 120) : undefined,
+        mode: sanitizeMode(v.mode),
+        workshops: sanitizeWorkshops(v.workshops),
+        visibility: sanitizeVisibility(v.visibility),
+        updatedAt: typeof v.updatedAt === 'string' ? v.updatedAt : undefined,
+      };
+    }
+  }
+
+  const departmentRules: Record<string, WorkshopDepartmentRule> = {};
+  if (raw.departmentRules && typeof raw.departmentRules === 'object') {
+    for (const [k, val] of Object.entries(raw.departmentRules)) {
+      if (!val || typeof val !== 'object') continue;
+      const v = val as any;
+      const key = normalizeAttributionKey(v.departmentKey || k);
+      if (!key) continue;
+      departmentRules[key] = {
+        departmentKey: key,
+        departmentLabel:
+          typeof v.departmentLabel === 'string' ? v.departmentLabel.slice(0, 120) : undefined,
+        mode: sanitizeMode(v.mode),
+        workshops: sanitizeWorkshops(v.workshops),
+        visibility: sanitizeVisibility(v.visibility),
+        updatedAt: typeof v.updatedAt === 'string' ? v.updatedAt : undefined,
+      };
+    }
+  }
+
+  const orgExceptions: Record<string, WorkshopOrgException> = {};
+  if (raw.orgExceptions && typeof raw.orgExceptions === 'object') {
+    for (const [k, val] of Object.entries(raw.orgExceptions)) {
+      if (!val || typeof val !== 'object') continue;
+      const v = val as any;
+      const orgId = String(v.organizationId || k || '').trim().slice(0, 80);
+      if (!orgId) continue;
+      orgExceptions[orgId] = {
+        organizationId: orgId,
+        organizationName:
+          typeof v.organizationName === 'string' ? v.organizationName.slice(0, 120) : undefined,
+        mode: sanitizeMode(v.mode),
+        workshops: sanitizeWorkshops(v.workshops),
+        visibility: sanitizeVisibility(v.visibility),
+        note: typeof v.note === 'string' ? v.note.slice(0, 200) : undefined,
+        updatedAt: typeof v.updatedAt === 'string' ? v.updatedAt : undefined,
+      };
+    }
+  }
+
+  const agentExceptions: Record<string, WorkshopAgentException> = {};
+  if (raw.agentExceptions && typeof raw.agentExceptions === 'object') {
+    for (const [k, val] of Object.entries(raw.agentExceptions)) {
+      if (!val || typeof val !== 'object') continue;
+      const v = val as any;
+      const agentId = String(v.agentId || k || '').trim().slice(0, 80);
+      if (!agentId) continue;
+      agentExceptions[agentId] = {
+        agentId,
+        agentName: typeof v.agentName === 'string' ? v.agentName.slice(0, 120) : undefined,
+        organizationId:
+          typeof v.organizationId === 'string' ? v.organizationId.slice(0, 80) : undefined,
+        mode: sanitizeMode(v.mode),
+        workshops: sanitizeWorkshops(v.workshops),
+        visibility: sanitizeVisibility(v.visibility),
+        note: typeof v.note === 'string' ? v.note.slice(0, 200) : undefined,
+        updatedAt: typeof v.updatedAt === 'string' ? v.updatedAt : undefined,
+      };
+    }
+  }
+
+  return {
+    strictNoFreeTextGuessing: raw.strictNoFreeTextGuessing !== false,
+    roleRules,
+    departmentRules,
+    orgExceptions,
+    agentExceptions,
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date().toISOString(),
+  };
+}
+
+export function resolveAgentWorkshops(
+  agent:
+    | {
+        id?: string;
+        professionId?: string | null;
+        roleTitle?: string;
+        department?: string;
+        missionSummary?: string;
+      }
+    | null
+    | undefined,
+  matrixOrPricing?: StudioPricingMatrix | WorkshopAttributionMatrix | null,
+  options?: { organizationId?: string | null; planTier?: string | null },
+): ResolvedAgentWorkshopsResult {
+  const emptyResult: ResolvedAgentWorkshopsResult = {
+    workshops: [],
+    studioDomains: [],
+    visibility: { ...DEFAULT_WORKSHOP_VISIBILITY },
+    source: 'auto',
+    mode: 'auto',
+    lockedByPlan: false,
+  };
+  if (!agent) return emptyResult;
+
+  const attribution: WorkshopAttributionMatrix = matrixOrPricing
+    ? 'workshopAttribution' in matrixOrPricing
+      ? matrixOrPricing.workshopAttribution || DEFAULT_WORKSHOP_ATTRIBUTION_MATRIX
+      : 'roleRules' in matrixOrPricing
+        ? (matrixOrPricing as WorkshopAttributionMatrix)
+        : DEFAULT_WORKSHOP_ATTRIBUTION_MATRIX
+    : DEFAULT_WORKSHOP_ATTRIBUTION_MATRIX;
+
+  const studioEnabledMap =
+    matrixOrPricing && 'studios' in matrixOrPricing ? matrixOrPricing.studios : null;
+
+  const applyRule = (
+    rule: { mode: WorkshopAssignmentMode; workshops: AssignableWorkshopId[]; visibility: WorkshopVisibilityScope },
+    source: ResolvedAgentWorkshopsResult['source'],
+  ): ResolvedAgentWorkshopsResult => {
+    const vis = { ...DEFAULT_WORKSHOP_VISIBILITY, ...(rule.visibility || {}) };
+    const lockedByPlan = !planMeetsMinTier(options?.planTier, vis.minPlanTier);
+    if (rule.mode === 'none' || lockedByPlan) {
+      return {
+        workshops: [],
+        studioDomains: [],
+        visibility: vis,
+        source,
+        mode: rule.mode,
+        lockedByPlan,
+      };
+    }
+    const rawList =
+      rule.mode === 'custom'
+        ? rule.workshops
+        : detectAllAutoWorkshopsForAgent(agent);
+    const filtered = rawList.filter((id) => {
+      if (studioEnabledMap && (ALL_STUDIO_DOMAINS as string[]).includes(id)) {
+        const st = studioEnabledMap[id as StudioDomainId];
+        if (st && st.enabled === false) return false;
+      }
+      return true;
+    });
+    return {
+      workshops: Array.from(new Set(filtered)),
+      studioDomains: filtered.filter((id): id is StudioDomainId =>
+        (ALL_STUDIO_DOMAINS as string[]).includes(id),
+      ),
+      visibility: vis,
+      source,
+      mode: rule.mode,
+      lockedByPlan: false,
+    };
+  };
+
+  // 1. Agent-specific exception
+  if (agent.id && attribution.agentExceptions?.[agent.id]) {
+    const ex = attribution.agentExceptions[agent.id];
+    if (ex.mode !== 'auto') {
+      return applyRule(ex, 'agent_exception');
+    }
+  }
+
+  // 2. Organization-specific exception
+  if (options?.organizationId && attribution.orgExceptions?.[options.organizationId]) {
+    const orgEx = attribution.orgExceptions[options.organizationId];
+    if (orgEx.mode !== 'auto') {
+      return applyRule(orgEx, 'org_exception');
+    }
+  }
+
+  // 3. Explicit role rule (by professionId or roleTitle)
+  const roleKeys = [
+    normalizeAttributionKey(agent.professionId),
+    normalizeAttributionKey(agent.roleTitle),
+  ].filter(Boolean);
+  for (const rk of roleKeys) {
+    if (attribution.roleRules?.[rk]) {
+      const rr = attribution.roleRules[rk];
+      if (rr.mode !== 'auto') {
+        return applyRule(rr, 'role_rule');
+      }
+      // If mode === 'auto' but visibility was customized
+      const autoRes = applyRule(
+        { mode: 'auto', workshops: [], visibility: rr.visibility },
+        'role_rule',
+      );
+      return autoRes;
+    }
+  }
+
+  // 4. Department rule
+  const deptKey = normalizeAttributionKey(agent.department);
+  if (deptKey && attribution.departmentRules?.[deptKey]) {
+    const dr = attribution.departmentRules[deptKey];
+    if (dr.mode !== 'auto') {
+      return applyRule(dr, 'department_rule');
+    }
+    return applyRule({ mode: 'auto', workshops: [], visibility: dr.visibility }, 'department_rule');
+  }
+
+  // 5. Smart automatic mapping
+  return applyRule(
+    { mode: 'auto', workshops: [], visibility: DEFAULT_WORKSHOP_VISIBILITY },
+    'auto',
+  );
 }
 
 export function getStudioDomainsForParticipants(
-  participants: Array<{ professionId?: string | null; roleTitle?: string; department?: string; missionSummary?: string } | null | undefined>,
+  participants: Array<
+    {
+      id?: string;
+      professionId?: string | null;
+      roleTitle?: string;
+      department?: string;
+      missionSummary?: string;
+    } | null | undefined
+  >,
+  matrixOrPricing?: StudioPricingMatrix | WorkshopAttributionMatrix | null,
+  options?: { organizationId?: string | null; planTier?: string | null; surface?: 'chat' | 'sidebar' },
 ): StudioDomainId[] {
   const seen = new Set<StudioDomainId>();
   for (const agent of participants) {
-    const domain = detectStudioDomainFromAgent(agent);
-    if (domain) seen.add(domain);
+    if (!agent) continue;
+    const res = resolveAgentWorkshops(agent, matrixOrPricing, options);
+    if (options?.surface === 'chat' && !res.visibility.showInChatToolbar) continue;
+    if (options?.surface === 'sidebar' && !res.visibility.showInSidebar) continue;
+    for (const d of res.studioDomains) seen.add(d);
+  }
+  return Array.from(seen);
+}
+
+export function getAssignableWorkshopsForParticipants(
+  participants: Array<
+    {
+      id?: string;
+      professionId?: string | null;
+      roleTitle?: string;
+      department?: string;
+      missionSummary?: string;
+    } | null | undefined
+  >,
+  matrixOrPricing?: StudioPricingMatrix | WorkshopAttributionMatrix | null,
+  options?: {
+    organizationId?: string | null;
+    planTier?: string | null;
+    surface?: 'chat' | 'sidebar' | 'suggestion';
+  },
+): AssignableWorkshopId[] {
+  const seen = new Set<AssignableWorkshopId>();
+  for (const agent of participants) {
+    if (!agent) continue;
+    const res = resolveAgentWorkshops(agent, matrixOrPricing, options);
+    if (options?.surface === 'chat' && !res.visibility.showInChatToolbar) continue;
+    if (options?.surface === 'sidebar' && !res.visibility.showInSidebar) continue;
+    if (options?.surface === 'suggestion' && !res.visibility.allowAgentSuggestion) continue;
+    for (const w of res.workshops) seen.add(w);
   }
   return Array.from(seen);
 }

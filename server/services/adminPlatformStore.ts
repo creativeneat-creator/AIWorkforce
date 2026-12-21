@@ -35,6 +35,8 @@ import {
 import {
   ALL_STUDIO_DOMAINS,
   DEFAULT_STUDIO_PRICING_MATRIX,
+  DEFAULT_WORKSHOP_ATTRIBUTION_MATRIX,
+  normalizeWorkshopAttributionMatrix,
   type StudioPricingMatrix,
 } from '../../src/shared/verticalStudios.ts';
 import { DEFAULT_BTP_FEATURE_PRICING } from '../../src/shared/btp3dCatalog.ts';
@@ -584,6 +586,7 @@ class AdminPlatformStore {
   private earnedBonusesMap = new Map<string, string[]>();
   private modelCreditsLoaded = false;
   private modelCreditsByOrg = new Map<string, Record<string, ModelTargetedCreditAllocation>>();
+  private dailyUsageLoaded = false;
   private dailyUsageCounter = new Map<string, { date: string; count: number }>();
   private previewTicketImages = new Map<
     string,
@@ -1014,7 +1017,47 @@ class AdminPlatformStore {
       kind: 'platform_secret',
       targetId: 'model_credit_balances_v1',
       plaintext: JSON.stringify(Object.fromEntries(this.modelCreditsByOrg.entries())),
-    }).catch(() => undefined);
+    }).catch((err) => console.warn('[Vault] Erreur persistance crédits modèles:', err));
+  }
+
+  private async ensureDailyUsageLoaded(): Promise<void> {
+    if (this.dailyUsageLoaded) return;
+    try {
+      const raw = await readVaultSecret({
+        organizationId: PLATFORM_VAULT_SCOPE,
+        kind: 'platform_secret',
+        targetId: 'daily_usage_counter_v1',
+      });
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        const today = new Date().toISOString().slice(0, 10);
+        if (parsed && typeof parsed === 'object') {
+          Object.entries(parsed).forEach(([orgId, val]: [string, any]) => {
+            if (val && val.date === today && typeof val.count === 'number') {
+              this.dailyUsageCounter.set(orgId, { date: val.date, count: val.count });
+            }
+          });
+        }
+      }
+    } catch {
+      // ignore
+    } finally {
+      this.dailyUsageLoaded = true;
+    }
+  }
+
+  private async persistDailyUsage(): Promise<void> {
+    const today = new Date().toISOString().slice(0, 10);
+    const compacted: Record<string, { date: string; count: number }> = {};
+    for (const [orgId, val] of this.dailyUsageCounter.entries()) {
+      if (val.date === today) compacted[orgId] = val;
+    }
+    await storeVaultSecret({
+      organizationId: PLATFORM_VAULT_SCOPE,
+      kind: 'platform_secret',
+      targetId: 'daily_usage_counter_v1',
+      plaintext: JSON.stringify(compacted),
+    }).catch((err) => console.warn('[Vault] Erreur persistance quota journalier:', err));
   }
 
   async listModelCreditBalances(organizationId: string): Promise<ModelTargetedCreditAllocation[]> {
@@ -1104,6 +1147,7 @@ class AdminPlatformStore {
       this.ensureRevenueHunterAddonsLoaded(),
       this.ensureEarnedBonusesLoaded(),
       this.ensureModelCreditsLoaded(),
+      this.ensureDailyUsageLoaded(),
     ]);
     const [snapshot, economyConfig, modelCreditBalances, activePlans] = await Promise.all([
       repository.getOrganizationQuotaSnapshot(organizationId).catch(() => null),
@@ -1201,6 +1245,7 @@ class AdminPlatformStore {
       );
     }
     this.dailyUsageCounter.set(organizationId, { date: today, count: nextCount });
+    await this.persistDailyUsage();
     return { used: nextCount, cap };
   }
 
@@ -3872,6 +3917,10 @@ class AdminPlatformStore {
             microPacks: Array.isArray(parsed.microPacks) && parsed.microPacks.length > 0
               ? parsed.microPacks
               : DEFAULT_STUDIO_PRICING_MATRIX.microPacks,
+            workshopAttribution: normalizeWorkshopAttributionMatrix(
+              parsed.workshopAttribution,
+              DEFAULT_WORKSHOP_ATTRIBUTION_MATRIX,
+            ),
             updatedAt: parsed.updatedAt || new Date().toISOString(),
           };
         }
@@ -3894,6 +3943,35 @@ class AdminPlatformStore {
       plaintext: JSON.stringify(next),
     });
     return this.studioPricingMatrix;
+  }
+
+  async listAgentsForWorkshopAttribution(): Promise<
+    Array<{
+      id: string;
+      name: string;
+      roleTitle: string;
+      department: string;
+      organizationId: string;
+      professionId: string | null;
+      status: string;
+    }>
+  > {
+    const admin = getSupabaseAdmin();
+    if (!admin) return [];
+    const { data } = await admin
+      .from('agents')
+      .select('id, name, role_title, department, organization_id, profession_id, status')
+      .order('created_at', { ascending: false })
+      .limit(250);
+    return (data || []).map((a: any) => ({
+      id: a.id,
+      name: a.name || 'Employé IA',
+      roleTitle: a.role_title || '',
+      department: a.department || 'Opérations',
+      organizationId: a.organization_id || '',
+      professionId: a.profession_id || null,
+      status: a.status || 'active',
+    }));
   }
 }
 

@@ -603,6 +603,14 @@ export class AuthSecurityStore {
   // ==================== SECURITY SETTINGS ====================
 
   async getSecuritySettings(): Promise<AuthSecuritySettings> {
+    const cacheHolder = globalThis as typeof globalThis & {
+      __authSecSettingsCache?: { value: AuthSecuritySettings; expiresAt: number };
+    };
+    const now = Date.now();
+    if (cacheHolder.__authSecSettingsCache && cacheHolder.__authSecSettingsCache.expiresAt > now) {
+      return cacheHolder.__authSecSettingsCache.value;
+    }
+
     const admin = getSupabaseAdmin();
     if (admin) {
       const { data, error } = await admin
@@ -611,7 +619,7 @@ export class AuthSecurityStore {
         .eq('id', 'global')
         .maybeSingle();
       if (!error && data) {
-        return {
+        const parsed: AuthSecuritySettings = {
           otpRequiredOnSignup: true,
           otpRequiredOnLogin: Boolean(data.otp_required_on_login),
           otpExpiryMinutes: Number(data.otp_expiry_minutes || 10),
@@ -625,9 +633,13 @@ export class AuthSecurityStore {
           twoFactorPolicy: (data.two_factor_policy || 'optional') as AuthSecuritySettings['twoFactorPolicy'],
           updatedAt: data.updated_at,
         };
+        cacheHolder.__authSecSettingsCache = { value: parsed, expiresAt: now + 30 * 60_000 };
+        return parsed;
       }
     }
-    return { ...getMemStore().settings, otpRequiredOnSignup: true };
+    const fallback = { ...getMemStore().settings, otpRequiredOnSignup: true };
+    cacheHolder.__authSecSettingsCache = { value: fallback, expiresAt: now + 5 * 60_000 };
+    return fallback;
   }
 
   async updateSecuritySettings(patch: Partial<AuthSecuritySettings>): Promise<AuthSecuritySettings> {
@@ -668,6 +680,10 @@ export class AuthSecurityStore {
         updated_at: next.updatedAt,
       });
     }
+    const cacheHolder = globalThis as typeof globalThis & {
+      __authSecSettingsCache?: { value: AuthSecuritySettings; expiresAt: number };
+    };
+    cacheHolder.__authSecSettingsCache = { value: next, expiresAt: Date.now() + 30 * 60_000 };
     return next;
   }
 
@@ -1018,6 +1034,14 @@ export class AuthSecurityStore {
   // ==================== DEMO ACCOUNTS REGISTRY ====================
 
   async listDemoAccounts(): Promise<DemoAccountRecord[]> {
+    const cacheHolder = globalThis as typeof globalThis & {
+      __demoAccountsCache?: { value: DemoAccountRecord[]; expiresAt: number };
+    };
+    const now = Date.now();
+    if (cacheHolder.__demoAccountsCache && cacheHolder.__demoAccountsCache.expiresAt > now) {
+      return cacheHolder.__demoAccountsCache.value;
+    }
+
     const admin = getSupabaseAdmin();
     const order: DemoKey[] = ['admin', 'enterprise', 'individual'];
     if (admin) {
@@ -1041,10 +1065,14 @@ export class AuthSecurityStore {
             updatedAt: r.updated_at,
           });
         }
-        return order.map((k) => byKey.get(k) || { ...DEFAULT_DEMOS[k] });
+        const list = order.map((k) => byKey.get(k) || { ...DEFAULT_DEMOS[k] });
+        cacheHolder.__demoAccountsCache = { value: list, expiresAt: now + 30 * 60_000 };
+        return list;
       }
     }
-    return order.map((k) => getMemStore().demos.get(k) || { ...DEFAULT_DEMOS[k] });
+    const fallback = order.map((k) => getMemStore().demos.get(k) || { ...DEFAULT_DEMOS[k] });
+    cacheHolder.__demoAccountsCache = { value: fallback, expiresAt: now + 5 * 60_000 };
+    return fallback;
   }
 
   async getDemoAccount(demoKey: DemoKey): Promise<DemoAccountRecord> {
@@ -1070,6 +1098,10 @@ export class AuthSecurityStore {
         updated_at: record.updatedAt,
       });
     }
+    const cacheHolder = globalThis as typeof globalThis & {
+      __demoAccountsCache?: { value: DemoAccountRecord[]; expiresAt: number };
+    };
+    cacheHolder.__demoAccountsCache = undefined;
     return record;
   }
 

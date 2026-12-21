@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useMemo, useState } from 'react';
+import { WhatsAdsStorefrontButton } from './WhatsAdsStorefrontButton';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
@@ -1437,6 +1438,16 @@ export const CompanyAndRecruitmentView: React.FC<CompanyAndRecruitmentProps> = (
             <Zap className="w-3.5 h-3.5" />
             +1 agent ({unitCredits} cr.)
           </button>
+
+          <WhatsAdsStorefrontButton
+            organizationId={organizationId}
+            geniisBusinessId={organizationId}
+            businessName={organization?.name || 'Mon Entreprise'}
+            category={organization?.sector || 'Commerce local'}
+            countryCode={organization?.country || country}
+            currency={organization?.currency || currency}
+            compact
+          />
 
           <button
             type="button"

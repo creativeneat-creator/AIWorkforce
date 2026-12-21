@@ -46,7 +46,7 @@ import { apiFetch } from '../lib/supabaseClient';
 import { JarvisSpotlightOverlay, type JarvisSpotlightStep } from './JarvisSpotlightOverlay';
 import { AgentDeskOnboardingGuide, isGuideDismissed } from './AgentDeskOnboardingGuide';
 import type { FashionAtelierTab } from './FashionAtelierStudioView';
-import type { StudioDomainId } from '../shared/verticalStudios';
+import type { StudioDomainId, StudioPricingMatrix } from '../shared/verticalStudios';
 
 export interface JarvisPrefillAgentPayload {
   roleHint?: string;
@@ -69,6 +69,8 @@ interface JarvisCopilotWidgetProps {
   language: SupportedLanguage;
   context: JarvisContextSnapshot;
   agents: AgentRecord[];
+  studioMatrix?: StudioPricingMatrix | null;
+  planTier?: string | null;
   absenceMandate?: OrgAbsenceDelegationMandate | null;
   proactiveTrigger?: JarvisProactiveTrigger | null;
   onDismissProactive?: () => void;
@@ -99,6 +101,8 @@ export const JarvisCopilotWidget: React.FC<JarvisCopilotWidgetProps> = ({
   language,
   context,
   agents,
+  studioMatrix = null,
+  planTier = null,
   absenceMandate = null,
   proactiveTrigger,
   onDismissProactive,
@@ -959,6 +963,9 @@ export const JarvisCopilotWidget: React.FC<JarvisCopilotWidgetProps> = ({
                 {guideVisible && guideAgent && (
                   <AgentDeskOnboardingGuide
                     agent={guideAgent}
+                    studioMatrix={studioMatrix}
+                    organizationId={context.organizationId || null}
+                    planTier={planTier}
                     reopenSignal={guideReopenSeq}
                     onDismiss={() => setGuideVisible(false)}
                     onTriggerQuickAction={(prompt) => {

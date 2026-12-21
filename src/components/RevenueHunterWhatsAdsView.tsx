@@ -17,6 +17,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Sparkles,
+  Store,
   Swords,
   Target,
   TrendingUp,
@@ -47,6 +48,7 @@ import { apiFetch } from '../lib/supabaseClient';
 import { emitGlobalToast } from '../lib/actionConfirmBus';
 import { formatCurrencyAmount, type SupportedCurrency } from '../lib/localeCurrency';
 import { GeneralPaymentModal } from './GeneralPaymentModal';
+import { WhatsAdsStorefrontsTab } from './WhatsAdsStorefrontsTab';
 
 interface RevenueHunterWhatsAdsViewProps {
   uiMode: UiMode;
@@ -58,7 +60,7 @@ interface RevenueHunterWhatsAdsViewProps {
   onRefreshWorkspace?: () => void;
 }
 
-type ActiveTab = 'hunter' | 'permissions' | 'studio_bridge' | 'stats';
+type ActiveTab = 'hunter' | 'permissions' | 'studio_bridge' | 'stats' | 'storefronts';
 
 const CHANNEL_OPTIONS: {
   id: WhatsAdsChannelType;
@@ -98,7 +100,15 @@ export const RevenueHunterWhatsAdsView: React.FC<RevenueHunterWhatsAdsViewProps>
   organizationCountry = 'BJ',
   onRefreshWorkspace,
 }) => {
-  const [activeTab, setActiveTab] = useState<ActiveTab>('hunter');
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
+    try {
+      const tabParam = new URLSearchParams(window.location.search).get('tab');
+      if (tabParam === 'storefronts' || tabParam === 'vitrines') return 'storefronts';
+    } catch {
+      // ignore
+    }
+    return 'hunter';
+  });
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
@@ -811,7 +821,15 @@ export const RevenueHunterWhatsAdsView: React.FC<RevenueHunterWhatsAdsViewProps>
 
   function handleOpenCheckoutPopup(checkoutUrl: string) {
     setCheckoutFallbackUrl(null);
-    const popup = window.open(checkoutUrl, 'WhatsAdsCheckout', 'width=620,height=780');
+    const width = 960;
+    const height = 780;
+    const left = Math.max(0, Math.round((window.screenLeft ?? window.screenX ?? 0) + ((window.innerWidth || screen.width) - width) / 2));
+    const top = Math.max(0, Math.round((window.screenTop ?? window.screenY ?? 0) + ((window.innerHeight || screen.height) - height) / 2));
+    const popup = window.open(
+      checkoutUrl,
+      'WhatsAdsCheckout',
+      `scrollbars=yes,resizable=yes,width=${width},height=${height},top=${top},left=${left}`,
+    );
     if (!popup) {
       setCheckoutFallbackUrl(checkoutUrl);
       return;
@@ -1230,6 +1248,7 @@ export const RevenueHunterWhatsAdsView: React.FC<RevenueHunterWhatsAdsViewProps>
           },
           { id: 'studio_bridge' as const, label: '3. Studio Dual & Pont WhatsAds', icon: Megaphone },
           { id: 'stats' as const, label: `4. Stats & Suivi (${campaigns.length})`, icon: TrendingUp },
+          { id: 'storefronts' as const, label: '5. Vitrines', icon: Store },
         ].map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
@@ -2699,6 +2718,23 @@ export const RevenueHunterWhatsAdsView: React.FC<RevenueHunterWhatsAdsViewProps>
             )}
           </div>
         </div>
+      )}
+
+      {/* TAB 5: VITRINES LOCALES WHATSADS */}
+      {activeTab === 'storefronts' && (
+        <WhatsAdsStorefrontsTab
+          organizationId={organizationId}
+          organizationName={organizationName}
+          organizationCountry={organizationCountry}
+          currency={whatsadsStatus?.currency || currency}
+          onRequestOAuthConnect={() => void handleStartOAuthConnect()}
+          onBoostReady={(payload) => {
+            setCheckoutCampaign(payload);
+            setManualWaCampaignId(payload.campaign.whatsadsCampaignId || '');
+            void loadState();
+          }}
+          onOpenPopupUrl={(url) => handleOpenCheckoutPopup(url)}
+        />
       )}
 
       {/* NATIVE WHATSADS CHECKOUT BRIDGE MODAL */}

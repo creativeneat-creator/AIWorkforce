@@ -117,6 +117,7 @@ import { AdminSiteSettingsView, type SiteSettingsTab } from './AdminSiteSettings
 import { GenuisSeoWarRoomView } from './GenuisSeoWarRoomView';
 import { AdminDatabaseView } from './AdminDatabaseView';
 import { AdminSupportHelpCenter } from './AdminSupportHelpCenter';
+import { AdminWorkshopAttributionPanel } from './AdminWorkshopAttributionPanel';
 import { SmartBrandLogo } from './SmartBrandLogo';
 
 export type AdminCenterSectionId =
@@ -351,6 +352,31 @@ export const AdminSuperCenterView: React.FC<AdminSuperCenterViewProps> = ({
     }
   }, [organizationId]);
 
+  useEffect(() => {
+    const syncStudioPricingFromAttribution = () => {
+      void apiFetch<{ pricing: StudioPricingMatrix }>(
+        `/api/admin/super/studio-pricing?organizationId=${encodeURIComponent(organizationId)}`,
+        { skipConfirm: true },
+      )
+        .then((res) => {
+          if (res?.pricing) {
+            setStudioPricing({
+              ...DEFAULT_STUDIO_PRICING_MATRIX,
+              ...res.pricing,
+              btpFeatures: {
+                ...DEFAULT_BTP_FEATURE_PRICING,
+                ...(res.pricing.btpFeatures || {}),
+              },
+              btpAssetOverrides: res.pricing.btpAssetOverrides || {},
+            });
+          }
+        })
+        .catch(() => null);
+    };
+    window.addEventListener('geniis:studio-pricing-updated', syncStudioPricingFromAttribution);
+    return () => window.removeEventListener('geniis:studio-pricing-updated', syncStudioPricingFromAttribution);
+  }, [organizationId]);
+
   const loadUsersAndTeams = useCallback(async () => {
     const [uRes, tRes] = await Promise.all([
       apiFetch<{ users: AdminUserSummary[] }>(
@@ -563,9 +589,10 @@ export const AdminSuperCenterView: React.FC<AdminSuperCenterViewProps> = ({
     e.preventDefault();
     setBusy(true);
     try {
+      const { workshopAttribution: _omitAttribution, ...pricingPayload } = studioPricing;
       const res = await apiFetch<{ pricing: StudioPricingMatrix }>('/api/admin/super/studio-pricing', {
         method: 'POST',
-        body: JSON.stringify({ organizationId, pricing: studioPricing }),
+        body: JSON.stringify({ organizationId, pricing: pricingPayload }),
         confirmTitle: 'Mettre à jour les tarifs des Ateliers Métiers',
         confirmDescription: 'Synchronise immédiatement les coûts (Palier 1/2), promotions et micro-packs sur tous les ateliers (Mode, BTP, Dépannage, Médical).',
         successMessage: 'Tarifs des ateliers métiers mis à jour.',
@@ -2637,6 +2664,13 @@ table{width:100%;border-collapse:collapse;margin-top:24px}th,td{padding:10px;bor
                   </button>
                 </div>
               </form>
+
+              {/* Matrice d'attribution dynamique Ateliers & Studios <-> Postes / Départements / Entreprises */}
+              <AdminWorkshopAttributionPanel
+                organizationId={organizationId}
+                currentPricingMatrix={studioPricing}
+                onMatrixSaved={(nextPricing) => setStudioPricing(nextPricing)}
+              />
 
               {/* Stratégie économique Forfait Gratuit, Bonus au Mérite, Sponsoring & Micro-Pass */}
               <form onSubmit={handleSaveEconomyConfig} className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-emerald-500/40 space-y-5">

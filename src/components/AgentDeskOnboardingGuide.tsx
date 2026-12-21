@@ -13,10 +13,17 @@ import {
 } from 'lucide-react';
 import type { AgentRecord } from '../shared/types.ts';
 import type { FashionAtelierTab } from './FashionAtelierStudioView';
-import { detectStudioDomainFromAgent, type StudioDomainId } from '../shared/verticalStudios';
+import {
+  resolveAgentWorkshops,
+  type StudioDomainId,
+  type StudioPricingMatrix,
+} from '../shared/verticalStudios';
 
 interface AgentDeskOnboardingGuideProps {
   agent: AgentRecord;
+  studioMatrix?: StudioPricingMatrix | null;
+  organizationId?: string | null;
+  planTier?: string | null;
   onTriggerQuickAction: (actionPrompt: string) => void;
   onOpenVaultUpload?: () => void;
   onOpenFashionAtelier?: (tab: FashionAtelierTab) => void;
@@ -57,9 +64,14 @@ export function setGuideDismissed(agentId: string, dismissed: boolean) {
   }
 }
 
-export function resolveOnboardingBlueprint(agent: AgentRecord): ProfessionOnboardingBlueprint {
+export function resolveOnboardingBlueprint(
+  agent: AgentRecord,
+  studioMatrix?: StudioPricingMatrix | null,
+  options?: { organizationId?: string | null; planTier?: string | null },
+): ProfessionOnboardingBlueprint {
   const combined = `${agent.professionId || ''} ${agent.roleTitle || ''} ${agent.department || ''} ${agent.missionSummary || ''}`.toLowerCase();
-  const studioDomain = detectStudioDomainFromAgent(agent);
+  const resolvedWorkshops = resolveAgentWorkshops(agent, studioMatrix, options);
+  const studioDomain = resolvedWorkshops.studioDomains[0] || null;
 
   // 0. Haute Couture, Mode 3D, Pagne, Beauté & Mannequinat
   if (studioDomain === 'fashion') {
@@ -467,6 +479,9 @@ type GuideStep = 'hidden' | 'ask' | 'step_1' | 'step_2' | 'step_3';
 
 export const AgentDeskOnboardingGuide: React.FC<AgentDeskOnboardingGuideProps> = ({
   agent,
+  studioMatrix = null,
+  organizationId = null,
+  planTier = null,
   onTriggerQuickAction,
   onOpenVaultUpload,
   onOpenFashionAtelier,
@@ -475,7 +490,7 @@ export const AgentDeskOnboardingGuide: React.FC<AgentDeskOnboardingGuideProps> =
   reopenSignal = 0,
 }) => {
   const [step, setStep] = useState<GuideStep>(() => (isGuideDismissed(agent.id) ? 'hidden' : 'ask'));
-  const blueprint = resolveOnboardingBlueprint(agent);
+  const blueprint = resolveOnboardingBlueprint(agent, studioMatrix, { organizationId, planTier });
 
   // Sync visibility when switching agents
   useEffect(() => {

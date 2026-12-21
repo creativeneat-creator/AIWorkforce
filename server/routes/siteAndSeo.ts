@@ -35,7 +35,15 @@ import {
   type SupportedLanguage,
 } from '../../src/shared/types.ts';
 import { adminPlatformStore } from '../services/adminPlatformStore.ts';
-import { createSignedReadUrlR2, isR2Configured, sanitizeObjectFilename, uploadBufferToR2 } from '../services/r2.ts';
+import {
+  createSignedReadUrlR2,
+  isR2Configured,
+  readBrandMediaFromStorage,
+  sanitizeObjectFilename,
+  uploadBrandMediaToStorage,
+  uploadBufferToR2,
+} from '../services/r2.ts';
+import { hydrateStorageConfigFromVault } from '../services/cloudflareStore.ts';
 import { buildDesktopInstallerPayload } from './deviceAutopilot.ts';
 import { getUiTranslationCacheStats, translateUiBatch } from '../services/uiTranslatorService.ts';
 import {
@@ -80,6 +88,16 @@ const installerUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 150 * 1024 * 1024 },
 });
+
+const brandMediaUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 },
+});
+
+const brandMediaMemoryCache = new Map<
+  string,
+  { buffer: Buffer; contentType: string; contentEncoding?: string; etag: string }
+>();
 
 function isSafeHttpUrl(raw: unknown): boolean {
   if (typeof raw !== 'string') return false;
@@ -190,12 +208,14 @@ sitePublicRouter.get('/robots.txt', async (req: Request, res: Response) => {
 sitePublicRouter.get('/sitemap.xml', async (req: Request, res: Response) => {
   try {
     const start = Date.now();
-    const [settings, localPages] = await Promise.all([
+    const { listPublicSlugsForSitemap } = await import('../services/businessNetworkService.ts');
+    const [settings, localPages, proSlugs] = await Promise.all([
       siteSeoStore.getPublicSettings(),
       siteSeoStore.listLocalPages(true),
+      listPublicSlugsForSitemap().catch(() => []),
     ]);
     const baseUrl = getBaseUrlFromReq(req);
-    const xml = generateSitemapXml(baseUrl, settings, localPages);
+    const xml = generateSitemapXml(baseUrl, settings, localPages, proSlugs);
 
     const bot = detectBotName(req.headers['user-agent']);
     if (bot) {
@@ -349,7 +369,17 @@ siteAndSeoApiRouter.get('/site/installers/:platform/download', async (req: Reque
     }
 
     if (entry?.mode === 'uploaded_file') {
+      await hydrateStorageConfigFromVault();
       const meta = await siteSeoStore.getInstallerStorageMeta(rawPlatform);
+      if (meta?.r2ObjectKey && isR2Configured()) {
+        const signed = await createSignedReadUrlR2(
+          meta.r2ObjectKey,
+          600,
+          meta.originalFileName || entry.fileName,
+        );
+        res.redirect(302, signed);
+        return;
+      }
       if (meta?.localFilename) {
         const fullPath = path.join(INSTALLERS_DISK_DIR, path.basename(meta.localFilename));
         const exists = await fs
@@ -364,15 +394,6 @@ siteAndSeoApiRouter.get('/site/installers/:platform/download', async (req: Reque
           res.sendFile(fullPath);
           return;
         }
-      }
-      if (meta?.r2ObjectKey && isR2Configured()) {
-        const signed = await createSignedReadUrlR2(
-          meta.r2ObjectKey,
-          600,
-          meta.originalFileName || entry.fileName,
-        );
-        res.redirect(302, signed);
-        return;
       }
     }
 
@@ -389,6 +410,110 @@ siteAndSeoApiRouter.get('/site/installers/:platform/download', async (req: Reque
     res.status(500).json({ error: err?.message || 'Erreur lors du téléchargement de l’installateur.' });
   }
 });
+
+siteAndSeoApiRouter.get('/public/brand-media/:filename', async (req: Request, res: Response) => {
+  try {
+    const filename = String(req.params.filename || '').trim();
+    if (!/^[a-zA-Z0-9._-]{3,160}$/.test(filename) || filename.includes('..')) {
+      res.status(400).json({ error: 'Nom de fichier invalide.' });
+      return;
+    }
+
+    let entry = brandMediaMemoryCache.get(filename);
+    if (!entry) {
+      await hydrateStorageConfigFromVault();
+      const fetched = await readBrandMediaFromStorage(filename);
+      const etag = `"${crypto.createHash('sha1').update(fetched.buffer).digest('hex')}"`;
+      entry = {
+        buffer: fetched.buffer,
+        contentType: fetched.contentType,
+        contentEncoding: fetched.contentEncoding,
+        etag,
+      };
+      if (brandMediaMemoryCache.size >= 16) {
+        const oldestKey = brandMediaMemoryCache.keys().next().value;
+        if (oldestKey) brandMediaMemoryCache.delete(oldestKey);
+      }
+      brandMediaMemoryCache.set(filename, entry);
+    }
+
+    if (req.headers['if-none-match'] === entry.etag) {
+      res.status(304).end();
+      return;
+    }
+
+    res.setHeader('Content-Type', entry.contentType || 'application/octet-stream');
+    if (entry.contentEncoding) {
+      res.setHeader('Content-Encoding', entry.contentEncoding);
+    }
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('ETag', entry.etag);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (String(entry.contentType).toLowerCase().includes('svg')) {
+      res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+    }
+    res.send(entry.buffer);
+  } catch {
+    res.status(404).json({ error: 'Média de marque introuvable.' });
+  }
+});
+
+siteAndSeoApiRouter.post(
+  '/admin/site-settings/brand-media-upload',
+  verifySupabaseAuth,
+  brandMediaUpload.single('file'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const orgId = String(req.body?.organizationId || 'preview-org-default');
+      await requireAdmin(req, orgId);
+
+      const file = req.file;
+      if (!file || !file.buffer || file.buffer.byteLength === 0) {
+        res.status(400).json({ error: 'Aucun fichier image reçu.' });
+        return;
+      }
+
+      const slot = typeof req.body?.slot === 'string' ? req.body.slot.trim() : 'brand';
+      await hydrateStorageConfigFromVault();
+      const uploaded = await uploadBrandMediaToStorage({
+        slot,
+        filename: file.originalname || `${slot}.png`,
+        mimeType: file.mimetype || 'image/png',
+        buffer: file.buffer,
+      });
+
+      const etag = `"${crypto.createHash('sha1').update(uploaded.buffer).digest('hex')}"`;
+      if (brandMediaMemoryCache.size >= 16) {
+        const oldestKey = brandMediaMemoryCache.keys().next().value;
+        if (oldestKey) brandMediaMemoryCache.delete(oldestKey);
+      }
+      brandMediaMemoryCache.set(uploaded.filename, {
+        buffer: uploaded.buffer,
+        contentType: uploaded.mimeType,
+        contentEncoding: uploaded.contentEncoding,
+        etag,
+      });
+
+      res.status(201).json({
+        url: uploaded.publicPath,
+        filename: uploaded.filename,
+        mimeType: uploaded.mimeType,
+        provider: uploaded.provider,
+        bucket: uploaded.bucket,
+        sizeBytes: uploaded.sizeBytes,
+        originalBytes: uploaded.originalBytes,
+        savedBytes: uploaded.savedBytes,
+        savedPercent: uploaded.savedPercent,
+        strategy: uploaded.strategy,
+        slot,
+      });
+    } catch (err: any) {
+      res.status(400).json({
+        error: err?.message || 'Erreur lors de l’envoi du logo vers le stockage externe (Backblaze B2 / Cloudflare R2).',
+      });
+    }
+  },
+);
 
 siteAndSeoApiRouter.get('/site/local-pages/:country/:slug', async (req: Request, res: Response) => {
   try {
@@ -624,23 +749,21 @@ siteAndSeoApiRouter.post(
       const safeOriginal = sanitizeObjectFilename(file.originalname);
       const diskFilename = `${rawPlatform}-${sha256.slice(0, 12)}-${safeOriginal}`;
 
-      await fs.mkdir(INSTALLERS_DISK_DIR, { recursive: true });
-      await fs.writeFile(path.join(INSTALLERS_DISK_DIR, diskFilename), file.buffer);
-
+      await hydrateStorageConfigFromVault();
       let r2ObjectKey: string | undefined;
-      if (isR2Configured() && file.buffer.byteLength <= 48 * 1024 * 1024) {
-        try {
-          const uploaded = await uploadBufferToR2({
-            organizationId: 'platform-installers',
-            category: 'deliverable',
-            filename: diskFilename,
-            mimeType: 'application/octet-stream',
-            buffer: file.buffer,
-          });
-          r2ObjectKey = uploaded.r2ObjectKey;
-        } catch {
-          // Local disk copy remains primary and operational
-        }
+      if (isR2Configured()) {
+        const uploaded = await uploadBufferToR2({
+          organizationId: 'platform-installers',
+          category: 'deliverable',
+          filename: diskFilename,
+          mimeType: 'application/octet-stream',
+          buffer: file.buffer,
+          maxBytes: 150 * 1024 * 1024,
+        });
+        r2ObjectKey = uploaded.r2ObjectKey;
+      } else {
+        await fs.mkdir(INSTALLERS_DISK_DIR, { recursive: true });
+        await fs.writeFile(path.join(INSTALLERS_DISK_DIR, diskFilename), file.buffer);
       }
 
       const now = new Date().toISOString();
@@ -649,8 +772,8 @@ siteAndSeoApiRouter.post(
         typeof req.body?.releaseNotes === 'string' ? req.body.releaseNotes.trim().slice(0, 400) : undefined;
 
       const meta: InstallerStorageMeta = {
-        storageType: 'local',
-        localFilename: diskFilename,
+        storageType: r2ObjectKey ? 'r2' : 'local',
+        localFilename: r2ObjectKey ? undefined : diskFilename,
         r2ObjectKey,
         originalFileName: safeOriginal,
         mimeType: file.mimetype || 'application/octet-stream',

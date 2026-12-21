@@ -506,23 +506,27 @@ test('World Avatars Catalog contains over 500 avatars across all continents with
   assert.ok(searchResults.length > 50, 'Search should return African avatars');
 });
 
-test('Supabase All-in-One SQL setup file covers all 94 platform tables and schema notification', async () => {
+test('Supabase All-in-One SQL setup file covers all 96 platform tables and schema notification', async () => {
   const { ALL_PLATFORM_TABLES, getAllInOneSqlScript } = await import(
     '../server/services/databaseSyncService.ts'
   );
 
-  assert.equal(ALL_PLATFORM_TABLES.length, 94, 'Platform tables list must define 94 tables');
+  assert.equal(ALL_PLATFORM_TABLES.length, 96, 'Platform tables list must define 96 tables');
   assert.ok(ALL_PLATFORM_TABLES.includes('job_positions'), 'Must include job_positions');
   assert.ok(ALL_PLATFORM_TABLES.includes('organizations'), 'Must include organizations');
   assert.ok(ALL_PLATFORM_TABLES.includes('agent_intelligence_cache'), 'Must include agent_intelligence_cache');
   assert.ok(ALL_PLATFORM_TABLES.includes('enterprise_clauses_and_norms'), 'Must include enterprise_clauses_and_norms');
   assert.ok(ALL_PLATFORM_TABLES.includes('shared_knowledge_packs'), 'Must include shared_knowledge_packs');
+  assert.ok(ALL_PLATFORM_TABLES.includes('jarvis_public_knowledge'), 'Must include jarvis_public_knowledge');
+  assert.ok(ALL_PLATFORM_TABLES.includes('jarvis_user_continuity'), 'Must include jarvis_user_continuity');
 
   const sql = await getAllInOneSqlScript();
   assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.job_positions'), 'SQL script must define job_positions');
   assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.agent_intelligence_cache'), 'SQL script must define agent_intelligence_cache');
   assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.enterprise_clauses_and_norms'), 'SQL script must define enterprise_clauses_and_norms');
   assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.shared_knowledge_packs'), 'SQL script must define shared_knowledge_packs');
+  assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.jarvis_public_knowledge'), 'SQL script must define jarvis_public_knowledge');
+  assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.jarvis_user_continuity'), 'SQL script must define jarvis_user_continuity');
   assert.ok(sql.includes("NOTIFY pgrst, 'reload schema'"), 'SQL script must reload PostgREST schema cache');
   assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.organizations'), 'SQL script must define organizations');
 });

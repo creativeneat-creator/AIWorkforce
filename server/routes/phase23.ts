@@ -59,7 +59,13 @@ import {
   runSocraticTutorTurnWithUAIE,
 } from '../services/geminiPhase23.ts';
 import { planAndRunMissionWithUAIE } from '../services/gemini.ts';
-import { isR2Configured, uploadBufferToR2 } from '../services/r2.ts';
+import {
+  getObjectBufferFromR2,
+  isR2Configured,
+  putRawObjectToStorage,
+  uploadBufferToR2,
+} from '../services/r2.ts';
+import { hydrateStorageConfigFromVault } from '../services/cloudflareStore.ts';
 import {
   PLAN_CATALOG,
   generateSpeechWavWithGemini,
@@ -123,6 +129,89 @@ async function loadPlatform3dAvatarOverrides(): Promise<Record<string, string>> 
     }
   }
   return Object.fromEntries(avatar3dOverridesCache.entries());
+}
+
+const avatar3dMemoryCache = new Map<string, { buffer: Buffer; contentType: string }>();
+
+/**
+ * Serves 3D avatars from Backblaze B2 / S3 storage with L1 memory & local cache,
+ * ensuring generated and customized 3D portraits never 404 after container restarts.
+ */
+export async function serveAvatar3dAsset(req: express.Request, res: express.Response): Promise<void> {
+  try {
+    const filename = String(req.params.filename || '').trim();
+    if (!/^[a-zA-Z0-9._-]{3,160}\.(png|jpg|jpeg|webp)$/i.test(filename) || filename.includes('..')) {
+      res.status(400).json({ error: 'Nom d’avatar 3D invalide.' });
+      return;
+    }
+
+    const memHit = avatar3dMemoryCache.get(filename);
+    if (memHit) {
+      res.setHeader('Content-Type', memHit.contentType);
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(memHit.buffer);
+      return;
+    }
+
+    const localPath = path.join(AVATARS_3D_DIR, path.basename(filename));
+    const localBuf = await fs.readFile(localPath).catch(() => null);
+    if (localBuf) {
+      const ext = path.extname(filename).toLowerCase();
+      const ct = ext === '.webp' ? 'image/webp' : ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : 'image/png';
+      if (avatar3dMemoryCache.size > 300) avatar3dMemoryCache.clear();
+      avatar3dMemoryCache.set(filename, { buffer: localBuf, contentType: ct });
+      res.setHeader('Content-Type', ct);
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(localBuf);
+      return;
+    }
+
+    await hydrateStorageConfigFromVault();
+    if (isR2Configured()) {
+      const directKey = `avatars/3d/${filename}`;
+      let fetched = await getObjectBufferFromR2(directKey).catch(() => null);
+
+      if (!fetched) {
+        const avatarId = filename.replace(/\.(png|jpg|jpeg|webp)$/i, '');
+        const admin = getSupabaseAdmin();
+        if (admin) {
+          const { data } = await admin
+            .from('shared_workforce_resources')
+            .select('payload')
+            .eq('resource_type', 'platform_avatar_3d')
+            .eq('domain', avatarId)
+            .maybeSingle();
+          const legacyKey = (data?.payload as Record<string, unknown> | undefined)?.r2ObjectKey;
+          if (typeof legacyKey === 'string' && legacyKey && !legacyKey.includes('..')) {
+            fetched = await getObjectBufferFromR2(legacyKey).catch(() => null);
+          }
+        }
+      }
+
+      if (fetched) {
+        if (avatar3dMemoryCache.size > 300) avatar3dMemoryCache.clear();
+        avatar3dMemoryCache.set(filename, {
+          buffer: fetched.buffer,
+          contentType: fetched.contentType || 'image/png',
+        });
+        void fs
+          .mkdir(AVATARS_3D_DIR, { recursive: true })
+          .then(() => fs.writeFile(localPath, fetched!.buffer))
+          .catch(() => undefined);
+        res.setHeader('Content-Type', fetched.contentType || 'image/png');
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.send(fetched.buffer);
+        return;
+      }
+    }
+
+    res.status(404).json({ error: 'Avatar 3D introuvable.' });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur lecture avatar 3D.' });
+  }
 }
 
 export async function buildOrganizationQuotaStatus(organizationId: string): Promise<OrganizationQuotaStatus> {
@@ -583,9 +672,21 @@ router.post('/phase2/avatars/customize-3d', verifySupabaseAuth, async (req: Auth
       return;
     }
 
-    await fs.mkdir(AVATARS_3D_DIR, { recursive: true });
+    const buffer = Buffer.from(b64, 'base64');
     const fileName = `custom-${crypto.randomUUID().slice(0, 12)}.png`;
-    await fs.writeFile(path.join(AVATARS_3D_DIR, fileName), Buffer.from(b64, 'base64'));
+    await hydrateStorageConfigFromVault();
+    if (isR2Configured()) {
+      await putRawObjectToStorage({
+        objectKey: `avatars/3d/${fileName}`,
+        buffer,
+        contentType: 'image/png',
+        cacheControl: 'public, max-age=31536000, immutable',
+      });
+    } else {
+      await fs.mkdir(AVATARS_3D_DIR, { recursive: true });
+      await fs.writeFile(path.join(AVATARS_3D_DIR, fileName), buffer);
+    }
+    avatar3dMemoryCache.set(fileName, { buffer, contentType: 'image/png' });
     res.json({ imageUrl: `/assets/avatars3d/${fileName}` });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur génération portrait 3D personnalisé.' });
@@ -657,25 +758,24 @@ router.post('/phase2/admin/generate-3d-avatars-batch', verifySupabaseAuth, async
         continue;
       }
       const buffer = Buffer.from(b64, 'base64');
-      const filePath = path.join(AVATARS_3D_DIR, `${av.id}.png`);
-      await fs.writeFile(filePath, buffer);
-      const publicUrl = `/assets/avatars3d/${av.id}.png`;
+      const fileName = `${av.id}.png`;
+      const publicUrl = `/assets/avatars3d/${fileName}`;
       avatar3dOverridesCache.set(av.id, publicUrl);
+      avatar3dMemoryCache.set(fileName, { buffer, contentType: 'image/png' });
 
+      await hydrateStorageConfigFromVault();
       let r2ObjectKey: string | null = null;
       if (isR2Configured()) {
-        try {
-          const uploaded = await uploadBufferToR2({
-            organizationId: orgId,
-            category: 'avatar',
-            filename: `${av.id}.png`,
-            mimeType: 'image/png',
-            buffer,
-          });
-          r2ObjectKey = uploaded.r2ObjectKey;
-        } catch {
-          // non-blocking archive backup
-        }
+        const stored = await putRawObjectToStorage({
+          objectKey: `avatars/3d/${fileName}`,
+          buffer,
+          contentType: 'image/png',
+          cacheControl: 'public, max-age=31536000, immutable',
+        });
+        r2ObjectKey = stored.objectKey;
+      } else {
+        await fs.mkdir(AVATARS_3D_DIR, { recursive: true });
+        await fs.writeFile(path.join(AVATARS_3D_DIR, fileName), buffer);
       }
 
       if (admin) {

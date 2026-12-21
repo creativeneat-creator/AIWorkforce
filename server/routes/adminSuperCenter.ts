@@ -185,11 +185,55 @@ router.post('/admin/super/studio-pricing', verifySupabaseAuth, async (req: Authe
     await requireSuperAdmin(req, organizationId);
     const current = await adminPlatformStore.getStudioPricingMatrix();
     const { sanitizeStudioPricingInput } = await import('../services/verticalStudiosService.ts');
-    const clean = sanitizeStudioPricingInput(pricing, current);
+    const clean = sanitizeStudioPricingInput(
+      { ...(pricing && typeof pricing === 'object' ? pricing : {}), workshopAttribution: current.workshopAttribution },
+      current,
+    );
     const saved = await adminPlatformStore.saveStudioPricingMatrix(clean);
     res.json({ pricing: saved });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || 'Impossible de sauvegarder les tarifs ateliers.' });
+  }
+});
+
+router.get('/admin/super/workshop-attribution', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    await requireSuperAdmin(req, typeof req.query.organizationId === 'string' ? req.query.organizationId : undefined);
+    const [pricing, organizations, agents] = await Promise.all([
+      adminPlatformStore.getStudioPricingMatrix(),
+      adminPlatformStore.listAllOrganizations(),
+      adminPlatformStore.listAgentsForWorkshopAttribution(),
+    ]);
+    res.json({
+      attribution: pricing.workshopAttribution,
+      organizations: organizations.map((o) => ({
+        id: o.id,
+        name: o.name,
+        sector: o.sector,
+        country: o.country,
+        planTier: o.planTier,
+      })),
+      agents,
+    });
+  } catch (err: any) {
+    res.status(403).json({ error: err?.message || 'Accès refusé.' });
+  }
+});
+
+router.post('/admin/super/workshop-attribution', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { organizationId, attribution } = req.body || {};
+    await requireSuperAdmin(req, organizationId);
+    const current = await adminPlatformStore.getStudioPricingMatrix();
+    const { sanitizeStudioPricingInput } = await import('../services/verticalStudiosService.ts');
+    const clean = sanitizeStudioPricingInput(
+      { ...current, workshopAttribution: attribution },
+      current,
+    );
+    const saved = await adminPlatformStore.saveStudioPricingMatrix(clean);
+    res.json({ attribution: saved.workshopAttribution, pricing: saved });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Impossible de sauvegarder la matrice d’attribution des ateliers.' });
   }
 });
 

@@ -5,6 +5,7 @@ import { Document, HeadingLevel, Packer, Paragraph, TextRun } from 'docx';
 import ExcelJS from 'exceljs';
 import PptxGenJS from 'pptxgenjs';
 import { getSupabaseAdmin } from './supabase.ts';
+import { getJsonFromStorage, isR2Configured, putJsonToStorage } from './r2.ts';
 
 export interface ExportSection {
   heading?: string;
@@ -48,6 +49,7 @@ export function computeDocumentSeal(input: {
   sections: ExportSection[];
   issuer?: string;
   sealId?: string;
+  organizationId?: string;
 }): DocumentSealRecord {
   const canonicalPayload = JSON.stringify({
     title: input.title,
@@ -73,12 +75,18 @@ export function computeDocumentSeal(input: {
   };
   getSealRegistry().set(sealId, record);
 
-  // Persist seal asynchronously to Supabase audit_logs so verification survives server restarts
+  // Persist seal to Backblaze B2 / S3 object storage so verification survives container restarts
+  if (isR2Configured()) {
+    void putJsonToStorage(`pdf-seals/${sealId}.json`, record);
+  }
+
+  // Only write audit log when a real organization UUID is supplied (never dummy 0000... UUID)
+  const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const admin = getSupabaseAdmin();
-  if (admin) {
+  if (admin && input.organizationId && uuidRe.test(input.organizationId)) {
     void Promise.resolve(
       admin.from('audit_logs').insert({
-        organization_id: '00000000-0000-0000-0000-000000000000',
+        organization_id: input.organizationId,
         actor_type: 'system',
         actor_id: 'document-exporter',
         action: 'document.pdf_sealed',
@@ -88,7 +96,9 @@ export function computeDocumentSeal(input: {
         decision: 'approved',
         metadata: record,
       }),
-    ).catch(() => undefined);
+    ).catch((err) => {
+      console.warn('[DocumentSeal] Échec audit_logs (non bloquant):', err?.message || err);
+    });
   }
 
   return record;
@@ -154,6 +164,26 @@ export async function verifyDocumentSealPersistent(params: {
   const cleanHmac = String(params.hmacSha256 || '').trim().toLowerCase();
   const hmacMatches = (presented: string, expected: string) =>
     presented === expected.toLowerCase() || (presented.length >= 32 && expected.toLowerCase().startsWith(presented));
+
+  // Primary persistent lookup: Backblaze B2 / S3 storage
+  if (cleanId && isR2Configured()) {
+    const s3Record = await getJsonFromStorage<DocumentSealRecord>(`pdf-seals/${cleanId}.json`);
+    if (s3Record && s3Record.sealId) {
+      getSealRegistry().set(s3Record.sealId, s3Record);
+      if (cleanHmac && !hmacMatches(cleanHmac, s3Record.hmacSha256)) {
+        return {
+          valid: false,
+          seal: null,
+          reason: 'Empreinte HMAC non concordante : le document a peut-être été modifié.',
+        };
+      }
+      return {
+        valid: true,
+        seal: s3Record,
+        reason: `Sceau cryptographique valide (${s3Record.sealId}) vérifié sur Backblaze/S3.`,
+      };
+    }
+  }
 
   const admin = getSupabaseAdmin();
   if (admin && (cleanId || cleanSha)) {

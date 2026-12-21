@@ -667,8 +667,8 @@ if (!gStorage.__uawInstallerStorageMap) {
 }
 const installerStorageMap = gStorage.__uawInstallerStorageMap;
 
-const PUBLIC_CACHE_TTL_MS = 60_000;
-const PUBLIC_STALE_TTL_MS = 300_000;
+const PUBLIC_CACHE_TTL_MS = 30 * 60_000;
+const PUBLIC_STALE_TTL_MS = 2 * 60 * 60_000;
 let settingsCache: { value: SiteAdminSettings; expiresAt: number; staleUntil: number } | null = null;
 let faqsCache: { all?: SiteFaqItem[]; published?: SiteFaqItem[]; expiresAt: number; staleUntil: number } | null = null;
 let localPagesCache: { all?: SeoLocalPage[]; published?: SeoLocalPage[]; expiresAt: number; staleUntil: number } | null = null;
@@ -695,6 +695,9 @@ function normalizeTrimmedLogoUrl(url?: string | null): string {
   if (!url || typeof url !== 'string') return '';
   const trimmed = url.trim();
   if (trimmed.startsWith('data:image/webp;base64,UklGRpYcAQBXRUJQV')) {
+    return '/images/logo_geniis.webp';
+  }
+  if (trimmed.startsWith('data:image/') && trimmed.length > 4096) {
     return '/images/logo_geniis.webp';
   }
   return trimmed;
@@ -1115,8 +1118,8 @@ export const siteSeoStore = {
         id: 'default',
         site_name: next.siteName,
         slogan: next.slogan,
-        logo_url: next.logoUrlLight || next.logoUrlDark || next.logoUrl || '',
-        favicon_url: next.faviconUrl,
+        logo_url: normalizeTrimmedLogoUrl(next.logoUrlLight || next.logoUrlDark || next.logoUrl || ''),
+        favicon_url: normalizeTrimmedLogoUrl(next.faviconUrl),
         company_legal_name: next.companyLegalName,
         developer_credit_name: next.developerCreditName,
         copyright_template: next.copyrightTemplate,
@@ -1820,28 +1823,37 @@ export const siteSeoStore = {
     }
 
     mem.analyticsEvents.unshift(ev);
-    if (mem.analyticsEvents.length > 2000) mem.analyticsEvents.length = 2000;
+    if (mem.analyticsEvents.length > 500) mem.analyticsEvents.length = 500;
 
-    const admin = getSupabaseAdmin();
-    if (admin) {
-      await admin
-        .from('site_analytics_events')
-        .insert({
-          id: ev.id,
-          session_id: ev.sessionId,
-          path: ev.path,
-          country_code: ev.countryCode,
-          city: ev.city,
-          service_name: ev.serviceName,
-          prev_path: ev.prevPath || null,
-          duration_sec: ev.durationSec,
-          scroll_depth: ev.scrollDepth,
-          is_bot: ev.isBot,
-          bot_name: ev.botName || null,
-          http_status: ev.httpStatus,
-          response_ms: ev.responseMs,
-        })
-        .then(() => undefined, () => undefined);
+    // Disable automatic DB inserts into site_analytics_events by default to protect 500MB Supabase Nano disk & IO budget.
+    const isLocalHostIp =
+      !ev.ipAddress ||
+      ev.ipAddress === '127.0.0.1' ||
+      ev.ipAddress === '::1' ||
+      ev.ipAddress === '::ffff:127.0.0.1' ||
+      ev.ipAddress.startsWith('127.');
+    if (process.env.ENABLE_DB_ANALYTICS === 'true' && !(ev.isBot && isLocalHostIp)) {
+      const admin = getSupabaseAdmin();
+      if (admin) {
+        await admin
+          .from('site_analytics_events')
+          .insert({
+            id: ev.id,
+            session_id: ev.sessionId,
+            path: ev.path,
+            country_code: ev.countryCode,
+            city: ev.city,
+            service_name: ev.serviceName,
+            prev_path: ev.prevPath || null,
+            duration_sec: ev.durationSec,
+            scroll_depth: ev.scrollDepth,
+            is_bot: ev.isBot,
+            bot_name: ev.botName || null,
+            http_status: ev.httpStatus,
+            response_ms: ev.responseMs,
+          })
+          .then(() => undefined, () => undefined);
+      }
     }
     return ev;
   },
@@ -2819,6 +2831,10 @@ export const siteSeoStore = {
   async saveAuditSnapshot(snapshot: SeoAuditSnapshot): Promise<void> {
     mem.auditSnapshots.unshift(snapshot);
     if (mem.auditSnapshots.length > 20) mem.auditSnapshots.length = 20;
+    // Only persist SEO snapshots to Supabase when explicitly enabled to prevent unbounded JSON bloat.
+    if (process.env.ENABLE_DB_SEO_SNAPSHOTS !== 'true') {
+      return;
+    }
     const admin = getSupabaseAdmin();
     if (admin) {
       await admin.from('seo_audit_snapshots').insert({
@@ -2835,6 +2851,18 @@ export const siteSeoStore = {
         decisions: snapshot.decisions,
         checks: snapshot.checks,
       });
+      // Keep only the 10 most recent snapshots in DB.
+      const { data: oldRows } = await admin
+        .from('seo_audit_snapshots')
+        .select('id')
+        .order('created_at', { ascending: false })
+        .range(10, 60);
+      if (Array.isArray(oldRows) && oldRows.length > 0) {
+        const idsToDelete = oldRows.map((r: any) => r.id).filter(Boolean);
+        if (idsToDelete.length > 0) {
+          await admin.from('seo_audit_snapshots').delete().in('id', idsToDelete);
+        }
+      }
     }
   },
 
@@ -2980,11 +3008,13 @@ export function generateSitemapXml(
   baseUrl: string,
   settings: SitePublicSettings | SiteAdminSettings,
   localPages: SeoLocalPage[],
+  extraProSlugs: Array<{ slug: string; updatedAt?: string }> = [],
 ): string {
   const cleanBase = baseUrl.replace(/\/+$/, '');
   const nowDate = new Date().toISOString().split('T')[0];
   const urls: { loc: string; priority: string; changefreq: string }[] = [
     { loc: `${cleanBase}/`, priority: '1.0', changefreq: 'daily' },
+    { loc: `${cleanBase}/explorer`, priority: '0.8', changefreq: 'daily' },
   ];
 
   for (const extra of settings.seoConfig.sitemapExtraPaths || []) {
@@ -3000,6 +3030,16 @@ export function generateSitemapXml(
       priority: '0.85',
       changefreq: 'weekly',
     });
+  }
+
+  for (const pro of extraProSlugs) {
+    if (pro.slug && /^[a-z0-9-]+$/.test(pro.slug)) {
+      urls.push({
+        loc: `${cleanBase}/pro/${pro.slug}`,
+        priority: '0.75',
+        changefreq: 'weekly',
+      });
+    }
   }
 
   const body = urls

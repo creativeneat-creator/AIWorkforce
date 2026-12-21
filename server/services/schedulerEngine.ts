@@ -294,17 +294,19 @@ export async function runSchedulerTick(): Promise<{
   }
 }
 
-export function startWorkforceScheduler(intervalMs = 60000): void {
+export function startWorkforceScheduler(intervalMs = 300000): void {
   if (schedulerInterval) return;
+  const safeIntervalMs = Math.max(60000, intervalMs);
   state.active = true;
-  state.intervalMs = intervalMs;
-  // Run first tick after 5s to allow server initialization
+  state.intervalMs = safeIntervalMs;
+  // Run first tick after 15s to allow server initialization
   setTimeout(() => {
     void runSchedulerTick();
-  }, 5000);
+  }, 15000).unref();
   schedulerInterval = setInterval(() => {
     void runSchedulerTick();
-  }, intervalMs);
+  }, safeIntervalMs);
+  schedulerInterval.unref();
 }
 
 export function stopWorkforceScheduler(): void {

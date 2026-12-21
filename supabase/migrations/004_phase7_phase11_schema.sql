@@ -55,20 +55,25 @@ alter table public.shared_workforce_resources enable row level security;
 alter table public.payment_orders enable row level security;
 alter table public.digital_twin_scenarios enable row level security;
 
+drop policy if exists "shared_resources_read_approved_or_owner" on public.shared_workforce_resources;
 create policy "shared_resources_read_approved_or_owner" on public.shared_workforce_resources
   for select using (
     moderation_status = 'approved'
     or public.is_org_member(source_organization_id)
   );
 
+drop policy if exists "shared_resources_owner_write" on public.shared_workforce_resources;
 create policy "shared_resources_owner_write" on public.shared_workforce_resources
   for insert with check (public.is_org_member(source_organization_id));
 
+drop policy if exists "shared_resources_owner_update" on public.shared_workforce_resources;
 create policy "shared_resources_owner_update" on public.shared_workforce_resources
   for update using (public.is_org_member(source_organization_id));
 
+drop policy if exists "payment_orders_org_member" on public.payment_orders;
 create policy "payment_orders_org_member" on public.payment_orders
   for all using (public.is_org_member(organization_id));
 
+drop policy if exists "digital_twin_org_member" on public.digital_twin_scenarios;
 create policy "digital_twin_org_member" on public.digital_twin_scenarios
   for all using (public.is_org_member(organization_id));

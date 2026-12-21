@@ -1,8 +1,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { SupportedLanguage } from '../../src/shared/types.ts';
-import { getSupabaseAdmin } from './supabase.ts';
+import { getSupabaseAdmin, isMissingSchemaTableError } from './supabase.ts';
 import { translateUiBatch } from './uiTranslatorService.ts';
+import { getJsonFromStorage, isR2Configured, putJsonToStorage } from './r2.ts';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface PublicRagDoc {
   id: string;
@@ -498,7 +501,14 @@ async function ensureCustomRagLoaded(): Promise<void> {
       }
     }
   } catch {
-    // first run
+    if (isR2Configured()) {
+      const s3Docs = await getJsonFromStorage<PublicRagDoc[]>('jarvis/custom-rag-docs.json');
+      if (Array.isArray(s3Docs)) {
+        for (const d of s3Docs) {
+          if (d && d.id) memCustomRagDocs.set(d.id, d);
+        }
+      }
+    }
   }
 }
 
@@ -524,6 +534,10 @@ export async function addCustomAdminRagDoc(doc: {
   };
   memCustomRagDocs.set(id, newDoc);
 
+  if (isR2Configured()) {
+    void putJsonToStorage('jarvis/custom-rag-docs.json', Array.from(memCustomRagDocs.values()));
+  }
+
   try {
     await fs.mkdir(path.dirname(CUSTOM_RAG_FILE), { recursive: true });
     await fs.writeFile(CUSTOM_RAG_FILE, JSON.stringify(Array.from(memCustomRagDocs.values()), null, 2), 'utf-8');
@@ -536,7 +550,7 @@ export async function addCustomAdminRagDoc(doc: {
   if (admin) {
     void (async () => {
       try {
-        await admin.from('jarvis_public_knowledge').upsert({
+        const { error } = await admin.from('jarvis_public_knowledge').upsert({
           id: newDoc.id,
           node_id: newDoc.nodeId,
           category: newDoc.category,
@@ -545,8 +559,11 @@ export async function addCustomAdminRagDoc(doc: {
           keywords: newDoc.keywords,
           updated_at: new Date().toISOString(),
         });
-      } catch {
-        // non-blocking
+        if (error && !isMissingSchemaTableError(error)) {
+          console.warn('[JarvisRAG] Échec sauvegarde jarvis_public_knowledge:', error.message);
+        }
+      } catch (err: any) {
+        console.warn('[JarvisRAG] Erreur réseau sauvegarde jarvis_public_knowledge:', err?.message || err);
       }
     })();
   }
@@ -708,7 +725,7 @@ export async function getPrivateJarvisContinuity(
   if (cached) return cached;
 
   const admin = getSupabaseAdmin();
-  if (admin) {
+  if (admin && UUID_RE.test(userId)) {
     try {
       const { data, error } = await admin
         .from('jarvis_user_continuity')
@@ -716,6 +733,9 @@ export async function getPrivateJarvisContinuity(
         .eq('user_id', userId)
         .eq('organization_id', organizationId)
         .maybeSingle();
+      if (error && !isMissingSchemaTableError(error)) {
+        console.warn('[JarvisContinuity] Lecture DB échouée:', error.message);
+      }
       if (!error && data) {
         const rec: PrivateContinuityRecord = {
           userId,
@@ -731,8 +751,8 @@ export async function getPrivateJarvisContinuity(
         memPrivateContinuity.set(key, rec);
         return rec;
       }
-    } catch {
-      // ignore if optional table absent
+    } catch (err: any) {
+      console.warn('[JarvisContinuity] Erreur lecture DB:', err?.message || err);
     }
   }
   return null;
@@ -770,9 +790,9 @@ export async function savePrivateJarvisContinuity(
   void flushPrivateContinuityDisk();
 
   const admin = getSupabaseAdmin();
-  if (admin) {
+  if (admin && UUID_RE.test(userId)) {
     try {
-      await admin.from('jarvis_user_continuity').upsert(
+      const { error } = await admin.from('jarvis_user_continuity').upsert(
         {
           user_id: userId,
           organization_id: organizationId,
@@ -786,8 +806,11 @@ export async function savePrivateJarvisContinuity(
         },
         { onConflict: 'user_id,organization_id' },
       );
-    } catch {
-      // ignore if optional table absent
+      if (error && !isMissingSchemaTableError(error)) {
+        console.warn('[JarvisContinuity] Écriture DB échouée:', error.message);
+      }
+    } catch (err: any) {
+      console.warn('[JarvisContinuity] Erreur écriture DB:', err?.message || err);
     }
   }
   return next;

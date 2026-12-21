@@ -15,7 +15,12 @@ import {
   type CountrySpec,
   type WorldContinent,
 } from './worldCountries';
-import { detectStudioDomainFromAgent, type StudioDomainId } from './verticalStudios';
+import {
+  resolveAgentWorkshops,
+  type StudioDomainId,
+  type StudioPricingMatrix,
+  type WorkshopAttributionMatrix,
+} from './verticalStudios';
 
 export {
   WORLD_CONTINENTS,
@@ -1051,6 +1056,7 @@ export interface UnlockedRoleCapabilities {
   canCreative: boolean;
   canSeoStudio: boolean;
   canDevStudio: boolean;
+  canLocalStorefront: boolean;
   unlockedVerticalDomains: StudioDomainId[];
   activeAgentsCount: number;
   activeDepartments: ActiveDepartmentShortcut[];
@@ -1059,6 +1065,8 @@ export interface UnlockedRoleCapabilities {
 export function computeUnlockedRoleCapabilities(
   agents: AgentRecord[],
   _isPlatformAdmin = false,
+  studioMatrix?: StudioPricingMatrix | WorkshopAttributionMatrix | null,
+  options?: { organizationId?: string | null; planTier?: string | null },
 ): UnlockedRoleCapabilities {
   const activeAgents = (agents || []).filter((a) => a.status === 'active');
 
@@ -1067,49 +1075,26 @@ export function computeUnlockedRoleCapabilities(
   let hasCreative = false;
   let hasSeo = false;
   let hasDev = false;
+  let hasLocalStorefront = false;
   const verticalDomainsSet = new Set<StudioDomainId>();
 
   const deptMap = new Map<string, { count: number; titles: string[] }>();
 
   for (const agent of activeAgents) {
-    const title = (agent.roleTitle || '').toLowerCase();
-    const dept = (agent.department || '').toLowerCase();
-    // Match strictly on recruited role title & department (never missionSummary) to avoid false positives
-    const hay = `${title} ${dept}`;
-
-    const detectedDomain = detectStudioDomainFromAgent({
-      roleTitle: agent.roleTitle,
-      department: agent.department,
-    });
-    if (detectedDomain) {
-      verticalDomainsSet.add(detectedDomain);
-      if (detectedDomain === 'fashion') {
-        hasCreative = true;
+    const resolved = resolveAgentWorkshops(agent, studioMatrix, options);
+    if (resolved.visibility.showInSidebar) {
+      for (const d of resolved.studioDomains) {
+        verticalDomainsSet.add(d);
+        if (d === 'fashion') {
+          hasCreative = true;
+        }
       }
-    }
-
-    if (/(répétiteur|repetiteur|\btutor\b|soutien scolaire|aide aux devoirs)/.test(hay)) {
-      hasTutor = true;
-    }
-    if (/(enseignant|professeur|\bteacher\b|assistant pédagogique|gestion de classe|formateur)/.test(hay)) {
-      hasTeacher = true;
-    }
-    if (
-      /(tournage|réalisateur|monteur|vidéaste|graphiste|designer|studio créatif|studio audiovisuel|audiovisuel|cinéma|community manager|social media|photographe|ingénieur son|sound designer|directeur artistique|production vidéo|production audiovisuelle|création,\s*médias|coutur|stylist|mod[ée]list|patron|tailleur|pagne|tissu|mode|coiff|tresse|locks|barbier|esth[ée]ti|maquill|ongler|mannequin|casting|booker|mariag|maroquin|bijou)/.test(
-        hay,
-      )
-    ) {
-      hasCreative = true;
-    }
-    if (/(\bseo\b|référencement|visibilité web|acquisition web)/.test(hay)) {
-      hasSeo = true;
-    }
-    if (
-      /(développeur|\bdeveloper\b|ingénieur logiciel|\bsoftware\b|webmaster|\bdevops\b|fullstack|full-stack|frontend|backend|architecte cloud)/.test(
-        hay,
-      )
-    ) {
-      hasDev = true;
+      if (resolved.workshops.includes('tutor_pedagogical')) hasTutor = true;
+      if (resolved.workshops.includes('teacher_assistant')) hasTeacher = true;
+      if (resolved.workshops.includes('creative_studio')) hasCreative = true;
+      if (resolved.workshops.includes('seo_studio')) hasSeo = true;
+      if (resolved.workshops.includes('dev_studio')) hasDev = true;
+      if (resolved.workshops.includes('local_storefront')) hasLocalStorefront = true;
     }
 
     const cleanDept = (agent.department || 'Opérations').trim();
@@ -1131,12 +1116,13 @@ export function computeUnlockedRoleCapabilities(
   );
 
   return {
-    // Specialty studios unlock strictly when the user has recruited & activated a matching position
+    // Specialty studios unlock strictly when the active position warrants them or Admin explicitly assigned them
     canTutor: hasTutor,
     canTeacher: hasTeacher,
     canCreative: hasCreative,
     canSeoStudio: hasSeo,
     canDevStudio: hasDev,
+    canLocalStorefront: hasLocalStorefront,
     unlockedVerticalDomains: Array.from(verticalDomainsSet),
     activeAgentsCount: activeAgents.length,
     activeDepartments,

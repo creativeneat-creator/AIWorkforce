@@ -95,3 +95,152 @@ export function shouldShowWhatsAdsBoostInHeader(
     (m) => messageHasPromoMedia(m) || AD_INTENT_CONTENT_RE.test(m.content || ''),
   );
 }
+
+const STOREFRONT_INTENT_RE =
+  /\b(vitrine\s*locale|vitrine|boutique|e-?commerce|catalogue|vendre|vente[s]?|client[s]?\s+loca(?:ux|les)|trouver\s+des\s+clients|commandes?|whatsapp\s*business|whatsads|prestation[s]?|service[s]?\s+[àa]\s+domicile|cours\s+payants|artisan|commerce|devis\s+client|stock\s+[àa]\s+[eé]couler|lancer\s+mon\s+activit[eé]|fiche\s+produit|tarifs?\s+clients?)\b/i;
+
+const EXPLICIT_SELLING_OVERRIDE_RE =
+  /\b(vitrine|vendre|vente[s]?|boutique|catalogue|cours\s+payants|mon[eé]tiser|trouver\s+des\s+[eé]l[eè]ves|prestation\s+payante)\b/i;
+
+export interface ChatStorefrontNeedAnalysis {
+  suggestedTitle: string;
+  suggestedCategory: string;
+  suggestedDescription: string;
+  mediaUrl: string | null;
+  summaryReason: string;
+  isIndividualContext: boolean;
+}
+
+export function shouldShowLocalStorefrontInChatToolbar(
+  thread: DeskChatThread | null | undefined,
+  primaryAgent?: AgentRecord | null,
+  draftText?: string,
+  attributedHasStorefront = false,
+): boolean {
+  if (!thread) return false;
+  if (attributedHasStorefront) return true;
+  if (isCommercialOrCreativeAgent(thread, primaryAgent)) return true;
+
+  const combinedText = [
+    draftText || '',
+    ...(thread.messages || []).slice(-6).map((m) => m.content || ''),
+  ].join('\n');
+
+  if (isNonAdvertisingThread(thread, primaryAgent)) {
+    // Even for tutors/specialists, show if the user explicitly asks to sell courses/services locally
+    return EXPLICIT_SELLING_OVERRIDE_RE.test(combinedText);
+  }
+
+  return STOREFRONT_INTENT_RE.test(combinedText) || AD_INTENT_CONTENT_RE.test(combinedText);
+}
+
+export function shouldShowLocalStorefrontOnMessage(
+  msg: DeskChatMessage,
+  thread: DeskChatThread | null | undefined,
+  primaryAgent?: AgentRecord | null,
+  allowSuggestion = true,
+): boolean {
+  if (!allowSuggestion) return false;
+  if (msg.senderType === 'user') return false;
+  const content = (msg.content || '').trim();
+  if (!content && !messageHasPromoMedia(msg)) return false;
+
+  if (isNonAdvertisingThread(thread, primaryAgent)) {
+    return EXPLICIT_SELLING_OVERRIDE_RE.test(content);
+  }
+
+  if (STOREFRONT_INTENT_RE.test(content)) return true;
+  if (messageHasPromoMedia(msg)) return true;
+  if (shouldShowWhatsAdsBoostOnMessage(msg, thread, primaryAgent)) return true;
+  return false;
+}
+
+export function extractStorefrontNeedAnalysis(params: {
+  thread?: DeskChatThread | null;
+  primaryAgent?: AgentRecord | null;
+  organizationName: string;
+  focusMessage?: DeskChatMessage | null;
+}): ChatStorefrontNeedAnalysis {
+  const { thread, primaryAgent, organizationName, focusMessage } = params;
+  const lastAgentMsg =
+    focusMessage ||
+    [...(thread?.messages || [])]
+      .reverse()
+      .find((m) => m.senderType === 'agent' && (m.content || '').trim().length > 0) ||
+    null;
+
+  const roleBlob = `${primaryAgent?.roleTitle || ''} ${primaryAgent?.department || ''}`.toLowerCase();
+  const topicText = `${lastAgentMsg?.content || ''} ${thread?.title || ''}`.toLowerCase();
+
+  const detectCategoryFromText = (txt: string): string | null => {
+    if (/(coutur|stylis|pagne|mode|coiff|esth[ée]t|beaut[eé])/.test(txt)) {
+      return 'Mode, Couture & Beauté';
+    }
+    if (/(p[aâ]tiss|g[aâ]teau|cake|cuisine|traiteur|restaurant|boulanger)/.test(txt)) {
+      return 'Restauration & Pâtisserie';
+    }
+    if (/(btp|peinture|architect|menuis|ferronn|paysag|jardin|carrel)/.test(txt)) {
+      return 'BTP, Habitat & Artisanat';
+    }
+    if (/(d[eé]pann|r[eé]par|m[eé]can|froid|clim|solaire|plomb)/.test(txt)) {
+      return 'Dépannage & Services techniques';
+    }
+    if (/(bijou|joaill|maroquin)/.test(txt)) {
+      return 'Bijouterie & Maroquinerie';
+    }
+    if (/(r[eé]p[eé]titeur|tutrice|cours|formation|enseign)/.test(txt)) {
+      return 'Cours & Accompagnement';
+    }
+    if (/(sant[eé]|clinique|pharmac|optique|dentaire)/.test(txt)) {
+      return 'Santé & Bien-être';
+    }
+    return null;
+  };
+
+  const suggestedCategory =
+    detectCategoryFromText(topicText) ||
+    detectCategoryFromText(roleBlob) ||
+    'Commerce & Services locaux';
+
+  const cleanLines = (lastAgentMsg?.content || '')
+    .split('\n')
+    .map((l) => l.replace(/^[#*\->\s]+/, '').trim())
+    .filter((l) => l.length >= 6);
+
+  const firstFileLabel =
+    lastAgentMsg?.deliverableFiles?.[0]?.previewTitle ||
+    lastAgentMsg?.deliverableFiles?.[0]?.filename;
+  const suggestedTitle =
+    (firstFileLabel && firstFileLabel.slice(0, 80)) ||
+    (cleanLines[0] && cleanLines[0].slice(0, 80)) ||
+    organizationName ||
+    'Ma Vitrine Locale';
+
+  const suggestedDescription = (lastAgentMsg?.content || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 220);
+
+  const imgFile = lastAgentMsg?.deliverableFiles?.find((f) => f.previewKind === 'image');
+  const imgAtt = lastAgentMsg?.attachments?.find((a) => a.category === 'image');
+  const mediaUrl = imgFile?.previewUrl || imgAtt?.fileUrl || imgAtt?.previewDataUrl || null;
+
+  const isIndividualContext =
+    /particulier|personnel|tutrice|r[eé]p[eé]titeur|freelance|ind[eé]pendant/i.test(
+      `${organizationName} ${roleBlob}`,
+    );
+
+  const summaryReason = isIndividualContext
+    ? 'Activité ou prestation individuelle détectée : vous pouvez publier votre offre en 1 clic sur une vitrine locale WhatsApp.'
+    : 'Opportunité commerciale détectée dans l’échange : transformez cette offre en vitrine locale consultable et commandable sur WhatsApp.';
+
+  return {
+    suggestedTitle,
+    suggestedCategory,
+    suggestedDescription,
+    mediaUrl,
+    summaryReason,
+    isIndividualContext,
+  };
+}
+

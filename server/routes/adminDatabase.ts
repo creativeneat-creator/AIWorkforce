@@ -117,7 +117,8 @@ adminDatabaseRouter.get('/admin/storage/cloudflare', verifySupabaseAuth, async (
     const orgId = typeof req.query.organizationId === 'string' ? req.query.organizationId : undefined;
     await requireAdmin(req, orgId);
 
-    const { getCloudflareStatus } = await import('../services/cloudflareStore.ts');
+    const { hydrateStorageConfigFromVault, getCloudflareStatus } = await import('../services/cloudflareStore.ts');
+    await hydrateStorageConfigFromVault();
     res.json(getCloudflareStatus());
   } catch (err: any) {
     res.status(403).json({ error: err?.message || 'Accès refusé au stockage Cloudflare.' });
@@ -197,6 +198,110 @@ adminDatabaseRouter.post('/admin/storage/migrate-to-cloudflare', verifySupabaseA
     res.json(result);
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Erreur lors de la migration vers Cloudflare R2.' });
+  }
+});
+
+// ==================== DUAL STORAGE: BACKBLAZE B2 (DEFAULT) + CLOUDFLARE R2 ====================
+
+// GET /api/admin/storage/dual
+adminDatabaseRouter.get('/admin/storage/dual', verifySupabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const orgId = typeof req.query.organizationId === 'string' ? req.query.organizationId : undefined;
+    await requireAdmin(req, orgId);
+
+    const { hydrateStorageConfigFromVault, getDualStorageStatus } = await import('../services/cloudflareStore.ts');
+    await hydrateStorageConfigFromVault();
+    res.json(getDualStorageStatus());
+  } catch (err: any) {
+    res.status(403).json({ error: err?.message || 'Accès refusé à la configuration de stockage.' });
+  }
+});
+
+// POST /api/admin/storage/backblaze
+adminDatabaseRouter.post('/admin/storage/backblaze', verifySupabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { organizationId, endpoint, region, accessKeyId, secretAccessKey, bucketName, publicUrl } = req.body || {};
+    await requireAdmin(req, organizationId ? String(organizationId) : undefined);
+
+    if (!endpoint || !accessKeyId || !secretAccessKey || !bucketName) {
+      res.status(400).json({
+        error: 'Tous les paramètres Backblaze B2 sont obligatoires (Endpoint S3, Key ID, Application Key, Bucket).',
+      });
+      return;
+    }
+
+    const { updateBackblazeConfig } = await import('../services/cloudflareStore.ts');
+    const updated = await updateBackblazeConfig({
+      endpoint: String(endpoint),
+      region: region ? String(region) : undefined,
+      accessKeyId: String(accessKeyId),
+      secretAccessKey: String(secretAccessKey),
+      bucketName: String(bucketName),
+      publicUrl: publicUrl ? String(publicUrl) : undefined,
+    });
+
+    res.json(updated);
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur lors de la configuration de Backblaze B2.' });
+  }
+});
+
+// POST /api/admin/storage/provider-toggle
+adminDatabaseRouter.post('/admin/storage/provider-toggle', verifySupabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { organizationId, provider, enabled } = req.body || {};
+    await requireAdmin(req, organizationId ? String(organizationId) : undefined);
+
+    if (provider !== 'backblaze_b2' && provider !== 'cloudflare_r2') {
+      res.status(400).json({ error: 'Fournisseur invalide (attendu : backblaze_b2 ou cloudflare_r2).' });
+      return;
+    }
+
+    const { hydrateStorageConfigFromVault, toggleStorageProvider } = await import('../services/cloudflareStore.ts');
+    await hydrateStorageConfigFromVault();
+    const updated = await toggleStorageProvider(provider, Boolean(enabled));
+    res.json(updated);
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Impossible de modifier l’état du fournisseur.' });
+  }
+});
+
+// POST /api/admin/storage/primary-provider
+adminDatabaseRouter.post('/admin/storage/primary-provider', verifySupabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { organizationId, provider } = req.body || {};
+    await requireAdmin(req, organizationId ? String(organizationId) : undefined);
+
+    if (provider !== 'backblaze_b2' && provider !== 'cloudflare_r2') {
+      res.status(400).json({ error: 'Fournisseur principal invalide.' });
+      return;
+    }
+
+    const { hydrateStorageConfigFromVault, setPrimaryStorageProvider } = await import('../services/cloudflareStore.ts');
+    await hydrateStorageConfigFromVault();
+    const updated = await setPrimaryStorageProvider(provider);
+    res.json(updated);
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Impossible de changer le fournisseur principal.' });
+  }
+});
+
+// POST /api/admin/storage/migrate-b2-to-r2
+adminDatabaseRouter.post('/admin/storage/migrate-b2-to-r2', verifySupabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { organizationId, deleteSource, switchPrimaryToR2 } = req.body || {};
+    await requireAdmin(req, organizationId ? String(organizationId) : undefined);
+
+    const { executeMigrationB2ToR2, getDualStorageStatus } = await import('../services/cloudflareStore.ts');
+    const stats = await executeMigrationB2ToR2({
+      deleteSource: Boolean(deleteSource),
+      switchPrimaryToR2: switchPrimaryToR2 !== false,
+      organizationId: organizationId ? String(organizationId) : undefined,
+    });
+
+    res.json({ stats, status: getDualStorageStatus() });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erreur lors du transfert Backblaze B2 vers Cloudflare R2.' });
   }
 });
 

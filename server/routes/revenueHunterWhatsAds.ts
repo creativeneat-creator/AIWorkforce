@@ -13,7 +13,10 @@ import {
   generateDualStudioCreative,
   generateExpressZeroJargonLaunch,
   getRevenueHunterState,
+  getWhatsAdsBaseUrl,
+  getWhatsAdsCallbackUri,
   getWhatsAdsConnectionStatus,
+  getWhatsAdsWebhookUri,
   listWhatsAdsAutopilotProposals,
   markWhatsAdsCampaignSubmittedFromClient,
   prepareWhatsAdsCampaignAndCheckout,
@@ -27,7 +30,14 @@ import {
   syncWhatsAdsCampaignStats,
   toggleOrganicActionStatus,
   updateLeadStatus,
+  WHATSADS_REQUIRED_SCOPES,
 } from '../services/revenueHunterAndWhatsAds.ts';
+import {
+  boostWhatsAdsStorefront,
+  prepareWhatsAdsStorefront,
+  saveStorefrontLinkFromConfirmation,
+  syncWhatsAdsStorefronts,
+} from '../services/whatsadsStorefrontsService.ts';
 
 export const revenueHunterWhatsAdsRouter = express.Router();
 export const whatsadsOAuthCallbackRouter = express.Router();
@@ -551,6 +561,123 @@ revenueHunterWhatsAdsRouter.post(
       res.status(201).json(result);
     } catch (err: any) {
       res.status(400).json({ error: err?.message || 'Erreur lors du reciblage SEO WhatsAds.' });
+    }
+  },
+);
+
+// ==================== 6. WHATSADS VITRINES LOCALES BRIDGE (OAUTH2 PKCE + WEBHOOK HMAC) ====================
+
+revenueHunterWhatsAdsRouter.get('/whatsads/bridge-info', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = typeof req.query.organizationId === 'string' ? req.query.organizationId.trim() : '';
+    if (orgId) {
+      await ensureOrgAccess(req, orgId);
+    }
+    res.json({
+      whatsadsBaseUrl: getWhatsAdsBaseUrl(),
+      callbackUrl: getWhatsAdsCallbackUri(),
+      webhookUrl: getWhatsAdsWebhookUri(orgId || undefined),
+      requiredScopes: WHATSADS_REQUIRED_SCOPES.split(/\s+/).filter(Boolean),
+      oauthConfigured: Boolean(
+        (process.env['WHATSADS_CLIENT_SECRET'] || '').trim() &&
+          ((process.env['WHATSADS_CLIENT_ID'] || '').trim() || (process.env['WHATSADS_CLIENT_SECRET'] || '').trim()),
+      ),
+      hmacWebhookReady: Boolean((process.env['WHATSADS_WEBHOOK_SECRET'] || '').trim()),
+    });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur informations Bridge WhatsAds.' });
+  }
+});
+
+revenueHunterWhatsAdsRouter.get('/whatsads/storefronts', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.query.organizationId || '').trim();
+    await ensureOrgAccess(req, orgId);
+    const syncParam = String(req.query.sync ?? '1').trim().toLowerCase();
+    const syncRemote = syncParam !== '0' && syncParam !== 'false';
+    const result = await syncWhatsAdsStorefronts(orgId, { syncRemote });
+    res.json(result);
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur chargement vitrines WhatsAds.' });
+  }
+});
+
+revenueHunterWhatsAdsRouter.post('/whatsads/storefronts/prepare', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.body?.organizationId || '').trim();
+    await ensureOrgAccess(req, orgId);
+    const businessName = String(req.body?.businessName || '').trim();
+    if (!businessName) {
+      res.status(400).json({ error: 'Le nom de l’entreprise est requis.' });
+      return;
+    }
+    const result = await prepareWhatsAdsStorefront({
+      organizationId: orgId,
+      geniisBusinessId: String(req.body?.geniisBusinessId || orgId).trim(),
+      businessName,
+      category: typeof req.body?.category === 'string' ? req.body.category : undefined,
+      tagline: typeof req.body?.tagline === 'string' ? req.body.tagline : undefined,
+      description: typeof req.body?.description === 'string' ? req.body.description : undefined,
+      countryCode: typeof req.body?.countryCode === 'string' ? req.body.countryCode : undefined,
+      city: typeof req.body?.city === 'string' ? req.body.city : undefined,
+      addressText: typeof req.body?.addressText === 'string' ? req.body.addressText : undefined,
+      whatsappPhone: typeof req.body?.whatsappPhone === 'string' ? req.body.whatsappPhone : undefined,
+      callPhone: typeof req.body?.callPhone === 'string' ? req.body.callPhone : undefined,
+      logoUrl: typeof req.body?.logoUrl === 'string' ? req.body.logoUrl : undefined,
+      coverImageUrl: typeof req.body?.coverImageUrl === 'string' ? req.body.coverImageUrl : undefined,
+      currency: typeof req.body?.currency === 'string' ? req.body.currency : undefined,
+      returnUrl: typeof req.body?.returnUrl === 'string' ? req.body.returnUrl : undefined,
+      baseUrl: typeof req.body?.baseUrl === 'string' ? req.body.baseUrl : undefined,
+    });
+    res.json(result);
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Erreur préparation vitrine WhatsAds.' });
+  }
+});
+
+revenueHunterWhatsAdsRouter.post('/whatsads/storefronts/link', verifySupabaseAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orgId = String(req.body?.organizationId || '').trim();
+    await ensureOrgAccess(req, orgId);
+    const saved = await saveStorefrontLinkFromConfirmation({
+      organizationId: orgId,
+      geniisBusinessId: String(req.body?.geniisBusinessId || orgId).trim(),
+      whatsadsBusinessId: String(req.body?.whatsadsBusinessId || '').trim(),
+      vitrineSlug: String(req.body?.vitrineSlug || req.body?.slug || '').trim(),
+      vitrineUrl: typeof req.body?.vitrineUrl === 'string' ? req.body.vitrineUrl : undefined,
+      businessName: typeof req.body?.businessName === 'string' ? req.body.businessName : undefined,
+      category: typeof req.body?.category === 'string' ? req.body.category : undefined,
+      city: typeof req.body?.city === 'string' ? req.body.city : undefined,
+      countryCode: typeof req.body?.countryCode === 'string' ? req.body.countryCode : undefined,
+      status: typeof req.body?.status === 'string' ? req.body.status : undefined,
+      currency: typeof req.body?.currency === 'string' ? req.body.currency : undefined,
+      baseUrl: typeof req.body?.baseUrl === 'string' ? req.body.baseUrl : undefined,
+    });
+    res.status(201).json(saved);
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Impossible de persister la liaison vitrine WhatsAds.' });
+  }
+});
+
+revenueHunterWhatsAdsRouter.post(
+  '/whatsads/storefronts/:id/boost',
+  verifySupabaseAuth,
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const orgId = String(req.body?.organizationId || '').trim();
+      await ensureOrgAccess(req, orgId);
+      const result = await boostWhatsAdsStorefront({
+        organizationId: orgId,
+        storefrontId: String(req.params.id || '').trim(),
+        storefrontName: typeof req.body?.storefrontName === 'string' ? req.body.storefrontName : undefined,
+        slug: typeof req.body?.slug === 'string' ? req.body.slug : undefined,
+        countryCode: typeof req.body?.countryCode === 'string' ? req.body.countryCode : undefined,
+        city: typeof req.body?.city === 'string' ? req.body.city : undefined,
+        targetUrl: typeof req.body?.targetUrl === 'string' ? req.body.targetUrl : undefined,
+      });
+      res.status(201).json(result);
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Erreur préparation du boost de vitrine WhatsAds.' });
     }
   },
 );

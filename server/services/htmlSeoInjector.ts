@@ -98,6 +98,35 @@ export async function injectSeoIntoHtml(
     canonicalPath = '/a-propos';
     ssrH1 = settings.legalTexts.aboutHeadline || title;
     ssrLead = description;
+  } else if (requestPath === '/explorer' || requestPath === '/explorer/') {
+    title = `Explorer les pros & demandes · ${settings.siteName}`;
+    description =
+      'Trouvez une entreprise vérifiée ou confiez votre besoin à notre réseau d’agents IA qui comparent et préparent des devis en quelques secondes.';
+    ogTitle = title;
+    ogDesc = description;
+    canonicalPath = '/explorer';
+    ssrH1 = 'Réseau Pro & Matching Agent-à-Agent';
+    ssrLead = description;
+  } else {
+    const proMatch = requestPath.match(/^\/pro\/([a-z0-9-]+)\/?$/i);
+    if (proMatch) {
+      try {
+        const { getPublicBusinessBySlug } = await import('./businessNetworkService.ts');
+        const biz = await getPublicBusinessBySlug(proMatch[1]);
+        if (biz) {
+          title = `${biz.displayName}${biz.city ? ` (${biz.city})` : ''} · ${settings.siteName}`;
+          description = biz.headline || biz.description.slice(0, 155) || description;
+          ogTitle = title;
+          ogDesc = description;
+          canonicalPath = `/pro/${biz.slug}`;
+          ssrH1 = biz.displayName;
+          ssrLead = biz.headline || biz.description;
+          ssrHighlights = (biz.professions || []).slice(0, 6);
+        }
+      } catch {
+        // leave defaults on failure
+      }
+    }
   }
 
   const cleanBase = baseUrl.replace(/\/+$/, '');

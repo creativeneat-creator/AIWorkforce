@@ -190,6 +190,14 @@ export const PLATFORM_TABLE_CATEGORIES: TableCategoryInfo[] = [
       'jarvis_user_continuity',
     ],
   },
+  {
+    category: 'Pont Genuis SEO & Notifications (3 tables)',
+    tables: [
+      'genuis_seo_site_links',
+      'genuis_seo_outbox',
+      'user_notifications',
+    ],
+  },
 ];
 
 export const ALL_PLATFORM_TABLES: string[] = PLATFORM_TABLE_CATEGORIES.flatMap((c) => c.tables);

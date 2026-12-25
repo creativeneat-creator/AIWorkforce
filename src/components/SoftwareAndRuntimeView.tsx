@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowRightLeft,
+  BarChart3,
   CheckCircle2,
   Clock,
   Cpu,
@@ -50,6 +51,18 @@ import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
 import { confirmAndRunAction } from '../lib/actionConfirmBus';
 import { AgentSiteAutopilotModal } from './AgentSiteAutopilotModal';
 import { AgentDeviceAutopilotModal } from './AgentDeviceAutopilotModal';
+import {
+  isEligibleSeoWebsiteProvider,
+  type GenuisSeoLaunchTarget,
+  type GenuisSeoSiteLinkRecord,
+  type GenuisSeoSiteWithCmsSummary,
+} from '../shared/genuisSeoBridgeTypes';
+import {
+  formatDeltaPct,
+  getSeoScoreBadgeClasses,
+  getSeoSiteCtaLabel,
+  getTrackingStatusText,
+} from '../lib/genuisSeoClient';
 
 interface SoftwareAndRuntimeProps {
   uiMode: UiMode;
@@ -60,6 +73,13 @@ interface SoftwareAndRuntimeProps {
   missions: MissionRecord[];
   onRefreshWorkspace: () => Promise<void>;
   onOpenAgentDesk?: (agentId: string) => void;
+  onOpenGenuisSeo?: (payload: {
+    cmsConnectionId: string;
+    siteLabel: string;
+    siteUrl: string;
+    target: GenuisSeoLaunchTarget;
+    initialTab?: 'launch' | 'snippet';
+  }) => void;
 }
 
 interface SoftwareSpec {
@@ -93,6 +113,7 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
   missions,
   onRefreshWorkspace,
   onOpenAgentDesk,
+  onOpenGenuisSeo,
 }) => {
   const [tab, setTab] = useState<'cms' | 'software' | 'runtime' | 'browser' | 'workstyle'>('cms');
   const [autopilotModalOpen, setAutopilotModalOpen] = useState(false);
@@ -201,18 +222,28 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const [seoLinksByCmsId, setSeoLinksByCmsId] = useState<Record<string, GenuisSeoSiteLinkRecord>>({});
+
   async function loadPhase46() {
     try {
-      const [res, wsRes] = await Promise.all([
+      const [res, wsRes, seoRes] = await Promise.all([
         apiFetch<Phase46StatePayload>(
           `/api/phase46/state?organizationId=${encodeURIComponent(organizationId)}`,
         ),
         apiFetch<{ workflows: WorkstyleWorkflow[] }>(
           `/api/phase46/workstyle?organizationId=${encodeURIComponent(organizationId)}`,
         ),
+        apiFetch<{ ok: boolean; sites: GenuisSeoSiteWithCmsSummary[] }>(
+          `/api/genuis-seo-bridge/sites?organizationId=${encodeURIComponent(organizationId)}`,
+        ).catch(() => ({ ok: false, sites: [] as GenuisSeoSiteWithCmsSummary[] })),
       ]);
       setData(res);
       setWorkflows(wsRes.workflows || []);
+      const nextSeoMap: Record<string, GenuisSeoSiteLinkRecord> = {};
+      for (const s of seoRes.sites || []) {
+        if (s.link) nextSeoMap[s.cmsConnectionId] = s.link;
+      }
+      setSeoLinksByCmsId(nextSeoMap);
       if (res.softwareCatalog?.length > 0 && !res.softwareCatalog.some((s) => s.name === swName)) {
         setSwName(res.softwareCatalog[0].name);
       }
@@ -1058,6 +1089,10 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
                         c.provider === 'woocommerce' ||
                         c.provider === 'wordpress' ||
                         c.detectedStack?.detectedCms === 'woocommerce';
+                      const isSeoEligible = isEligibleSeoWebsiteProvider(c.provider);
+                      const seoLink = isSeoEligible ? seoLinksByCmsId[c.id] || null : null;
+                      const seoTracking = isSeoEligible ? getTrackingStatusText(seoLink) : null;
+                      const seoDelta = formatDeltaPct(seoLink?.visitsDeltaPct);
 
                       return (
                         <div key={c.id} className="py-3.5 space-y-2.5 text-xs">
@@ -1073,10 +1108,37 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
                                     {autonomyBadge}
                                   </span>
                                 )}
+                                {isSeoEligible && (
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border whitespace-nowrap ${getSeoScoreBadgeClasses(seoLink?.globalScore)}`}
+                                  >
+                                    {typeof seoLink?.globalScore === 'number'
+                                      ? `SEO ${seoLink.globalScore}/100`
+                                      : 'SEO prêt'}
+                                  </span>
+                                )}
                               </div>
                               <div className="text-slate-500 dark:text-slate-400 font-mono-tabular truncate">
                                 {c.siteUrl} · Statut : {c.status}
                               </div>
+                              {isSeoEligible && seoTracking && (
+                                <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <span className={`w-1.5 h-1.5 rounded-full ${seoTracking.dotClass}`} />
+                                    {seoTracking.label}
+                                  </span>
+                                  {typeof seoLink?.visits7d === 'number' && (
+                                    <span className="font-mono-tabular text-slate-500 dark:text-slate-400">
+                                      · {seoLink.visits7d} visites / 7j{seoDelta ? ` (${seoDelta})` : ''}
+                                    </span>
+                                  )}
+                                  {seoLink && seoLink.openCriticalIssues > 0 && (
+                                    <span className="text-rose-600 dark:text-rose-400 font-medium">
+                                      · {seoLink.openCriticalIssues} point(s) à corriger
+                                    </span>
+                                  )}
+                                </div>
+                              )}
                               <div className="text-[11px] text-sky-800 dark:text-sky-300">
                                 {assignedAgent || c.assignedAgentName
                                   ? `Agent Autopilot : ${assignedAgent?.name || c.assignedAgentName}${
@@ -1090,6 +1152,41 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
                               </div>
                             </div>
                             <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              {isSeoEligible && onOpenGenuisSeo && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onOpenGenuisSeo({
+                                        cmsConnectionId: c.id,
+                                        siteLabel: c.label,
+                                        siteUrl: c.siteUrl,
+                                        target: seoLink?.trackingStatus === 'tracking_active' ? 'war_room' : 'setup',
+                                      })
+                                    }
+                                    className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shadow-2xs transition-colors"
+                                  >
+                                    <Sparkles className="w-3.5 h-3.5" />
+                                    {getSeoSiteCtaLabel(seoLink)}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onOpenGenuisSeo({
+                                        cmsConnectionId: c.id,
+                                        siteLabel: c.label,
+                                        siteUrl: c.siteUrl,
+                                        target: 'analytics',
+                                      })
+                                    }
+                                    className="px-2.5 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-950/50 font-medium inline-flex items-center gap-1 whitespace-nowrap"
+                                    title="Suivre le trafic gratuitement dans Genuis Analytics"
+                                  >
+                                    <BarChart3 className="w-3.5 h-3.5" />
+                                    Analytics
+                                  </button>
+                                </>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => handleTestCms(c.id)}
@@ -2105,6 +2202,18 @@ export const SoftwareAndRuntimeView: React.FC<SoftwareAndRuntimeProps> = ({
           await onRefreshWorkspace();
         }}
         onOpenAgentDesk={onOpenAgentDesk}
+        onOpenGenuisSeo={
+          onOpenGenuisSeo
+            ? (conn) =>
+                onOpenGenuisSeo({
+                  cmsConnectionId: conn.id,
+                  siteLabel: conn.label,
+                  siteUrl: conn.siteUrl,
+                  target: 'setup',
+                  initialTab: 'snippet',
+                })
+            : undefined
+        }
       />
 
       <AgentDeviceAutopilotModal

@@ -215,6 +215,22 @@ async function runIsolatedPython(code: string, inputData?: unknown): Promise<{
     }
   }
 
+  const allowLocalHostPython =
+    process.env.NODE_ENV !== 'production' &&
+    String(process.env.ALLOW_LOCAL_PYTHON_SANDBOX || '').trim().toLowerCase() === 'true';
+
+  if (!allowLocalHostPython) {
+    return {
+      status: 'failed',
+      exitCode: 1,
+      stdout: '',
+      stderr:
+        'Exécution Python directe sur le serveur hôte désactivée par sécurité. Configurez un bac à sable isolé externe (ex. E2B) ou activez ALLOW_LOCAL_PYTHON_SANDBOX=true uniquement en développement local isolé.',
+      resultJson: null,
+      runtimeEngine: 'sandbox-disabled-host-protected',
+    };
+  }
+
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'geniis-sbx-'));
   const scriptPath = path.join(tmpDir, 'task.py');
   const preamble = `import json, math, statistics, datetime\nINPUT = json.loads(${JSON.stringify(JSON.stringify(inputData ?? null))})\n`;

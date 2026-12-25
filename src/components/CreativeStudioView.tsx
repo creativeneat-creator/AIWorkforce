@@ -17,6 +17,7 @@ import {
   Play,
   Presentation,
   Scissors,
+  Shirt,
   Sparkles,
   Volume2,
 } from 'lucide-react';
@@ -32,11 +33,13 @@ import { apiFetch, downloadAuthenticatedBinary, isActionCancelled } from '../lib
 import { confirmAndRunAction } from '../lib/actionConfirmBus';
 import { FashionAtelierStudioView, type FashionAtelierTab } from './FashionAtelierStudioView';
 import { MediaAiStudioPanel } from './MediaAiStudioPanel';
+import { GeniisCutStudioPanel } from './GeniisCutStudioPanel';
 
 interface CreativeStudioProps {
   uiMode: UiMode;
   language: SupportedLanguage;
   organizationId: string;
+  organizationName?: string;
   readiness: IntegrationReadiness;
   agents: AgentRecord[];
   onRefreshWorkspace: () => Promise<void>;
@@ -63,6 +66,7 @@ export const CreativeStudioView: React.FC<CreativeStudioProps> = ({
   uiMode,
   language,
   organizationId,
+  organizationName,
   readiness,
   agents,
   onRefreshWorkspace,
@@ -76,7 +80,7 @@ export const CreativeStudioView: React.FC<CreativeStudioProps> = ({
       ),
     [agents],
   );
-  const [studioMode, setStudioMode] = useState<'media_ai' | 'fashion_atelier' | 'production'>(() =>
+  const [studioMode, setStudioMode] = useState<'media_ai' | 'cut_engine' | 'fashion_atelier' | 'production'>(() =>
     hasFashionAgent ? 'fashion_atelier' : 'media_ai',
   );
   const [fashionInitialTab, setFashionInitialTab] = useState<FashionAtelierTab>('styliste_3d');
@@ -301,6 +305,18 @@ export const CreativeStudioView: React.FC<CreativeStudioProps> = ({
         </button>
         <button
           type="button"
+          onClick={() => setStudioMode('cut_engine')}
+          className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 ${
+            studioMode === 'cut_engine'
+              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs border border-slate-200/80 dark:border-slate-700'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+          }`}
+        >
+          <Scissors className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+          Monteur Vidéo IA
+        </button>
+        <button
+          type="button"
           onClick={() => setStudioMode('fashion_atelier')}
           className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 ${
             studioMode === 'fashion_atelier'
@@ -308,7 +324,7 @@ export const CreativeStudioView: React.FC<CreativeStudioProps> = ({
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
           }`}
         >
-          <Scissors className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+          <Shirt className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
           Atelier Mode 3D
         </button>
         <button
@@ -331,6 +347,12 @@ export const CreativeStudioView: React.FC<CreativeStudioProps> = ({
           uiMode={uiMode}
           agents={agents}
           onRefreshWorkspace={onRefreshWorkspace}
+        />
+      ) : studioMode === 'cut_engine' ? (
+        <GeniisCutStudioPanel
+          organizationId={organizationId}
+          agents={agents}
+          brandName={organizationName}
         />
       ) : studioMode === 'fashion_atelier' ? (
         <FashionAtelierStudioView

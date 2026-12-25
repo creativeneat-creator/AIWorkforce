@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Brain,
   Check,
   ChevronDown,
@@ -7,6 +8,8 @@ import {
   Coins,
   Cpu,
   KeyRound,
+  RotateCcw,
+  ShieldAlert,
   Sparkles,
 } from 'lucide-react';
 import type {
@@ -56,6 +59,14 @@ export const RoleAiModelSelector: React.FC<RoleAiModelSelectorProps> = ({
   const [byomConfigs, setByomConfigs] = useState<ByomProviderConfig[]>([]);
   const [readyProviders, setReadyProviders] = useState<DirectAiProvider[]>([]);
   const [loading, setLoading] = useState(false);
+  const [pendingSwitch, setPendingSwitch] = useState<{
+    kind: 'catalog' | 'byom';
+    patch: Partial<AgentAiModelPreference>;
+    targetRec?: (typeof recommendations)[number];
+    risks: string[];
+    severity: 'amber' | 'rose';
+  } | null>(null);
+  const [riskAccepted, setRiskAccepted] = useState(false);
 
   const currentMode: AgentAiModelPreference['mode'] = value?.mode || 'auto';
   const monthlyMissions = Math.max(
@@ -120,6 +131,104 @@ export const RoleAiModelSelector: React.FC<RoleAiModelSelectorProps> = ({
     });
   }
 
+  function requestModelSelection(rec: (typeof recommendations)[number], rankIdx: number) {
+    // Switching to the #1 recommended model for this domain applies immediately with zero friction
+    if (rankIdx === 0 || !topRecommended || rec.model.id === topRecommended.model.id) {
+      setPendingSwitch(null);
+      setRiskAccepted(false);
+      updatePreference({
+        mode: 'admin_catalog',
+        catalogModelId: rec.model.id,
+      });
+      return;
+    }
+
+    // Already selected model: no redundant warning
+    if (currentMode === 'admin_catalog' && value?.catalogModelId === rec.model.id) {
+      return;
+    }
+
+    const risks: string[] = [];
+    const relDiff = rec.reliabilityPercent - topRecommended.reliabilityPercent;
+    const costDiffMission =
+      rec.economics.creditsPerMission - topRecommended.economics.creditsPerMission;
+    const costDiffMonth =
+      rec.economics.monthlyCredits - topRecommended.economics.monthlyCredits;
+    const providerReady =
+      rec.model.provider === 'google' || readyProviders.includes(rec.model.provider);
+
+    if (relDiff < 0) {
+      risks.push(
+        `Fiabilité plus faible sur ce métier : ${rec.reliabilityPercent}% au lieu de ${topRecommended.reliabilityPercent}% (${relDiff} pts). Les réponses peuvent être moins précises ou demander plus de corrections.`,
+      );
+    }
+    if (costDiffMission > 0.01) {
+      risks.push(
+        `Coût plus élevé : +${costDiffMission.toFixed(2)} crédit / mission (+${costDiffMonth.toFixed(1)} cr. estimés / mois sur ${monthlyMissions} missions).`,
+      );
+    }
+    if (rec.model.limitationsNote?.trim()) {
+      risks.push(`Limites connues du modèle : ${rec.model.limitationsNote.trim()}`);
+    }
+    if (!providerReady) {
+      risks.push(
+        'Ce moteur n’est pas encore activé sur le serveur : un modèle de secours compatible prendra automatiquement le relais si besoin.',
+      );
+    }
+    if (risks.length === 0) {
+      risks.push(
+        `Ce modèle n’est pas le choix #1 recommandé pour ${ROLE_DOMAIN_LABELS[detectedDomain]} (${topRecommended.model.displayName}). Les résultats peuvent varier selon vos tâches.`,
+      );
+    }
+
+    const severity: 'amber' | 'rose' =
+      relDiff <= -5 || costDiffMission >= 0.5 ? 'rose' : 'amber';
+
+    setRiskAccepted(false);
+    setPendingSwitch({
+      kind: 'catalog',
+      patch: {
+        mode: 'admin_catalog',
+        catalogModelId: rec.model.id,
+      },
+      targetRec: rec,
+      risks,
+      severity,
+    });
+  }
+
+  function requestByomMode() {
+    if (currentMode === 'user_byom') return;
+    setRiskAccepted(false);
+    setPendingSwitch({
+      kind: 'byom',
+      patch: {
+        mode: 'user_byom',
+        byomConfigId: value?.byomConfigId || byomConfigs[0]?.id,
+      },
+      risks: [
+        'Qualité & fiabilité variables : le modèle connecté par votre propre clé peut être moins performant sur ce métier que le choix automatique recommandé.',
+        'Facturation & disponibilité externes : les coûts, quotas et pannes éventuelles dépendent directement de votre fournisseur personnel.',
+        'Responsabilité : vous assumez la confidentialité des données transmises via votre clé externe et la validation des livrables générés.',
+      ],
+      severity: 'amber',
+    });
+  }
+
+  function confirmPendingSwitch() {
+    if (!pendingSwitch || !riskAccepted) return;
+    updatePreference(pendingSwitch.patch);
+    setPendingSwitch(null);
+    setRiskAccepted(false);
+  }
+
+  const isManualOverride =
+    currentMode === 'user_byom' ||
+    (currentMode === 'admin_catalog' &&
+      Boolean(value?.catalogModelId) &&
+      Boolean(topRecommended) &&
+      value?.catalogModelId !== topRecommended?.model.id);
+
   const summaryLine = useMemo(() => {
     if (currentMode === 'user_byom') {
       return selectedByom
@@ -156,6 +265,22 @@ export const RoleAiModelSelector: React.FC<RoleAiModelSelectorProps> = ({
           <p className="text-[11px] text-slate-600 dark:text-slate-400 truncate mt-0.5">
             Domaine détecté : <span className="font-medium">{ROLE_DOMAIN_LABELS[detectedDomain]}</span> · {summaryLine}
           </p>
+          {isManualOverride && (
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-amber-800 dark:text-amber-300">
+              <span className="inline-flex items-center gap-1 font-medium">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                Choix manuel hors recommandation #1 (risques assumés)
+              </span>
+              <button
+                type="button"
+                onClick={() => updatePreference({ mode: 'auto', catalogModelId: undefined })}
+                className="underline hover:no-underline font-semibold inline-flex items-center gap-1"
+              >
+                <RotateCcw className="w-3 h-3" />
+                Revenir en automatique
+              </button>
+            </div>
+          )}
         </div>
         <button
           type="button"
@@ -224,12 +349,7 @@ export const RoleAiModelSelector: React.FC<RoleAiModelSelectorProps> = ({
 
             <button
               type="button"
-              onClick={() =>
-                updatePreference({
-                  mode: 'user_byom',
-                  byomConfigId: value?.byomConfigId || byomConfigs[0]?.id,
-                })
-              }
+              onClick={requestByomMode}
               className={`p-3 rounded-lg border text-left transition-colors ${
                 currentMode === 'user_byom'
                   ? 'border-sky-600 bg-sky-50/70 dark:bg-sky-950/30'
@@ -315,12 +435,7 @@ export const RoleAiModelSelector: React.FC<RoleAiModelSelectorProps> = ({
                     return (
                       <div
                         key={rec.model.id}
-                        onClick={() =>
-                          updatePreference({
-                            mode: 'admin_catalog',
-                            catalogModelId: rec.model.id,
-                          })
-                        }
+                        onClick={() => requestModelSelection(rec, idx)}
                         className={`p-3 rounded-lg border cursor-pointer transition-colors ${
                           isSelected
                             ? 'border-sky-600 bg-sky-50/50 dark:bg-sky-950/25'
@@ -437,6 +552,141 @@ export const RoleAiModelSelector: React.FC<RoleAiModelSelectorProps> = ({
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Risk & explicit acknowledgment modal when switching away from the recommended #1 model */}
+      {pendingSwitch && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="model-risk-title"
+        >
+          <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl overflow-hidden">
+            <div
+              className={`px-5 py-4 border-b flex items-start gap-3 ${
+                pendingSwitch.severity === 'rose'
+                  ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-900/60'
+                  : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900/60'
+              }`}
+            >
+              <ShieldAlert
+                className={`w-5 h-5 shrink-0 mt-0.5 ${
+                  pendingSwitch.severity === 'rose'
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : 'text-amber-600 dark:text-amber-400'
+                }`}
+              />
+              <div className="min-w-0">
+                <h3
+                  id="model-risk-title"
+                  className="font-bold text-sm text-slate-900 dark:text-slate-100"
+                >
+                  Avertissement avant changement de modèle IA
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                  Vous quittez le modèle recommandé #1 pour{' '}
+                  <strong>{ROLE_DOMAIN_LABELS[detectedDomain]}</strong>.
+                </p>
+              </div>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              {pendingSwitch.kind === 'catalog' && pendingSwitch.targetRec && topRecommended && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="p-3 rounded-lg border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/50 dark:bg-emerald-950/20">
+                    <div className="text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-400">
+                      Recommandé #1
+                    </div>
+                    <div className="font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                      {topRecommended.model.displayName}
+                    </div>
+                    <div className="font-mono-tabular text-[11px] text-slate-600 dark:text-slate-300 mt-1">
+                      Fiabilité : <strong>{topRecommended.reliabilityPercent}%</strong>
+                      <br />
+                      {formatDualCreditsAndCurrency(
+                        topRecommended.economics.creditsPerMission,
+                        topRecommended.economics.clientPricePerMissionEur,
+                        currency,
+                        language,
+                      )}{' '}
+                      / mission
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-lg border border-amber-300 dark:border-amber-800/60 bg-amber-50/50 dark:bg-amber-950/20">
+                    <div className="text-[10px] font-bold uppercase text-amber-800 dark:text-amber-400">
+                      Nouveau choix
+                    </div>
+                    <div className="font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                      {pendingSwitch.targetRec.model.displayName}
+                    </div>
+                    <div className="font-mono-tabular text-[11px] text-slate-600 dark:text-slate-300 mt-1">
+                      Fiabilité :{' '}
+                      <strong>{pendingSwitch.targetRec.reliabilityPercent}%</strong>
+                      <br />
+                      {formatDualCreditsAndCurrency(
+                        pendingSwitch.targetRec.economics.creditsPerMission,
+                        pendingSwitch.targetRec.economics.clientPricePerMissionEur,
+                        currency,
+                        language,
+                      )}{' '}
+                      / mission
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <div className="font-semibold text-slate-800 dark:text-slate-200">
+                  Risques & impacts identifiés :
+                </div>
+                <ul className="space-y-1.5 pl-4 list-disc text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {pendingSwitch.risks.map((risk, idx) => (
+                    <li key={idx}>{risk}</li>
+                  ))}
+                </ul>
+              </div>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={riskAccepted}
+                  onChange={(e) => setRiskAccepted(e.target.checked)}
+                  className="mt-0.5 rounded border-slate-300 text-sky-700 accent-sky-700 shrink-0"
+                />
+                <span className="text-slate-800 dark:text-slate-200 font-medium leading-snug">
+                  J’ai compris les risques ci-dessus et j’assume ce choix de modèle pour ce poste.
+                </span>
+              </label>
+
+              <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingSwitch(null);
+                    setRiskAccepted(false);
+                  }}
+                  className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold"
+                >
+                  Garder le modèle recommandé
+                </button>
+                <button
+                  type="button"
+                  disabled={!riskAccepted}
+                  onClick={confirmPendingSwitch}
+                  className={`px-4 py-2 rounded-lg font-semibold text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors ${
+                    pendingSwitch.severity === 'rose'
+                      ? 'bg-rose-600 hover:bg-rose-700'
+                      : 'bg-amber-600 hover:bg-amber-700'
+                  }`}
+                >
+                  Confirmer et appliquer
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

@@ -1257,6 +1257,7 @@ agentDeskRouter.get('/desk/absence-mandate', verifySupabaseAuth, async (req: Aut
       res.status(400).json({ error: 'organizationId requis.' });
       return;
     }
+    await resolveOrgData(req, orgId);
     const includeInactive = req.query.includeInactive === 'true';
     const mandate = await getOrgAbsenceMandate(orgId, includeInactive);
     res.json({
@@ -1264,7 +1265,9 @@ agentDeskRouter.get('/desk/absence-mandate', verifySupabaseAuth, async (req: Aut
       defaultAccessModules: DEFAULT_ABSENCE_ACCESS_MODULES,
     });
   } catch (err: any) {
-    res.status(400).json({ error: err?.message || 'Erreur lecture mandat d’absence.' });
+    const msg = err?.message || 'Erreur lecture mandat d’absence.';
+    const isAuth = /accès|refus|autoris|organisation|requis|authent/i.test(msg);
+    res.status(isAuth ? 403 : 400).json({ error: msg });
   }
 });
 
@@ -1275,6 +1278,7 @@ agentDeskRouter.get('/desk/absence-mandate/report', verifySupabaseAuth, async (r
       res.status(400).json({ error: 'organizationId requis.' });
       return;
     }
+    await resolveOrgData(req, orgId);
     const [mandate, report] = await Promise.all([
       getOrgAbsenceMandate(orgId, true),
       getAbsenceIntendanceReport(orgId),
@@ -1285,7 +1289,9 @@ agentDeskRouter.get('/desk/absence-mandate/report', verifySupabaseAuth, async (r
       defaultAccessModules: DEFAULT_ABSENCE_ACCESS_MODULES,
     });
   } catch (err: any) {
-    res.status(400).json({ error: err?.message || 'Erreur lecture rapport d’intendance.' });
+    const msg = err?.message || 'Erreur lecture rapport d’intendance.';
+    const isAuth = /accès|refus|autoris|organisation|requis|authent/i.test(msg);
+    res.status(isAuth ? 403 : 400).json({ error: msg });
   }
 });
 
@@ -1318,10 +1324,11 @@ agentDeskRouter.post('/desk/absence-mandate', verifySupabaseAuth, async (req: Au
       maxBudgetMinor: req.body?.maxBudgetMinor,
       reason: req.body?.reason,
     });
-
     res.json({ success: true, mandate, syncStats });
   } catch (err: any) {
-    res.status(400).json({ error: err?.message || 'Erreur enregistrement mandat d’absence.' });
+    const msg = err?.message || 'Erreur enregistrement mandat d’absence.';
+    const isAuth = /accès|refus|autoris|organisation|requis|authent/i.test(msg);
+    res.status(isAuth ? 403 : 400).json({ error: msg });
   }
 });
 
@@ -1332,10 +1339,13 @@ agentDeskRouter.post('/desk/absence-mandate/revoke', verifySupabaseAuth, async (
       res.status(400).json({ error: 'organizationId requis.' });
       return;
     }
+    await resolveOrgData(req, orgId);
     await revokeOrExpireOrgAbsenceMandate(orgId, getActor(req).userId, false);
     res.json({ success: true });
   } catch (err: any) {
-    res.status(400).json({ error: err?.message || 'Erreur révocation mandat d’absence.' });
+    const msg = err?.message || 'Erreur révocation mandat d’absence.';
+    const isAuth = /accès|refus|autoris|organisation|requis|authent/i.test(msg);
+    res.status(isAuth ? 403 : 400).json({ error: msg });
   }
 });
 

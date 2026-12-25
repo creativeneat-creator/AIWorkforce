@@ -1,10 +1,12 @@
 import { GoogleGenAI } from '@google/genai';
 import type {
   AgentAiModelPreference,
+  AiRoleDomain,
   DirectAiProvider,
   FreePoolProviderId,
 } from '../../src/shared/types.ts';
 import { computeModelMissionEconomics } from '../../src/shared/aiModelsCatalog.ts';
+import { resolveAiRoleDomain } from '../../src/shared/roleQaChecklists.ts';
 import {
   listPublicActiveAiModels,
   readAdminProviderSecret,
@@ -56,6 +58,8 @@ export interface UnifiedAiRequest {
   agentName?: string | null;
   agentId?: string | null;
   agentRole?: string | null;
+  agentDepartment?: string | null;
+  roleDomain?: AiRoleDomain;
   operationLabel?: string;
   recordLedger?: boolean;
   availableCredits?: number;
@@ -494,14 +498,26 @@ export async function generateUnifiedAiTextOrJson(
       ? fullCatalog
       : fullCatalog.filter((m) => allowedTiers.includes(m.priorityTier));
     const catalog = tierFilteredCatalog.length > 0 ? tierFilteredCatalog : fullCatalog;
+    const effectiveDomain: AiRoleDomain =
+      req.roleDomain || resolveAiRoleDomain(req.agentRole, req.agentDepartment);
+    const hasExplicitCatalogChoice =
+      req.preference?.mode === 'admin_catalog' && Boolean(req.preference.catalogModelId);
     const sorted = [...catalog].sort((a, b) => {
-      const aRequested =
-        req.preference?.mode === 'admin_catalog' && req.preference.catalogModelId === a.id ? -1000 : 0;
-      const bRequested =
-        req.preference?.mode === 'admin_catalog' && req.preference.catalogModelId === b.id ? -1000 : 0;
+      if (hasExplicitCatalogChoice) {
+        const aReq = req.preference?.catalogModelId === a.id ? -10000 : 0;
+        const bReq = req.preference?.catalogModelId === b.id ? -10000 : 0;
+        if (aReq !== bReq) return aReq - bReq;
+      }
+      const aScore = a.reliabilityByDomain?.[effectiveDomain] ?? a.reliabilityByDomain?.general ?? 85;
+      const bScore = b.reliabilityByDomain?.[effectiveDomain] ?? b.reliabilityByDomain?.general ?? 85;
+      // Prefer the clearly stronger model for this role domain (margin > 1 pt)
+      if (Math.abs(aScore - bScore) > 1) {
+        return bScore - aScore;
+      }
+      // Tie-breaker: platform default, then highest value (lowest priorityRank)
       const aDefault = a.isDefaultPlatform ? -100 : 0;
       const bDefault = b.isDefaultPlatform ? -100 : 0;
-      return aRequested + aDefault + (a.priorityRank || 99) - (bRequested + bDefault + (b.priorityRank || 99));
+      return aDefault + (a.priorityRank || 99) - (bDefault + (b.priorityRank || 99));
     });
 
     for (const modelSpec of sorted) {

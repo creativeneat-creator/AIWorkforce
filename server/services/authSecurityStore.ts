@@ -1181,13 +1181,13 @@ export class AuthSecurityStore {
             id: data.id,
             email: data.email || email,
             fullName: data.full_name || email.split('@')[0],
-            phone: data.phone || '+33 6 12 34 56 78',
-            jobTitle: data.job_title || 'Directeur Général & Fondateur',
+            phone: data.phone || '',
+            jobTitle: data.job_title || '',
             avatarUrl:
               data.avatar_url ||
               '/src/assets/images/avatar_africa_executive_1797195324855.jpg',
-            country: data.country || 'FR',
-            city: data.city || 'Paris',
+            country: data.country || '',
+            city: data.city || '',
             bio:
               data.bio ||
               'Supervision générale de l’espace de travail, gouvernance des équipes IA et pilotage des missions.',
@@ -1218,12 +1218,12 @@ export class AuthSecurityStore {
       id: userId,
       email,
       fullName: capName,
-      phone: '+33 6 12 34 56 78',
-      jobTitle: 'Directeur Général & Fondateur',
+      phone: '',
+      jobTitle: '',
       avatarUrl:
         '/src/assets/images/avatar_africa_executive_1797195324855.jpg',
-      country: 'FR',
-      city: 'Paris',
+      country: '',
+      city: '',
       bio:
         'Supervision générale de l’espace de travail, gouvernance des équipes IA et pilotage des missions.',
       companyName: 'Groupe Genuis Box',

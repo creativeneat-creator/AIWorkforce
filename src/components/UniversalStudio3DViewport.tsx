@@ -202,7 +202,7 @@ export const UniversalStudio3DViewport: React.FC<UniversalStudio3DViewportProps>
     renderer.shadowMap.autoUpdate = false;
     rendererRef.current = renderer;
 
-    container.innerHTML = '';
+    container.replaceChildren();
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
@@ -730,7 +730,7 @@ export const UniversalStudio3DViewport: React.FC<UniversalStudio3DViewportProps>
         }
       }
       renderer.dispose();
-      container.innerHTML = '';
+      container.replaceChildren();
     };
   }, [
     config.kind,

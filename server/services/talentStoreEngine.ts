@@ -178,7 +178,7 @@ export async function publishTalentStoreListing(input: {
     department: input.department.trim().slice(0, 80) || 'Opérations',
     sector: input.sector.trim().slice(0, 80) || 'Multi-secteurs',
     description: input.description.trim().slice(0, 600),
-    expertSystemPrompt: input.expertSystemPrompt.trim().slice(0, 3000),
+    expertSystemPrompt: input.expertSystemPrompt.trim().slice(0, 8000),
     recommendedIntegrations: (input.recommendedIntegrations || []).slice(0, 10),
     languages: ['fr', 'en'],
     monthlyPriceEur: Math.max(0, Number(input.monthlyPriceEur || 0)),

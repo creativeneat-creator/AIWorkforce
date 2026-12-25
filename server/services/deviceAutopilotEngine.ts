@@ -25,9 +25,9 @@ const EPHEMERAL_PAIRING_SECRET = crypto.randomBytes(32).toString('hex');
 
 function getPairingSecret(): string {
   return (
-    process.env.PAYMENT_WEBHOOK_SECRET ||
+    process.env.DEVICE_PAIRING_SECRET ||
+    process.env.SESSION_SIGNING_SECRET ||
     process.env.COOKIE_SECRET ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
     EPHEMERAL_PAIRING_SECRET
   );
 }
@@ -703,7 +703,9 @@ function scanInstalledSoftware() {
             pushApp(entry.replace(/\\.app$/i, ''), 'macOS App', path.join(dir, entry));
           }
         }
-      } catch {}
+      } catch {
+        /* dossier macOS inaccessible ou absent */
+      }
     }
   } else if (process.platform === 'win32') {
     const regKeys = [
@@ -718,14 +720,18 @@ function scanInstalledSoftware() {
           const m = line.match(/DisplayName\\s+REG_SZ\\s+(.+)/);
           if (m && m[1]) pushApp(m[1].trim(), 'Windows Program');
         }
-      } catch {}
+      } catch {
+        /* clé de registre Windows absente ou restreinte */
+      }
     }
     for (const dir of [process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean)) {
       try {
         for (const entry of fs.readdirSync(dir)) {
           pushApp(entry, 'Program Files', path.join(dir, entry));
         }
-      } catch {}
+      } catch {
+        /* dossier Program Files inaccessible */
+      }
     }
   } else {
     for (const dir of ['/usr/share/applications', path.join(os.homedir(), '.local/share/applications')]) {
@@ -736,7 +742,9 @@ function scanInstalledSoftware() {
           const m = content.match(/^Name=(.+)$/m);
           pushApp(m ? m[1].trim() : entry.replace(/\\.desktop$/i, ''), 'Linux App', path.join(dir, entry));
         }
-      } catch {}
+      } catch {
+        /* dossier .desktop Linux absent ou non lisible */
+      }
     }
   }
   return found.slice(0, 120);

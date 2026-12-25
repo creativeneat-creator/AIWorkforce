@@ -1166,16 +1166,27 @@ export class WorkforceRepository {
   }
 
   async assertAdminAuthority(userId: string, organizationId: string): Promise<void> {
+    const isLocalPreview =
+      process.env.NODE_ENV !== 'production' &&
+      organizationId === 'preview-org-default' &&
+      userId === 'preview-user';
     const admin = getSupabaseAdmin();
-    if (!admin) return;
-    if (organizationId === 'preview-org-default' && userId === 'preview-user') return;
+    if (!admin) {
+      if (isLocalPreview) return;
+      throw new Error('Vérification administrateur indisponible : base de données non configurée.');
+    }
+    if (isLocalPreview) return;
     const { data: profile, error: profErr } = await admin
       .from('user_profiles')
       .select('is_platform_admin, email')
       .eq('id', userId)
       .maybeSingle();
-    if (this.isMissingTableErr(profErr)) {
-      return;
+    if (profErr) {
+      throw new Error(
+        this.isMissingTableErr(profErr)
+          ? 'Accès administrateur refusé : table user_profiles manquante (exécutez la synchronisation SQL).'
+          : 'Vérification des droits administrateur impossible.',
+      );
     }
     const profEmail = String(profile?.email || '').toLowerCase();
     if (isNonAdminDemoEmail(profEmail)) {

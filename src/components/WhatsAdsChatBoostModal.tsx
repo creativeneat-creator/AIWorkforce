@@ -139,6 +139,7 @@ export const WhatsAdsChatBoostModal: React.FC<WhatsAdsChatBoostModalProps> = ({
     warning?: string;
   } | null>(null);
   const [checkoutFallbackUrl, setCheckoutFallbackUrl] = useState<string | null>(null);
+  const [oauthFallbackUrl, setOauthFallbackUrl] = useState<string | null>(null);
   const [manualWaCampaignId, setManualWaCampaignId] = useState('');
   const [submittedCampaign, setSubmittedCampaign] = useState<WhatsAdsBridgeCampaign | null>(null);
 
@@ -172,6 +173,7 @@ export const WhatsAdsChatBoostModal: React.FC<WhatsAdsChatBoostModalProps> = ({
     setErrorMsg(null);
     setPrepared(null);
     setCheckoutFallbackUrl(null);
+    setOauthFallbackUrl(null);
     setSubmittedCampaign(null);
     setCreativePreview(null);
     setAiStudioAssetId(null);
@@ -270,13 +272,15 @@ export const WhatsAdsChatBoostModal: React.FC<WhatsAdsChatBoostModalProps> = ({
   async function handleStartOAuth() {
     setBusy('oauth');
     setErrorMsg(null);
+    setOauthFallbackUrl(null);
     try {
       const res = await apiFetch<{ url: string }>(
         `/api/whatsads/oauth/url?organizationId=${encodeURIComponent(organizationId)}&baseUrl=${encodeURIComponent(baseUrlInput)}`,
       );
       const popup = window.open(res.url, 'whatsads_oauth_popup', 'width=560,height=720');
       if (!popup) {
-        setErrorMsg('Votre navigateur a bloqué la fenêtre OAuth2. Autorisez les popups ou utilisez la connexion par Jeton API ci-dessous.');
+        setOauthFallbackUrl(res.url);
+        setErrorMsg('Votre navigateur ou l’iframe a bloqué la fenêtre OAuth2. Cliquez sur le lien direct ci-dessous ou utilisez la connexion par Jeton API.');
         setShowManualToken(true);
       } else {
         oauthPopupRef.current = popup;
@@ -521,7 +525,19 @@ export const WhatsAdsChatBoostModal: React.FC<WhatsAdsChatBoostModalProps> = ({
         <div className="p-5 space-y-4 max-h-[78vh] overflow-y-auto text-xs">
           {errorMsg && (
             <div className="rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 p-3 text-red-800 dark:text-red-200 flex items-start justify-between gap-2">
-              <span>{errorMsg}</span>
+              <div className="space-y-1.5 min-w-0">
+                <p>{errorMsg}</p>
+                {oauthFallbackUrl && /^https?:\/\//i.test(oauthFallbackUrl) && (
+                  <a
+                    href={oauthFallbackUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-semibold underline text-red-900 dark:text-red-100"
+                  >
+                    Ouvrir la connexion WhatsAds dans un nouvel onglet
+                  </a>
+                )}
+              </div>
               <button type="button" onClick={() => setErrorMsg(null)} className="shrink-0 opacity-75 hover:opacity-100">
                 <X className="w-4 h-4" />
               </button>

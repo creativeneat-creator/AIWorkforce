@@ -374,6 +374,23 @@ async function translateBatchWithGtxFallback(
 
 void ensureDiskLoaded();
 
+const UNCACHED_LLM_BUDGET_PER_MIN = 240;
+let uncachedBudgetWindowStart = 0;
+let uncachedBudgetUsed = 0;
+
+function consumeTranslationBudget(count: number): boolean {
+  const now = Date.now();
+  if (now - uncachedBudgetWindowStart >= 60_000) {
+    uncachedBudgetWindowStart = now;
+    uncachedBudgetUsed = 0;
+  }
+  if (uncachedBudgetUsed + count > UNCACHED_LLM_BUDGET_PER_MIN) {
+    return false;
+  }
+  uncachedBudgetUsed += count;
+  return true;
+}
+
 export async function translateUiBatch(
   rawLang: string,
   rawTexts: unknown[],
@@ -420,6 +437,11 @@ export async function translateUiBatch(
 
   if (uncached.length === 0) {
     return { language: targetLang, translations, engine: 'cache' };
+  }
+
+  if (!consumeTranslationBudget(uncached.length)) {
+    for (const item of uncached) translations[item] = item;
+    return { language: targetLang, translations, engine: 'passthrough' };
   }
 
   let translatedArr = await translateBatchWithGemini(targetLang, uncached);

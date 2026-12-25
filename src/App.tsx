@@ -247,6 +247,11 @@ const SeoAndDevStudioView = lazyWithRetry(() =>
 const SoftwareAndRuntimeView = lazyWithRetry(() =>
   import('./components/SoftwareAndRuntimeView').then((m) => ({ default: m.SoftwareAndRuntimeView })),
 );
+import { NotificationsBell } from './components/NotificationsBell';
+import {
+  GenuisSeoLaunchModal,
+  type GenuisSeoLaunchRequest,
+} from './components/GenuisSeoLaunchModal';
 const NetworkAndPerformanceView = lazyWithRetry(() =>
   import('./components/NetworkAndPerformanceView').then((m) => ({ default: m.NetworkAndPerformanceView })),
 );
@@ -390,6 +395,7 @@ export default function App() {
   const [activeProSlug, setActiveProSlug] = useState<string | null>(pathInit.initialProSlug);
   const [explorerInitialQuery, setExplorerInitialQuery] = useState('');
   const [spotlightOpen, setSpotlightOpen] = useState(false);
+  const [genuisSeoLaunch, setGenuisSeoLaunch] = useState<GenuisSeoLaunchRequest | null>(null);
   const [settingsInitialTab, setSettingsInitialTab] = useState<'org_security' | 'profile' | 'team' | 'network_visibility'>('org_security');
   const [prefillDemandQuery, setPrefillDemandQuery] = useState('');
   const [authMode, setAuthMode] = useState<'signup' | 'signin'>('signup');
@@ -1561,6 +1567,30 @@ export default function App() {
               />
             </div>
 
+            {data?.activeOrganization?.id && (
+              <NotificationsBell
+                organizationId={data.activeOrganization.id}
+                onAction={(action) => {
+                  if (action.type === 'navigate_section' && action.section) {
+                    setActiveSection(action.section as NavSectionId);
+                    return;
+                  }
+                  if (
+                    (action.type === 'launch_genuis_seo' || action.type === 'open_seo_snippet') &&
+                    action.cmsConnectionId
+                  ) {
+                    setGenuisSeoLaunch({
+                      cmsConnectionId: action.cmsConnectionId,
+                      siteLabel: action.type === 'open_seo_snippet' ? 'Configuration du site' : 'Site connecté',
+                      siteUrl: '',
+                      target: action.target || (action.type === 'open_seo_snippet' ? 'setup' : 'analytics'),
+                      initialTab: action.type === 'open_seo_snippet' ? 'snippet' : 'launch',
+                    });
+                  }
+                }}
+              />
+            )}
+
             <button
               type="button"
               onClick={() => setSpotlightOpen(true)}
@@ -1750,6 +1780,7 @@ export default function App() {
                       onOpenJarvisWithPrompt={(promptText) =>
                         setJarvisExternalPrompt({ id: `${Date.now()}`, text: promptText })
                       }
+                      onOpenGenuisSeo={setGenuisSeoLaunch}
                     />
                   )}
                   {activeSection === 'delegation_absence' && (
@@ -1914,6 +1945,7 @@ export default function App() {
                       uiMode={uiMode}
                       language={language}
                       organizationId={data.activeOrganization.id}
+                      organizationName={data.activeOrganization.name}
                       readiness={data.readiness}
                       agents={data.agents}
                       onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
@@ -1993,6 +2025,7 @@ export default function App() {
                       agents={data.agents}
                       isPlatformAdmin={Boolean(data.isPlatformAdmin)}
                       onOpenAgentDesk={handleOpenAgentDesk}
+                      onOpenGenuisSeo={setGenuisSeoLaunch}
                     />
                   )}
                   {activeSection === 'dev_studio' && (
@@ -2004,6 +2037,7 @@ export default function App() {
                       agents={data.agents}
                       isPlatformAdmin={Boolean(data.isPlatformAdmin)}
                       onOpenAgentDesk={handleOpenAgentDesk}
+                      onOpenGenuisSeo={setGenuisSeoLaunch}
                     />
                   )}
                   {activeSection === 'integrations' && (
@@ -2046,6 +2080,7 @@ export default function App() {
                       missions={data.missions}
                       onRefreshWorkspace={() => loadWorkspace(data.activeOrganization.id)}
                       onOpenAgentDesk={handleOpenAgentDesk}
+                      onOpenGenuisSeo={setGenuisSeoLaunch}
                     />
                   )}
                   {activeSection === 'network' && (
@@ -2253,6 +2288,14 @@ export default function App() {
         onSendBriefToChat={handleSendBriefToIntegratedChat}
         onOpenPublishDemand={handleOpenPublishDemand}
       />
+      {data?.activeOrganization?.id && (
+        <GenuisSeoLaunchModal
+          organizationId={data.activeOrganization.id}
+          request={genuisSeoLaunch}
+          onClose={() => setGenuisSeoLaunch(null)}
+          onOpenLocalSeoStudio={() => setActiveSection('seo_studio')}
+        />
+      )}
     </div>
   );
 }

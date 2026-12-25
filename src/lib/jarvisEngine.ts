@@ -1004,6 +1004,111 @@ export const JARVIS_KNOWLEDGE_GRAPH: JarvisKnowledgeNode[] = [
     ],
   },
   {
+    id: 'official_catalog_media',
+    category: 'studios',
+    title: 'Catalogue Officiel « Moteurs & Modèles IA » : Onglets Texte & Médias',
+    titleEn: 'Official AI Models Catalog: Text & Media Tabs',
+    summary:
+      'Le catalogue officiel réunit désormais tous vos moteurs au même endroit en deux onglets : « Modèles Texte & Agents » (raisonnement, rédaction, code, finance, droit, pédagogie) et « Images, Vidéos, 3D & Audio » (tous les modèles du Studio Média IA avec filtres par catégorie et gamme Éco / Pro / Premium). Chaque carte affiche le tarif public exact en crédits et en devise, les points forts, les postes recommandés et un accès direct vers le Studio Média IA.',
+    summaryEn:
+      'The official AI Models catalog now features two clear tabs: Text & Agents models, and Images, Videos, 3D & Audio models with category/tier filters, public pricing, strengths, recommended roles, and a direct button to open the Media AI Studio.',
+    steps: [
+      'Ouvrez « Moteurs & Modèles IA » dans le menu principal.',
+      'Restez sur « Modèles Texte & Agents » pour les moteurs d’analyse, rédaction, code, finance, droit ou pédagogie.',
+      'Cliquez sur « Images, Vidéos, 3D & Audio » pour parcourir les moteurs visuels, vidéo, avatar, 3D, musique et montage (filtres par domaine et gamme Éco, Pro, Premium).',
+      'Cliquez sur « Utiliser dans Studio Média IA » pour lancer votre création avec le devis affiché avant confirmation.',
+    ],
+    stepsEn: [
+      'Open "AI Engines & Models" from the menu.',
+      'Use "Text & Agents" for reasoning, writing, code, finance, legal, and tutoring engines.',
+      'Switch to "Images, Videos, 3D & Audio" to browse creative models with clear public pricing.',
+      'Click "Use in Media AI Studio" to launch your creation with a clear upfront quote.',
+    ],
+    prerequisites: [],
+    commonErrors: [
+      { symptom: 'Un service média est temporairement indisponible', fix: 'Aucun crédit n’est prélevé avant la confirmation, et tout échec pendant la génération est remboursé automatiquement à 100 %.' },
+    ],
+    keywords: ['catalogue officiel', 'moteurs et modeles', 'onglet media', 'images videos 3d audio', 'liste modeles', 'gamme eco pro premium', 'tarif public', 'remboursement'],
+    synonyms: ['ou voir tous les modeles', 'catalogue media ia', 'prix des modeles'],
+    spotlightSelector: '[data-jarvis-target="nav-byom"]',
+    defaultSection: 'byom',
+    actionChips: [
+      { id: 'open-catalog-byom', label: 'Ouvrir Moteurs & Modèles IA', kind: 'navigate', section: 'byom' },
+      { id: 'open-catalog-media', label: 'Ouvrir Studio Média IA', kind: 'navigate', section: 'creative' },
+    ],
+  },
+  {
+    id: 'agent_specialization_qa',
+    category: 'agents',
+    title: 'Spécialisation des Agents : Bon Moteur, Consignes Complètes & Contrôle Qualité',
+    titleEn: 'Role Specialization: Auto Model Routing, Full Brief & QA Checklists',
+    summary:
+      'Chaque agent s’appuie désormais sur trois garanties de qualité : (1) Choix automatique du meilleur modèle IA adapté à son métier (développement, finance/comptabilité, juridique/santé, pédagogie, marketing/SEO, créatif/3D/couture, support/opérations), tout en respectant votre abonnement ; (2) Lecture complète du cahier de poste expert (méthode, règles du pays, interdits et format de livraison) sans coupure prématurée, complétée par vos documents dans son espace documentaire ; (3) Checklist de contrôle qualité automatique propre à chacune des 17 familles de métiers avant chaque livraison.',
+    summaryEn:
+      'Each agent uses three built-in quality pillars: automatic selection of the best AI model for its job domain, full reading of its detailed role brief, and a domain-specific pre-delivery quality checklist across all 17 job families.',
+    steps: [
+      'En mode Automatique (par défaut), chaque poste sélectionne tout seul le modèle le plus fiable de son domaine.',
+      'Enrichissez le cahier de poste (règles locales, méthode, interdits, exemples) : vos consignes complètes sont prises en compte.',
+      'Déposez vos manuels, barèmes ou procédures très volumineux dans l’espace documentaire pour que l’agent consulte les passages utiles.',
+      'Avant de livrer, l’agent vérifie silencieusement la grille qualité de son métier (ex. totaux HT/TVA/TTC en comptabilité, juridiction et validation humaine en droit/santé, méthode socratique pour le répétiteur, sécurité en développement, format et consentement en création média).',
+    ],
+    stepsEn: [
+      'In Automatic mode, each role picks the most reliable model for its domain.',
+      'Fill in your detailed role brief: full instructions, local rules, and output expectations are honored.',
+      'Store very long manuals or templates in the agent’s knowledge documents.',
+      'Before delivering, the agent runs its profession’s quality checklist and flags anything needing your validation.',
+    ],
+    prerequisites: [],
+    commonErrors: [
+      { symptom: 'Un agent manque encore de contexte propre à mon entreprise', fix: 'Ajoutez vos documents internes, barèmes, tarifs ou exemples validés dans sa mémoire / ses documents de formation.' },
+    ],
+    keywords: ['specialise', 'expert metier', 'meilleur dans son domaine', 'choix automatique', 'bon moteur', 'cahier de poste', 'consignes completes', 'controle qualite', 'checklist', 'verification avant livraison', '17 familles', 'fiabilite'],
+    synonyms: ['mon agent est il vraiment expert', 'comment sont choisis les modeles', 'est ce quil se relit'],
+    spotlightSelector: '[data-jarvis-target="nav-workforce"]',
+    defaultSection: 'workforce',
+    actionChips: [
+      { id: 'open-workforce-spec', label: 'Voir Équipes IA', kind: 'navigate', section: 'workforce' },
+      { id: 'open-training-spec', label: 'Enrichir mes documents', kind: 'navigate', section: 'agent_training' },
+    ],
+  },
+  {
+    id: 'manual_model_risk_override',
+    category: 'agents',
+    title: 'Changer le Modèle IA d’un Poste : Risques Affichés & Validation Assumée',
+    titleEn: 'Changing an Agent Model: Risk Warning & Explicit Confirmation',
+    summary:
+      'Vous pouvez à tout moment remplacer le modèle #1 recommandé d’un agent par un autre modèle du catalogue ou par votre propre clé API externe. Dès que vous quittez le modèle recommandé, une fenêtre d’avertissement compare les deux options et vous montre les risques concrets : écart de fiabilité métier, surcoût éventuel en crédits (par mission et par mois), limites connues du modèle, ou dépendance à une clé externe. Le changement ne s’applique qu’après confirmation explicite.',
+    summaryEn:
+      'You can always override an agent’s #1 recommended model or switch to your own external key. Whenever you leave the recommended option, a confirmation dialog shows concrete reliability, cost, and limitation risks and requires explicit acknowledgment before applying.',
+    steps: [
+      'Ouvrez la fiche du poste dans « Équipes IA », puis cliquez sur « Comparer modèles & coûts ».',
+      'Choisissez le modèle souhaité (ou « Ma clé API »). Si ce n’est pas le modèle #1 recommandé, une fenêtre d’avertissement s’ouvre.',
+      'Comparez la fiabilité sur le métier, le coût par mission/mois et les risques ou limites indiqués.',
+      'Cochez « J’ai compris les risques ci-dessus et j’assume ce choix de modèle pour ce poste », puis cliquez sur « Confirmer et appliquer ».',
+      'Pour annuler plus tard, cliquez sur « Revenir en automatique » directement depuis la fiche du poste.',
+    ],
+    stepsEn: [
+      'Open the role in "AI Teams" and click "Compare models & costs".',
+      'Pick a different model or your own API key. Leaving #1 opens a risk warning dialog.',
+      'Review reliability, cost differences, and listed limitations.',
+      'Check the acknowledgment box and click "Confirm and apply".',
+      'Click "Return to automatic" anytime to restore the #1 recommended choice.',
+    ],
+    prerequisites: [],
+    commonErrors: [
+      { symptom: 'Le bouton « Confirmer et appliquer » reste grisé', fix: 'Cochez d’abord la case de validation reconnaissant avoir compris les risques du changement.' },
+      { symptom: 'Je veux revenir au meilleur modèle recommandé', fix: 'Cliquez simplement sur « Revenir en automatique » affiché sur la fiche du poste.' },
+    ],
+    keywords: ['changer de modele', 'choisir un autre modele', 'avertissement risque', 'confirmer changement', 'jassume', 'revenir en automatique', 'hors recommandation', 'comparer modeles et couts', 'fiabilite plus faible', 'surcout'],
+    synonyms: ['puis je changer le modele dun agent', 'forcer un modele', 'annuler choix manuel'],
+    spotlightSelector: '[data-jarvis-target="nav-workforce"]',
+    defaultSection: 'workforce',
+    actionChips: [
+      { id: 'open-workforce-override', label: 'Configurer mes postes', kind: 'navigate', section: 'workforce' },
+      { id: 'open-byom-override', label: 'Voir Moteurs & Modèles IA', kind: 'navigate', section: 'byom' },
+    ],
+  },
+  {
     id: 'backblaze_r2_storage',
     category: 'storage',
     title: 'Confidentialité & Détails Techniques Internes',

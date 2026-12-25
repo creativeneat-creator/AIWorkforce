@@ -493,6 +493,33 @@ export const PUBLIC_JARVIS_RAG_DOCS: PublicRagDoc[] = [
     keywords: ['monteur video', 'graphiste', 'artiste 3d', 'compositeur', 'presentateur', 'formateur', 'animer photo', 'remplacer presentateur', 'fond video', 'synchro labiale', 'consentement', 'deepfake', 'rush', 'premiere pro', 'capcut', 'davinci resolve', 'blender', 'tripo3d', 'trellis', 'ace-step', 'minimax music', 'ideogram', 'flux pro', 'flux schnell', 'liveportrait'],
   },
   {
+    id: 'rag-official-catalog-media-tab',
+    nodeId: 'official_catalog_media',
+    category: 'studios',
+    title: 'Catalogue Officiel « Moteurs & Modèles IA » : Texte, Images HD, Vidéos, 3D & Audio au même endroit',
+    excerpt:
+      'Le catalogue officiel « Moteurs & Modèles IA » rassemble désormais toute la puissance de la plateforme en deux onglets clairs : • Onglet « Modèles Texte & Agents » : les moteurs dédiés à la réflexion, la rédaction, la comptabilité, le droit, la pédagogie, le code et l’analyse. • Onglet « Images, Vidéos, 3D & Audio » : tous les modèles de création du Studio Média IA, filtrables par domaine (Images HD, Vidéos IA, Avatar IA, 3D & GLB, Musique, Voix & Montage) et par gamme (Éco, Pro, Premium). Chaque fiche affiche le format de sortie, la rapidité indicative, les points forts, les postes recommandés et le tarif public exact en crédits et en devise (avec accès direct « Utiliser dans Studio Média IA »). Avant toute création, le coût exact est toujours affiché ; si un service est temporairement indisponible, aucun crédit n’est prélevé, et toute erreur est remboursée automatiquement à 100 %.',
+    keywords: ['catalogue officiel', 'moteurs et modeles', 'onglet media', 'liste des modeles', 'images videos 3d audio', 'gamme eco pro premium', 'comparer modeles media', 'tarif public', 'remboursement'],
+  },
+  {
+    id: 'rag-agent-specialization-qa',
+    nodeId: 'agent_specialization_qa',
+    category: 'agents',
+    title: 'Spécialisation des Agents par Métier : Bon Moteur, Consignes Complètes & Contrôle Qualité',
+    excerpt:
+      'Chaque employé IA bénéficie désormais de trois mécanismes concrets pour travailler comme un vrai spécialiste de son métier : (1) Orientation automatique vers le meilleur modèle du domaine : un développeur est dirigé vers le moteur le plus performant en programmation, un comptable vers le moteur le plus fiable en calcul et finance, un juriste vers le plus rigoureux sur les textes, un répétiteur vers le plus pédagogue, et les créatifs vers les bons outils du Studio Média IA — tout en respectant votre abonnement et votre budget. (2) Lecture complète du cahier de poste : l’identité, la méthode étape par étape, les règles locales du pays, les interdits et le format attendu sont lus en entier sans être coupés prématurément ; les très longs documents (manuels, livres, contrats types) restent consultés dans l’espace documentaire de l’agent. (3) Contrôle qualité automatique avant chaque livraison : chacune des 17 grandes familles de métiers applique sa propre grille de vérification avant d’envoyer une réponse ou un fichier (par exemple : cohérence HT + TVA = TTC et devise en comptabilité ; juridiction et validation humaine en droit et santé ; méthode socratique sans réponse brute pour le répétiteur ; cas d’erreur et sécurité en développement ; format, durée, lisibilité et consentement image/voix en vidéo/créatif ; métrage et finitions en couture 3D). Si une information manque ou demande votre accord, l’agent le signale clairement.',
+    keywords: ['specialise', 'expert metier', 'meilleur dans son domaine', 'choix automatique modele', 'bon cerveau', 'cahier de poste', 'consignes completes', 'limite texte', 'controle qualite', 'checklist', 'verification avant livraison', 'fiabilite metier', '17 familles'],
+  },
+  {
+    id: 'rag-manual-model-risk-override',
+    nodeId: 'manual_model_risk_override',
+    category: 'agents',
+    title: 'Changer le Modèle IA d’un Poste : Avertissement des Risques & Validation Explicite',
+    excerpt:
+      'Vous restez toujours libre de choisir un autre modèle que le choix #1 recommandé pour un agent — ou d’utiliser votre propre clé externe — depuis la configuration du poste (« Comparer modèles & coûts »). Pour éviter les mauvaises surprises, dès que vous quittez le modèle recommandé #1, une fenêtre d’avertissement compare côte à côte le modèle recommandé et votre nouveau choix et détaille concrètement les risques : baisse éventuelle de fiabilité sur ce métier (avec écart de pourcentage), surcoût éventuel en crédits par mission et par mois, limites connues du modèle choisi, ou dépendance à une clé externe. Le changement n’est appliqué qu’après avoir coché la case « J’ai compris les risques ci-dessus et j’assume ce choix de modèle pour ce poste ». Tant qu’un choix manuel hors recommandation est actif, un rappel clair reste affiché sur le poste avec un bouton « Revenir en automatique » pour rétablir instantanément le meilleur modèle recommandé.',
+    keywords: ['changer de modele', 'choisir un autre modele', 'risque changement modele', 'avertissement modele', 'confirmer choix modele', 'jassume', 'revenir en automatique', 'hors recommandation', 'comparer modeles et couts', 'fiabilite plus faible', 'surcout'],
+  },
+  {
     id: 'rag-media-b2-r2-architecture',
     nodeId: 'storage',
     category: 'storage',

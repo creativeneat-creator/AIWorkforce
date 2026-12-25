@@ -121,7 +121,7 @@ async function requireAdmin(req: AuthenticatedRequest, orgId: string) {
   if (email === 'demo.entreprise@workforce.demo' || email === 'demo.particulier@workforce.demo') {
     throw new Error('Espace réservé aux administrateurs de la plateforme.');
   }
-  if (!req.isPreviewSession && req.authUser && orgId) {
+  if (!req.isPreviewSession && req.authUser && orgId && orgId !== 'preview-org-default') {
     await repository.assertOrganizationAccess(req.authUser.id, orgId);
   }
   await repository.assertAdminAuthority(userId, orgId || 'preview-org-default');
@@ -1325,27 +1325,37 @@ siteAndSeoApiRouter.post('/jarvis/continuity', verifySupabaseAuth, async (req: A
   }
 });
 
-siteAndSeoApiRouter.post('/jarvis/sync-whatsads', async (_req: Request, res: Response) => {
+siteAndSeoApiRouter.post('/jarvis/sync-whatsads', verifySupabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
+    const orgId = String(req.body?.organizationId || req.query.organizationId || 'preview-org-default').trim();
+    await requireAdmin(req, orgId);
     const updated = await syncWhatsAdsKnowledge();
     res.json({ success: true, whatsads: updated });
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Erreur synchronisation WhatsAds.' });
+    const msg = err?.message || 'Erreur synchronisation WhatsAds.';
+    const isAuthErr = /administrateur|accès|refus|organisation|requis|authent/i.test(msg);
+    res.status(isAuthErr ? 403 : 500).json({ error: msg });
   }
 });
 
-siteAndSeoApiRouter.get('/jarvis/admin-stats', async (_req: Request, res: Response) => {
+siteAndSeoApiRouter.get('/jarvis/admin-stats', verifySupabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
+    const orgId = String(req.query.organizationId || 'preview-org-default').trim();
+    await requireAdmin(req, orgId);
     const stats = await getRagKnowledgeStats();
     res.json(stats);
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Erreur statistiques RAG Geniis.' });
+    const msg = err?.message || 'Erreur statistiques RAG Geniis.';
+    const isAuthErr = /administrateur|accès|refus|organisation|requis|authent/i.test(msg);
+    res.status(isAuthErr ? 403 : 500).json({ error: msg });
   }
 });
 
 siteAndSeoApiRouter.post('/jarvis/admin-doc', verifySupabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const body = req.body || {};
+    const orgId = String(body.organizationId || 'preview-org-default').trim();
+    await requireAdmin(req, orgId);
     const title = String(body.title || '').trim();
     const excerpt = String(body.excerpt || '').trim();
     if (!title || !excerpt) {
@@ -1360,7 +1370,9 @@ siteAndSeoApiRouter.post('/jarvis/admin-doc', verifySupabaseAuth, async (req: Au
     });
     res.json({ success: true, doc });
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Erreur ajout document RAG.' });
+    const msg = err?.message || 'Erreur ajout document RAG.';
+    const isAuthErr = /administrateur|accès|refus|organisation|requis|authent/i.test(msg);
+    res.status(isAuthErr ? 403 : 500).json({ error: msg });
   }
 });
 

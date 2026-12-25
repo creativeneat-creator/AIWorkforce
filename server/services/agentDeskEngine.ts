@@ -25,6 +25,11 @@ import type {
   WorkHorizon,
 } from '../../src/shared/types.ts';
 import { detectInputLanguage } from '../../src/shared/languageDetector.ts';
+import {
+  formatRoleQaChecklistPrompt,
+  getRoleQaChecklist,
+  resolveAiRoleDomain,
+} from '../../src/shared/roleQaChecklists.ts';
 import { getSupabaseAdmin, isMissingSchemaTableError } from './supabase.ts';
 import { storeDeskBinaryFile } from './deskFileStorage.ts';
 import { phase46Repo } from './repositoryPhase46.ts';
@@ -1781,6 +1786,8 @@ export async function reviseDeskTaskDeliverable(input: {
     agentId: agent?.id,
     agentName: agent?.name,
     agentRole: agent?.roleTitle,
+    agentDepartment: agent?.department,
+    roleDomain: resolveAiRoleDomain(agent?.roleTitle, agent?.department),
     includeOrgMemory: true,
     bypassCache: true,
     preference: agent?.roleProfile?.aiModelPreference,
@@ -2932,7 +2939,7 @@ export async function runAgentDeskMessageTurn(input: {
         `Mission : ${ag.missionSummary}`,
         `Pays / Contexte : ${rp?.interventionCountry || 'International'} | Autonomie : ${ag.autonomyLevel}/5 | Plafond risque : ${ag.riskCeiling}`,
         `Heures de travail : ${scheduleLine}`,
-        rp?.expertSystemPrompt ? `ADN Rôle & Posture Expert :\n${rp.expertSystemPrompt.slice(0, 2200)}` : '',
+        rp?.expertSystemPrompt ? `ADN Rôle & Posture Expert :\n${rp.expertSystemPrompt.slice(0, 8000)}` : '',
         specCtxEntries.length > 0
           ? `Paramètres métier du poste : ${specCtxEntries.map(([k, v]) => `${k}=${v}`).join(' | ')}`
           : '',
@@ -3025,11 +3032,24 @@ export async function runAgentDeskMessageTurn(input: {
         ].join('\n')
       : '';
 
+  // Deduplicated role-specific pre-delivery QA checklists (1 per distinct job family)
+  const seenQaFamilies = new Set<string>();
+  const roleQaDirectives = participants
+    .map((ag) => {
+      const qa = getRoleQaChecklist(ag.roleTitle, ag.department);
+      if (seenQaFamilies.has(qa.family)) return '';
+      seenQaFamilies.add(qa.family);
+      return formatRoleQaChecklistPrompt(ag.roleTitle, ag.department);
+    })
+    .filter(Boolean)
+    .join('\n\n');
+
   const systemInstruction = [
     buildModeDirectives(thread.interactionMode),
     absenceDirectives,
     hunterDirectives,
     vitrineLocaleDirectives,
+    roleQaDirectives,
     'EXCELLENCE PROFESSIONNELLE & ÉCONOMIE DE COÛTS :',
     '- Quel que soit ton secteur d’activité, propose toujours des solutions créatives, uniques, rapides et de niveau professionnel supérieur.',
     '- Veille à économiser les coûts, ressources et budgets pour le patron (options optimisées, solutions sobres et rentables), SANS jamais réduire ton effort ni baisser la qualité d’exécution.',
@@ -3076,6 +3096,8 @@ export async function runAgentDeskMessageTurn(input: {
     agentId: participants[0]?.id,
     agentName: participants[0]?.name,
     agentRole: participants[0]?.roleTitle,
+    agentDepartment: participants[0]?.department,
+    roleDomain: resolveAiRoleDomain(participants[0]?.roleTitle, participants[0]?.department),
     includeOrgMemory: true,
     bypassCache: !deskCachePrompt,
     cachePrompt: deskCachePrompt,

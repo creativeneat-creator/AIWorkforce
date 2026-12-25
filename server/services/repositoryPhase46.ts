@@ -8,6 +8,10 @@ import type {
 } from '../../src/shared/types.ts';
 import { getSupabaseAdmin, isMissingSchemaTableError } from './supabase.ts';
 import { deleteVaultSecret, readVaultSecret, storeVaultSecret } from './vault.ts';
+import {
+  handleCmsConnectionCreatedForSeo,
+  handleCmsConnectionDeletedForSeo,
+} from './genuisSeoBridgeService.ts';
 
 function normalizeDeviceDelegation(device: CompanionDevice): CompanionDevice {
   const mandate = device.delegationMandate;
@@ -358,6 +362,7 @@ export class Phase46Repository {
       };
       preview46.cmsConnections.unshift(record);
       if (rawSecret) await this.setCmsSecretToken(input.organizationId, record.id, rawSecret);
+      void handleCmsConnectionCreatedForSeo(record).catch(() => undefined);
       return record;
     };
     const admin = getSupabaseAdmin();
@@ -391,7 +396,7 @@ export class Phase46Repository {
     }
     if (error || !data) throw new Error(error?.message || 'Erreur enregistrement CMS.');
     if (rawSecret) await this.setCmsSecretToken(input.organizationId, data.id, rawSecret);
-    return {
+    const created: CmsConnection = {
       id: data.id,
       organizationId: data.organization_id,
       provider: data.provider,
@@ -409,6 +414,8 @@ export class Phase46Repository {
       autonomyLevel: data.autonomy_level || 'assistant',
       dryRunResult: data.dry_run_result || null,
     };
+    void handleCmsConnectionCreatedForSeo(created).catch(() => undefined);
+    return created;
   }
 
   async findCmsConnection(organizationId: string, id: string): Promise<CmsConnection | null> {
@@ -493,6 +500,7 @@ export class Phase46Repository {
     if (error && !isMissingSchemaTableError(error)) {
       throw new Error(error.message || 'Erreur suppression connecteur.');
     }
+    void handleCmsConnectionDeletedForSeo(organizationId, id).catch(() => undefined);
   }
 
   async registerDevice(

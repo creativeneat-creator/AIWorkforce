@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  BarChart3,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -9,6 +10,8 @@ import {
   Globe2,
   Loader2,
   MessagesSquare,
+  Radar,
+  RefreshCw,
   RotateCcw,
   ShieldCheck,
   Sparkles,
@@ -25,6 +28,17 @@ import type {
 import { computeUnlockedRoleCapabilities } from '../shared/roleIntelligence';
 import { apiFetch, isActionCancelled } from '../lib/supabaseClient';
 import { confirmAndRunAction } from '../lib/actionConfirmBus';
+import type {
+  GenuisSeoBridgePublicStatus,
+  GenuisSeoLaunchTarget,
+  GenuisSeoSiteWithCmsSummary,
+} from '../shared/genuisSeoBridgeTypes';
+import {
+  formatDeltaPct,
+  getSeoScoreBadgeClasses,
+  getSeoSiteCtaLabel,
+  getTrackingStatusText,
+} from '../lib/genuisSeoClient';
 
 interface SeoAndDevStudioProps {
   initialTab?: 'seo' | 'dev';
@@ -34,6 +48,13 @@ interface SeoAndDevStudioProps {
   agents: AgentRecord[];
   isPlatformAdmin?: boolean;
   onOpenAgentDesk?: (agentId?: string) => void;
+  onOpenGenuisSeo?: (payload: {
+    cmsConnectionId: string;
+    siteLabel: string;
+    siteUrl: string;
+    target: GenuisSeoLaunchTarget;
+    initialTab?: 'launch' | 'snippet';
+  }) => void;
 }
 
 export const SeoAndDevStudioView: React.FC<SeoAndDevStudioProps> = ({
@@ -44,6 +65,7 @@ export const SeoAndDevStudioView: React.FC<SeoAndDevStudioProps> = ({
   agents,
   isPlatformAdmin = false,
   onOpenAgentDesk,
+  onOpenGenuisSeo,
 }) => {
   const caps = computeUnlockedRoleCapabilities(agents, isPlatformAdmin);
   const [tab, setTab] = useState<'seo' | 'dev'>(
@@ -99,6 +121,9 @@ export const SeoAndDevStudioView: React.FC<SeoAndDevStudioProps> = ({
 
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [bridgeStatus, setBridgeStatus] = useState<GenuisSeoBridgePublicStatus | null>(null);
+  const [bridgeSites, setBridgeSites] = useState<GenuisSeoSiteWithCmsSummary[]>([]);
+  const [syncingBridge, setSyncingBridge] = useState(false);
 
   async function loadAll() {
     try {
@@ -116,18 +141,50 @@ export const SeoAndDevStudioView: React.FC<SeoAndDevStudioProps> = ({
               `/api/phase46/dev/patches?organizationId=${encodeURIComponent(organizationId)}`,
             ).catch(() => ({ patches: [] }))
           : Promise.resolve({ patches: [] }),
+        apiFetch<{
+          ok: boolean;
+          status: GenuisSeoBridgePublicStatus;
+          sites: GenuisSeoSiteWithCmsSummary[];
+        }>(`/api/genuis-seo-bridge/sites?organizationId=${encodeURIComponent(organizationId)}`).catch(
+          () => ({ ok: false, status: null, sites: [] }),
+        ),
       ];
-      const [runtimeRes, seoRes, devRes] = await Promise.all(requests);
+      const [runtimeRes, seoRes, devRes, bridgeRes] = await Promise.all(requests);
       const userSites = (runtimeRes.cmsConnections || []).filter((c: CmsConnection) =>
         ['wordpress', 'shopify', 'webflow', 'ghost', 'woocommerce', 'prestashop', 'custom_app_hosting', 'github_repo', 'custom_rest'].includes(c.provider),
       );
       setConnectedSites(userSites);
+      setBridgeStatus(bridgeRes?.status || null);
+      setBridgeSites(bridgeRes?.sites || []);
       setAudits(seoRes.audits || []);
       if (!selectedAuditId && seoRes.audits?.[0]) setSelectedAuditId(seoRes.audits[0].id);
       setPatches(devRes.patches || []);
       if (!selectedPatchId && devRes.patches?.[0]) setSelectedPatchId(devRes.patches[0].id);
     } catch {
       // handled gracefully
+    }
+  }
+
+  async function handleSyncAllSitesToGenuisSeo() {
+    setSyncingBridge(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiFetch<{ ok: boolean; message: string }>(
+        '/api/genuis-seo-bridge/sync-all',
+        {
+          method: 'POST',
+          skipConfirm: true,
+          body: JSON.stringify({ organizationId }),
+        },
+      );
+      setNotice(res.message);
+      await loadAll();
+    } catch (err: any) {
+      if (isActionCancelled(err)) return;
+      setError(err?.message || 'Synchronisation impossible pour le moment.');
+    } finally {
+      setSyncingBridge(false);
     }
   }
 
@@ -277,10 +334,137 @@ export const SeoAndDevStudioView: React.FC<SeoAndDevStudioProps> = ({
 
       {tab === 'seo' && (
         <div className="space-y-6">
+          {/* Bandeau Genuis SEO — Trafic gratuit & Audits Pro */}
+          <div className="p-5 rounded-2xl border border-indigo-200 dark:border-indigo-900/60 bg-gradient-to-br from-indigo-50/80 via-white to-sky-50/70 dark:from-indigo-950/35 dark:via-slate-900 dark:to-sky-950/25 space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="space-y-1 max-w-2xl">
+                <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Genuis SEO · Analytics &amp; Search Console
+                </div>
+                <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
+                  Ne devinez plus qui visite votre site. Pilotez votre croissance.
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Accédez librement à Genuis Analytics et Genuis Search Console : visiteurs en direct, pages les plus rentables, visibilité Google &amp; moteurs IA, et audits pro prêts à appliquer.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {bridgeSites.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleSyncAllSitesToGenuisSeo}
+                    disabled={syncingBridge}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 text-xs font-semibold hover:bg-indigo-50 dark:hover:bg-indigo-950/40 disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${syncingBridge ? 'animate-spin' : ''}`} />
+                    {syncingBridge ? 'Synchronisation...' : 'Synchroniser mes sites'}
+                  </button>
+                )}
+                {bridgeStatus?.mode !== 'connected' && (
+                  <span className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-white/80 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                    Liaison automatique prête
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {bridgeSites.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                {bridgeSites.map((site) => {
+                  const link = site.link;
+                  const tracking = getTrackingStatusText(link);
+                  const delta = formatDeltaPct(link?.visitsDeltaPct);
+                  return (
+                    <div
+                      key={site.cmsConnectionId}
+                      className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                            {site.label}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate font-mono-tabular">
+                            {site.siteUrl}
+                          </div>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap ${getSeoScoreBadgeClasses(link?.globalScore)}`}
+                        >
+                          {typeof link?.globalScore === 'number' ? `SEO ${link.globalScore}/100` : 'Pré-audit'}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className={`w-2 h-2 rounded-full ${tracking.dotClass}`} />
+                          {tracking.label}
+                        </span>
+                        <span className="font-mono-tabular">
+                          {typeof link?.visits7d === 'number' ? `${link.visits7d} visites / 7j` : 'Trafic prêt'}
+                          {delta ? ` (${delta})` : ''}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenGenuisSeo?.({
+                              cmsConnectionId: site.cmsConnectionId,
+                              siteLabel: site.label,
+                              siteUrl: site.siteUrl,
+                              target: link?.trackingStatus === 'tracking_active' ? 'war_room' : 'setup',
+                            })
+                          }
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold whitespace-nowrap"
+                        >
+                          <Sparkles className="w-3 h-3" />
+                          {getSeoSiteCtaLabel(link)}
+                        </button>
+                        <button
+                          type="button"
+                          title="Ouvrir Genuis Analytics"
+                          onClick={() =>
+                            onOpenGenuisSeo?.({
+                              cmsConnectionId: site.cmsConnectionId,
+                              siteLabel: site.label,
+                              siteUrl: site.siteUrl,
+                              target: 'analytics',
+                            })
+                          }
+                          className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                        >
+                          <BarChart3 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Ouvrir Genuis Search Console"
+                          onClick={() =>
+                            onOpenGenuisSeo?.({
+                              cmsConnectionId: site.cmsConnectionId,
+                              siteLabel: site.label,
+                              siteUrl: site.siteUrl,
+                              target: 'search_console',
+                            })
+                          }
+                          className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                        >
+                          <Radar className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
           {connectedSites.length > 0 && (
             <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 flex flex-wrap items-center gap-2">
               <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 mr-1">
-                Vos sites connectés :
+                Pré-remplir l’audit express (32 points) :
               </span>
               {connectedSites.map((site) => (
                 <button

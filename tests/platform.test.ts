@@ -506,12 +506,11 @@ test('World Avatars Catalog contains over 500 avatars across all continents with
   assert.ok(searchResults.length > 50, 'Search should return African avatars');
 });
 
-test('Supabase All-in-One SQL setup file covers all 96 platform tables and schema notification', async () => {
+test('Supabase All-in-One SQL setup file covers all 99 platform tables and schema notification', async () => {
   const { ALL_PLATFORM_TABLES, getAllInOneSqlScript } = await import(
     '../server/services/databaseSyncService.ts'
   );
-
-  assert.equal(ALL_PLATFORM_TABLES.length, 96, 'Platform tables list must define 96 tables');
+  assert.equal(ALL_PLATFORM_TABLES.length, 99, 'Platform tables list must define 99 tables');
   assert.ok(ALL_PLATFORM_TABLES.includes('job_positions'), 'Must include job_positions');
   assert.ok(ALL_PLATFORM_TABLES.includes('organizations'), 'Must include organizations');
   assert.ok(ALL_PLATFORM_TABLES.includes('agent_intelligence_cache'), 'Must include agent_intelligence_cache');
@@ -519,7 +518,9 @@ test('Supabase All-in-One SQL setup file covers all 96 platform tables and schem
   assert.ok(ALL_PLATFORM_TABLES.includes('shared_knowledge_packs'), 'Must include shared_knowledge_packs');
   assert.ok(ALL_PLATFORM_TABLES.includes('jarvis_public_knowledge'), 'Must include jarvis_public_knowledge');
   assert.ok(ALL_PLATFORM_TABLES.includes('jarvis_user_continuity'), 'Must include jarvis_user_continuity');
-
+  assert.ok(ALL_PLATFORM_TABLES.includes('genuis_seo_site_links'), 'Must include genuis_seo_site_links');
+  assert.ok(ALL_PLATFORM_TABLES.includes('genuis_seo_outbox'), 'Must include genuis_seo_outbox');
+  assert.ok(ALL_PLATFORM_TABLES.includes('user_notifications'), 'Must include user_notifications');
   const sql = await getAllInOneSqlScript();
   assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.job_positions'), 'SQL script must define job_positions');
   assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.agent_intelligence_cache'), 'SQL script must define agent_intelligence_cache');
@@ -527,6 +528,9 @@ test('Supabase All-in-One SQL setup file covers all 96 platform tables and schem
   assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.shared_knowledge_packs'), 'SQL script must define shared_knowledge_packs');
   assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.jarvis_public_knowledge'), 'SQL script must define jarvis_public_knowledge');
   assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.jarvis_user_continuity'), 'SQL script must define jarvis_user_continuity');
+  assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.genuis_seo_site_links'), 'SQL script must define genuis_seo_site_links');
+  assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.genuis_seo_outbox'), 'SQL script must define genuis_seo_outbox');
+  assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.user_notifications'), 'SQL script must define user_notifications');
   assert.ok(sql.includes("NOTIFY pgrst, 'reload schema'"), 'SQL script must reload PostgREST schema cache');
   assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.organizations'), 'SQL script must define organizations');
 });

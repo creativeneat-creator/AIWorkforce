@@ -66,6 +66,13 @@ import fashionAtelierRouter from './server/routes/fashionAtelier.ts';
 import verticalStudiosRouter from './server/routes/verticalStudios.ts';
 import businessNetworkRouter from './server/routes/businessNetwork.ts';
 import mediaStudioRouter from './server/routes/mediaStudio.ts';
+import { genuisSeoBridgeRouter } from './server/routes/genuisSeoBridge.ts';
+import { cutEngineRouter } from './server/routes/cutEngine.ts';
+import {
+  isGenuisSeoBridgeEnabled,
+  startGenuisSeoOutboxWorker,
+  stopGenuisSeoOutboxWorker,
+} from './server/services/genuisSeoBridgeService.ts';
 import { attachLiveVoiceWebSocketServer } from './server/services/liveVoiceEngine.ts';
 import { recordFinanceSplitEntry } from './server/services/adminAiCatalogStore.ts';
 import { detectBotName, injectSeoIntoHtml } from './server/services/htmlSeoInjector.ts';
@@ -165,7 +172,10 @@ app.use('/api', (req, res, next) => {
     (req.get('cf-connecting-ip') || req.get('x-forwarded-for')?.split(',')[0] || req.ip || 'unknown')
       .trim()
       .slice(0, 64);
-  const isTightPublicForm = req.path === '/site/contact' || req.path === '/site/track';
+  const isTightPublicForm =
+    req.path === '/site/contact' ||
+    req.path === '/site/track' ||
+    req.path === '/site/translate-batch';
   const maxRequests = isTightPublicForm ? 45 : 300;
   const bucketKey = `${ip}:${isTightPublicForm ? 'pub' : 'api'}`;
   const now = Date.now();
@@ -1565,6 +1575,8 @@ app.use('/api', fashionAtelierRouter);
 app.use('/api', verticalStudiosRouter);
 app.use('/api', businessNetworkRouter);
 app.use('/api', mediaStudioRouter);
+app.use('/api', genuisSeoBridgeRouter);
+app.use('/api', cutEngineRouter);
 
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'Point de terminaison API introuvable.' });
@@ -1805,6 +1817,10 @@ async function startServer() {
       }, seoIntervalMs);
       seoHealTimer.unref();
     }
+    if (isGenuisSeoBridgeEnabled()) {
+      const outboxIntervalMs = Math.max(30_000, Number(process.env.GENUIS_SEO_OUTBOX_INTERVAL_MS || 60_000));
+      startGenuisSeoOutboxWorker(outboxIntervalMs);
+    }
   });
   attachLiveVoiceWebSocketServer(httpServer);
 
@@ -1812,6 +1828,7 @@ async function startServer() {
     console.log(`[Server] Signal ${signal} reçu, arrêt gracieux en cours...`);
     if (seoHealTimer) clearInterval(seoHealTimer);
     stopWorkforceScheduler();
+    stopGenuisSeoOutboxWorker();
     httpServer.close(() => {
       console.log('[Server] Connexions HTTP fermées proprement.');
       process.exit(0);

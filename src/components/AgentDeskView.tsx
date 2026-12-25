@@ -68,6 +68,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { AgentSiteAutopilotModal } from './AgentSiteAutopilotModal';
+import type { GenuisSeoLaunchRequest } from './GenuisSeoLaunchModal';
 import { AgentDeviceAutopilotModal } from './AgentDeviceAutopilotModal';
 import { AgentGrandRagModal } from './AgentGrandRagModal';
 import { LiveVoiceCallModal } from './LiveVoiceCallModal';
@@ -256,6 +257,7 @@ interface AgentDeskViewProps {
   onNavigate?: (section: NavSectionId) => void;
   onRefreshWorkspace?: () => Promise<void>;
   onOpenJarvisWithPrompt?: (prompt: string) => void;
+  onOpenGenuisSeo?: (request: GenuisSeoLaunchRequest) => void;
 }
 
 const HORIZON_LABELS: Record<WorkHorizon, string> = {
@@ -347,6 +349,7 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
   onNavigate,
   onRefreshWorkspace,
   onOpenJarvisWithPrompt,
+  onOpenGenuisSeo,
 }) => {
   const [threads, setThreads] = useState<DeskChatThread[]>([]);
   const [goals, setGoals] = useState<AgentWorkGoal[]>([]);
@@ -6069,6 +6072,18 @@ export const AgentDeskView: React.FC<AgentDeskViewProps> = ({
           await loadDeskState(siteAutopilotAgentId);
           setNotice('Site relié avec succès ! L’agent a pris en compte vos directives.');
         }}
+        onOpenGenuisSeo={
+          onOpenGenuisSeo
+            ? (conn) =>
+                onOpenGenuisSeo({
+                  cmsConnectionId: conn.id,
+                  siteLabel: conn.label,
+                  siteUrl: conn.siteUrl,
+                  target: 'setup',
+                  initialTab: 'snippet',
+                })
+            : undefined
+        }
       />
 
       <AgentDeviceAutopilotModal
